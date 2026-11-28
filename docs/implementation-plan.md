@@ -186,10 +186,12 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
 2. **UDP و TUN:** TUN در D29 (۲۰۲۶-۱۱-۲۶) به R16 تبدیل شد: پوشش دو-stack روی
    modeها، DNS مستقیم و UDP غیرDNS بلاک در فاز اول، helper یک‌باره و fail-closed.
    D30 مسیر بعدی را تعریف کرد: DNS-through-pool و UDP هر کدام یک task تحقیقی
-   جدا (R16-I/J) دارند؛ DNS یک switch مستقل خواهد داشت. DNS capture/FakeDNS،
-   per-app coverage و پیاده‌سازی UDP همچنان تصمیم/مرحلهٔ جدا می‌خواهند. وجود TUN در Xray اثبات تکمیل R16 نیست؛ R16-A دروازه است. سیاست
-   فعلی v1 همچنان no-UDP/QUIC است (`requirements.md` بخش «امنیت و موارد خارج از
-   نسخهٔ اول» و `architecture.md §۳`).
+   جدا (R16-I/J) دارند؛ DNS یک switch مستقل خواهد داشت. D32 UDP را به pilot
+   opt-in و D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ آن را تعیین کرد؛ R16-J-1 قرارداد/پذیرش را
+   نوشت (بدون کد) و پیاده‌سازی در R16-J-2..J-6 است. DNS capture/FakeDNS،
+   per-app coverage و پیاده‌سازی UDP همچنان مرحلهٔ جدا می‌خواهند. وجود TUN در Xray
+   اثبات تکمیل R16 نیست؛ R16-A دروازه است. سیاست فعلی v1 همچنان no-UDP/QUIC است
+   (`requirements.md` بخش «امنیت و موارد خارج از نسخهٔ اول» و `architecture.md §۳`).
 3. **Android:** `VpnService`/foreground/per-app/protect/socket، VPN coexistence limits،
    یک Go runtime در artifact، policy مشترک و GUI بومی یا چندسکویی پس از تصمیم.
 4. **GUI:** مصرف management contract مشترک؛ انتخاب framework و سرمایه‌گذاری TUI
@@ -231,6 +233,17 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 جداگانه تکرار نشود. هنگام شروع/پایان task، وضعیت، شاهد check و قدم بعدی اینجا
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
+
+**کار جاری (۲۰۲۶-۱۱-۲۸): R16-J-1 — قرارداد/پذیرش pilot opt-in UDP نوشته شد
+(بدون کد).** بر اساس D42 و پاسخ‌های کاربر، `contracts.md §۱۱` دامنه، سیاست
+هم‌ارز TCP، transport matrix (hysteria2/VLESS/XUDP/Vision-udp443/Trojan/SOCKS5)،
+QUIC sniff/ECH، تأخیر sniff، fail-closed، سقف‌ها، D13/D21 و A18 را تعریف
+می‌کند. هیچ کد، سوکت UDP، TUN، تست محصول یا ترافیک واقعی اجرا نشد؛ رفتار
+پیش‌فرض (UDP بلاک) دست‌نخورده است. **بازبینی مستقل:** دور اول `Not ready`
+(نرسیدن دامنهٔ QUIC از TUN به engine)، سپس دو دور رفع و یک دور هدفمند؛ verdict
+نهایی **`Ready` بدون finding مادی** است. **قدم بعد:** تأیید صریح کاربر قرارداد؛
+سپس R16-J-2..J-6 در جلسه‌های جدا (بخش R16-J). نمونهٔ واقعی pool طبق D42 مجاز
+است ولی هنوز اجرا نشده و به R16-J-5 موکول است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -409,7 +422,7 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J = separate pilot pending contract)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance draft written, awaiting review/approval)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**
@@ -879,9 +892,10 @@ checks، و گزارش passed/failed/not-run. انتشار فقط طبق `AGENTS
   body با «RouteLatch v1.2.0 — opt-in TUN coverage» شروع می‌شود. انتشار طبق
   مجوز ایستادهٔ `AGENTS.md` و پس از CI/package gates انجام شد.
 - **next:** R16-I/J research انجام شد (`Ready for decision`) و تصمیم مسیر در
-  D31/D32 ثبت شد؛ R16-I-1 (design/contract برای DNS) و R16-J-1 (contract/acceptance
-  برای pilot UDP) تعریف شده‌اند ولی **شروع نشده‌اند**؛ شروع هر کدام درخواست/تأیید
-  کاربر می‌خواهد و هیچ کد/تست واقعی مجاز نیست. هیچ کار پیاده‌سازی باز نمانده است.
+  D31/D32 ثبت شد. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت
+  (`contracts.md §۱۱`، بدون کد) و بازبینی مستقل آن **Ready** است؛ تأیید کاربر باقی است؛
+  R16-I-1 (design/contract برای DNS) همچنان تعریف‌شده و شروع‌نشده است. تا
+  تأیید R16-J-1، هیچ پیاده‌سازی UDP و هیچ کد/تست واقعی pool مجاز نیست.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۷ (R16-H/R-28 post-release — انجام شد؛ v1.2.1 منتشر شد):**
 - **بازبینی پس از انتشار (rev `899b036`):** R-28 off-link از نظر ایمنی PASS بود
@@ -1064,10 +1078,66 @@ real-pool sample، caps/D13/status contract.
 **تصمیم کاربر ۲۰۲۶-۱۱-۲۷ (D32):** UDP/QUIC یک **pilot جداگانهٔ opt-in** است، نه
 همراه TUN و نه تغییر A17/D30؛ قرارداد/پذیرش جدید پیش از کد لازم است و نمونهٔ
 واقعی از pool مجوز صریح جدا می‌خواهد. تا آن زمان UDP غیرDNS بلاک می‌ماند.
-**next:** R16-J-1 (contract/acceptance، بدون کد)؛ شروع آن درخواست/تأیید کاربر
-می‌خواهد.
 
-#### کارهای باز بعدی (تعریف ۲۰۲۶-۱۱-۲۷؛ هیچ‌کدام شروع نشده)
+**به‌روزرسانی ۲۰۲۶-۱۱-۲۸ (R16-J-1 — قرارداد/پذیرش نوشته شد؛ بدون کد):**
+کاربر با حفظ رفتار TCP برای UDP (فقط دامنه‌های موجود در rules از pool؛ بقیه
+مستقیم)، پوشش حداکثری transport (hysteria2 + VLESS/XUDP + Vision
+`-udp443` + Trojan + SOCKS5)، نمونهٔ واقعی کوچک pool و انتخاب «بهترین حالت»
+برای QUIC sniff/تأخیر، دامنه را در **D42** ثبت کرد و تحویل این جلسه را فقط
+قرارداد/پلن تعیین کرد. خروجی `contracts.md §۱۱` است: سوئیچ `udp_enabled`
+(پیش‌فرض خاموش)، ماتریس هم‌ارز TCP، مسیر TUN→engine، UDP ASSOCIATE
+کنترل‌شده، fail-closed بدون proof مقصد، transport matrix، QUIC sniff با
+guard ECH، رفع تأخیر ~۲۰۰ms به‌عنوان دروازه، سقف‌ها/D13/D21 و A18.
+**check این جلسه:** docs-only؛ `git diff --check` سبز (go toolchain در این محیط
+نصب نیست، پس هیچ build/test محصول اجرا نشد). **قدم بعد:** تأیید کاربر قرارداد؛
+سپس R16-J-2..J-6. نمونهٔ واقعی pool هنوز اجرا نشده است.
+
+**بازبینی مستقل دور اول (۲۰۲۶-۱۱-۲۸): `Not ready`.** یافتهٔ مسدودکننده:
+ادعای رسیدن دامنهٔ QUIC از TUN به engine غلط بود؛ `proxy/tun/udp_fullcone.go`
+هر packet را با IP می‌فرستد، dispatcher فقط flow destination را override
+می‌کند و SOCKS UDP header هم `0.0.0.0:0` است، پس دامنه در exit دیده نمی‌شد و
+QUIC تأییدشده در targeted مستقیم می‌رفت. **رفع:** sniff به engine منتقل شد
+(از payload اولین datagramها، با ECH guard/split-Initial)؛ TUN فقط TCP sniff
+می‌کند و UDP را بدون انتظار می‌فرستد. یافته‌های مادی دیگر هم اعمال شدند: Self
+refuse، بازگفت R-26/phase-one، سقف سمت TUN، live semantics سوئیچ، reply/relay
+loopback، سقف payload ۱۴۷۲/۱۴۵۲، taxonomy خطا پس از پذیرش، bypass UDP egress،
+کلید سقف‌ها، و nitها. دور دوم `Ready with findings` (۳ مورد + flow key) داد؛
+رفع‌ها (شامل scope شدن check 15 برای direct) و تأیید نهایی در دور هدفمند
+**`Ready` بدون finding مادی** شد. قرارداد از نظر بازبینی آماده است؛ تأیید
+صریح کاربر هنوز دروازهٔ اجرا است.
+
+**taskهای پیاده‌سازی UDP (تعریف ۲۰۲۶-۱۱-۲۸؛ پس از تأیید قرارداد):**
+
+- **R16-J-2 — مسیر دادهٔ engine و frontend UDP (بدون TUN).** UDP ASSOCIATE
+  کنترل‌شده روی SOCKS loopback (peer/source binding، FRAG drop، reply/relay
+  loopback مشخص)، flow key بر اساس header destination (IP برای TUN، domain
+  برای SOCKS صریح) با `PolicyDestination`/`DialTarget` جدا، flow table/caps/idle،
+  router/registry/`socks5_udp`، direct/pool، D13 sweep، D21/redaction، و
+  `config set udp_enabled` زنده.
+  **QUIC sniff از payload اولین datagram(ها) با ECH guard و split-Initial
+  buffer** (هویت سیاست = دامنه؛ dial target = IP datagram) در همین task است،
+  چون بدون آن approved QUIC در targeted به direct می‌رود. **دروازه:** R16-J-1
+  تأییدشده؛ تست‌های unit/integration با peer محلی/QUIC fixture؛ صفر direct
+  برای approved؛ split/ECH.
+- **R16-J-3 — TUN UDP + حذف sniff UDP/رفع تأخیر.** rule ثابت UDP غیر53 →
+  SOCKS، نگه‌داشتن TCP sniff، **بدون UDP sniff/انتظار در TUN** (patch کوچک یا
+  sniff policy per-network)، TUN-side caps (source flow/queue/idle)،
+  status/warning/`tun.udp`، helper قدیمی/engine قدیمی → blocked صادق.
+  **دروازه:** J-2؛ <۱۰ms برای غیرQUIC/DNS، تست QUIC-through-TUN (engine
+  sniff → pool)، بدون رگرسیون TCP sniff.
+- **R16-J-4 — پوشش transport/exit.** importer/engine برای
+  `xtls-rprx-vision-udp443`، XUDP فقط در مسیر UDP، hysteria2 sidecar UDP،
+  SOCKS5 exit UDP، IPv6، ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B، ۱۴۷۳/۱۵۰۰B drop، exit ناتوان → drop/capability.
+  **دروازه:** J-2؛ fixture محلی برای هر transport.
+- **R16-J-5 — نمونهٔ واقعی pool (مجاز D42).** ≤۱۰ exit، ≤۳ datagram ساختگی،
+  timeout ۲s، هم‌زمانی ۲، data-dir/port اختصاصی، بدون مقصد خصوصی/credential/
+  link در evidence؛ نتیجه per-protocol و ID exit. **دروازه:** J-3 و J-4
+  (مسیر TUN و transportها)؛ توقف در هر نشانهٔ سوءاستفاده/محدودیت.
+- **R16-J-6 — پذیرش A18 و انتشار.** اجرای ماتریس A18/§۱۱.۹، soak/leak/D21،
+  docs/README، بازبینی مستقل، سپس گیت‌های انتشار `AGENTS.md`. **دروازه:**
+  همهٔ موارد قبل؛ هر کاهش دامنه صریح و مستند، نه بی‌صدا.
+
+#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۲۸؛ R16-J-1 قرارداد پیشنهادی نوشته شد، بقیه شروع‌نشده)
 
 - **R16-I-1 — design/contract سوئیچ DNS (بدون کد).** ورودی‌ها:
   `spike/tun/R16-I-DNS-RESEARCH.md`، D30/D31 و `contracts.md §۱۰`. خروجی یک
@@ -1079,28 +1149,34 @@ real-pool sample، caps/D13/status contract.
   DNS سیستم بدون تغییر، محدودیت‌های پوشش (systemd-resolved/stub، DoH مرورگر،
   captive portal، split DNS)، D21 با `logLevel: none`، و IPv6/loop/latency.
   دروازه: بازبینی مستقل + تأیید کاربر؛ سپس یک milestone پیاده‌سازی جدا.
-- **R16-J-1 — contract/acceptance برای pilot opt-in UDP (بدون کد).** ورودی‌ها:
-  `spike/tun/R16-J-UDP-RESEARCH.md`، D30/D32، `contracts.md §۱۰` و A17. خروجی:
-  دامنهٔ یک pilot جداگانهٔ opt-in، مسیر UDP در transport/engine، سیاست و قاعدهٔ
-  approved-domain/domain-only، نشت صفر مستقیم و fail-closed، QUIC sniff/ECH،
-  Vision/443 و XUDP، تصمیم هزینهٔ sniff حدود ۲۰۰ms، caps/صف‌ها/D13/status،
-  IPv6، idle/teardown، soak منابع، نمونه‌گیری واقعی از pool با مجوز جدا، و یک
-  acceptance جدید. دروازه: بازبینی مستقل + تأیید کاربر؛ ضعیف‌کردن بی‌صدای
-  سیاست no-UDP مجاز نیست.
-- **Verification backlog (باز، شروع‌نشده؛ به‌روزشده ۲۰۲۶-۱۱-۲۷):** Wayland/GNOME،
+- **R16-J-1 — contract/acceptance برای pilot opt-in UDP (بدون کد): نوشته شد
+  (۲۰۲۶-۱۱-۲۸؛ بازبینی مستقل Ready، منتظر تأیید کاربر).** ورودی‌ها:
+  `spike/tun/R16-J-UDP-RESEARCH.md`، D30/D32، `contracts.md §۱۰` و A17. خروجی
+  `contracts.md §۱۱` + D42/A18: دامنهٔ pilot، مسیر UDP در transport/engine،
+  سیاست هم‌ارز TCP، نشت صفر مستقیم و fail-closed، QUIC sniff/ECH، Vision/443
+  و XUDP، رفع تأخیر ~۲۰۰ms، caps/صف‌ها/D13/status، IPv6، idle/teardown، soak،
+  نمونهٔ واقعی pool با مجوز D42، و acceptance. پیاده‌سازی در R16-J-2..J-6.
+  دروازه: بازبینی مستقل + تأیید کاربر؛ ضعیف‌کردن بی‌صدای سیاست no-UDP مجاز
+  نیست.
+- **R16-J-2..J-6 — پیاده‌سازی/پذیرش pilot UDP:** در بخش «taskهای پیاده‌سازی
+  UDP» بالا تعریف شده‌اند و همه پس از تأیید R16-J-1 و به‌ترتیب دروازه‌های
+  خودشان شروع می‌شوند؛ هیچ‌کدام الان مجاز یا شروع‌شده نیست.
+- **Verification backlog (باز، شروع‌نشده؛ به‌روزشده ۲۰۲۶-۱۱-۲۸):** Wayland/GNOME،
   دیده‌شدن fail-open در status/آیکن (in-gap calls فقط block/timeout می‌شوند)،
-  Login/autostart auto-enable، runtime arm64 (تعویق کاربر)، caveat D21 debug؛ نرخ
-  شکست UDP روی pool واقعی (در دامنهٔ R16-J-1). **TUN-active واقعی host دیگر باز
-  نیست:** روی یک هاست Plasma/X11 با tray/آیکن/route/restore/uninstall PASS شد، با
-  محدودیت رویدادهای D-Bus به‌جای کلیک فیزیکی panel و نبود ترافیک عمومی
-  (`spike/tun/H-TRAY-HOST.md`). **panel contrast هم باز نیست:**
-  روی BreezeDark PASS شد و محدودیت light-theme (synthetic) ثبت است؛ شاهد
-  `spike/tun/PANEL-CONTRAST.md` و commits `3616d11`/`9f89518`. H addendum rerun
-  انجام شد (۱۴ PASS / ۲ NOTRUN)؛ **R-28 off-link و start-limit recovery دیگر باز
-  نیستند** (هر دو PASS؛ warning R-28 در `status` دیده می‌شود ولی در `tun status`/tray نه).
-- هیچ پیاده‌سازی یا تست واقعی pool اکنون مجاز نیست؛ رفتار v1.2.0 (DNS مستقیم و
-  UDP غیرDNS بلاک) و `v1.2.1` (فقط warning وضعیت) سیاست را تغییر
-  نمی‌دهد.
+  Login/autostart auto-enable، runtime arm64 (تعویق کاربر)، caveat D21 debug؛
+  نرخ شکست UDP روی pool واقعی (اکنون مجاز و در R16-J-5، نه R16-J-1). **TUN-active
+  واقعی host دیگر باز نیست:** روی یک هاست Plasma/X11 با
+  tray/آیکن/route/restore/uninstall PASS شد، با محدودیت رویدادهای D-Bus
+  به‌جای کلیک فیزیکی panel و نبود ترافیک عمومی (`spike/tun/H-TRAY-HOST.md`).
+  **panel contrast هم باز نیست:** روی BreezeDark PASS شد و محدودیت light-theme
+  (synthetic) ثبت است؛ شاهد `spike/tun/PANEL-CONTRAST.md` و commits
+  `3616d11`/`9f89518`. H addendum rerun انجام شد (۱۴ PASS / ۲ NOTRUN)؛
+  **R-28 off-link و start-limit recovery دیگر باز نیستند** (هر دو PASS؛ warning
+  R-28 در `status` دیده می‌شود ولی در `tun status`/tray نه).
+- هیچ پیاده‌سازی UDP تا تأیید قرارداد مجاز نیست؛ نمونهٔ pool فقط در R16-J-5 و
+  دقیقاً در مرز D42 (کوچک/خواندنی/ساختگی/بدون دادهٔ خصوصی) مجاز است. رفتار
+  v1.2.0 (DNS مستقیم و UDP غیرDNS بلاک) و `v1.2.1` (فقط warning وضعیت)
+  سیاست را تغییر نمی‌دهد.
 
 #### ترتیب، موازی‌کاری و دروازه‌ها
 
@@ -1109,7 +1185,12 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
                     │              ├──► R16-D ──► R16-E ──► R16-F ──► R16-H
                     └──────────────┘                     └──► R16-G ──┘
                                                                      │
-                                                    R16-I / R16-J (تحقیق، موازی) ◄┘
+                                          R16-I-1 (design/contract، شروع‌نشده)
+                                                                     │
+                                          R16-J-1 (contract، نوشته شد/در انتظار تأیید)
+                                                                     │
+                                          R16-J-2 ──► R16-J-3 ──┐
+                                              └────► R16-J-4 ───┴─► R16-J-5 ──► R16-J-6
 ```
 
 - R16-A تنها دروازهٔ فنی است؛ تا `Ready` نشدن، C/D/F/G شروع نشوند. B می‌تواند
@@ -1117,12 +1198,16 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
 - C و D به‌ترتیب سرویس و engine را می‌سازند؛ E/F روی قرارداد B/D؛ G بعد از
   C/D/E. H آخرین task فاز اول است.
 - R16-I/J پس از H شروع می‌شوند و **بخشی از A17 نیستند**؛ تحقیق آن‌ها می‌تواند
-  از شواهد R16-A استفاده کند، ولی پیاده‌سازی فقط با verdict و تصمیم/قرارداد
-  جدید. I و J مستقل و قابل موازی‌کاری‌اند.
+  از شواهد R16-A استفاده کند. J-1 قرارداد را نوشته و منتظر بازبینی/تأیید است؛
+  J-2 پیش‌نیاز J-3 و J-4 است (این دو موازی‌اند)، J-5 بعد از J-4 و J-6 آخرین
+  task است. I-1 مستقل و همچنان شروع‌نشده است.
 - هیچ taskی مجوز نصب واقعی systemd، تغییر شبکه، تست با خروجی عمومی یا انتشار
-  نیست؛ این‌ها در R16-A/G/H/I/J با مجوز همان جلسه/محیط انجام می‌شوند.
+  نیست؛ این‌ها در R16-A/G/H/I/J با مجوز همان جلسه/محیط انجام می‌شوند. نمونهٔ
+  واقعی pool فقط در J-5 و در مرز D42 مجاز است، نه زودتر.
 - اگر R16-A `Blocked` شد، تصمیم D29 باز می‌شود؛ کاهش بی‌صدا (root engine، TUN
-  در engine، حذف fail-closed، direct کردن UDP) مجاز نیست.
+  در engine، حذف fail-closed، direct کردن UDP) مجاز نیست. اگر دروازهٔ J-2
+  (sniff/ECH/engine data path)، J-3 (delay/TUN caps) یا J-4 (transport) شکست
+  بخورد، pilot محدود/بلاک می‌شود و محدودیت صریح ثبت می‌شود، نه ادعای پوشش.
 
 ### R15 — سطح کنترل tray (تعریف ۲۰۲۶-۱۱-۲۵؛ R15-0 تا R15-H انجام شدند؛ v1.1.0 در ۲۰۲۶-۱۱-۲۶ منتشر شد)
 
@@ -2080,7 +2165,7 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 | انتشار `v1.2.0` | **انجام شد — پوشش TUN opt-in (۲۰۲۶-۱۱-۲۷):** تگ annotated `cda1fe352a2b1144633415f8b3071b2dcf542382` روی `a8ee4d3` (هر دو remote)؛ CI `45984462533` (attempt 2) سبز؛ `Release` `45985695347`؛ Release عمومی id `460485888` با ۱۷ دارایی و body آغازشده با «RouteLatch v1.2.0 — opt-in TUN coverage»؛ بدون draft/prerelease | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 | انتشار `v1.2.1` | **انجام شد — patch هشدار وضعیت R-28 (۲۰۲۶-۱۱-۲۷):** تگ annotated `0361006377656a70af94b4fd40401fadc4c2a7ba` روی `d90e17a` (هر دو remote)؛ CI `46037851906` سبز؛ `Release` `46038540738`؛ Release عمومی id `460876153` با ۱۷ دارایی، بدون draft/prerelease، منتشرشده در ۲۰۲۶-۱۱-۲۷T۱۷:۱۰:۱۱Z و body آغازشده با «RouteLatch v1.2.1 — R-28 status warning»؛ رفع `cd1c848`+`2d4da2a` با شاهد `d36361b`؛ بازبینی مستقل PASS؛ اجرای off-link ۳۶/۰/۰ و H addendum ۱۴/۲ | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 
-**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0` و `v1.2.1` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند؛ هیچ کار پیاده‌سازی باز نمانده و بعدی فقط R16-I-1/J-1 (design-only، شروع‌نشده) است.
+**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0` و `v1.2.1` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند؛ هیچ کار پیاده‌سازی باز نمانده است. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و منتظر بازبینی/تأیید است؛ R16-I-1 (design-only) همچنان شروع‌نشده است.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
 کارهای باز v1 و محدودیت‌های محیط/مجوز در بخش «تفکیک محدودیت‌ها» فهرست شده‌اند؛
@@ -2331,9 +2416,10 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    و commit مستندات بعد از آن. patch `v1.2.1` از همین revision با تگ annotated
    `03610063…` روی `d90e17a`، CI `46037851906`، `Release` `46038540738` و
    Release عمومی id `460876153` (۱۷ دارایی) منتشر شد. R16-I/J research
-   انجام شد (`Ready for decision`)؛ D31/D32 مسیر را تعیین کردند و R16-I-1/J-1
-   فقط design-only تعریف شده‌اند و **شروع نشده‌اند**؛ implementation هر کدام
-   قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
+   انجام شد (`Ready for decision`)؛ D31/D32 مسیر را تعیین کردند؛ R16-J-1 در
+   ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت (بدون کد) و منتظر بازبینی/تأیید
+   است، R16-I-1 فقط design-only تعریف شده و **شروع نشده است**؛ implementation
+   هر کدام قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
    `status.resume_requires_restart` و lifecycle restart سطح process را اضافه کرد:
    تگ annotated `7abe9704f66cbcc78fe6340093e8a365324b9407` روی
    `532c1697da6140fdfd5258dc98da2c1f7927cc61` (`532c169`، هر دو remote)، CI سبز
@@ -2407,8 +2493,8 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    با helper/tray/restore/uninstall PASS شد (`39c6c4f`، مستند در `bc7428e`) و
    رقابت قفل تست `TestLaunchTrayUnavailable` در `902959f` رفع شد (CI
    `46069056473` سبز)؛
-   هیچ کار پیاده‌سازی باز نمانده و بعدی فقط R16-I-1/J-1 (design-only،
-   شروع‌نشده) است.
+   هیچ کار پیاده‌سازی باز نمانده است؛ R16-J-1 قرارداد/پذیرش pilot UDP را نوشت
+   (منتظر بازبینی/تأیید) و R16-I-1 (design-only) همچنان شروع‌نشده است.
    موارد آزمون‌نشده (Wayland/GNOME،
    اسکرین‌شات، desktop set/restore، autostart، proposal accept/recheck/clear،
    pool remove/test، runtime غیر-amd64، Login/autostart و service

@@ -39,11 +39,16 @@ Plasma/X11 با نصب/حذف helper و رویدادهای D-Bus منوی tray P
 آیکن/وضعیت/route فعال، restore و uninstall؛ کلیک فیزیکی pointer/panel، ترافیک
 عمومی، Wayland/GNOME، Login/autostart و runtime arm64 آزمون‌نشده‌اند (شاهد:
 `spike/tun/H-TRAY-HOST.md`). DNS-through-pool و UDP (D30/R16-I/J): تحقیق هر دو انجام شد و
-verdict هر دو `Ready for decision` است؛ D31 مسیر DNS را «design/contract اول،
-بدون کد» و D32 مسیر UDP/QUIC را «pilot جداگانهٔ opt-in با قرارداد/پذیرش جدید»
-تعیین کرد. taskهای بعدی (R16-I-1/J-1) در پلن تعریف شده‌اند و هیچ‌کدام شروع
-نشده است؛ تا تأیید قرارداد جدید، رفتار فاز اول (DNS مستقیم/UDP بلاک) بدون
-تغییر است.
+verdict هر دو `Ready for decision` بود؛ D31 مسیر DNS را «design/contract اول،
+بدون کد» تعیین کرد. D32 UDP را به «pilot جداگانهٔ opt-in با قرارداد/پذیرش
+جدید» برد و D42 در ۲۰۲۶-۱۱-۲۸ دامنهٔ pilot را با پاسخ‌های کاربر ثبت کرد:
+`udp_enabled` پیش‌فرض خاموش، هم‌ارزی کامل با ماتریس TCP، پوشش حداکثری transport
+(hysteria2/VLESS/XUDP/Vision-udp443/Trojan/SOCKS5)، QUIC sniff در engine با guard ECH،
+رفع تأخیر sniff، fail-closed بدون proof مقصد و A18. **R16-J-1** قرارداد/پذیرش
+پیشنهادی را در `contracts.md §۱۱` نوشت (بدون کد) و منتظر بازبینی مستقل/تأیید
+کاربر است؛ پیاده‌سازی در R16-J-2..J-6 و جلسه‌های جدا است. R16-I-1 همچنان
+شروع‌نشده است و تا تأیید قرارداد، رفتار پیش‌فرض (DNS مستقیم/UDP بلاک) بدون
+تغییر می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و

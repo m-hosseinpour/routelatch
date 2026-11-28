@@ -57,8 +57,10 @@ dial، سپس `200`، سپس replay بایت‌های buffer. برای CONNECT �
 بافر و به exit جاری فرستاده می‌شوند و مرگ پیش از بایت اول با همان بایت‌ها روی exit
 دیگری retry می‌شود (بدون ۲۰۰ دوم و بدون fallback مستقیم؛ `contracts.md §۲.۲`). SOCKS5 با
 `go-socks5 v0.1.4` فقط با resolver بدون lookup (hostname تا خروجی حفظ می‌شود) و
-`WithDialAndRequest`؛ BIND و UDP ASSOCIATE صریحاً `0x07` می‌گیرند و هیچ سوکت UDP باز نمی‌شود.
-UDP در v1 رد است.
+`WithDialAndRequest`؛ BIND همیشه `0x07` می‌گیرد و UDP ASSOCIATE فقط در حالت
+پیش‌فرض/`udp_enabled=false` صریحاً `0x07` و بدون سوکت UDP؛ با سوئیچ D42
+(§contracts ۱۱) همان listener یک relay کنترل‌شده و loopback-only دارد.
+در v1 پیش‌فرض، UDP رد است.
 
 **چرخهٔ عمر موتور.** یک `core.Instance` در هر process (probe هم از همان با tag صریح)؛
 restart درون‌process ممنوع است، چون `core.Stop` وضعیت dialer سراسری gRPC/XHTTP را پاک
@@ -329,8 +331,9 @@ Windows به named-pipe/ACL و SCM نیاز دارد. Android `VpnService` بو�
 سرمایه‌گذاری جدید و خارج از v1 است (D24/D26).
 
 TUN در D29 (۲۰۲۶-۱۱-۲۶) از «مرحلهٔ بعدی مبهم» به یک milestone پس از v1 (R16) تبدیل
-شد و طراحی آن در §۹ آمده است. UDP از pool همچنان تصمیم/پیاده‌سازی جدا می‌خواهد؛
-فاز اول TUN فقط UDP غیرDNS را بلاک می‌کند. در R16-C سرویس جداگانهٔ TUN
+شد و طراحی آن در §۹ آمده است. UDP از pool در D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ pilot
+opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` نوشته شده است (بدون کد)؛
+رفتار پیش‌فرض TUN همچنان UDP غیرDNS را بلاک می‌کند. در R16-C سرویس جداگانهٔ TUN
 (`internal/tun` و `__tun-service`) با lifecycle، lease، control socket و seam
 interface فیزیکی، در R16-D اتصال engine/bypass، در R16-E سطح CLI
 (`tun status|on|off` و `tun setup|uninstall`)، در R16-F زیرمنوی Coverage و
@@ -358,10 +361,11 @@ D13 تغییر نمی‌کنند. TUN فقط ترافیک برنامه‌های�
         ▼
    TUN (rl-tun0) ── Xray TUN inbound + sniffing ──┐
         │  TCP (domain اگر TLS/HTTP قابل sniff باشد)│
+        │  UDP غیر53 (Sوئیچ D42؛ IP به engine؛ QUIC sniff در engine)
         └──────────────► SOCKS5 loopback ──► router/registry ──► direct | pool
                               │
         DNS/53 ──► freedom (bind به interface فیزیکی) ──► resolver مستقیم
-        UDP غیر 53 ──► blackhole
+        UDP غیر 53 با سوئیچ خاموش ──► engine 0x07/drop (بدون سوکت مستقیم)
 ```
 
 **سرویس جدا، نه TUN در engine.** TUN در یک process جدا (`routelatch
@@ -412,16 +416,34 @@ unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. 
 **DNS و UDP.** DNS سیستم تغییر نمی‌کند (D15). کوئری plain DNS (TCP/UDP پورت 53)
 توسط Xray TUN دریافت و از طریق `freedom` bind‌شده به interface فیزیکی مستقیم
 فرستاده می‌شود؛ بنابراین نام‌ها در شبکهٔ محلی/resolver دیده می‌شوند و «proxied»
-نیستند. DoH/DoT روی TCP مسیر عادی SOCKS/pool را طی می‌کنند. UDP غیر از DNS به
-blackhole می‌رود: QUIC در فاز اول پشتیبانی نمی‌شود (سیاست no-UDP/QUIC) و برنامه‌ها
-باید به TCP سقوط کنند. ICMP Echo توسط stack محلی پاسخ داده می‌شود و اثبات
-دسترسی واقعی نیست.
+نیستند. DoH/DoT روی TCP مسیر عادی SOCKS/pool را طی می‌کنند. **پیش‌فرض
+(D29/A17):** UDP غیر از DNS بلاک می‌شود؛ سرویس TUN آن را به engine می‌دهد و
+engine بدون `udp_enabled` هر association را با `0x07`/بدون سوکت رد می‌کند، پس
+هیچ نشت مستقیمی نیست. **pilot opt-in (D42/R16-J-1، `contracts.md §۱۱`):** با
+`udp_enabled=true`، UDP غیرDNS همان ماتریس mode/rule ترافیک TCP را دنبال می‌کند؛
+دامنهٔ تأییدشده (IP/CIDR یا QUIC sniff در engine؛ v1/v2/draft29) از pool و مقصد
+غیرتأییدشده در targeted مستقیم می‌رود (all-proxy همه از pool، all-direct همه
+مستقیم). در هدف R16-J-3 سرویس TUN UDP را sniff نمی‌کند و دامنه از payload در engine
+استخراج می‌شود؛ تا patch/per-network آن، dispatcher pin‌شده UDP را هم sniff
+می‌کند و تأخیر ~۲۰۰ms دارد (حذف `quic` از destOverride کافی نیست). دامنه فقط
+هویت سیاست است و dial target همان IP datagram می‌ماند.
+ECH/نسخهٔ ناشناس/Initial ناقص فقط IP/CIDR دارد و
+outer SNI هویت مقصد نیست؛ این همان محدودیت TCP/ECH است و ادعای حفاظت ECH
+نیست. UDP اثبات مقصد ندارد، پس pool مرده/exit ناتوان فقط drop/timeout می‌دهد،
+هرگز direct؛ health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability
+فقط در حافظه و کران‌دار است. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (که امروز DNS
+را هم تحت تأثیر می‌گذارد) با حذف sniff UDP از TUN پیش از عرضه رفع می‌شود. این
+پاراگراف رفتار پیش‌فرض را تغییر نمی‌دهد؛ تا تأیید قرارداد و پیاده‌سازی در
+R16-J-2..J-6، A17/A12 دست‌نخورده‌اند.
 
-**مسیر بعدی DNS/UDP (D30).** DNS-through-pool و پوشش UDP در فاز اول نیستند و
-هر کدام یک task تحقیقی جدا (R16-I/R16-J) دارند. DNS یک switch مستقل خواهد
-داشت که فقط مسیر DNS را از pool/مستقیم عوض می‌کند، جدا از mode و سایر ترافیک؛
-تا verdict آن، DNS مستقیم می‌ماند. UDP تا verdict، بلاک می‌ماند. هیچ‌کدام بدون
-قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز اول تغییر نمی‌دهند.
+**مسیر بعدی DNS/UDP (D30/D31/D32/D42).** DNS-through-pool و پوشش UDP در فاز اول
+نیستند و هر کدام یک task جدا دارند. DNS یک switch مستقل خواهد داشت که فقط
+مسیر DNS را از pool/مستقیم عوض می‌کند، جدا از mode و سایر ترافیک؛ تا verdict
+آن، DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به pilot جداگانهٔ
+opt-in منتقل کرد؛ D42 دامنه را تعیین و R16-J-1 قرارداد/پذیرش را نوشت (بدون
+کد). تا پیاده‌سازی و پذیرش، رفتار پیش‌فرض (UDP غیرDNS بلاک) و A17 دست‌نخورده
+است. هیچ‌کدام بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز
+اول تغییر نمی‌دهند.
 
 **IPv6.** TUN دو-stack است و routeهای `::/1` و `8000::/1` هم به TUN می‌روند تا
 نشت IPv6 نباشد. gatewayهای غیرقابل‌مسیریابی (IPv4 benchmarking و ULA) انتخاب
