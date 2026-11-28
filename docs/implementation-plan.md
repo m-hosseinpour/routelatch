@@ -246,6 +246,16 @@ QUIC sniff/ECH، تأخیر sniff، fail-closed، سقف‌ها، D13/D21 و A18
 capability gap مستند). **قدم بعد:** R16-J-2..J-6 در جلسه‌های جدا (بخش R16-J). نمونهٔ واقعی pool طبق D42 مجاز
 است ولی هنوز اجرا نشده و به R16-J-5 موکول است.
 
+**به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43 — fallback مستقیم UDP):** کاربر تصمیم گرفت
+UDP غیرDNS با `udp_enabled=true` به‌خاطر محدودیت مسیر pool بلاک نشود: pool مرده،
+exit/pin ناتوان یا payload بزرگ → همان flow **مستقیم** می‌رود و `udp_direct_fallback`/reason
+ثابت دیده می‌شود؛ هویت نامعلوم Class Other/`udp_ech_ip_only` است، نه این
+reason. این استثنا فقط UDP است؛ TCP و
+قطع کامل engine همچنان fail-closed می‌مانند. §۱۱/A18/R-32/R-35/R-39 و
+acceptance به‌روز شدند. **بازبینی هدفمند D43:** `Ready with findings` (هفت
+مورد + nit) → رفع همه → **`Ready` بدون finding مادی**. تمرکز: non-silent،
+فقط-UDP، حفظ fail-closed TCP/engine و مسیر direct با bypass فیزیکی.
+
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
 **وضعیت واحد: انجام و منتشر شد (۲۰۲۶-۱۱-۲۸).** پیاده‌سازی در `fad271f` (کد و
@@ -1115,8 +1125,9 @@ capability gap مستند) تفسیر و ثبت شده است.
   کنترل‌شده روی SOCKS loopback (peer/source binding، FRAG drop، reply/relay
   loopback مشخص)، flow key بر اساس header destination (IP برای TUN، domain
   برای SOCKS صریح) با `PolicyDestination`/`DialTarget` جدا، flow table/caps/idle،
-  router/registry/`socks5_udp`، direct/pool، D13 sweep، D21/redaction، و
-  `config set udp_enabled` زنده.
+  router/registry/`socks5_udp`، direct/pool، **D43 direct fallback**
+  (`RouteDirect` + `udp_direct_fallback` + warning) برای pool/exit/pin/payload
+  limitation، D13 sweep، D21/redaction، و `config set udp_enabled` زنده.
   **QUIC sniff از payload اولین datagram(ها) با ECH guard و split-Initial
   buffer** (هویت سیاست = دامنه؛ dial target = IP datagram) در همین task است،
   چون بدون آن approved QUIC در targeted به direct می‌رود. **دروازه:** R16-J-1
@@ -1125,7 +1136,8 @@ capability gap مستند) تفسیر و ثبت شده است.
 - **R16-J-3 — TUN UDP + حذف sniff UDP/رفع تأخیر.** rule ثابت UDP غیر53 →
   SOCKS، نگه‌داشتن TCP sniff، **بدون UDP sniff/انتظار در TUN** (patch کوچک یا
   sniff policy per-network)، TUN-side caps (source flow/queue/idle)،
-  status/warning/`tun.udp`، helper قدیمی/engine قدیمی → blocked صادق.
+  status/warning/`tun.udp`/`udp_direct_fallback`، helper قدیمی/engine قدیمی →
+  blocked صادق.
   **دروازه:** J-2؛ <۱۰ms برای غیرQUIC/DNS، تست QUIC-through-TUN (engine
   sniff → pool)، بدون رگرسیون TCP sniff.
 - **R16-J-4 — پوشش transport/exit.** importer/engine برای
@@ -1139,7 +1151,8 @@ capability gap مستند) تفسیر و ثبت شده است.
   (مسیر TUN و transportها)؛ توقف در هر نشانهٔ سوءاستفاده/محدودیت.
 - **R16-J-6 — پذیرش A18 و انتشار.** اجرای ماتریس A18/§۱۱.۹، soak/leak/D21،
   docs/README، بازبینی مستقل، سپس گیت‌های انتشار `AGENTS.md`. **دروازه:**
-  همهٔ موارد قبل؛ هر کاهش دامنه صریح و مستند، نه بی‌صدا.
+  همهٔ موارد قبل (شامل acceptance 5/16 برای D43)؛ هر کاهش دامنه صریح و مستند،
+  نه بی‌صدا.
 
 #### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۲۸؛ R16-J-1 قرارداد پیشنهادی نوشته شد، بقیه شروع‌نشده)
 

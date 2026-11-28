@@ -429,9 +429,11 @@ engine بدون `udp_enabled` هر association را با `0x07`/بدون سوک�
 هویت سیاست است و dial target همان IP datagram می‌ماند.
 ECH/نسخهٔ ناشناس/Initial ناقص فقط IP/CIDR دارد و
 outer SNI هویت مقصد نیست؛ این همان محدودیت TCP/ECH است و ادعای حفاظت ECH
-نیست. UDP اثبات مقصد ندارد، پس pool مرده/exit ناتوان فقط drop/timeout می‌دهد،
-هرگز direct؛ health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability
-فقط در حافظه و کران‌دار است. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (که امروز DNS
+نیست. UDP اثبات مقصد ندارد؛ طبق D43 اگر pool/exit/pin/payload نتواند flow را
+حمل کند، همان flow **مستقیم** می‌رود (`udp_direct_fallback`، نه بلاک)؛ این
+استثنای صریح و فقط-UDP است و TCP و قطع کامل engine همچنان fail-closed می‌مانند.
+health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability فقط در حافظه و
+کران‌دار است. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (که امروز DNS
 را هم تحت تأثیر می‌گذارد) با حذف sniff UDP از TUN پیش از عرضه رفع می‌شود. این
 پاراگراف رفتار پیش‌فرض را تغییر نمی‌دهد؛ تا تأیید قرارداد و پیاده‌سازی در
 R16-J-2..J-6، A17/A12 دست‌نخورده‌اند.
