@@ -2645,23 +2645,31 @@ layout/معنای setup و uninstall با fake paths/systemctl)، R16-F (tray) �
 (`8a8ec72`، `b0438f2`، `7729205`، `c678f20`، `c575d6d`، `5144cbf`). R16-H در
 ۲۰۲۶-۱۱-۲۷ روی `7ff128c` A17 را با limits پذیرفت (CI `45974444673` سبز)؛
 release طبق گیت‌های `AGENTS.md` است. R16-I-1 (design/contract DNS) تعریف شده و
-شروع نشده است؛ R16-J-1 (contract/acceptance UDP، بدون کد) در ۲۰۲۶-۱۱-۲۸ نوشته،
-بازبینی و در ۲۰۲۶-۱۱-۲۹ با شرط پوشش حداکثری تأیید شد؛ پیاده‌سازی J-2..J-6
-باقی است. در v1.1.0 هیچ TUN وجود نداشت؛
+شروع نشده است؛ R16-J-1 (contract/acceptance UDP) در ۲۰۲۶-۱۱-۲۸ نوشته، بازبینی و
+در ۲۰۲۶-۱۱-۲۹ با شرط پوشش حداکثری تأیید شد؛ R16-J-2 مسیر UDP را در engine/
+frontend پیاده کرد (بازبینی `Ready`، بدون تغییر مسیر TUN) و J-3..J-6 باقی است.
+در v1.1.0 هیچ TUN وجود نداشت؛
 v1.2.0 (release `460485888`) آن را opt-in اضافه کرد.
 
 ## ۱۱. Pilot UDP/QUIC (D32/D42/D43/D44؛ قرارداد R16-J-1 — ۲۰۲۶-۱۱-۲۹)
 
-**وضعیت:** این بخش قرارداد/پذیرش است، ولی هنوز قابلیت پیاده‌شده نیست. D42/D43
-با شرط «پوشش حداکثری» تأیید و بازبینی شدند؛ D44 (سه‌حالت `udp_mode`) در
-۲۰۲۶-۱۱-۲۹ توسط کاربر تأیید شد و بازبینی مستقل delta آن لازم است (بند
-۱۱.۱۰). دامنهٔ حداکثری در بند ۱۱.۵ تعریف شده (همهٔ پروتکل‌ها/transportهای
-پشتیبانی‌شده با capability gap مستند). هیچ کد، تست محصول،
-سوکت UDP، TUN یا ترافیک واقعی در این مرحله تغییر نکرد؛ تا پیاده‌سازی R16-J-2..J-6
-و پذیرش A18، رفتار محصول همان فاز اول است: `udp=blocked`، `0x07` برای UDP
-ASSOCIATE و blackhole/refusal برای UDP غیرDNS در TUN. تصمیم دامنه D42 است؛
-این بخش A17/A12 را برای حالت پیش‌فرض تغییر نمی‌دهد و D24 را فقط در همان حد
-استثنای XUDP (بند ۱۱.۵) باز می‌کند.
+**وضعیت (به‌روزرسانی ۲۰۲۶-۱۱-۲۹، پس از R16-J-2):** این بخش قرارداد/پذیرش است و
+D42/D43 با شرط «پوشش حداکثری» و D44 (سه‌حالت `udp_mode`) در ۲۰۲۶-۱۱-۲۹ تأیید
+شدند؛ بازبینی مستقل delta نیز انجام شد (بند ۱۱.۱۰). دامنهٔ حداکثری در بند ۱۱.۵
+تعریف شده (همهٔ پروتکل‌ها/transportهای پشتیبانی‌شده با capability gap مستند).
+R16-J-2 (commits `c3647d9`، `4fa948a`، `7d0efab`، `b533608`، `7c2c1f5`) مسیر
+دادهٔ UDP را **بدون TUN** پیاده کرد: `udp_mode` additive با پیش‌فرض `on-block` و
+`schema_version` بدون تغییر؛ UDP ASSOCIATE کنترل‌شده روی listener SOCKS در
+`on-block`/`on-fallback` (در `off` همان `0x07` بدون سوکت)؛ flow table/صف/سقف/
+idle، flow key بر اساس header، D13، sniff QUIC با guard ECH در engine و
+`config set udp_mode` زنده. خروجی‌های UDP فعلاً فقط VLESS (plain/XUDP) و Trojan
+هستند؛ hysteria2، SOCKS5، HTTP/XHTTP و VLESS Vision/443 بدون `-udp443` تا
+R16-J-4 `blocked_capability` می‌شوند. **مسیر TUN عوض نشده:** سرویس TUN هنوز UDP
+را به engine نمی‌دهد و `tun.configure`/route swap در R16-J-3 است، پس UDP از TUN
+تا آن زمان بلاک می‌ماند و ASSOCIATE فقط برای کلاینت SOCKS صریح کار می‌کند.
+A18 هنوز پذیرفته نشده (R16-J-6) و رفتار منتشرشدهٔ v1.4.0 همان بلاک فاز اول است.
+تصمیم دامنه D42 است؛ این بخش A17 را برای مسیر TUN تغییر نمی‌دهد (تا J-3 UDP از
+TUN بلاک است) و D24 را فقط در همان حد استثنای XUDP (بند ۱۱.۵) باز می‌کند.
 
 ### ۱۱.۱ مدل و مرز
 
@@ -3123,8 +3131,9 @@ drop + `udp_blocked`/counter `blocked_capability`.
   REALITY، TCP-over-UDP، تغییر DNS سیستم/firewall و kill-switch دائمی.
 - **دروازه‌ها:** (۱) D42/D43 بازبینی و تأیید شدند؛ D44 (سه‌حالت `udp_mode`)
   در ۲۰۲۶-۱۱-۲۹ با پیش‌فرض `on-block` و fallback مستقیم engine-down در
-  `on-fallback` تأیید شد و بازبینی مستقل delta لازم است؛ (۲) ECH guard و
-  engine sniff در R16-J-2؛ (۳) رفع تأخیر sniff/TUN caps، **`tun.configure` +
+  `on-fallback` تأیید شد و بازبینی مستقل delta آن انجام شد؛ (۲) ECH guard و
+  engine sniff در R16-J-2 پیاده و بازبینی شد؛ (۳) رفع تأخیر sniff/TUN caps،
+  **`tun.configure` +
   probe liveness/route-switch**، و **patch کوچک core برای flush کردن
   source-keyed flow table** با تست flow فعال در R16-J-3 (اگر flush/switch ممکن
   نشود، `on-fallback` و `off` زنده عرضه نمی‌شوند)؛
@@ -3132,5 +3141,6 @@ drop + `udp_blocked`/counter `blocked_capability`.
   واقعی pool در R16-J-5؛ (۶) A18 در R16-J-6. اگر هر دروازه شکست بخورد، pilot
   محدود/بلاک می‌شود؛ کاهش بی‌صدا، fallback بی‌صدا، حذف fail-closed یا ادعای
   پوشش بدون شاهد مجاز نیست.
-- این بخش (D44) تأیید کاربر دارد، ولی تا بازبینی مستقل/پیاده‌سازی/پذیرش A18
-  رفتار پیش‌فرض را تغییر نمی‌دهد و هیچ کد/تست محصولی در این مرحله مجاز نیست.
+- این بخش (D44) تأیید کاربر دارد و R16-J-2 بخش SOCKS/engine را پیاده کرد، ولی
+  تا پذیرش A18 و تغییر مسیر TUN (R16-J-3) رفتار TUN را تغییر نمی‌دهد و ادعای
+  پوشش کامل UDP مجاز نیست.

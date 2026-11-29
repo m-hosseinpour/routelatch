@@ -45,14 +45,18 @@ verdict هر دو `Ready for decision` بود؛ D31 مسیر DNS را «design/c
 `udp_mode` سه‌حالتی با پیش‌فرض `on-block`، هم‌ارزی کامل با ماتریس TCP، پوشش حداکثری transport
 (hysteria2/VLESS/XUDP/Vision-udp443/Trojan/SOCKS5)، QUIC sniff در engine با guard ECH،
 رفع تأخیر sniff، fail-closed بدون proof مقصد و A18. **R16-J-1** قرارداد/پذیرش
-را در `contracts.md §۱۱` نوشت (بدون کد)؛ بازبینی مستقل `Ready` شد و کاربر در
+را در `contracts.md §۱۱` نوشت؛ بازبینی مستقل `Ready` شد و کاربر در
 ۲۰۲۶-۱۱-۲۹ آن را با شرط پوشش حداکثری تأیید کرد (همهٔ پروتکل‌ها/transportهای
-پشتیبانی‌شده با capability gap مستند). **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
+پشتیبانی‌شده با capability gap مستند). **R16-J-2 (۲۰۲۶-۱۱-۲۹)** مسیر دادهٔ UDP
+را در engine/frontend پیاده کرد: `udp_mode` سه‌حالتی، UDP ASSOCIATE کنترل‌شده
+روی listener SOCKS در `on-block`/`on-fallback` (در `off` همان `0x07`)، sniff QUIC
+با guard ECH، سقف/صف/D13 و `config set udp_mode` زنده؛ بازبینی مستقل `Ready`
+شد. مسیر TUN هنوز عوض نشده، پس UDP از TUN تا R16-J-3 بلاک می‌ماند و A18 پذیرفته
+نشده است؛ این batch منتشر نشد. **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
 می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛ محدودیت‌ها block/drop) و
 `on-fallback` (محدودیت‌ها direct؛ قطع engine هم UDP را مستقیم می‌برد). TCP
-همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. پیاده‌سازی در R16-J-2..J-6 و
-جلسه‌های جدا است. R16-I-1 (DNS) همچنان شروع‌نشده است و رفتار پیش‌فرض فعلی
-(DNS مستقیم، UDP بلاک) تا پیاده‌سازی تغییر نمی‌کند.
+همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پیاده‌سازی در R16-J-3..J-6 و
+جلسه‌های جدا است. R16-I-1 (DNS) همچنان شروع‌نشده است و DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و

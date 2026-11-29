@@ -83,10 +83,13 @@ Prerequisites and scope:
 - One helper per machine. TUN captures **all host users'** traffic, including
   other logged-in users, so enabling it is a deliberate system-wide change.
   A per-user/per-app model is not part of this phase.
-- Plain DNS (port 53) is sent **directly**, not through the pool, and non-DNS
-  UDP/QUIC is blocked in this phase. ECH, QUIC and other protocols without
-  visible TLS/HTTP names can only be matched by IP/CIDR rules. System DNS is
-  not changed.
+- Plain DNS (port 53) is sent **directly**, not through the pool. The TUN UDP
+  route is not switched yet in this source revision: non-DNS UDP/QUIC captured
+  by TUN stays blocked until the R16-J-3 route swap, even though the SOCKS
+  listener can already serve UDP in `on-block`/`on-fallback`. ECH, QUIC and
+  other protocols without a visible TLS/HTTP name can only be matched by
+  IP/CIDR rules; for a served UDP flow, only a complete ECH-free QUIC Initial
+  supplies a domain. System DNS is not changed.
 - With the engine gone, TUN and its routes stay and connections fail closed
   instead of falling back to direct. A crash or restart of the TUN service
   itself opens a short fail-open window; a permanent kill-switch is not part of
@@ -559,7 +562,15 @@ other software.
   `routelatch exec`, are not routed. The opt-in TUN helper (D29/R16) is
   available in v1.2.0+ via `sudo routelatch tun setup`; v1.1.0 and earlier
   assets do not contain it.
-- **No UDP or QUIC.** SOCKS5 `UDP ASSOCIATE` and `BIND` are refused.
+- **UDP is SOCKS-only for now; `BIND` and TUN UDP are not covered.** In
+  `on-block` (the default) and `on-fallback`, SOCKS5 `UDP ASSOCIATE` is served by
+  a controlled relay that applies the same approved-destination policy for
+  outbounds that carry UDP (currently VLESS plain/XUDP and Trojan), with
+  per-flow caps, 1472/1452-byte payload limits and an ECH-aware QUIC sniff;
+  limitations block in `on-block` and fall back to direct in `on-fallback`.
+  `udp_mode=off` refuses `UDP ASSOCIATE` with `0x07`, and `BIND` is always
+  refused. UDP captured by TUN is still blocked until the R16-J-3 route swap.
+  This pilot is source-only: it is not released and A18 is not accepted.
 - **No system DNS change** and no fake DNS.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
@@ -569,10 +580,11 @@ other software.
 - **No automatic system-wide "covers everything" mode.** `all-proxy` keeps the
   documented loopback/private exception; the opt-in TUN coverage layer
   (D29/R16, v1.2.0+) sits on top of the existing modes rather than adding a
-  fifth mode. Plain DNS remains direct and non-DNS UDP/QUIC is blocked in its
-  first phase. DNS-through-pool and UDP coverage are separate research tasks
-  (D30); if they land, DNS will have its own independent switch and will not
-  silently change the routing mode.
+  fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is still blocked
+  until R16-J-3; the SOCKS UDP pilot (`udp_mode`, default `on-block`) is
+  implemented in this source revision but not released or accepted (A18).
+  DNS-through-pool remains separate design work (D30/R16-I-1) with its own
+  independent switch and will not silently change the routing mode.
 
 ## Verified status
 
@@ -668,15 +680,18 @@ desktop-proxy test changes a real desktop setting and is opt-in.
 Three different kinds of gap are kept separate:
 
 - **Outside v1 by design, not untested:** REALITY/ECH, mKCP, HTTPUpgrade and
-  mux/XUDP are unsupported by the product; XHTTP over h3/QUIC is excluded by the
-  no-UDP/QUIC policy. Windows, UDP and GUI are later milestones that need a new
-  decision. TUN coverage was moved from "undefined later milestone" to the
+  general mux are unsupported by the product; the UDP pilot only allows XUDP on
+  its own UDP path. XHTTP over h3/QUIC is still excluded. Windows and GUI are
+  later milestones that need a new decision; UDP is a post-v1 pilot
+  (D42/D44/R16-J), implemented only at the SOCKS/engine level in this source
+  revision. TUN coverage was moved from "undefined later milestone" to the
   post-v1 R16 plan (D29) in 2026-11-26; its service, engine connection, CLI,
   tray surface and privileged setup are implemented in this source revision and
   shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
   and remains in the current v1.4.0 release (id `461570166`).
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
-  pool and UDP coverage remain later research (D30/R16-I/J).
+  pool remains later design work (D30/R16-I-1), and the UDP pilot still has no
+  TUN route, real-pool evidence or A18 acceptance.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**
   arm64/riscv64/ppc64le runtime execution (deferred; only amd64 is exercised, the
