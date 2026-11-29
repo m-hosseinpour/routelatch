@@ -24,10 +24,11 @@ type Core interface {
 	Stop(context.Context) error
 }
 
-// CoreFactory builds a stopped core for one loopback SOCKS target. The real
-// implementation parses the fixed document and starts the pinned Xray core.
+// CoreFactory builds a stopped core for one loopback SOCKS target and one
+// initial UDP mode. The real implementation parses the fixed document and
+// starts the pinned Xray core.
 type CoreFactory interface {
-	New(socksAddress string) (Core, error)
+	New(socksAddress string, mode contract.UDPMode) (Core, error)
 }
 
 // Network owns the link and route verification/cleanup around the core. The
@@ -60,6 +61,13 @@ type Options struct {
 	// stops the process so the next enable gets a fresh core (contracts §10.4).
 	// Tests may keep it false to exercise in-process idempotency.
 	ExitAfterDisable bool
+	// UDPFlushBound overrides the pinned 500ms flush bound. Tests use a short
+	// value; production leaves it zero for UDPFlushBound.
+	UDPFlushBound time.Duration
+	// OnUDPState observes route-state transitions (applying/applied/mismatch).
+	// It is a small observability seam for tests and U3; it never receives a
+	// destination or route text.
+	OnUDPState func(contract.TunUDPState)
 }
 
 // Service is the TUN helper's state machine. It owns no policy and never sees a
@@ -75,6 +83,11 @@ type Service struct {
 	log       *log.Logger
 	exitOnOff bool
 
+	// opMu serializes lifecycle mutations (enable/disable/configure/adopt/
+	// shutdown) without blocking Status while a configure flush runs. mu only
+	// guards short state reads/writes, so a concurrent status can observe
+	// udp_state=applying during the bounded flush.
+	opMu        sync.Mutex
 	mu          sync.Mutex
 	state       contract.TunState
 	desired     bool
@@ -84,6 +97,18 @@ type Service struct {
 	since       time.Time
 	lastErr     contract.TunReason
 	detail      string
+
+	// UDP route state. udpMode is the last configuration this service applied
+	// (also persisted in the lease); udpRoute is the real path currently in the
+	// router; udpState says whether they agree. flushedFlows is monotonic from
+	// this service start (docs/contracts.md §11.2).
+	udpMode      contract.UDPMode
+	udpRoute     contract.TunUDPRoute
+	udpState     contract.TunUDPState
+	udpLast      contract.TunUDPLast
+	flushedFlows uint64
+	flushBound   time.Duration
+	onUDPState   func(contract.TunUDPState)
 
 	exitCh   chan struct{}
 	exitOnce sync.Once
@@ -111,17 +136,27 @@ func NewService(opts Options) (*Service, error) {
 	if opts.Logger == nil {
 		opts.Logger = log.New(io.Discard, "", 0)
 	}
+	flushBound := opts.UDPFlushBound
+	if flushBound <= 0 {
+		flushBound = UDPFlushBound
+	}
 	return &Service{
-		cfg:       opts.Config,
-		factory:   opts.CoreFactory,
-		net:       opts.Network,
-		leasePath: opts.LeasePath,
-		now:       opts.Now,
-		bootID:    opts.BootID,
-		log:       opts.Logger,
-		exitOnOff: opts.ExitAfterDisable,
-		state:     contract.TunOff,
-		exitCh:    make(chan struct{}),
+		cfg:        opts.Config,
+		factory:    opts.CoreFactory,
+		net:        opts.Network,
+		leasePath:  opts.LeasePath,
+		now:        opts.Now,
+		bootID:     opts.BootID,
+		log:        opts.Logger,
+		exitOnOff:  opts.ExitAfterDisable,
+		state:      contract.TunOff,
+		udpMode:    contract.DefaultUDPMode,
+		udpRoute:   contract.TunUDPRouteProxied,
+		udpState:   contract.TunUDPStateApplied,
+		udpLast:    contract.TunUDPLast{Route: contract.TunUDPRouteProxied},
+		flushBound: flushBound,
+		onUDPState: opts.OnUDPState,
+		exitCh:     make(chan struct{}),
 	}, nil
 }
 
@@ -148,6 +183,8 @@ func (s *Service) statusLocked() contract.TunStatus {
 		// listener instead of silently retargeting live flows (§10.6).
 		SocksAddress: s.cfg.SocksAddress,
 	}
+	view := s.udpViewLocked()
+	st.UDPView = &view
 	if !s.since.IsZero() {
 		st.Since = s.since
 	}
@@ -158,6 +195,8 @@ func (s *Service) statusLocked() contract.TunStatus {
 // creates the TUN link, addresses and half routes; the service then verifies
 // them before reporting on.
 func (s *Service) Enable(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.enableLocked(ctx)
@@ -203,7 +242,7 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	s.lastErr = ""
 	s.detail = ""
 
-	core, err := s.factory.New(s.cfg.SocksAddress)
+	core, err := s.factory.New(s.cfg.SocksAddress, s.udpMode)
 	if err != nil {
 		s.failLocked(err, "the TUN core could not be created")
 		s.log.Printf("enable failed: core creation")
@@ -250,6 +289,20 @@ func (s *Service) enableLocked(ctx context.Context) error {
 		return &contract.TunError{Kind: contract.Internal}
 	}
 
+	route := contract.TunUDPRouteForMode(s.udpMode)
+	s.udpRoute = route
+	// A lease that recorded a failed rollback stays mismatch until a successful
+	// tun.configure repairs it, even though this fresh core was built from the
+	// last applied mode. Startup/adoption must send that configure (§11.2).
+	if s.udpState != contract.TunUDPStateMismatch {
+		s.udpState = contract.TunUDPStateApplied
+	}
+	if s.udpLast.Route == "" {
+		s.udpLast.Route = route
+	}
+	if s.udpLast.Since.IsZero() {
+		s.udpLast.Since = s.now()
+	}
 	if err := s.writeLease("on"); err != nil {
 		stopErr := core.Stop(context.Background())
 		s.core = nil
@@ -282,10 +335,12 @@ func (s *Service) enableLocked(ctx context.Context) error {
 // idempotent when nothing is running. On success the lease records the explicit
 // user wish so a service restart in this boot does not rebuild coverage.
 func (s *Service) Disable(ctx context.Context) error {
+	s.opMu.Lock()
 	s.mu.Lock()
 	err := s.disableLocked(ctx)
 	exit := s.exitOnOff
 	s.mu.Unlock()
+	s.opMu.Unlock()
 	if exit {
 		s.requestExit(err)
 	}
@@ -357,6 +412,8 @@ func (s *Service) disableLocked(ctx context.Context) error {
 // boot. A boot-id mismatch or a non-on lease is discarded; there is no
 // automatic enable in a fresh boot.
 func (s *Service) adopt(ctx context.Context) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.readLease()
@@ -365,11 +422,16 @@ func (s *Service) adopt(ctx context.Context) {
 	}
 	if rec.BootID == "" || rec.BootID != s.bootID() {
 		// The lease belongs to an earlier boot; /run may have survived in a
-		// container, so discard it instead of rebuilding stale coverage.
+		// container, so discard it instead of rebuilding stale coverage. The
+		// switch count also resets with the lease (§11.2).
+		s.resetUDPLocked()
 		_ = s.writeLease("off")
 		s.log.Printf("stale restart lease discarded")
 		return
 	}
+	// The UDP mode/route/switch count survive a service restart in the same
+	// boot even when coverage is currently off, so the count is not reset.
+	s.loadLeaseUDP(rec)
 	if rec.Desired != "on" {
 		return
 	}
@@ -385,6 +447,8 @@ func (s *Service) adopt(ctx context.Context) {
 // shutdown is the signal path: stop coverage and remove the link, but keep the
 // lease as it was. A systemd restart in the same boot then rebuilds coverage.
 func (s *Service) shutdown(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.core == nil && !s.ownsLink && s.state != contract.TunOn {

@@ -382,6 +382,7 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			Detail:  map[string]any{"reason": string(contract.TunReasonConflict)},
 		}
 	}
+	s.syncTunUDPModeLocked(ctx)
 	return s.tunStatus(ctx, snap), nil
 }
 
@@ -651,6 +652,7 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 			}
 		}
 		if s.tunTargetMatches(pre) {
+			s.syncTunUDPModeLocked(ctx)
 			s.logger.Logf(levelInfo, "tun.adopt", "existing coverage is healthy")
 			return nil
 		}
@@ -672,7 +674,24 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 			Detail:  map[string]any{"reason": string(contract.TunReasonConflict)},
 		}
 	}
+	s.syncTunUDPModeLocked(ctx)
 	return nil
+}
+
+// syncTunUDPModeLocked reconciles the configured udp_mode with the route the
+// restarted or adopted helper has in its lease. A helper without the live
+// configure capability is reported (and left mismatch by status) instead of
+// claiming the configured route; startup never fails just because the UDP
+// route could not be switched, since TCP coverage is still up (§11.2, R-38).
+func (s *Service) syncTunUDPModeLocked(ctx context.Context) {
+	if s.tun == nil {
+		return
+	}
+	desired := effectiveUDPMode(s.Snapshot().Config.UDPMode)
+	if _, err := s.configureTunUDPMode(ctx, desired, false); err != nil {
+		s.logger.Logf(levelWarning, "tun.udp_mode_failed",
+			"the TUN UDP route was not configured from the saved udp_mode: %s", err.Error())
+	}
 }
 
 // reconcileUnwantedTun is the startup best-effort cleanup when coverage was not

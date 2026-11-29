@@ -44,10 +44,11 @@ const (
 	// this is only the fixed default.
 	DefaultConfigPath = "/etc/routelatch/tun.json"
 
-	inboundTag = "rl-tun-in"
-	socksTag   = "rl-tun-socks"
-	dnsTag     = "rl-tun-dns"
-	blockTag   = "rl-block"
+	inboundTag   = "rl-tun-in"
+	socksTag     = "rl-tun-socks"
+	dnsTag       = "rl-tun-dns"
+	udpDirectTag = "rl-tun-udp-direct"
+	blockTag     = "rl-block"
 )
 
 // Gateways and HalfRoutes are the fixed dual-stack addresses and the two halves

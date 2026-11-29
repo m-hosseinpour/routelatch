@@ -243,14 +243,15 @@ func (s *Service) applyUDPMode(ctx context.Context, next contract.UDPMode) (cont
 	return s.fe.ApplyUDPMode(ctx, next)
 }
 
-// udpModeNotice keeps a live config set honest: the relay switches now, while
-// the TUN rule swap/flush belongs to R16-J-3 and is not claimed here.
-const udpModeNotice = "udp_mode is applied to the running UDP relay; an active TUN route is not switched"
+// udpModeNotice keeps a live config set honest: both the relay and, when TUN is
+// on, the fixed TUN UDP route have been switched.
+const udpModeNotice = "udp_mode is applied to the running UDP relay and, when TUN is on, to the TUN UDP route"
 
 // setUDPMode validates, applies and persists one udp_mode change. The order is
-// the documented apply-then-persist guarantee 3: a failed config write rolls
-// the live mode back to the previous preference, and a failed rollback stays
-// visible in status instead of reporting success (docs/contracts.md §11.2).
+// the documented guarantee 3 (docs/contracts.md §11.2): the active TUN route is
+// configured first, then the relay, then the config is persisted. Any failure
+// keeps the previous config value and rolls the live route back; a failed
+// rollback stays visible instead of reporting success.
 func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error) {
 	next, ok := contract.ParseUDPMode(raw)
 	if !ok {
@@ -260,8 +261,17 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	prev := effectiveUDPMode(s.Snapshot().Config.UDPMode)
+	configured, err := s.configureTunUDPMode(ctx, next, false)
+	if err != nil {
+		// The config value is untouched, so a restarted engine cannot disagree
+		// with a route the helper rejected (R-38).
+		return ConfigData{}, err
+	}
 	report, err := s.applyUDPMode(ctx, next)
 	if err != nil {
+		if configured && !s.rollbackTunUDPMode(ctx, prev) {
+			s.udpModeMismatch = true
+		}
 		return ConfigData{}, err
 	}
 	s.pubMu.Lock()
@@ -270,7 +280,11 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 	})
 	if err != nil {
 		s.pubMu.Unlock()
-		if _, rollbackErr := s.applyUDPMode(ctx, prev); rollbackErr != nil {
+		tunRestored := true
+		if configured {
+			tunRestored = s.rollbackTunUDPMode(ctx, prev)
+		}
+		if _, rollbackErr := s.applyUDPMode(ctx, prev); rollbackErr != nil || !tunRestored {
 			s.udpModeMismatch = true
 			s.logger.Logf(levelError, "udp.mode.rollback_failed",
 				"the live udp_mode could not be restored after the config write failed")
@@ -289,4 +303,49 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 		Path: SanitizeTerminal(s.paths.Config), Values: snap.Config, Notice: udpModeNotice,
 		Closed: &CloseData{Count: report.Closed, Pending: report.PendingCancel},
 	}, nil
+}
+
+// configureTunUDPMode sends tun.configure when coverage is positively on. A
+// helper that is off, missing or unreachable is skipped: the value is persisted
+// for the next enable and no applied route is claimed. configured reports
+// whether a route was actually switched so a later persist failure can roll it
+// back (docs/contracts.md §11.2 guarantee 3).
+func (s *Service) configureTunUDPMode(ctx context.Context, mode contract.UDPMode, force bool) (bool, error) {
+	if s.tun == nil {
+		return false, nil
+	}
+	st, err := s.tun.Status(ctx)
+	if err != nil || st.State != contract.TunOn {
+		return false, nil
+	}
+	cfg, ok := s.tun.(contract.TunConfigurer)
+	if !ok {
+		return false, tunUnsupported(contract.TunReasonHelperUnavailable)
+	}
+	if !force && st.UDPView != nil && st.UDPView.Mode == mode && st.UDPView.State == contract.TunUDPStateApplied {
+		return false, nil
+	}
+	if _, err := cfg.Configure(ctx, mode); err != nil {
+		return false, tunOpError("config.set", err, true)
+	}
+	return true, nil
+}
+
+// rollbackTunUDPMode restores the previous fixed route after a failed config
+// write or relay switch. It reports whether the helper confirmed the rollback;
+// a false result keeps udpModeMismatch set so status does not claim success.
+func (s *Service) rollbackTunUDPMode(ctx context.Context, prev contract.UDPMode) bool {
+	if s.tun == nil {
+		return true
+	}
+	cfg, ok := s.tun.(contract.TunConfigurer)
+	if !ok {
+		return false
+	}
+	if _, err := cfg.Configure(ctx, prev); err != nil {
+		s.logger.Logf(levelError, "udp.tun_rollback_failed",
+			"the TUN UDP route could not be restored after a failed udp_mode set")
+		return false
+	}
+	return true
 }

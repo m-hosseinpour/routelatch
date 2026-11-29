@@ -32,6 +32,12 @@ type fakeTun struct {
 	// enableTarget, when set, updates the reported SOCKS target on Enable. It
 	// models a service whose configured listener is the current one.
 	enableTarget string
+	// configureErr/onConfigure model a helper that rejects or observes a live
+	// udp_mode switch; configureView overrides the reported route.
+	configureErr  error
+	configureView *contract.TunUDPView
+	onConfigure   func(contract.UDPMode)
+	configures    []contract.UDPMode
 }
 
 func (f *fakeTun) Status(context.Context) (contract.TunStatus, error) {
@@ -81,6 +87,39 @@ func (f *fakeTun) Disable(context.Context) error {
 		f.status.State = contract.TunOff
 	}
 	return nil
+}
+
+func (f *fakeTun) Configure(_ context.Context, mode contract.UDPMode) (contract.TunUDPView, error) {
+	f.mu.Lock()
+	f.configures = append(f.configures, mode)
+	err := f.configureErr
+	hook := f.onConfigure
+	override := f.configureView
+	f.mu.Unlock()
+	if hook != nil {
+		hook(mode)
+	}
+	if err != nil {
+		return contract.TunUDPView{}, err
+	}
+	view := contract.TunUDPView{
+		Mode:  mode,
+		Route: contract.TunUDPRouteForMode(mode),
+		State: contract.TunUDPStateApplied,
+	}
+	if override != nil {
+		view = *override
+	}
+	f.mu.Lock()
+	f.status.UDPView = &view
+	f.mu.Unlock()
+	return view, nil
+}
+
+func (f *fakeTun) configured() []contract.UDPMode {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]contract.UDPMode(nil), f.configures...)
 }
 
 func (f *fakeTun) counts() (enables, disables int) {

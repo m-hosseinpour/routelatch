@@ -15,27 +15,88 @@ import (
 )
 
 type fakeCore struct {
+	mu       sync.Mutex
 	calls    *[]string
 	starts   int
 	stops    int
 	startErr error
 	stopErr  error
 	onStart  func()
+
+	replaces        []contract.UDPMode
+	replaceErr      error
+	failReplaceFrom int // 1-based call number that fails; 0 never
+	flushErr        error
+	flushDelay      time.Duration
+	flushN          int
+	flushes         int
+	flushStarted    chan struct{}
+	flushRelease    chan struct{}
 }
 
 func (c *fakeCore) Start(context.Context) error {
+	c.mu.Lock()
 	c.starts++
-	*c.calls = append(*c.calls, "core.start")
-	if c.onStart != nil {
+	if c.calls != nil {
+		*c.calls = append(*c.calls, "core.start")
+	}
+	onStart := c.onStart
+	c.mu.Unlock()
+	if onStart != nil {
 		c.onStart()
 	}
 	return c.startErr
 }
 
 func (c *fakeCore) Stop(context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.stops++
-	*c.calls = append(*c.calls, "core.stop")
+	if c.calls != nil {
+		*c.calls = append(*c.calls, "core.stop")
+	}
 	return c.stopErr
+}
+
+func (c *fakeCore) ReplaceUDPRoute(mode contract.UDPMode) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replaces = append(c.replaces, mode)
+	if c.calls != nil {
+		*c.calls = append(*c.calls, "route."+string(mode))
+	}
+	if c.replaceErr != nil {
+		return c.replaceErr
+	}
+	if c.failReplaceFrom > 0 && len(c.replaces) >= c.failReplaceFrom {
+		return errors.New("route replace failed")
+	}
+	return nil
+}
+
+func (c *fakeCore) FlushUDPFlows() (int, error) {
+	c.mu.Lock()
+	c.flushes++
+	if c.calls != nil {
+		*c.calls = append(*c.calls, "udp.flush")
+	}
+	started, release := c.flushStarted, c.flushRelease
+	delay, n, err := c.flushDelay, c.flushN, c.flushErr
+	c.mu.Unlock()
+	if started != nil {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+	}
+	if release != nil {
+		<-release
+	}
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	return n, err
 }
 
 type fakeFactory struct {
@@ -47,7 +108,7 @@ type fakeFactory struct {
 	onStart func()
 }
 
-func (f *fakeFactory) New(socks string) (Core, error) {
+func (f *fakeFactory) New(socks string, mode contract.UDPMode) (Core, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.socks = append(f.socks, socks)
@@ -260,8 +321,8 @@ type errorStartFactory struct {
 	core  *fakeCore
 }
 
-func (f *errorStartFactory) New(socks string) (Core, error) {
-	c, err := f.inner.New(socks)
+func (f *errorStartFactory) New(socks string, mode contract.UDPMode) (Core, error) {
+	c, err := f.inner.New(socks, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -277,8 +338,8 @@ type startStopFailFactory struct {
 	core  *fakeCore
 }
 
-func (f *startStopFailFactory) New(socks string) (Core, error) {
-	c, err := f.inner.New(socks)
+func (f *startStopFailFactory) New(socks string, mode contract.UDPMode) (Core, error) {
+	c, err := f.inner.New(socks, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -295,8 +356,8 @@ type failFirstStartFactory struct {
 	failed bool
 }
 
-func (f *failFirstStartFactory) New(socks string) (Core, error) {
-	c, err := f.inner.New(socks)
+func (f *failFirstStartFactory) New(socks string, mode contract.UDPMode) (Core, error) {
+	c, err := f.inner.New(socks, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -425,8 +486,8 @@ type stopFailFactory struct {
 	core  *fakeCore
 }
 
-func (f *stopFailFactory) New(socks string) (Core, error) {
-	c, err := f.inner.New(socks)
+func (f *stopFailFactory) New(socks string, mode contract.UDPMode) (Core, error) {
+	c, err := f.inner.New(socks, mode)
 	if err != nil {
 		return nil, err
 	}

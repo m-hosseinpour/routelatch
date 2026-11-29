@@ -2,13 +2,17 @@ package tun
 
 import (
 	"encoding/json"
+	"fmt"
+
+	"routelatch/internal/contract"
 )
 
-// The generated Xray document is fixed. It contains one TUN inbound, three
-// outbounds and four routing rules; there is no API, DNS section, user routing
-// or second inbound. logLevel/access/error stay "none" because stock Xray logs
-// flow destinations at info/debug (D21, contracts §10.5). The structs below are
-// the complete writable surface: anything not named here cannot be generated.
+// The generated Xray document is fixed. It contains one TUN inbound, the
+// outbounds the fixed routes need and four routing rules; there is no API, DNS
+// section, user routing or second inbound. logLevel/access/error stay "none"
+// because stock Xray logs flow destinations at info/debug (D21, contracts
+// §10.5). The structs below are the complete writable surface: anything not
+// named here cannot be generated.
 
 type xrayDocument struct {
 	Log       xrayLog        `json:"log"`
@@ -73,10 +77,58 @@ type xrayRule struct {
 	OutboundTag string   `json:"outboundTag"`
 }
 
+// buildXrayRouting renders the fixed four-rule routing table for one UDP mode.
+// Only the non-DNS UDP rule changes: DNS/53 stays direct, TCP keeps going to
+// the engine's loopback SOCKS listener, and the final rule stays a hard block.
+// This is the one place the mode is translated into a rule
+// (docs/contracts.md §11.4).
+func buildXrayRouting(mode contract.UDPMode) (xrayRouting, error) {
+	if !mode.Valid() {
+		return xrayRouting{}, fmt.Errorf("unknown udp_mode")
+	}
+	udpTag := socksTag
+	if contract.TunUDPRouteForMode(mode) == contract.TunUDPRouteDirect {
+		udpTag = udpDirectTag
+	}
+	return xrayRouting{
+		DomainStrategy: "AsIs",
+		Rules: []xrayRule{
+			// Plain DNS on TCP or UDP is sent directly by the freedom
+			// outbound; autoOutboundsInterface keeps it off the TUN.
+			{Type: "field", Network: "tcp,udp", Port: "53", OutboundTag: dnsTag},
+			// Everything else TCP goes to the engine's loopback SOCKS
+			// listener, which owns policy, pool and registry.
+			{Type: "field", InboundTag: []string{inboundTag}, Network: "tcp", OutboundTag: socksTag},
+			// Non-DNS UDP follows the fixed udp_mode route. The service has
+			// no destination policy: off is the explicit direct choice, both
+			// on-* modes hand UDP to the engine.
+			{Type: "field", Network: "udp", OutboundTag: udpTag},
+			// Final catch-all: never a direct fallback. The network field
+			// is required; the pinned router refuses a rule with no
+			// effective condition.
+			{Type: "field", Network: "tcp,udp", OutboundTag: blockTag},
+		},
+	}, nil
+}
+
 // buildXrayConfig renders the service's fixed document for one loopback SOCKS
-// target. It is called once per enable; there is no persistent Xray config file.
-func buildXrayConfig(socksAddress string) ([]byte, error) {
+// target and one initial UDP mode. It is called once per enable; there is no
+// persistent Xray config file.
+//
+// The UDP-direct freedom outbound is always present. Xray's live routing API
+// can replace rules atomically but cannot add or remove outbounds on a running
+// core, so a later `tun.configure` from on-block to off/on-fallback must
+// already have a handler to point at. It is only ever referenced by the NAT
+// rule when the mode needs it. The inbound's autoOutboundsInterface=auto is the
+// tested way to keep this freedom outbound on the physical interface (§10.5-
+// §10.6); an explicit sockopt.interface is not used because it timed out on
+// the non-root service in R16-A.
+func buildXrayConfig(socksAddress string, mode contract.UDPMode) ([]byte, error) {
 	host, port, err := ParseSocksAddress(socksAddress)
+	if err != nil {
+		return nil, err
+	}
+	routing, err := buildXrayRouting(mode)
 	if err != nil {
 		return nil, err
 	}
@@ -107,24 +159,9 @@ func buildXrayConfig(socksAddress string) ([]byte, error) {
 				Protocol: "socks",
 				Settings: &xrayOutboundSettings{Servers: []xraySocksServer{{Address: host, Port: port}}},
 			},
+			{Tag: udpDirectTag, Protocol: "freedom"},
 		},
-		Routing: xrayRouting{
-			DomainStrategy: "AsIs",
-			Rules: []xrayRule{
-				// Plain DNS on TCP or UDP is sent directly by the freedom
-				// outbound; autoOutboundsInterface keeps it off the TUN.
-				{Type: "field", Network: "tcp,udp", Port: "53", OutboundTag: dnsTag},
-				// Everything else TCP goes to the engine's loopback SOCKS
-				// listener, which owns policy, pool and registry.
-				{Type: "field", InboundTag: []string{inboundTag}, Network: "tcp", OutboundTag: socksTag},
-				// Non-DNS UDP (QUIC included) is dropped in the first phase.
-				{Type: "field", Network: "udp", OutboundTag: blockTag},
-				// Final catch-all: never a direct fallback. The network field
-				// is required; the pinned router refuses a rule with no
-				// effective condition.
-				{Type: "field", Network: "tcp,udp", OutboundTag: blockTag},
-			},
-		},
+		Routing: routing,
 	}
 	return json.MarshalIndent(doc, "", "  ")
 }

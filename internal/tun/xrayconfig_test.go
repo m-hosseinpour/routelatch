@@ -8,11 +8,18 @@ import (
 
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
+
+	"routelatch/internal/contract"
 )
 
 func decodeXray(t *testing.T, socks string) map[string]any {
 	t.Helper()
-	raw, err := buildXrayConfig(socks)
+	return decodeXrayMode(t, socks, contract.DefaultUDPMode)
+}
+
+func decodeXrayMode(t *testing.T, socks string, mode contract.UDPMode) map[string]any {
+	t.Helper()
+	raw, err := buildXrayConfig(socks, mode)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -76,7 +83,7 @@ func TestXrayConfigShape(t *testing.T) {
 	}
 
 	outbounds := doc["outbounds"].([]any)
-	if len(outbounds) != 3 {
+	if len(outbounds) != 4 {
 		t.Fatalf("outbounds=%d", len(outbounds))
 	}
 	byTag := map[string]map[string]any{}
@@ -86,6 +93,9 @@ func TestXrayConfigShape(t *testing.T) {
 	}
 	if byTag[blockTag]["protocol"] != "blackhole" || byTag[dnsTag]["protocol"] != "freedom" {
 		t.Fatalf("outbounds=%v", outbounds)
+	}
+	if byTag[udpDirectTag]["protocol"] != "freedom" {
+		t.Fatalf("udp-direct outbound=%v", byTag[udpDirectTag])
 	}
 	socks := byTag[socksTag]
 	if socks["protocol"] != "socks" {
@@ -122,7 +132,7 @@ func TestXrayConfigShape(t *testing.T) {
 	}
 	check(0, "tcp,udp", "53", dnsTag)
 	check(1, "tcp", "", socksTag)
-	check(2, "udp", "", blockTag)
+	check(2, "udp", "", socksTag)
 	check(3, "tcp,udp", "", blockTag)
 
 	for _, forbidden := range []string{"api", "dns", "observatory", "env", "stats", "policy", "reverse"} {
@@ -133,11 +143,11 @@ func TestXrayConfigShape(t *testing.T) {
 }
 
 func TestXrayConfigIsAcceptedAndDeterministic(t *testing.T) {
-	a, err := buildXrayConfig("127.0.0.1:1080")
+	a, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := buildXrayConfig("127.0.0.1:1080")
+	b, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +186,7 @@ func TestXrayConfigIPv6SocksTarget(t *testing.T) {
 }
 
 func TestXrayConfigHasNoDestinationCanary(t *testing.T) {
-	raw, err := buildXrayConfig("127.0.0.1:1080")
+	raw, err := buildXrayConfig("127.0.0.1:1080", contract.DefaultUDPMode)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"routelatch/internal/contract"
 )
 
 // leaseRecord is the only persisted service state. It records the user's last
@@ -14,12 +16,27 @@ import (
 // fresh boot clears /run, so nothing auto-enables before login; the engine's
 // persisted config (R16-D) decides that. It carries no destination, domain or
 // flow data (D21).
+//
+// The UDP fields keep the last applied mode, the applied route and the total
+// switch count across a service restart in the same boot (docs/contracts.md
+// §11.2). udp_mismatch is set only when a rollback failed, so a restarted
+// service does not hide a live/config disagreement.
 type leaseRecord struct {
-	Desired   string `json:"desired"` // "on" | "off"
-	BootID    string `json:"boot_id"`
-	PID       int    `json:"pid"`
-	Interface string `json:"interface"`
-	Since     string `json:"since"`
+	Desired     string       `json:"desired"` // "on" | "off"
+	BootID      string       `json:"boot_id"`
+	PID         int          `json:"pid"`
+	Interface   string       `json:"interface"`
+	Since       string       `json:"since"`
+	UDPMode     string       `json:"udp_mode,omitempty"`
+	UDPRoute    string       `json:"udp_route,omitempty"`
+	UDPLast     leaseUDPLast `json:"udp_last"`
+	UDPMismatch bool         `json:"udp_mismatch,omitempty"`
+}
+
+type leaseUDPLast struct {
+	Route    string `json:"route,omitempty"`
+	Since    string `json:"since,omitempty"`
+	Switches uint64 `json:"switches"`
 }
 
 func readBootID() string {
@@ -45,6 +62,43 @@ func (s *Service) readLease() (leaseRecord, bool) {
 	return rec, true
 }
 
+// loadLeaseUDP restores the last applied UDP mode/route and switch count from a
+// lease of the same boot. An unknown value falls back to the safe defaults
+// rather than becoming direct.
+func (s *Service) loadLeaseUDP(rec leaseRecord) {
+	mode, ok := contract.ParseUDPMode(rec.UDPMode)
+	if !ok {
+		mode = contract.DefaultUDPMode
+	}
+	s.udpMode = mode
+	s.udpLast.Switches = rec.UDPLast.Switches
+	s.udpLast.Route = contract.TunUDPRoute(rec.UDPLast.Route)
+	if !validUDPRoute(s.udpLast.Route) {
+		s.udpLast.Route = contract.TunUDPRouteForMode(mode)
+	}
+	if t, err := time.Parse(time.RFC3339Nano, rec.UDPLast.Since); err == nil {
+		s.udpLast.Since = t
+	}
+	route := contract.TunUDPRoute(rec.UDPRoute)
+	if !validUDPRoute(route) {
+		route = contract.TunUDPRouteForMode(mode)
+	}
+	s.udpRoute = route
+	s.udpState = contract.TunUDPStateApplied
+	if rec.UDPMismatch {
+		s.udpState = contract.TunUDPStateMismatch
+	}
+}
+
+func validUDPRoute(route contract.TunUDPRoute) bool {
+	switch route {
+	case contract.TunUDPRouteDirect, contract.TunUDPRouteProxied, contract.TunUDPRouteBlocked, contract.TunUDPRouteUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // writeLease replaces the lease atomically with owner-only permissions. A
 // partial file is never observed by a restarted service.
 func (s *Service) writeLease(desired string) error {
@@ -58,6 +112,16 @@ func (s *Service) writeLease(desired string) error {
 		PID:       os.Getpid(),
 		Interface: InterfaceName,
 		Since:     s.now().UTC().Format(time.RFC3339Nano),
+		UDPMode:   string(s.udpMode),
+		UDPRoute:  string(s.udpRoute),
+		UDPLast: leaseUDPLast{
+			Route:    string(s.udpLast.Route),
+			Switches: s.udpLast.Switches,
+		},
+		UDPMismatch: s.udpState == contract.TunUDPStateMismatch,
+	}
+	if !s.udpLast.Since.IsZero() {
+		rec.UDPLast.Since = s.udpLast.Since.UTC().Format(time.RFC3339Nano)
 	}
 	b, err := json.Marshal(rec)
 	if err != nil {

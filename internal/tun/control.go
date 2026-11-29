@@ -25,6 +25,12 @@ const (
 // service to act outside the pinned configuration.
 type controlRequest struct {
 	Cmd string `json:"cmd"`
+	// UDPMode is the one validated enum `configure` accepts. It is decoded as
+	// a raw string so an invalid value is rejected instead of being silently
+	// normalized by UDPMode.UnmarshalJSON. A request without it defaults to
+	// on-block, never direct: an older engine that does not send a mode cannot
+	// turn UDP into an unproxied path.
+	UDPMode string `json:"udp_mode,omitempty"`
 }
 
 type controlResponse struct {
@@ -36,6 +42,12 @@ type controlResponse struct {
 	// loopback listener target, not a destination, and never reaches public
 	// status (D21).
 	SocksAddress string `json:"socks_address,omitempty"`
+	// UDP is the service's current route state. It travels only on the
+	// private 0600 socket; the public status surface is R16-J-4's job.
+	UDP *contract.TunUDPView `json:"udp,omitempty"`
+	// FlushedFlows mirrors the monotonic configure total for callers that read
+	// the private response directly.
+	FlushedFlows uint64 `json:"flushed_flows,omitempty"`
 }
 
 func (s *Service) handle(conn net.Conn) {
@@ -68,24 +80,49 @@ func (s *Service) handle(conn net.Conn) {
 	opCtx, cancel := context.WithTimeout(context.Background(), controlOpTimeout)
 	defer cancel()
 
-	s.mu.Lock()
 	var opErr error
 	switch req.Cmd {
 	case "status":
-	case "enable":
-		opErr = s.enableLocked(opCtx)
-	case "disable":
-		opErr = s.disableLocked(opCtx)
+		// Status takes only mu so a concurrent configure flush stays visible
+		// as udp_state=applying.
+	case "configure":
+		mode := contract.DefaultUDPMode
+		if req.UDPMode != "" {
+			var ok bool
+			mode, ok = contract.ParseUDPMode(req.UDPMode)
+			if !ok {
+				opErr = errInvalidMode
+				break
+			}
+		}
+		_, opErr = s.Configure(opCtx, mode)
 	default:
-		opErr = errUnknownCommand
+		s.opMu.Lock()
+		s.mu.Lock()
+		switch req.Cmd {
+		case "enable":
+			opErr = s.enableLocked(opCtx)
+		case "disable":
+			opErr = s.disableLocked(opCtx)
+		default:
+			opErr = errUnknownCommand
+		}
+		s.mu.Unlock()
+		s.opMu.Unlock()
 	}
-	st := s.statusLocked()
-	s.mu.Unlock()
+	st := s.currentStatus()
+	udp := st.UDPView
+	var flushed uint64
+	if udp != nil {
+		flushed = udp.FlushedFlows
+	}
 
-	resp := controlResponse{OK: opErr == nil, Status: st, SocksAddress: s.cfg.SocksAddress}
+	resp := controlResponse{OK: opErr == nil, Status: st, SocksAddress: s.cfg.SocksAddress, UDP: udp, FlushedFlows: flushed}
 	if opErr != nil {
 		if errors.Is(opErr, errUnknownCommand) {
 			resp.Error = "unknown_command"
+		} else if errors.Is(opErr, errInvalidMode) {
+			resp.Error = "bad_request"
 		} else {
 			resp.Error, resp.Reason = serviceErrorCode(opErr)
 		}
@@ -100,7 +137,10 @@ func (s *Service) handle(conn net.Conn) {
 	}
 }
 
-var errUnknownCommand = errors.New("unknown TUN control command")
+var (
+	errUnknownCommand = errors.New("unknown TUN control command")
+	errInvalidMode    = errors.New("invalid udp_mode")
+)
 
 func (s *Service) currentStatus() contract.TunStatus {
 	s.mu.Lock()

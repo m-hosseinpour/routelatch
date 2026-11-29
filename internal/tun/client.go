@@ -27,22 +27,42 @@ type Client struct {
 }
 
 var _ contract.TunRuntime = (*Client)(nil)
+var _ contract.TunConfigurer = (*Client)(nil)
 
 func (c *Client) Status(ctx context.Context) (contract.TunStatus, error) {
-	return c.call(ctx, "status")
+	return c.call(ctx, "status", "")
 }
 
 func (c *Client) Enable(ctx context.Context) error {
-	_, err := c.call(ctx, "enable")
+	_, err := c.call(ctx, "enable", "")
 	return err
 }
 
 func (c *Client) Disable(ctx context.Context) error {
-	_, err := c.call(ctx, "disable")
+	_, err := c.call(ctx, "disable", "")
 	return err
 }
 
-func (c *Client) call(ctx context.Context, cmd string) (contract.TunStatus, error) {
+// Configure performs one live UDP route switch. An old helper that does not
+// know the command answers unknown_command or bad_request; both become the
+// documented unsupported error, never a claimed apply (R-38).
+func (c *Client) Configure(ctx context.Context, mode contract.UDPMode) (contract.TunUDPView, error) {
+	if !mode.Valid() {
+		return contract.TunUDPView{}, &contract.TunError{Kind: contract.Internal}
+	}
+	st, err := c.call(ctx, "configure", mode)
+	if err != nil {
+		return contract.TunUDPView{}, err
+	}
+	if st.UDPView == nil {
+		// A helper that answered without a route view cannot prove what it
+		// applied. Stay unsupported rather than inferring a route.
+		return contract.TunUDPView{}, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
+	}
+	return *st.UDPView, nil
+}
+
+func (c *Client) call(ctx context.Context, cmd string, mode contract.UDPMode) (contract.TunStatus, error) {
 	if c.Path == "" {
 		return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal}
 	}
@@ -84,7 +104,7 @@ func (c *Client) call(ctx context.Context, cmd string) (contract.TunStatus, erro
 		}
 	}()
 
-	req, err := json.Marshal(controlRequest{Cmd: cmd})
+	req, err := json.Marshal(controlRequest{Cmd: cmd, UDPMode: string(mode)})
 	if err != nil {
 		return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
@@ -99,7 +119,14 @@ func (c *Client) call(ctx context.Context, cmd string) (contract.TunStatus, erro
 	if resp.SocksAddress != "" {
 		resp.Status.SocksAddress = resp.SocksAddress
 	}
+	resp.Status.UDPView = resp.UDP
 	if !resp.OK {
+		// An older helper rejects the configure command (unknown command) or
+		// its new field (bad_request). Both are incompatibility, not a failed
+		// route: report unsupported so the engine leaves udp_state=mismatch.
+		if cmd == "configure" && (resp.Error == "unknown_command" || resp.Error == "bad_request") {
+			return resp.Status, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
+		}
 		return resp.Status, serviceFailure(resp.Error, resp.Reason)
 	}
 	return resp.Status, nil

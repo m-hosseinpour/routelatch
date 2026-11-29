@@ -57,6 +57,71 @@ const (
 	TunReasonSidecarLoopRisk TunReason = "sidecar_loop_risk"
 )
 
+// TunUDPRoute is the real UDP path the TUN service has applied, not the path
+// the configured udp_mode wishes for. It is destination-free
+// (docs/contracts.md §11.2, §11.4).
+type TunUDPRoute string
+
+const (
+	TunUDPRouteDirect  TunUDPRoute = "direct"
+	TunUDPRouteProxied TunUDPRoute = "proxied"
+	TunUDPRouteBlocked TunUDPRoute = "blocked"
+	// TunUDPRouteUnknown is the conservative value when no route is applied
+	// (TUN off, helper unavailable). It always maps to status udp=blocked.
+	TunUDPRouteUnknown TunUDPRoute = "unknown"
+)
+
+// TunUDPState says whether the applied UDP route matches the configured mode.
+type TunUDPState string
+
+const (
+	TunUDPStateApplied  TunUDPState = "applied"
+	TunUDPStateApplying TunUDPState = "applying"
+	TunUDPStateMismatch TunUDPState = "mismatch"
+)
+
+// TunUDPLast is the last applied UDP route plus the total switch count since
+// the first start recorded in the lease. The lease persists it across service
+// restarts in the same boot (docs/contracts.md §11.2).
+type TunUDPLast struct {
+	Route    TunUDPRoute `json:"route"`
+	Since    time.Time   `json:"since,omitzero"`
+	Switches uint64      `json:"switches"`
+}
+
+// TunUDPView is the TUN service's current UDP route state. R16-J-3 carries it
+// only on the private service socket and stores it in the lease; the public
+// status.tun surface is R16-J-4's job (docs/contracts.md §11.2).
+type TunUDPView struct {
+	Mode         UDPMode     `json:"udp_mode"`
+	Route        TunUDPRoute `json:"udp_applied_route"`
+	State        TunUDPState `json:"udp_state"`
+	Last         TunUDPLast  `json:"udp_last"`
+	FlushedFlows uint64      `json:"flushed_flows"`
+}
+
+// TunUDPRouteForMode is the single mode-to-route mapping used by rule
+// generation and status. Invalid modes resolve to blocked, never direct
+// (docs/contracts.md §11.1).
+func TunUDPRouteForMode(mode UDPMode) TunUDPRoute {
+	switch mode {
+	case UDPModeOff:
+		return TunUDPRouteDirect
+	case UDPModeOnBlock, UDPModeOnFallback:
+		return TunUDPRouteProxied
+	default:
+		return TunUDPRouteBlocked
+	}
+}
+
+// TunConfigurer is the optional live configure capability of a TUN runtime. A
+// runtime that does not implement it (an older helper/client) must make
+// `config set udp_mode` fail with unsupported instead of accepting a value the
+// TUN route cannot honour (docs/contracts.md §11.2, R-38).
+type TunConfigurer interface {
+	Configure(ctx context.Context, mode UDPMode) (TunUDPView, error)
+}
+
 // TunReasons returns the stable reasons allowed in TunStatus.LastError and in
 // error.detail.reason. Warning identifiers have their own TunWarning type; a
 // new reason must be added here in the same change (docs/contracts.md §10.2–10.3).
@@ -110,6 +175,11 @@ type TunStatus struct {
 	// uses it only to detect a stale target after the listener changes
 	// (docs/contracts.md §10.6).
 	SocksAddress string `json:"-"`
+	// UDPView is the service's current route state carried on the private
+	// socket during R16-J-3. It is not public status JSON; R16-J-4 promotes
+	// these values into the documented status.tun fields (docs/contracts.md
+	// §11.2).
+	UDPView *TunUDPView `json:"-"`
 }
 
 // TunError is a safe, typed failure returned by a TunRuntime. Kind stays inside

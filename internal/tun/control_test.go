@@ -374,3 +374,107 @@ func TestClientHonorsContextDuringExchange(t *testing.T) {
 		t.Fatalf("err=%v, want a typed TUN error", err)
 	}
 }
+
+// TestControlConfigureDefaultsToBlock pins the old-engine direction of the
+// version skew: a configure request without a mode becomes on-block, never
+// off/direct (R-38).
+func TestControlConfigureDefaultsToBlock(t *testing.T) {
+	svc, _, _ := newControlService(t, os.Getuid(), false)
+	path, cancel, done := startServed(t, svc)
+	defer func() { cancel(); <-done }()
+	client := &Client{Path: path, Timeout: 5 * time.Second}
+	if err := client.Enable(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte(`{"cmd":"configure"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	var resp controlResponse
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK || resp.UDP == nil {
+		t.Fatalf("resp=%+v", resp)
+	}
+	if resp.UDP.Mode != contract.DefaultUDPMode || resp.UDP.Route != contract.TunUDPRouteProxied ||
+		resp.UDP.State != contract.TunUDPStateApplied {
+		t.Fatalf("default configure view=%+v", resp.UDP)
+	}
+}
+
+func TestControlConfigureSwitchesRouteAndRejectsInvalidMode(t *testing.T) {
+	svc, _, _ := newControlService(t, os.Getuid(), false)
+	path, cancel, done := startServed(t, svc)
+	defer func() { cancel(); <-done }()
+	client := &Client{Path: path, Timeout: 5 * time.Second}
+	if err := client.Enable(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := client.Configure(context.Background(), contract.UDPModeOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Mode != contract.UDPModeOff || view.Route != contract.TunUDPRouteDirect ||
+		view.State != contract.TunUDPStateApplied {
+		t.Fatalf("view=%+v", view)
+	}
+	st, err := client.Status(context.Background())
+	if err != nil || st.UDPView == nil || st.UDPView.Route != contract.TunUDPRouteDirect {
+		t.Fatalf("status=%+v err=%v", st, err)
+	}
+
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte(`{"cmd":"configure","udp_mode":"direct"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	var resp controlResponse
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Error != "bad_request" {
+		t.Fatalf("invalid mode resp=%+v", resp)
+	}
+	if resp.UDP == nil || resp.UDP.Mode != contract.UDPModeOff {
+		t.Fatalf("invalid mode changed the route: %+v", resp.UDP)
+	}
+}
+
+// TestClientConfigureOldHelperIsUnsupported pins the reverse skew: an old
+// helper rejects the command/field, and the engine maps that to unsupported so
+// it keeps udp_state=mismatch instead of claiming the new route.
+func TestClientConfigureOldHelperIsUnsupported(t *testing.T) {
+	for _, code := range []string{"unknown_command", "bad_request"} {
+		t.Run(code, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "old.sock")
+			ln, err := net.Listen("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: code, Status: contract.TunStatus{State: contract.TunOn}})
+			}()
+			client := &Client{Path: path, Timeout: 2 * time.Second}
+			_, err = client.Configure(context.Background(), contract.UDPModeOff)
+			var te *contract.TunError
+			if !errors.As(err, &te) || te.Kind != contract.Unsupported || te.Reason != contract.TunReasonHelperUnavailable {
+				t.Fatalf("error=%v, want unsupported/helper_unavailable", err)
+			}
+		})
+	}
+}

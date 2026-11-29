@@ -3,15 +3,20 @@ package tun
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/xtls/xray-core/app/router"
+	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/inbound"
-	"github.com/xtls/xray-core/infra/conf/serial"
+	"github.com/xtls/xray-core/features/routing"
+	"github.com/xtls/xray-core/infra/conf"
+	confserial "github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"
 	"github.com/xtls/xray-core/proxy"
 	coretun "github.com/xtls/xray-core/proxy/tun"
@@ -27,7 +32,7 @@ type xrayCoreFactory struct{}
 // NewXrayCoreFactory returns the production core factory.
 func NewXrayCoreFactory() CoreFactory { return xrayCoreFactory{} }
 
-func (xrayCoreFactory) New(socksAddress string) (Core, error) {
+func (xrayCoreFactory) New(socksAddress string, mode contract.UDPMode) (Core, error) {
 	if !hasCapNetAdmin() {
 		return nil, &contract.TunError{
 			Kind:   contract.Unsupported,
@@ -41,11 +46,11 @@ func (xrayCoreFactory) New(socksAddress string) (Core, error) {
 			Err:    err,
 		}
 	}
-	raw, err := buildXrayConfig(socksAddress)
+	raw, err := buildXrayConfig(socksAddress, mode)
 	if err != nil {
 		return nil, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
-	parsed, err := serial.LoadJSONConfig(bytes.NewReader(raw))
+	parsed, err := confserial.LoadJSONConfig(bytes.NewReader(raw))
 	if err != nil {
 		return nil, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
@@ -127,6 +132,41 @@ type UDPMetrics struct {
 }
 
 var _ UDPFlowController = (*xrayCore)(nil)
+var _ UDPRouteController = (*xrayCore)(nil)
+
+// ReplaceUDPRoute regenerates the fixed rule set for mode and replaces the
+// running router's rules with one atomic AddRule(shouldAppend=false). The
+// pinned router builds the new rules first and publishes them under its mutex,
+// so a packet never observes a half-built table. No core restart, second core
+// or manual route edit is involved (docs/contracts.md §11.2, §11.4).
+func (c *xrayCore) ReplaceUDPRoute(mode contract.UDPMode) error {
+	if c.inst == nil {
+		return fmt.Errorf("the TUN core is not started")
+	}
+	feature := c.inst.GetFeature(routing.RouterType())
+	r, ok := feature.(routing.Router)
+	if !ok || r == nil {
+		return fmt.Errorf("the pinned core has no router")
+	}
+	doc, err := buildXrayRouting(mode)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	var cfg conf.RouterConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return err
+	}
+	built, err := cfg.Build()
+	if err != nil {
+		return err
+	}
+	var typed *router.Config = built
+	return r.AddRule(serial.ToTypedMessage(typed), false)
+}
 
 // FlushUDPFlows closes every TUN UDP flow and reports how many were closed.
 // The caller enforces the 500ms switch bound; the close itself does no I/O.
