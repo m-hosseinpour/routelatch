@@ -1,0 +1,13 @@
+$ gofmt -l internal/tun internal/control
+(clean)
+$ go build -modfile=.build/xray-core/overlay.mod -mod=readonly -overlay=.build/xray-core/overlay.json ./...
+BUILD_OK
+$ go vet ... ./...
+VET_OK
+$ go test -count=1 ./internal/tun ./internal/control ./internal/app ./cmd/routelatch
+ok  	routelatch/internal/tun	1.419s
+ok  	routelatch/internal/control	1.131s
+ok  	routelatch/internal/app	19.253s
+ok  	routelatch/cmd/routelatch	2.329s
+$ go test -count=1 ./internal/acceptance
+ok  	routelatch/internal/acceptance	118.309s

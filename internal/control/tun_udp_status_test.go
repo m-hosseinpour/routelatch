@@ -160,6 +160,44 @@ func TestStatusUDPEngineDownWindows(t *testing.T) {
 	}
 }
 
+// TestStatusUDPOnBlockEngineDownSurvivesRecovery pins the lease-backed blocked
+// window: after the engine restarts and the probe recovers to proxied, the
+// drop is still visible as tun_udp_blocked for the documented 60s, then it
+// expires. The current route is proxied, so status never claims blocked.
+func TestStatusUDPOnBlockEngineDownSurvivesRecovery(t *testing.T) {
+	now := time.Date(2026, 11, 29, 11, 30, 0, 0, time.UTC)
+	closed := contract.TunEngineDown{
+		Since: now.Add(-20 * time.Second), Until: now.Add(-5 * time.Second),
+		Route: contract.TunUDPRouteBlocked, Count: 1,
+	}
+	rt := tunOnWithUDPMode(contract.UDPModeOnBlock, contract.TunUDPView{
+		Route: contract.TunUDPRouteProxied, State: contract.TunUDPStateApplied,
+		Last:       contract.TunUDPLast{Route: contract.TunUDPRouteProxied, Switches: 2},
+		EngineDown: &closed, BlockedEngineDown: 3,
+	})
+	svc, _, _, ctx := newTunService(t, rt)
+	svc.now = func() time.Time { return now }
+	status, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Tun.UDP != contract.TunUDPProxied {
+		t.Fatalf("tun UDP after recovery = %v, want proxied", status.Tun.UDP)
+	}
+	if !warningsContain(status.Warnings, string(contract.UDPWarningTunBlocked)) {
+		t.Fatalf("warnings = %v, want tun_udp_blocked from the closed lease window", status.Warnings)
+	}
+
+	svc.now = func() time.Time { return now.Add(61 * time.Second) }
+	status, err = svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warningsContain(status.Warnings, string(contract.UDPWarningTunBlocked)) {
+		t.Fatalf("warnings = %v, want the blocked window to expire after 60s", status.Warnings)
+	}
+}
+
 // TestStatusUDPOnBlockEngineDownIsBlockedNotDirect pins the chosen reading of
 // the two contract clauses: on-block never switches to direct; the rule is
 // rl-block, the path is reported blocked and the drop warning is truthful.

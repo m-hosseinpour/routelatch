@@ -1,0 +1,104 @@
+=== RUN   TestTunEngineUDPMatrix
+    udp_matrix_integration_test.go:807: fixture default route: was "default via 172.17.0.1 dev eth0", now "default via 198.51.106.2 dev rlmath89"
+    udp_matrix_integration_test.go:899: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:899: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:899: route state: ip -6 route get 2001:db8:51:100::2 -> 2001:db8:51:100::2 from :: dev rl-tun0 src fc00::1 metric 1024 pref medium
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-ip
+    udp_matrix_integration_test.go:915: on-block approved IP: proxied datagram arrived at sink B 2ms after send
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-quic-domain
+    udp_matrix_integration_test.go:927: QUIC Initial SNI "approved.invalid" was approved by policy and carried through the pool exit
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-ipv6
+    udp_matrix_integration_test.go:934: approved IPv6 UDP target was carried through the pool exit (redirect to sink B)
+=== RUN   TestTunEngineUDPMatrix/on-block/engine-down
+    udp_matrix_integration_test.go:945: on-block engine kill -> rl-block route in 597.793005ms
+    udp_matrix_integration_test.go:984: blocked_engine_down=3 after 3 datagrams while the engine was dead
+    udp_matrix_integration_test.go:985: engine kill -> blocked route measured at 1.222666086s; no datagram reached direct or proxied sinks
+=== RUN   TestTunEngineUDPMatrix/dns-and-system-resolver
+=== RUN   TestTunEngineUDPMatrix/on-block/engine-recovery
+    udp_matrix_integration_test.go:1010: first status after engine restart: tun.udp=blocked udp_state=applied warnings=[tun_dns_direct tun_udp_blocked udp_unapproved_direct udp_ech_ip_only]
+    udp_matrix_integration_test.go:1042: recovery restored the proxied route; the same source-port flow moved back to sink B
+=== RUN   TestTunEngineUDPMatrix/off/direct-and-0x07
+    udp_matrix_integration_test.go:1098: off: same-source-port flow left directly; SOCKS UDP ASSOCIATE answered 0x07
+=== RUN   TestTunEngineUDPMatrix/off/latency
+    udp_matrix_integration_test.go:1104: off first-datagram to direct sink: [509.696µs 533.752µs 363.494µs 580.252µs 569.254µs] (median 533.752µs)
+    udp_matrix_integration_test.go:1110: off first DNS/53 datagram to direct sink: [752.569µs 276.579µs 951.975µs 676.395µs 468.897µs] (median 676.395µs)
+    udp_matrix_integration_test.go:1117: off IPv6 UDP left directly to the dual-stack sink
+=== RUN   TestTunEngineUDPMatrix/on-block/switch-back
+    udp_matrix_integration_test.go:1138: off->on-block: the same source-port flow moved to the proxied route (flushed_flows=18)
+=== RUN   TestTunEngineUDPMatrix/on-fallback/engine-down-and-recovery
+    udp_matrix_integration_test.go:1155: on-fallback engine kill -> direct route in 973.3491ms
+    udp_matrix_integration_test.go:1197: on-fallback recovery restored proxied; the same source-port flow moved back to sink B
+=== RUN   TestTunEngineUDPMatrix/on-fallback/window-survives-service-restart
+    udp_matrix_integration_test.go:1223: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:1223: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:1223: route state: ip -6 route get 2001:db8:51:100::2 -> 2001:db8:51:100::2 from :: dev rl-tun0 src fc00::1 metric 1024 pref medium
+    udp_matrix_integration_test.go:1263: window survived the service restart: count=3, direct fallback kept working with the engine dead, recovery restored proxied
+--- PASS: TestTunEngineUDPMatrix (9.67s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-ip (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-quic-domain (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-ipv6 (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/engine-down (1.22s)
+    --- PASS: TestTunEngineUDPMatrix/dns-and-system-resolver (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/engine-recovery (0.89s)
+    --- PASS: TestTunEngineUDPMatrix/off/direct-and-0x07 (0.35s)
+    --- PASS: TestTunEngineUDPMatrix/off/latency (0.12s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/switch-back (0.28s)
+    --- PASS: TestTunEngineUDPMatrix/on-fallback/engine-down-and-recovery (3.28s)
+    --- PASS: TestTunEngineUDPMatrix/on-fallback/window-survives-service-restart (2.09s)
+=== RUN   TestTunEngineUDPMatrix
+    udp_matrix_integration_test.go:807: fixture default route: was "default via 172.17.0.1 dev eth0", now "default via 198.51.106.2 dev rlmath89"
+    udp_matrix_integration_test.go:899: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:899: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:899: route state: ip -6 route get 2001:db8:51:100::2 -> 2001:db8:51:100::2 from :: dev rl-tun0 src fc00::1 metric 1024 pref medium
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-ip
+    udp_matrix_integration_test.go:915: on-block approved IP: proxied datagram arrived at sink B 2ms after send
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-quic-domain
+    udp_matrix_integration_test.go:927: QUIC Initial SNI "approved.invalid" was approved by policy and carried through the pool exit
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-ipv6
+    udp_matrix_integration_test.go:934: approved IPv6 UDP target was carried through the pool exit (redirect to sink B)
+=== RUN   TestTunEngineUDPMatrix/on-block/engine-down
+    udp_matrix_integration_test.go:945: on-block engine kill -> rl-block route in 623.756284ms
+    udp_matrix_integration_test.go:984: blocked_engine_down=3 after 3 datagrams while the engine was dead
+    udp_matrix_integration_test.go:985: engine kill -> blocked route measured at 1.248850792s; no datagram reached direct or proxied sinks
+=== RUN   TestTunEngineUDPMatrix/dns-and-system-resolver
+=== RUN   TestTunEngineUDPMatrix/on-block/engine-recovery
+    udp_matrix_integration_test.go:1010: first status after engine restart: tun.udp=blocked udp_state=applied warnings=[tun_dns_direct tun_udp_blocked udp_unapproved_direct udp_ech_ip_only]
+    udp_matrix_integration_test.go:1042: recovery restored the proxied route; the same source-port flow moved back to sink B
+=== RUN   TestTunEngineUDPMatrix/off/direct-and-0x07
+    udp_matrix_integration_test.go:1098: off: same-source-port flow left directly; SOCKS UDP ASSOCIATE answered 0x07
+=== RUN   TestTunEngineUDPMatrix/off/latency
+    udp_matrix_integration_test.go:1104: off first-datagram to direct sink: [705.691µs 705.484µs 794.953µs 680.372µs 552.27µs] (median 705.484µs)
+    udp_matrix_integration_test.go:1110: off first DNS/53 datagram to direct sink: [493.295µs 436.72µs 554.801µs 569.791µs 586.895µs] (median 554.801µs)
+    udp_matrix_integration_test.go:1117: off IPv6 UDP left directly to the dual-stack sink
+=== RUN   TestTunEngineUDPMatrix/on-block/switch-back
+    udp_matrix_integration_test.go:1138: off->on-block: the same source-port flow moved to the proxied route (flushed_flows=18)
+=== RUN   TestTunEngineUDPMatrix/on-fallback/engine-down-and-recovery
+    udp_matrix_integration_test.go:1155: on-fallback engine kill -> direct route in 994.284412ms
+    udp_matrix_integration_test.go:1197: on-fallback recovery restored proxied; the same source-port flow moved back to sink B
+=== RUN   TestTunEngineUDPMatrix/on-fallback/window-survives-service-restart
+    udp_matrix_integration_test.go:1223: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:1223: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:1223: route state: ip -6 route get 2001:db8:51:100::2 -> 2001:db8:51:100::2 from :: dev rl-tun0 src fc00::1 metric 1024 pref medium
+    udp_matrix_integration_test.go:1263: window survived the service restart: count=3, direct fallback kept working with the engine dead, recovery restored proxied
+--- PASS: TestTunEngineUDPMatrix (9.18s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-ip (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-quic-domain (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-ipv6 (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/engine-down (1.25s)
+    --- PASS: TestTunEngineUDPMatrix/dns-and-system-resolver (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/engine-recovery (0.89s)
+    --- PASS: TestTunEngineUDPMatrix/off/direct-and-0x07 (0.33s)
+    --- PASS: TestTunEngineUDPMatrix/off/latency (0.12s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/switch-back (0.28s)
+    --- PASS: TestTunEngineUDPMatrix/on-fallback/engine-down-and-recovery (2.81s)
+    --- PASS: TestTunEngineUDPMatrix/on-fallback/window-survives-service-restart (2.08s)
+PASS
+ok  	routelatch/internal/tun	18.866s

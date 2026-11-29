@@ -1,0 +1,80 @@
+$ uname -a
+Linux 9c0f98305560 7.0.0-44-generic #44-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov  6 02:38:04 UTC 2026 x86_64 GNU/Linux
+$ cat /etc/os-release | head -2
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+NAME="Ubuntu"
+$ ip -V
+ip utility, iproute2-6.19.0, libbpf 1.6.3
+$ lsns -t net -o NS,TYPE,NPROCS,PID,COMMAND
+        NS TYPE NPROCS PID COMMAND
+4026533796 net       4   1 sh -c \x0a    {\x0a      echo "$ uname -a"; uname -a\x0a      echo "$ cat /etc/os-release | head -2"; head -2 /etc/os-release\x0a      echo "$ ip -V"; ip -V\x0a      echo "$ lsns -t net -o NS,TYPE,NPROCS,PID,COMMAND"; lsns -t net -o NS,TYPE,NPROCS,PID,COMMAND\x0a      echo "$ grep CapEff /proc/self/status"; grep CapEff /proc/self/status\x0a      echo "$ ip link show"; ip link show\x0a      echo "$ ip route show"; ip route show\x0a      echo "$ ip -6 route show"; ip -6 route show\x0a      echo "$ test -e /dev/net/tun && echo /dev/net/tun present"\x0a      test -e /dev/net/tun && echo /dev/net/tun present\x0a    } 2>&1 | sed "s#<repo>#<repo>#g; s#<goroot>#<goroot>#g; s#<gomodcache>#<gomodcache>#g"\x0a    go test -modfile=.build/xray-core/overlay.mod -mod=readonly -overlay=.build/xray-core/overlay.json -count=1 -run "^(TestTunIntegration|TestTunEngineIntegration|TestTunEngineUDPMatrix)$" -v ./internal/tun 2>&1 | sed "s#<repo>#<repo>#g; s#<goroot>#<goroot>#g; s#<gomodcache>#<gomodcache>#g"\x0a  
+$ grep CapEff /proc/self/status
+CapEff:	000001ffffffffff
+$ ip link show
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
+    link/loopback <mac> brd <mac>
+2: eth0@if59: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default 
+    link/ether <mac> brd <mac> link-netnsid 0
+$ ip route show
+default via 172.17.0.1 dev eth0 
+172.17.0.0/16 dev eth0 proto kernel scope link src 172.17.0.2 
+$ ip -6 route show
+$ test -e /dev/net/tun && echo /dev/net/tun present
+/dev/net/tun present
+=== RUN   TestTunEngineIntegration
+--- PASS: TestTunEngineIntegration (0.39s)
+=== RUN   TestTunIntegration
+--- PASS: TestTunIntegration (1.59s)
+=== RUN   TestTunEngineUDPMatrix
+    udp_matrix_integration_test.go:807: fixture default route: was "default via 172.17.0.1 dev eth0", now "default via 198.51.106.2 dev rlmath161"
+    udp_matrix_integration_test.go:899: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:899: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:899: route state: ip -6 route get 2001:db8:51:100::2 -> 2001:db8:51:100::2 from :: dev rl-tun0 src fc00::1 metric 1024 pref medium
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-ip
+    udp_matrix_integration_test.go:915: on-block approved IP: proxied datagram arrived at sink B 2ms after send
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-quic-domain
+    udp_matrix_integration_test.go:927: QUIC Initial SNI "approved.invalid" was approved by policy and carried through the pool exit
+=== RUN   TestTunEngineUDPMatrix/on-block/pool-ipv6
+    udp_matrix_integration_test.go:934: approved IPv6 UDP target was carried through the pool exit (redirect to sink B)
+=== RUN   TestTunEngineUDPMatrix/on-block/engine-down
+    udp_matrix_integration_test.go:945: on-block engine kill -> rl-block route in 643.657426ms
+    udp_matrix_integration_test.go:984: blocked_engine_down=3 after 3 datagrams while the engine was dead
+    udp_matrix_integration_test.go:985: engine kill -> blocked route measured at 1.269258633s; no datagram reached direct or proxied sinks
+=== RUN   TestTunEngineUDPMatrix/dns-and-system-resolver
+=== RUN   TestTunEngineUDPMatrix/on-block/engine-recovery
+    udp_matrix_integration_test.go:1010: first status after engine restart: tun.udp=blocked udp_state=applied warnings=[tun_dns_direct tun_udp_blocked udp_unapproved_direct udp_ech_ip_only]
+    udp_matrix_integration_test.go:1042: recovery restored the proxied route; the same source-port flow moved back to sink B
+=== RUN   TestTunEngineUDPMatrix/off/direct-and-0x07
+    udp_matrix_integration_test.go:1098: off: same-source-port flow left directly; SOCKS UDP ASSOCIATE answered 0x07
+=== RUN   TestTunEngineUDPMatrix/off/latency
+    udp_matrix_integration_test.go:1104: off first-datagram to direct sink: [1.093054ms 746.916µs 676.091µs 722.063µs 608.693µs] (median 722.063µs)
+    udp_matrix_integration_test.go:1110: off first DNS/53 datagram to direct sink: [759.996µs 746.305µs 569.16µs 543.786µs 494.027µs] (median 569.16µs)
+    udp_matrix_integration_test.go:1117: off IPv6 UDP left directly to the dual-stack sink
+=== RUN   TestTunEngineUDPMatrix/on-block/switch-back
+    udp_matrix_integration_test.go:1138: off->on-block: the same source-port flow moved to the proxied route (flushed_flows=18)
+=== RUN   TestTunEngineUDPMatrix/on-fallback/engine-down-and-recovery
+    udp_matrix_integration_test.go:1155: on-fallback engine kill -> direct route in 976.008569ms
+    udp_matrix_integration_test.go:1197: on-fallback recovery restored proxied; the same source-port flow moved back to sink B
+=== RUN   TestTunEngineUDPMatrix/on-fallback/window-survives-service-restart
+    udp_matrix_integration_test.go:1223: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:1223: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 
+            cache
+    udp_matrix_integration_test.go:1223: route state: ip -6 route get 2001:db8:51:100::2 -> 2001:db8:51:100::2 from :: dev rl-tun0 src fc00::1 metric 1024 pref medium
+    udp_matrix_integration_test.go:1263: window survived the service restart: count=3, direct fallback kept working with the engine dead, recovery restored proxied
+--- PASS: TestTunEngineUDPMatrix (9.72s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-ip (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-quic-domain (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/pool-ipv6 (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/engine-down (1.27s)
+    --- PASS: TestTunEngineUDPMatrix/dns-and-system-resolver (0.27s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/engine-recovery (0.89s)
+    --- PASS: TestTunEngineUDPMatrix/off/direct-and-0x07 (0.34s)
+    --- PASS: TestTunEngineUDPMatrix/off/latency (0.12s)
+    --- PASS: TestTunEngineUDPMatrix/on-block/switch-back (0.28s)
+    --- PASS: TestTunEngineUDPMatrix/on-fallback/engine-down-and-recovery (3.29s)
+    --- PASS: TestTunEngineUDPMatrix/on-fallback/window-survives-service-restart (2.10s)
+PASS
+ok  	routelatch/internal/tun	11.706s

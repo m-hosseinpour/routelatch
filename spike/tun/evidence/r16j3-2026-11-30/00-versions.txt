@@ -1,0 +1,17 @@
+$ docker version --format ...
+docker client 29.10.1 server 29.10.1
+$ docker image inspect rl-tun-spike:base ubuntu:26.04
+rl-tun-spike:base id=sha256:cbf0ea967ebe733c1072a3ba64e0816e609098b8e1dd98108d083ef9f909c13a created=2026-11-26T23:13:10.230318358+03:30
+ubuntu:26.04 id=sha256:f144425ff09be612d6d9ad965196e9cdc23dae1f42110a8a11a3e9a8198759f7 created=2026-09-27T10:24:08.083210225Z
+$ uname -a (host kernel)
+Linux <host> 7.0.0-44-generic #44-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov  6 02:38:04 UTC 2026 x86_64 GNU/Linux
+$ <goroot>/bin/go version
+go version go1.27.4 linux/amd64
+$ git rev-parse HEAD
+0a0125529219a71ad572ca8b3dfbffd027194afc
+$ git status --short
+ M internal/control/tun_udp_status_test.go
+ M internal/control/udp.go
+?? internal/tun/quic_fixture_test.go
+?? internal/tun/udp_matrix_integration_test.go
+?? spike/tun/evidence/r16j3-2026-11-30/

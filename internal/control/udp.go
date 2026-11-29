@@ -227,7 +227,16 @@ func (s *Service) udpStatusWarnings(snap contract.Snapshot, tun *contract.TunSta
 		if tun.UDPState == contract.TunUDPStateMismatch {
 			set[contract.UDPWarningTunModeMismatch] = true
 		}
-		if tun.UDP == contract.TunUDPBlocked || tun.UDPAppliedRoute == contract.TunUDPRouteUnknown {
+		// The blocked path is a statement about the route the service applied
+		// and, for the documented 60s window, about the blocked engine-down
+		// episode it just left. On-block recovers to proxied as soon as the
+		// probe succeeds; the drop is still real and must be visible in the
+		// first status after an engine restart, rebuilt from the lease record
+		// (docs/contracts.md §11.2, §11.9 row 20).
+		blockedWindow := mode == contract.UDPModeOnBlock && tun.EngineDown != nil &&
+			tun.EngineDown.Route == contract.TunUDPRouteBlocked &&
+			(tun.EngineDown.Active() || now.Sub(tun.EngineDown.Until) <= udpWarningWindow)
+		if tun.UDP == contract.TunUDPBlocked || tun.UDPAppliedRoute == contract.TunUDPRouteUnknown || blockedWindow {
 			set[contract.UDPWarningTunBlocked] = true
 		}
 		if tun.UDP == contract.TunUDPDirect && mode != contract.UDPModeOff &&
