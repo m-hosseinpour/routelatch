@@ -381,6 +381,30 @@ func TestProofIsSetOnceAndExitFollowsTheServingAttempt(t *testing.T) {
 	}
 }
 
+// TestSetDecisionKeepsTheSameHandle covers the SOCKS5 UDP fallback path: the
+// route change updates the existing entry instead of registering a second one.
+func TestSetDecisionKeepsTheSameHandle(t *testing.T) {
+	r := conns.New()
+	h := mustRegister(t, r, spec("c-1", contract.RoutePool, 1))
+	h.SetExit("x-1")
+	h.SetDecision(contract.Decision{
+		Mode: contract.ModeTargeted, Class: contract.ClassApproved,
+		Route: contract.RouteDirect, Reason: "udp_direct_fallback", PolicyVersion: 1,
+	})
+	h.SetExit("")
+
+	snap := r.Snapshot()
+	if len(snap) != 1 || snap[0].ID != "c-1" {
+		t.Fatalf("snapshot = %+v, want the same single handle", snap)
+	}
+	if snap[0].Route != contract.RouteDirect || snap[0].Reason != "udp_direct_fallback" {
+		t.Fatalf("decision = %+v, want the updated direct fallback", snap[0])
+	}
+	if snap[0].Exit != "" {
+		t.Fatalf("exit = %q, want it cleared for a direct fallback flow", snap[0].Exit)
+	}
+}
+
 func TestClosedHandleIsNotReusable(t *testing.T) {
 	r := conns.New()
 	h := mustRegister(t, r, spec("c-1", contract.RouteDirect, 1))

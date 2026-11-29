@@ -509,6 +509,10 @@ type ConfigData struct {
 	Path   string          `json:"path"`
 	Values contract.Config `json:"values"`
 	Notice string          `json:"notice,omitempty"`
+	// Closed is the close evidence a live `config set udp_mode` produces, in
+	// the same shape as the mode/rule operations; other keys close nothing and
+	// omit it.
+	Closed *CloseData `json:"closed,omitempty"`
 }
 
 func (s *Service) configGet() (ConfigData, error) {

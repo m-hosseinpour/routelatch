@@ -72,8 +72,13 @@ type ConnInfo struct {
 //     Close is the only way to unblock their copies.
 //   - SetExit records the exit currently serving the connection. It may be
 //     called again when a pre-byte CONNECT failover switches exits; the last
-//     non-empty value is authoritative, so a sweep can identify the live
-//     tunnel by the exit it actually uses.
+//     value is authoritative, so a sweep can identify the live tunnel by the
+//     exit it actually uses. An empty value clears it when a still-open flow
+//     stops using that exit (a SOCKS5 UDP flow falling back to direct).
+//   - SetDecision replaces the recorded Decision when a live connection's
+//     route changes without a new dial (SOCKS5 UDP on-fallback moves the same
+//     flow to direct). The ID and start time stay; the last value is
+//     authoritative for status and a sweep. It is ignored after Close.
 //   - SetProof is called once, immediately after PoolDial returns and before
 //     the first byte is copied, so status and logs can report confirmed vs
 //     accepted. On a failover-capable HTTP CONNECT the frontend calls it when
@@ -90,6 +95,7 @@ type ConnHandle interface {
 	SetUpstream(net.Conn) error
 	SetExit(ExitID)
 	SetProof(ProofClass)
+	SetDecision(Decision)
 	Close() error
 }
 

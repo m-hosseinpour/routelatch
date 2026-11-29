@@ -328,6 +328,120 @@ func TestUDPOnFallbackPoolLimitGoesDirectOnce(t *testing.T) {
 	}
 }
 
+// TestUDPQueuedDatagramAfterExternalCloseDropped is the regression for the
+// close-then-send panic: a datagram already in the flow queue, or one handed to
+// send after a sweep/control-conn close, must be dropped instead of writing to
+// a nil route handle.
+func TestUDPQueuedDatagramAfterExternalCloseDropped(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpDirect.server = echo
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RouteDirect, PolicyVersion: 1}, nil
+		}
+	})
+	s.f.udpIdle = time.Minute
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.28:9999"), []byte("first"))
+	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 1 }, "flow")
+
+	assoc := s.f.lookupUDPAssociation(uint16(relay.Port))
+	if assoc == nil {
+		t.Fatal("association not registered")
+	}
+	assoc.mu.Lock()
+	var fl *udpFlow
+	for _, candidate := range assoc.flows {
+		fl = candidate
+	}
+	assoc.mu.Unlock()
+	if fl == nil {
+		t.Fatal("flow not registered")
+	}
+	for i := 0; i < contract.UDPFlowQueueDepth; i++ {
+		fl.enqueue([]byte("queued"))
+	}
+	fl.close()
+	if fl.send([]byte("late")) {
+		t.Fatal("send after an external close reported success")
+	}
+	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "closed flow")
+}
+
+// TestUDPOnFallbackMigrationKeepsOneHandle pins §11.4: a flow that falls back
+// from pool to direct keeps exactly one ConnHandle for its whole life, with the
+// decision/reason and exit updated on that same entry.
+func TestUDPOnFallbackMigrationKeepsOneHandle(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnFallback
+		s.udpDirect.server = echo
+		s.udpEngine.payload = 3 // the pooled flow rejects anything larger
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.29:9999"), []byte("hello"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "hello" {
+		t.Fatalf("fallback reply = %q, want the triggering datagram delivered", got)
+	}
+	waitFor(t, time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterPolicyFallbacks) == 1
+	}, "policy_fallbacks")
+	if got := s.registry.handleCount(); got != 1 {
+		t.Fatalf("registry handles = %d, want exactly one for the flow's life", got)
+	}
+	if got := len(s.registry.allSpecs()); got != 1 {
+		t.Fatalf("registry registrations = %d, want 1", got)
+	}
+	infos := s.registry.Snapshot()
+	if len(infos) != 1 {
+		t.Fatalf("snapshot = %+v, want one entry", infos)
+	}
+	if infos[0].Route != contract.RouteDirect || infos[0].Reason != UDPDirectFallbackReason {
+		t.Fatalf("handle decision = %s/%s, want direct/%s", infos[0].Route, infos[0].Reason, UDPDirectFallbackReason)
+	}
+	if infos[0].Exit != "" {
+		t.Fatalf("fallback handle still names exit %q", infos[0].Exit)
+	}
+	if s.udpDirect.count() != 1 || s.udpEngine.count() != 1 {
+		t.Fatalf("routes direct=%d engine=%d, want 1/1", s.udpDirect.count(), s.udpEngine.count())
+	}
+}
+
+// TestUDPECHIdentityReason pins §11.9 row 5: an IP-only identity that a sniff
+// could not prove (ECH/unknown version/incomplete Initial) reports
+// udp_ech_ip_only in targeted mode instead of the generic unapproved reason.
+func TestUDPECHIdentityReason(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpDirect.server = echo
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Mode: contract.ModeTargeted, Route: contract.RouteDirect,
+				Reason: contract.ReasonUnapproved, PolicyVersion: 1}, nil
+		}
+		s.udpSniff = func() UDPSniffer { return &testSniffer{deferDone: 1} }
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.31:443"), []byte("quic"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "quic" {
+		t.Fatalf("ip-only reply = %q", got)
+	}
+	specs := s.registry.allSpecs()
+	if len(specs) != 1 {
+		t.Fatalf("registry specs = %+v, want one", specs)
+	}
+	if specs[0].Decision.Reason != UDPECHIPOnlyReason {
+		t.Fatalf("reason = %s, want %s", specs[0].Decision.Reason, UDPECHIPOnlyReason)
+	}
+}
+
 func TestUDPOnFallbackCapabilityGapGoesDirect(t *testing.T) {
 	echo := startUDPEcho(t)
 	s := newStack(t, func(s *testStack) {
@@ -356,12 +470,14 @@ func TestUDPOnFallbackCapabilityGapGoesDirect(t *testing.T) {
 
 func TestUDPPayloadLimitBlockAndFallback(t *testing.T) {
 	for _, tt := range []struct {
-		mode        contract.UDPMode
-		wantDirect  int
-		wantBlocked uint64
+		mode          contract.UDPMode
+		wantDirect    int
+		wantBlocked   uint64
+		wantFallbacks uint64
+		wantWarning   contract.UDPWarning
 	}{
-		{contract.UDPModeOnBlock, 0, 1},
-		{contract.UDPModeOnFallback, 1, 1},
+		{contract.UDPModeOnBlock, 0, 1, 0, contract.UDPWarningBlocked},
+		{contract.UDPModeOnFallback, 1, 0, 1, contract.UDPWarningDirectFallback},
 	} {
 		t.Run(string(tt.mode), func(t *testing.T) {
 			echo := startUDPEcho(t)
@@ -376,17 +492,57 @@ func TestUDPPayloadLimitBlockAndFallback(t *testing.T) {
 			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
 			payload := make([]byte, contract.UDPPayloadIPv4+1)
 			sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.17:9999"), payload)
+			if tt.mode == contract.UDPModeOnFallback {
+				// The direct attempt delivers the same oversized datagram, so it
+				// is a visible policy fallback, not a blocked payload.
+				if _, got := readUDPReply(t, client, 3*time.Second); len(got) != len(payload) {
+					t.Fatalf("fallback reply length = %d, want %d", len(got), len(payload))
+				}
+			}
 			waitFor(t, time.Second, func() bool {
-				return s.udpCounters.get(contract.UDPCounterBlockedPayload) == tt.wantBlocked
-			}, "blocked_payload")
+				return s.udpCounters.get(contract.UDPCounterPolicyFallbacks) == tt.wantFallbacks &&
+					s.udpCounters.get(contract.UDPCounterBlockedPayload) == tt.wantBlocked
+			}, "payload counters")
 			if s.udpDirect.count() != tt.wantDirect {
 				t.Fatalf("direct = %d, want %d", s.udpDirect.count(), tt.wantDirect)
 			}
 			if tt.mode == contract.UDPModeOnBlock && s.udpEngine.count() != 0 {
 				t.Fatalf("on-block oversized datagram opened a pool flow")
 			}
+			if !hasUDPWarning(s.warnings(), tt.wantWarning) {
+				t.Fatalf("warnings = %v, want %s", s.warnings(), tt.wantWarning)
+			}
 		})
 	}
+}
+
+// TestUDPOnFallbackPayloadDirectRejected pins §11.8: when the direct attempt
+// rejects an over-cap datagram, the drop is blocked_payload (not a silent
+// fallback and not blocked_direct_rejected).
+func TestUDPOnFallbackPayloadDirectRejected(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnFallback
+		s.udpDirect.server = echo
+		s.udpDirect.writeErr = errors.New("message too long")
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.27:9999"),
+		make([]byte, contract.UDPPayloadIPv4+1))
+	waitFor(t, time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterBlockedPayload) == 1
+	}, "blocked_payload after direct rejection")
+	if got := s.udpCounters.get(contract.UDPCounterBlockedDirectRejected); got != 0 {
+		t.Fatalf("blocked_direct_rejected = %d, want 0 for an over-cap direct rejection", got)
+	}
+	if got := s.udpCounters.get(contract.UDPCounterPolicyFallbacks); got != 1 {
+		t.Fatalf("policy_fallbacks = %d, want 1", got)
+	}
+	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "rejected flow closes")
 }
 
 func TestUDPDNS53AlwaysDirect(t *testing.T) {

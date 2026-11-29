@@ -171,6 +171,50 @@ func TestUDPStatusAndStateDoNotExposeDestination(t *testing.T) {
 	}
 }
 
+// TestConfigSetUDPModeClearsLoadWarnings pins §11.2: a successful
+// `config set udp_mode` resolves the stale udp_mode_invalid/udp_mode_migrated
+// load notices, so status stops reporting them without a restart.
+func TestConfigSetUDPModeClearsLoadWarnings(t *testing.T) {
+	ctx := context.Background()
+	st, paths := newServiceStore(t)
+	raw := []byte(`{"schema_version":2,"udp_enabled":true,"udp_mode":"bogus"}`)
+	if err := os.WriteFile(paths.Config, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := newTestService(t, st, paths)
+
+	warnings := st.Residue().ConfigWarnings
+	has := func(want contract.UDPWarning) bool {
+		for _, got := range warnings {
+			if got == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(contract.UDPWarningModeInvalid) || !has(contract.UDPWarningModeMigrated) {
+		t.Fatalf("load warnings = %v, want both udp_mode_invalid and udp_mode_migrated", warnings)
+	}
+
+	if _, err := svc.configSet(ctx, "udp_mode", "on-fallback"); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Residue().ConfigWarnings; len(got) != 0 {
+		t.Fatalf("warnings after a successful set = %v, want none", got)
+	}
+	status, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stale := range []contract.UDPWarning{
+		contract.UDPWarningModeInvalid, contract.UDPWarningModeMigrated,
+	} {
+		if warningsContain(status.Warnings, string(stale)) {
+			t.Fatalf("status still reports %s after a successful set: %v", stale, status.Warnings)
+		}
+	}
+}
+
 func TestUDPSweepKeepsFallbackFlowByReason(t *testing.T) {
 	st, paths := newServiceStore(t)
 	svc := newTestService(t, st, paths)

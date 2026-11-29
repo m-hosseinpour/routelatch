@@ -659,10 +659,14 @@ type udpFlow struct {
 	in     chan []byte
 
 	// decision is written by the flow goroutine only; mu protects the fields a
-	// close or a mode switch reads concurrently.
+	// close or a mode switch reads concurrently. close is the single owner of
+	// the live-route invariant: it sets closed and route=none with the route
+	// handles nil, all under mu, so a datagram that races an external close is
+	// dropped instead of reaching a half-cleared route.
 	mu       sync.Mutex
 	decision contract.Decision
 	fallback bool
+	closed   bool
 
 	policyDst  contract.Destination
 	route      udpRoute
@@ -694,10 +698,14 @@ func (fl *udpFlow) enqueue(payload []byte) {
 	default:
 		// Queue overflow drops the datagram and is counted without a
 		// destination. The flow's route decides which documented pool/direct
-		// counter names the drop.
+		// counter names the drop. A flow already closed by a sweep or the
+		// association counts only the close (CloseReport), not a datagram.
 		fl.mu.Lock()
-		route := fl.route
+		route, closed := fl.route, fl.closed
 		fl.mu.Unlock()
+		if closed {
+			return
+		}
 		switch route {
 		case udpRouteDirect:
 			fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
@@ -715,11 +723,11 @@ func (fl *udpFlow) isFallback() bool {
 
 func (fl *udpFlow) run() {
 	defer fl.close()
-	policyDst, pending, ok := fl.sniff()
+	policyDst, pending, ipOnly, ok := fl.sniff()
 	if !ok {
 		return
 	}
-	if !fl.admit(policyDst, pending) {
+	if !fl.admit(policyDst, pending, ipOnly) {
 		return
 	}
 	for _, datagram := range pending {
@@ -771,20 +779,23 @@ func (fl *udpFlow) touch() {
 
 // sniff buffers the first datagrams of an IP-header flow until the engine's
 // QUIC sniffer proves a domain or the 4-datagram/8KiB/10ms budget expires. An
-// explicit domain header is already an identity and is not sniffed.
-func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool) {
+// explicit domain header is already an identity and is not sniffed. The final
+// bool reports an IP-only identity: a sniff was attempted but ECH, an unknown
+// version or an incomplete/split Initial left no provable domain, so the outer
+// SNI is never used (docs/contracts.md §11.6).
+func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool, bool) {
 	var first []byte
 	select {
 	case first = <-fl.in:
 	case <-fl.ctx.Done():
-		return contract.Destination{}, nil, false
+		return contract.Destination{}, nil, false, false
 	}
 	if fl.head.Kind == contract.DestDomain || fl.f.opts.NewSniffer == nil {
-		return fl.head, [][]byte{first}, true
+		return fl.head, [][]byte{first}, false, true
 	}
 	sn := fl.f.opts.NewSniffer()
 	if sn == nil {
-		return fl.head, [][]byte{first}, true
+		return fl.head, [][]byte{first}, false, true
 	}
 	pending := [][]byte{first}
 	res := sn.Offer(first)
@@ -803,25 +814,25 @@ func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool) {
 			res = sn.Finish()
 		case <-fl.ctx.Done():
 			timer.Stop()
-			return contract.Destination{}, nil, false
+			return contract.Destination{}, nil, false, false
 		}
 		timer.Stop()
 	}
 	if res.Domain == "" {
-		return fl.head, pending, true
+		return fl.head, pending, true, true
 	}
 	authority := net.JoinHostPort(res.Domain, strconv.Itoa(int(fl.head.Port)))
 	policy, err := routing.NormalizeDestination(authority)
 	if err != nil || policy.Kind != contract.DestDomain {
-		return fl.head, pending, true
+		return fl.head, pending, true, true
 	}
-	return policy, pending, true
+	return policy, pending, false, true
 }
 
 // admit decides the policy destination, opens exactly one route and registers
 // the flow. No route other than the selected one is ever attempted, and there
 // is no second-exit failover.
-func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte) bool {
+func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIPOnly bool) bool {
 	mode := fl.f.udpModeValue()
 	if mode == contract.UDPModeOff {
 		return false
@@ -844,35 +855,46 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte) bool 
 	}
 
 	// A payload above the pooled cap is a pool-path limitation. on-block drops
-	// the oversized datagrams; on-fallback moves the whole flow to direct and
-	// pins it there.
+	// the oversized datagrams and counts blocked_payload; on-fallback moves the
+	// whole flow to direct and pins it there, which is a visible policy
+	// fallback (one flow count + warning) and not a blocked payload when the
+	// direct attempt accepts the datagram. blocked_payload is only counted when
+	// the direct attempt itself rejects that datagram (send).
 	if dec.Route == contract.RoutePool {
-		kept := pending[:0]
+		kept := make([][]byte, 0, len(pending))
+		oversized := 0
 		for _, datagram := range pending {
 			if len(datagram) > pooledPayloadCap(fl.head) {
-				fl.f.count(contract.UDPCounterBlockedPayload, 1)
+				oversized++
 				continue
 			}
 			kept = append(kept, datagram)
 		}
-		if len(kept) != len(pending) {
-			if mode == contract.UDPModeOnFallback {
-				// The direct path is bounded by its own MTU; try the same
-				// datagrams there instead of dropping them.
-				dec.Route = contract.RouteDirect
-				dec.Reason = UDPDirectFallbackReason
-			} else {
-				fl.f.warn(contract.UDPWarningBlocked)
-				pending = kept
+		if oversized > 0 && mode == contract.UDPModeOnFallback {
+			// The direct path is bounded by its own MTU; try the same
+			// datagrams there instead of dropping them.
+			dec.Route = contract.RouteDirect
+			dec.Reason = UDPDirectFallbackReason
+			fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
+			fl.f.warn(contract.UDPWarningDirectFallback)
+		} else if oversized > 0 {
+			fl.f.count(contract.UDPCounterBlockedPayload, uint64(oversized))
+			fl.f.warn(contract.UDPWarningBlocked)
+			pending = kept
+			if len(pending) == 0 {
+				return false
 			}
-		}
-		if mode == contract.UDPModeOnBlock && len(pending) == 0 {
-			return false
 		}
 	}
 
 	if dec.Route == contract.RouteDirect && dec.Reason == contract.ReasonUnapproved {
-		dec.Reason = UDPUnapprovedDirectReason
+		if echIPOnly {
+			// The identity could not be proven (ECH/unknown version/incomplete
+			// Initial); the flow is IP/CIDR-only and direct in targeted mode.
+			dec.Reason = UDPECHIPOnlyReason
+		} else {
+			dec.Reason = UDPUnapprovedDirectReason
+		}
 	}
 	fl.setPolicyDst(policyDst)
 
@@ -942,6 +964,21 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte) bool 
 	}
 
 	fl.mu.Lock()
+	if fl.closed {
+		// An external close won the race while the route was being opened.
+		// close() already ran its once; release what this admit opened instead
+		// of attaching it to a flow that can never use it.
+		fl.mu.Unlock()
+		if engineFlow != nil {
+			_ = engineFlow.Close()
+		}
+		if eb != nil {
+			_ = eb.Close()
+		}
+		fl.f.untrackHandle(handle)
+		_ = handle.Close()
+		return false
+	}
 	fl.decision = dec
 	fl.fallback = dec.Reason == UDPDirectFallbackReason
 	fl.route = route
@@ -958,10 +995,23 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte) bool 
 
 // send writes one datagram on the current route. It returns false when the
 // flow is finished.
+//
+// A datagram can be queued before an external close (control-conn close, D13
+// sweep, ApplyUDPMode, Stop) and the run select can pick it over ctx.Done. The
+// route handles are cleared together with route under mu, so such a datagram is
+// dropped here instead of dereferencing a nil flow/socket.
 func (fl *udpFlow) send(datagram []byte) bool {
 	fl.mu.Lock()
-	route, engineFlow, conn := fl.route, fl.engineFlow, fl.eb
+	closed, route := fl.closed, fl.route
+	engineFlow, conn := fl.engineFlow, fl.eb
+	fallback := fl.fallback
 	fl.mu.Unlock()
+	if closed || route == udpRouteNone {
+		return false
+	}
+	if (route == udpRoutePool && engineFlow == nil) || (route == udpRouteDirect && conn == nil) {
+		return false
+	}
 	fl.touch()
 
 	switch route {
@@ -988,7 +1038,13 @@ func (fl *udpFlow) send(datagram []byte) bool {
 		}
 		if _, err := conn.Write(datagram); err != nil {
 			if fl.ctx.Err() == nil {
-				fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
+				if fallback && len(datagram) > pooledPayloadCap(fl.head) {
+					// The flow already fell back because of the pooled payload
+					// cap and direct rejected the same datagram (§11.8).
+					fl.f.count(contract.UDPCounterBlockedPayload, 1)
+				} else {
+					fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
+				}
 			}
 			return false
 		}
@@ -1000,8 +1056,18 @@ func (fl *udpFlow) send(datagram []byte) bool {
 
 // migrateDirect closes the pooled route and continues the same flow directly.
 // It is used only in on-fallback; on-block never calls it.
+//
+// The flow keeps its single registry ConnHandle for its whole life: the route
+// change updates that handle's decision/reason/exit instead of registering a
+// second might-be-stale entry, so a concurrent sweep can never count the old
+// handle as Closed for a flow that continues and the triggering datagram is
+// not stranded by a rejected re-registration (docs/contracts.md §11.4).
 func (fl *udpFlow) migrateDirect() error {
 	fl.mu.Lock()
+	if fl.closed {
+		fl.mu.Unlock()
+		return errors.New("udp flow is closed")
+	}
 	if fl.route == udpRouteDirect {
 		fl.mu.Unlock()
 		return nil
@@ -1010,7 +1076,7 @@ func (fl *udpFlow) migrateDirect() error {
 		fl.mu.Unlock()
 		return errors.New("udp flow cannot fall back")
 	}
-	oldFlow, oldHandle := fl.engineFlow, fl.handle
+	oldFlow := fl.engineFlow
 	stopWatch := fl.stopWatch
 	fl.mu.Unlock()
 
@@ -1024,41 +1090,36 @@ func (fl *udpFlow) migrateDirect() error {
 		}
 		return err
 	}
-	if oldFlow != nil {
-		_ = oldFlow.Close()
-	}
-	dec := contract.Decision{Route: contract.RouteDirect, Reason: UDPDirectFallbackReason}
+
 	fl.mu.Lock()
-	dec = fl.decision
+	if fl.closed || fl.ctx.Err() != nil {
+		// An external close won the race while the direct socket was dialed.
+		// Do not resurrect the flow: close the new socket and let the close
+		// report stand.
+		fl.mu.Unlock()
+		_ = conn.Close()
+		return errors.New("udp flow closed during fallback")
+	}
+	dec := fl.decision
 	dec.Route = contract.RouteDirect
 	dec.Reason = UDPDirectFallbackReason
-	policyDst := fl.policyDst
-	fl.mu.Unlock()
-
-	handle, ferr := fl.f.register(contract.ConnSOCKS5UDP, policyDst, dec, nil)
-	if ferr != nil {
-		_ = conn.Close()
-		if oldHandle != nil {
-			fl.f.untrackHandle(oldHandle)
-			_ = oldHandle.Close()
-		}
-		return ferr
-	}
-	if oldHandle != nil {
-		fl.f.untrackHandle(oldHandle)
-		_ = oldHandle.Close()
-	}
-
-	fl.mu.Lock()
 	fl.route = udpRouteDirect
 	fl.eb = conn
 	fl.engineFlow = nil
-	fl.handle = handle
 	fl.decision = dec
 	fl.fallback = true
 	fl.gen++
 	gen := fl.gen
+	handle := fl.handle
 	fl.mu.Unlock()
+
+	if oldFlow != nil {
+		_ = oldFlow.Close()
+	}
+	if handle != nil {
+		handle.SetDecision(dec)
+		handle.SetExit("")
+	}
 	fl.watch(handle)
 	fl.startReader(gen)
 	fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
@@ -1073,7 +1134,8 @@ func (fl *udpFlow) decisionDestination() contract.Destination {
 	return fl.policyDst
 }
 
-// policyDst is stored on the flow at admission for re-registration.
+// policyDst is stored on the flow at admission so the flow keeps the policy
+// destination that admitted it (D21, §11.4).
 func (fl *udpFlow) setPolicyDst(dst contract.Destination) {
 	fl.mu.Lock()
 	fl.policyDst = dst
@@ -1081,6 +1143,9 @@ func (fl *udpFlow) setPolicyDst(dst contract.Destination) {
 }
 
 func (fl *udpFlow) watch(handle contract.ConnHandle) {
+	if handle == nil {
+		return
+	}
 	stop := context.AfterFunc(handle.Context(), fl.cancel)
 	fl.mu.Lock()
 	fl.stopWatch = stop
@@ -1141,6 +1206,8 @@ func (fl *udpFlow) close() {
 		fl.mu.Lock()
 		stop := fl.stopWatch
 		handle, flow, conn := fl.handle, fl.engineFlow, fl.eb
+		fl.closed = true
+		fl.route = udpRouteNone
 		fl.handle, fl.engineFlow, fl.eb = nil, nil, nil
 		fl.mu.Unlock()
 		if stop != nil {

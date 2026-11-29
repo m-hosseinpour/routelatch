@@ -286,10 +286,11 @@ func TestConfigSetUDPModeRollsBackOnPersistFailure(t *testing.T) {
 	after.Close()
 }
 
-// TestApplyUDPModeClosesFallbackFlowsLive proves the live switch reaches the
-// relay through applyUDPMode: an on-fallback flow is closed when the mode moves
-// to on-block.
-func TestApplyUDPModeClosesFallbackFlowsLive(t *testing.T) {
+// TestConfigSetUDPModeClosesFallbackFlowsLive proves the live switch reaches
+// the relay through `config set udp_mode` and reports its closes in the op
+// response like the mode/rule operations: an on-fallback flow is closed when
+// the mode moves to on-block.
+func TestConfigSetUDPModeClosesFallbackFlowsLive(t *testing.T) {
 	ctx := context.Background()
 	st, paths := newServiceStore(t)
 	svc := newTestService(t, st, paths)
@@ -322,12 +323,12 @@ func TestApplyUDPModeClosesFallbackFlowsLive(t *testing.T) {
 		t.Fatalf("policy_fallbacks = %d, want 1", sink.get(contract.UDPCounterPolicyFallbacks))
 	}
 
-	report, err := svc.applyUDPMode(ctx, contract.UDPModeOnBlock)
+	data, err := svc.configSet(ctx, "udp_mode", "on-block")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Closed != 1 {
-		t.Fatalf("switch to on-block closed %d flows, want the fallback flow", report.Closed)
+	if data.Closed == nil || data.Closed.Count != 1 {
+		t.Fatalf("config set close report = %+v, want one closed flow", data.Closed)
 	}
 	waitUDPFlows(t, svc, 0)
 }

@@ -208,6 +208,11 @@ func (h *testHandle) ID() contract.ConnID            { return h.id }
 func (h *testHandle) Context() context.Context       { return h.ctx }
 func (h *testHandle) SetExit(e contract.ExitID)      { h.mu.Lock(); h.exit = e; h.mu.Unlock() }
 func (h *testHandle) SetProof(p contract.ProofClass) { h.mu.Lock(); h.proof = p; h.mu.Unlock() }
+func (h *testHandle) SetDecision(d contract.Decision) {
+	h.mu.Lock()
+	h.spec.Decision = d
+	h.mu.Unlock()
+}
 
 func (h *testHandle) SetClient(c net.Conn) error {
 	h.mu.Lock()

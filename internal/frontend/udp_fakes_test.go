@@ -126,17 +126,18 @@ func (s *testUDPSelector) calls() int {
 // testUDPDirect returns a connected UDP socket to a test server, recording the
 // requested destination so the policy/dial split can be asserted.
 type testUDPDirect struct {
-	mu     sync.Mutex
-	calls  []contract.Destination
-	server *net.UDPConn
-	err    error
-	conns  []net.Conn
+	mu       sync.Mutex
+	calls    []contract.Destination
+	server   *net.UDPConn
+	err      error
+	writeErr error
+	conns    []net.Conn
 }
 
 func (d *testUDPDirect) DialUDP(ctx context.Context, dst contract.Destination) (net.Conn, error) {
 	d.mu.Lock()
 	d.calls = append(d.calls, dst)
-	server, err := d.server, d.err
+	server, err, writeErr := d.server, d.err, d.writeErr
 	d.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -152,8 +153,20 @@ func (d *testUDPDirect) DialUDP(ctx context.Context, dst contract.Destination) (
 	d.mu.Lock()
 	d.conns = append(d.conns, conn)
 	d.mu.Unlock()
+	if writeErr != nil {
+		return &writeFailConn{Conn: conn, err: writeErr}, nil
+	}
 	return conn, nil
 }
+
+// writeFailConn fails every Write like an oversized direct datagram; reads
+// still reach the real test socket.
+type writeFailConn struct {
+	net.Conn
+	err error
+}
+
+func (c *writeFailConn) Write([]byte) (int, error) { return 0, c.err }
 
 func (d *testUDPDirect) count() int {
 	d.mu.Lock()

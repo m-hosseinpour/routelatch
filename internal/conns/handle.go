@@ -84,16 +84,28 @@ func (h *handle) adopt(c net.Conn, upstream bool) error {
 	return nil
 }
 
-// SetExit implements contract.ConnHandle. The last non-empty value is the exit
-// currently serving the connection: a pre-byte CONNECT failover replaces the
-// attempt, and a sweep must be able to identify the live tunnel by the exit it
-// is actually using (docs/contracts.md §2.2, §2.6).
+// SetExit implements contract.ConnHandle. The last value is the exit currently
+// serving the connection: a pre-byte CONNECT failover replaces the attempt, and
+// a sweep must be able to identify the live tunnel by the exit it is actually
+// using. An empty value clears it when a UDP flow falls back to direct
+// (docs/contracts.md §2.2, §2.6, §11.4).
 func (h *handle) SetExit(id contract.ExitID) {
-	if id == "" {
-		return
-	}
 	h.mu.Lock()
-	h.exit = id
+	if !h.closed {
+		h.exit = id
+	}
+	h.mu.Unlock()
+}
+
+// SetDecision implements contract.ConnHandle. It is used when a live SOCKS5 UDP
+// flow changes route without a new dial (on-fallback moves it to direct), so
+// the flow keeps exactly one registry entry for its whole life and status/a
+// sweep see the new decision (docs/contracts.md §11.4).
+func (h *handle) SetDecision(dec contract.Decision) {
+	h.mu.Lock()
+	if !h.closed {
+		h.spec.Decision = dec
+	}
 	h.mu.Unlock()
 }
 

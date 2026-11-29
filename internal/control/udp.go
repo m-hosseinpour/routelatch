@@ -260,7 +260,8 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	prev := effectiveUDPMode(s.Snapshot().Config.UDPMode)
-	if _, err := s.applyUDPMode(ctx, next); err != nil {
+	report, err := s.applyUDPMode(ctx, next)
+	if err != nil {
 		return ConfigData{}, err
 	}
 	s.pubMu.Lock()
@@ -281,5 +282,11 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 	s.snap.Store(&snap)
 	s.pubMu.Unlock()
 	s.udpModeMismatch = false
-	return ConfigData{Path: SanitizeTerminal(s.paths.Config), Values: snap.Config, Notice: udpModeNotice}, nil
+	// The persisted value is valid and a write drops a pre-release udp_enabled
+	// key, so the load notices those states produced no longer hold (§11.2).
+	s.store.ClearConfigWarnings(contract.UDPWarningModeInvalid, contract.UDPWarningModeMigrated)
+	return ConfigData{
+		Path: SanitizeTerminal(s.paths.Config), Values: snap.Config, Notice: udpModeNotice,
+		Closed: &CloseData{Count: report.Closed, Pending: report.PendingCancel},
+	}, nil
 }

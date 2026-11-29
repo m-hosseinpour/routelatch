@@ -49,6 +49,29 @@ func (s *Store) addConfigWarning(warning contract.UDPWarning) {
 	s.residue.ConfigWarnings = append(s.residue.ConfigWarnings, warning)
 }
 
+// ClearConfigWarnings forgets the named load-level notices after a successful
+// config write resolved them (for example a valid `config set udp_mode` makes
+// udp_mode_invalid/udp_mode_migrated stale). A later Load of a file that still
+// carries the old value records them again; unrelated residue is untouched.
+func (s *Store) ClearConfigWarnings(warnings ...contract.UDPWarning) {
+	if len(warnings) == 0 {
+		return
+	}
+	drop := make(map[contract.UDPWarning]struct{}, len(warnings))
+	for _, warning := range warnings {
+		drop[warning] = struct{}{}
+	}
+	s.mu.Lock()
+	kept := s.residue.ConfigWarnings[:0]
+	for _, existing := range s.residue.ConfigWarnings {
+		if _, ok := drop[existing]; !ok {
+			kept = append(kept, existing)
+		}
+	}
+	s.residue.ConfigWarnings = kept
+	s.mu.Unlock()
+}
+
 // Note returns the destination-free warnings joined for an error or doctor
 // detail. An empty string means there is nothing to report.
 func (r Residue) Note() string {
