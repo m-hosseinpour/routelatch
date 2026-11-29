@@ -171,6 +171,10 @@ type Service struct {
 	udpWarnMu   sync.Mutex
 	udpWarnAt   map[contract.UDPWarning]time.Time
 	udpSwitchMu sync.Mutex
+	// udpModeMismatch records a failed live rollback after a config write
+	// failed. It is guarded by opMu and keeps status from presenting the
+	// mismatch as success (docs/contracts.md §11.2 guarantee 3).
+	udpModeMismatch bool
 
 	// egressMu guards the in-memory timestamp of the last approved-egress dial
 	// failure. It is never persisted and never feeds health or ranking; status

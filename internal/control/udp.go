@@ -69,15 +69,23 @@ func (d *directUDPDialer) DialUDP(ctx context.Context, dst contract.Destination)
 // destination and is never persisted (docs/contracts.md §11.2).
 const udpWarningWindow = 60 * time.Second
 
-// currentUDPMode returns the effective persisted preference. An unknown value
-// is on-block, never off (default safety, §11.2).
-func (s *Service) currentUDPMode() contract.UDPMode {
-	mode := s.Snapshot().Config.UDPMode
+// effectiveUDPMode resolves a persisted preference to an accepted value. An
+// unknown value is on-block, never off (default safety, §11.2).
+func effectiveUDPMode(mode contract.UDPMode) contract.UDPMode {
 	if !mode.Valid() {
 		return contract.DefaultUDPMode
 	}
 	return mode
 }
+
+// currentUDPMode returns the effective persisted preference.
+func (s *Service) currentUDPMode() contract.UDPMode {
+	return effectiveUDPMode(s.Snapshot().Config.UDPMode)
+}
+
+// udpModeMismatchWarning is the fixed status text for a failed rollback. It
+// names no destination or route and is cleared by the next successful switch.
+const udpModeMismatchWarning = "udp_mode rollback failed; the live UDP mode differs from the saved preference until the next successful set or restart"
 
 // noteUDPWarning records a fixed warning identifier for the 60s status window.
 func (s *Service) noteUDPWarning(warning contract.UDPWarning) {
@@ -118,6 +126,104 @@ func (s *Service) udpCountersSnapshot() map[contract.UDPCounter]uint64 {
 	return s.engine.UDPCounters().Snapshot()
 }
 
+// udpCountersStatus merges every documented counter for the additive
+// status.udp_counters object. A counter whose owner is unavailable is a nil
+// pointer (JSON null), not a zero: engine counters need a live engine, and the
+// TUN-service counters have no owner until R16-J-3 adds the route/lease view
+// (docs/contracts.md §11.2).
+func (s *Service) udpCountersStatus() map[contract.UDPCounter]*uint64 {
+	engine := s.udpCountersSnapshot()
+	out := make(map[contract.UDPCounter]*uint64, len(contract.EngineUDPCounters())+len(contract.TunServiceUDPCounters()))
+	for _, id := range contract.EngineUDPCounters() {
+		out[id] = nil
+		if engine != nil {
+			if value, ok := engine[id]; ok {
+				copy := value
+				out[id] = &copy
+			}
+		}
+	}
+	// blocked_engine_down and flushed_flows belong to the TUN service. J-3
+	// builds that route/lease view; until then no owner exists, so they stay
+	// null rather than a fabricated zero.
+	for _, id := range contract.TunServiceUDPCounters() {
+		out[id] = nil
+	}
+	return out
+}
+
+// udpStatusWarnings returns the fixed, destination-free UDP warnings that hold
+// for this status. Dynamic data-path warnings are kept for the documented 60s
+// window; static ones are computed from the mode, the routing mode and the
+// reported TUN state. A stopped service reports none, and warnings that need
+// the applied TUN route/lease view (tun_udp_*, udp_direct_unexpected,
+// udp_direct_engine_down) are deliberately left to R16-J-3
+// (docs/contracts.md §11.2).
+func (s *Service) udpStatusWarnings(snap contract.Snapshot, tun *contract.TunStatus, listenersOpen, stopped bool) []string {
+	if stopped {
+		// A stopped service reports no UDP warning about coverage. A failed
+		// rollback is different: it is a persisted config/live mismatch and
+		// must stay visible so it is not presented as success (§11.2).
+		if s.udpModeMismatch {
+			return []string{udpModeMismatchWarning}
+		}
+		return nil
+	}
+	mode := effectiveUDPMode(snap.Config.UDPMode)
+	active := mode != contract.UDPModeOff && listenersOpen
+	set := make(map[contract.UDPWarning]bool, len(contract.UDPWarnings()))
+	pooledPath := snap.State.Mode == contract.ModeTargeted || snap.State.Mode == contract.ModeProxyAll
+	for _, warning := range s.udpActiveWarnings() {
+		switch warning {
+		case contract.UDPWarningBlocked:
+			// A blocked flow is a current on-block statement; the 60s
+			// window still applies, but a later mode no longer makes it true.
+			if mode == contract.UDPModeOnBlock && pooledPath {
+				set[warning] = true
+			}
+		case contract.UDPWarningDirectFallback:
+			if mode == contract.UDPModeOnFallback && pooledPath {
+				set[warning] = true
+			}
+		default:
+			set[warning] = true
+		}
+	}
+	for _, warning := range s.store.Residue().ConfigWarnings {
+		switch warning {
+		case contract.UDPWarningModeInvalid, contract.UDPWarningModeMigrated:
+			set[warning] = true
+		}
+	}
+	if mode == contract.UDPModeOff && tun != nil && tun.State == contract.TunOn {
+		// Coverage is active but the UDP proxy is off, so non-DNS UDP goes
+		// direct. This is the documented explicit exception (D44).
+		set[contract.UDPWarningDirect] = true
+	}
+	if active {
+		// The proxy relay is available: QUIC/ECH identities that cannot be
+		// proven are IP/CIDR-only, and in targeted mode unapproved destinations
+		// go direct (§11.3).
+		set[contract.UDPWarningECHIPOnly] = true
+		if snap.State.Mode == contract.ModeTargeted {
+			set[contract.UDPWarningUnapprovedDirect] = true
+		}
+	}
+	var out []string
+	for _, warning := range contract.UDPWarnings() {
+		if set[warning] {
+			out = append(out, string(warning))
+		}
+	}
+	if s.udpModeMismatch {
+		out = append(out, udpModeMismatchWarning)
+	}
+	for i := range out {
+		out[i] = SanitizeTerminal(out[i])
+	}
+	return out
+}
+
 // applyUDPMode applies one live udp_mode switch to the accepted relay. U4 calls
 // it from config set after the value is persisted (and, from J-3, after the TUN
 // route swap/flush); it closes associations on off and closes on-fallback
@@ -135,4 +241,45 @@ func (s *Service) applyUDPMode(ctx context.Context, next contract.UDPMode) (cont
 		return contract.CloseReport{}, nil
 	}
 	return s.fe.ApplyUDPMode(ctx, next)
+}
+
+// udpModeNotice keeps a live config set honest: the relay switches now, while
+// the TUN rule swap/flush belongs to R16-J-3 and is not claimed here.
+const udpModeNotice = "udp_mode is applied to the running UDP relay; an active TUN route is not switched"
+
+// setUDPMode validates, applies and persists one udp_mode change. The order is
+// the documented apply-then-persist guarantee 3: a failed config write rolls
+// the live mode back to the previous preference, and a failed rollback stays
+// visible in status instead of reporting success (docs/contracts.md §11.2).
+func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error) {
+	next, ok := contract.ParseUDPMode(raw)
+	if !ok {
+		// Nothing is applied or persisted for an unknown value.
+		return ConfigData{}, usage("udp_mode must be off, on-block or on-fallback")
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	prev := effectiveUDPMode(s.Snapshot().Config.UDPMode)
+	if _, err := s.applyUDPMode(ctx, next); err != nil {
+		return ConfigData{}, err
+	}
+	s.pubMu.Lock()
+	snap, err := s.store.MutateConfig(ctx, func(cfg *contract.Config) error {
+		return applyConfigValue(cfg, "udp_mode", raw)
+	})
+	if err != nil {
+		s.pubMu.Unlock()
+		if _, rollbackErr := s.applyUDPMode(ctx, prev); rollbackErr != nil {
+			s.udpModeMismatch = true
+			s.logger.Logf(levelError, "udp.mode.rollback_failed",
+				"the live udp_mode could not be restored after the config write failed")
+			return ConfigData{}, err
+		}
+		s.udpModeMismatch = false
+		return ConfigData{}, err
+	}
+	s.snap.Store(&snap)
+	s.pubMu.Unlock()
+	s.udpModeMismatch = false
+	return ConfigData{Path: SanitizeTerminal(s.paths.Config), Values: snap.Config, Notice: udpModeNotice}, nil
 }

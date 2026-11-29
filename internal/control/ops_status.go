@@ -71,8 +71,16 @@ type StatusData struct {
 	Diagnostics           diagnosticsData `json:"diagnostics"`
 	// Tun is additive. Older status payloads have no `tun` key, so a consumer
 	// decoding them sees nil/unknown; this process always emits the object.
-	Tun      *contract.TunStatus `json:"tun"`
-	Warnings []string            `json:"warnings"`
+	Tun *contract.TunStatus `json:"tun"`
+	// UDPMode is the configured UDP proxy preference (the wish), not proof of
+	// the applied TUN route. It is additive and older payloads lack the key
+	// (docs/contracts.md §11.2).
+	UDPMode contract.UDPMode `json:"udp_mode"`
+	// UDPCounters merges the owner-scoped counters. A nil value is JSON null:
+	// the owner is unavailable, and a fabricated zero would claim it counted
+	// nothing (docs/contracts.md §11.2).
+	UDPCounters map[contract.UDPCounter]*uint64 `json:"udp_counters"`
+	Warnings    []string                        `json:"warnings"`
 }
 
 func (s *Service) status(ctx context.Context) (StatusData, error) {
@@ -92,6 +100,8 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		Listeners:             listenersData{HTTP: s.httpAddr, SOCKS: s.socksAddr},
 		Pool:                  poolStatusData{Total: counts.Total, Usable: counts.Usable, Healthy: counts.Healthy, Cooling: counts.Cooling},
 		Diagnostics:           diagnosticsData{Enabled: snap.Config.Diagnostics.Enabled},
+		UDPMode:               effectiveUDPMode(snap.Config.UDPMode),
+		UDPCounters:           s.udpCountersStatus(),
 	}
 	if s.diag != nil {
 		st := s.diag.Stats()
@@ -129,6 +139,7 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		out.Warnings = append(out.Warnings, egressFailureWarning)
 	}
 	out.Warnings = append(out.Warnings, tunWarnings(out.Tun, snap.State.Mode, snap.State.Desktop.Applied)...)
+	out.Warnings = append(out.Warnings, s.udpStatusWarnings(snap, out.Tun, s.listenersOpen, s.stopped)...)
 	return out, nil
 }
 
@@ -520,6 +531,9 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 	if key == "" {
 		return ConfigData{}, usage("config set needs a key and a value")
 	}
+	if key == "udp_mode" {
+		return s.setUDPMode(ctx, value)
+	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.pubMu.Lock()
@@ -627,8 +641,14 @@ func applyConfigValue(cfg *contract.Config, key, value string) error {
 			}
 		}
 		cfg.Probes.Targets = targets
+	case "udp_mode":
+		mode, ok := contract.ParseUDPMode(value)
+		if !ok {
+			return usage("udp_mode must be off, on-block or on-fallback")
+		}
+		cfg.UDPMode = mode
 	default:
-		return usage("unknown config key; use http_listen, socks_listen, log_level, diagnostics.* or probes.*")
+		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, diagnostics.* or probes.*")
 	}
 	cfg.SchemaVersion = contract.SchemaVersionCurrent
 	return nil

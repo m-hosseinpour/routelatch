@@ -515,7 +515,7 @@ func (c *cli) human(env contract.Envelope) {
 				fmt.Fprintln(c.stderr, notice)
 			}
 			if values, ok := d["values"].(map[string]any); ok {
-				for _, key := range []string{"http_listen", "socks_listen", "log_level"} {
+				for _, key := range []string{"http_listen", "socks_listen", "log_level", "udp_mode"} {
 					fmt.Fprintf(c.stdout, "%v: %v\n", key, values[key])
 				}
 			}
