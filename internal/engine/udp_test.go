@@ -1,0 +1,719 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/xtls/xray-core/core"
+
+	"routelatch/internal/contract"
+)
+
+// These tests exercise the UDP flow wrapper through its interfaces with local
+// fakes. A real exit is covered end to end in udp_core_test.go; this file owns
+// the failure classification, the capability cache, the payload cap and the
+// redaction canaries, which need errors a real exit will not produce on demand.
+
+func udpTestEngine(t *testing.T, protocol contract.Protocol, transport contract.Transport, flow string, open udpSessionOpener) (*Engine, contract.ExitID) {
+	t.Helper()
+	id := contract.ExitID("x-udp")
+	spec := &exitSpec{
+		record: contract.Record{
+			ID:        contract.RecordID(id),
+			Protocol:  protocol,
+			Transport: transport,
+			Flow:      flow,
+			Server:    "127.0.0.1",
+			Port:      443,
+			Status:    contract.RecordUnknown,
+		},
+		exit: Exit{ID: id, Tag: "rl-x-udp"},
+	}
+	e := &Engine{
+		exits:   map[contract.ExitID]*exitSpec{id: spec},
+		conns:   make(map[io.Closer]struct{}),
+		warm:    make(map[contract.ExitID]WarmTransport),
+		inst:    &core.Instance{},
+		version: 1,
+		udpOpen: open,
+	}
+	return e, id
+}
+
+func domainTarget(host string, port uint16) contract.Destination {
+	return contract.Destination{Kind: contract.DestDomain, Host: host, Port: port}
+}
+
+func ip4Destination(host string, port uint16) contract.Destination {
+	return contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr(host), Port: port}
+}
+
+func ip6Destination(host string, port uint16) contract.Destination {
+	return contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr(host), Port: port}
+}
+
+func udpFlowRequest(exit contract.ExitID, target contract.Destination, version contract.PolicyVersion) UDPFlowRequest {
+	return UDPFlowRequest{Exit: exit, Target: contract.DialTarget{Destination: target}, PolicyVersion: version}
+}
+
+func asCoreFlow(t *testing.T, flow UDPFlow) *coreUDPFlow {
+	t.Helper()
+	core, ok := flow.(*coreUDPFlow)
+	if !ok {
+		t.Fatalf("flow %T is not a core-backed flow", flow)
+	}
+	return core
+}
+
+func asUDPError(t *testing.T, err error) *UDPFlowError {
+	t.Helper()
+	var flowErr *UDPFlowError
+	if !errors.As(err, &flowErr) {
+		t.Fatalf("error %v is not a *UDPFlowError", err)
+	}
+	return flowErr
+}
+
+// fakeUDPConn is a net.Conn with the pinned core's deadline behaviour (a no-op)
+// and programmable failures.
+type fakeUDPConn struct {
+	mu       sync.Mutex
+	writes   [][]byte
+	writeErr error
+	readErr  error
+	closed   atomic.Bool
+	closing  chan struct{}
+	closeOne sync.Once
+}
+
+func newFakeUDPConn() *fakeUDPConn {
+	return &fakeUDPConn{closing: make(chan struct{})}
+}
+
+func (c *fakeUDPConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	c.writes = append(c.writes, append([]byte(nil), p...))
+	return len(p), nil
+}
+
+func (c *fakeUDPConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.closing:
+		return 0, net.ErrClosed
+	default:
+	}
+	if c.readErr != nil {
+		return 0, c.readErr
+	}
+	<-c.closing
+	return 0, net.ErrClosed
+}
+
+func (c *fakeUDPConn) Close() error {
+	c.closeOne.Do(func() {
+		c.closed.Store(true)
+		close(c.closing)
+	})
+	return nil
+}
+
+func (c *fakeUDPConn) LocalAddr() net.Addr              { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (c *fakeUDPConn) RemoteAddr() net.Addr             { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (c *fakeUDPConn) SetDeadline(time.Time) error      { return nil }
+func (c *fakeUDPConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *fakeUDPConn) SetWriteDeadline(time.Time) error { return nil }
+
+func (c *fakeUDPConn) writeCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.writes)
+}
+
+func (c *fakeUDPConn) lastWrite() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.writes) == 0 {
+		return nil
+	}
+	return c.writes[len(c.writes)-1]
+}
+
+func fakeSession(conn net.Conn, tracker *errorTracker) *udpSession {
+	return &udpSession{conn: conn, tracker: tracker, cancel: func() {}}
+}
+
+// ---- capability cache ----
+
+func TestUDPCapabilityCacheTTLSizeAndIsolation(t *testing.T) {
+	cache := newUDPCapabilityCache()
+	now := time.Unix(5000, 0)
+	cache.now = func() time.Time { return now }
+
+	if cache.incapable("a", 443) {
+		t.Fatalf("empty cache reported incapable")
+	}
+	cache.markIncapable("a", 443)
+	if !cache.incapable("a", 443) {
+		t.Fatalf("entry not cached")
+	}
+	if cache.incapable("a", 80) {
+		t.Fatalf("cache key ignored the port")
+	}
+	if cache.incapable("b", 443) {
+		t.Fatalf("cache key ignored the exit")
+	}
+
+	now = now.Add(contract.UDPCapabilityCacheTTL - time.Second)
+	if !cache.incapable("a", 443) {
+		t.Fatalf("entry expired before its TTL")
+	}
+	now = now.Add(2 * time.Second)
+	if cache.incapable("a", 443) {
+		t.Fatalf("entry survived its TTL")
+	}
+	if cache.entryCount() != 0 {
+		t.Fatalf("expired entry was not removed: %d", cache.entryCount())
+	}
+
+	// The cache is bounded and evicts the earliest-expiring entry.
+	for i := 0; i < contract.UDPCapabilityCacheEntries+40; i++ {
+		now = now.Add(time.Millisecond)
+		cache.markIncapable(contract.ExitID("e"+strconv.Itoa(i)), uint16(1000+i))
+	}
+	if got := cache.entryCount(); got > contract.UDPCapabilityCacheEntries {
+		t.Fatalf("cache grew to %d entries, cap is %d", got, contract.UDPCapabilityCacheEntries)
+	}
+}
+
+// ---- capability classification ----
+
+func TestUDPStaticGapMatrix(t *testing.T) {
+	cases := []struct {
+		name      string
+		protocol  contract.Protocol
+		transport contract.Transport
+		flow      string
+		port      uint16
+		gap       bool
+	}{
+		{"vless raw", contract.ProtocolVLESS, contract.TransportRaw, "", 443, false},
+		{"vless ws", contract.ProtocolVLESS, contract.TransportWS, "", 8443, false},
+		{"vless grpc", contract.ProtocolVLESS, contract.TransportGRPC, "", 8443, false},
+		{"vless xhttp", contract.ProtocolVLESS, contract.TransportXHTTP, "", 8443, true},
+		{"vless vision 443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision", 443, true},
+		{"vless vision 8443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision", 8443, false},
+		{"vless vision udp443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision-udp443", 443, false},
+		{"trojan tls", contract.ProtocolTrojan, contract.TransportTLS, "", 443, false},
+		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, true},
+		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, true},
+		{"hysteria2", contract.ProtocolHysteria2, contract.TransportRaw, "", 443, true},
+		{"http", contract.ProtocolHTTP, contract.TransportRaw, "", 443, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := &exitSpec{record: contract.Record{Protocol: tc.protocol, Transport: tc.transport, Flow: tc.flow}}
+			reason := udpStaticGap(spec, tc.port)
+			if (reason != "") != tc.gap {
+				t.Fatalf("udpStaticGap = %q, want gap=%v", reason, tc.gap)
+			}
+			if strings.Contains(reason, "127.0.0.1") {
+				t.Fatalf("reason carries an address: %q", reason)
+			}
+		})
+	}
+}
+
+func TestUDPCapabilityRejectionEvidence(t *testing.T) {
+	rejections := []error{
+		errors.New(`failed to process outbound traffic > XTLS rejected UDP/443 traffic`),
+		errors.New("the exit does not support UDP"),
+		errors.New("UDP is not supported by this server"),
+	}
+	for _, err := range rejections {
+		if !udpCapabilityRejection(err) {
+			t.Fatalf("%v was not classified as an explicit rejection", err)
+		}
+	}
+	ambiguous := []error{
+		nil,
+		context.DeadlineExceeded,
+		io.ErrClosedPipe,
+		errors.New("EOF"),
+		errors.New("failed to process outbound traffic > connection reset by peer"),
+	}
+	for _, err := range ambiguous {
+		if udpCapabilityRejection(err) {
+			t.Fatalf("%v was wrongly classified as a capability rejection", err)
+		}
+	}
+}
+
+// ---- flow behaviour ----
+
+func TestUDPFlowExplicitRejectionCachesCapability(t *testing.T) {
+	conn := newFakeUDPConn()
+	conn.writeErr = io.ErrClosedPipe
+	tracker := &errorTracker{}
+	target := domainTarget("canary-reject.example", 443)
+
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn, tracker), nil
+	})
+	flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow.Close()
+
+	// The core submits the refusal just after the stream write fails.
+	go func() {
+		time.Sleep(2 * time.Millisecond)
+		tracker.SubmitError(errors.New("failed to process outbound traffic > XTLS rejected UDP/443 traffic"))
+	}()
+	err = flow.Send([]byte("datagram"), time.Time{})
+	flowErr := asUDPError(t, err)
+	if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
+		t.Fatalf("send error = %+v, want a cached capability refusal", flowErr)
+	}
+	if flowErr.Failure.Kind != contract.Unsupported || flowErr.Failure.Path != contract.PathPool {
+		t.Fatalf("kind/path = %q/%q", flowErr.Failure.Kind, flowErr.Failure.Path)
+	}
+	if !e.udpCapabilityCache().incapable(exit, 443) {
+		t.Fatalf("the definitive refusal did not create a cache entry")
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
+		t.Fatalf("blocked_capability = %d, want 1", got)
+	}
+	if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+		t.Fatalf("error leaked the destination: %q", flowErr.Error())
+	}
+
+	// The next open on the same exit+port is refused from the cache, without
+	// dialing again.
+	called := atomic.Bool{}
+	e.udpOpen = func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		called.Store(true)
+		return nil, errors.New("must not be called")
+	}
+	_, err = e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	flowErr = asUDPError(t, err)
+	if called.Load() {
+		t.Fatalf("a cached incapable exit was dialed again")
+	}
+	if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
+		t.Fatalf("cached error = %+v", flowErr)
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 2 {
+		t.Fatalf("blocked_capability = %d, want 2", got)
+	}
+}
+
+func TestUDPFlowAmbiguousFailureDoesNotCache(t *testing.T) {
+	conn := newFakeUDPConn()
+	conn.writeErr = io.ErrClosedPipe
+	tracker := &errorTracker{}
+	target := domainTarget("canary-ambiguous.example", 443)
+	e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn, tracker), nil
+	})
+	flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow.Close()
+
+	err = flow.Send([]byte("datagram"), time.Time{})
+	flowErr := asUDPError(t, err)
+	if flowErr.Capability || flowErr.Counter != "" {
+		t.Fatalf("ambiguous failure = %+v, must not carry a capability/counter", flowErr)
+	}
+	if flowErr.Failure.Kind != contract.DestinationUnconfirmed {
+		t.Fatalf("kind = %q, want destination_unconfirmed", flowErr.Failure.Kind)
+	}
+	if e.udpCapabilityCache().entryCount() != 0 {
+		t.Fatalf("an ambiguous failure created a capability entry")
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0", got)
+	}
+	if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+		t.Fatalf("error leaked the destination: %q", flowErr.Error())
+	}
+}
+
+func TestUDPFlowTrackedTransportFailureIsUnreachable(t *testing.T) {
+	conn := newFakeUDPConn()
+	conn.writeErr = io.ErrClosedPipe
+	tracker := &errorTracker{}
+	tracker.SubmitError(errors.New("failed to dial the exit"))
+	target := ip4Destination("203.0.113.7", 4444)
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportTLS, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn, tracker), nil
+	})
+	flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow.Close()
+
+	err = flow.Send([]byte("datagram"), time.Time{})
+	flowErr := asUDPError(t, err)
+	if flowErr.Failure.Kind != contract.ExitUnreachable || flowErr.Capability {
+		t.Fatalf("error = %+v, want exit_unreachable without a capability entry", flowErr)
+	}
+	if e.udpCapabilityCache().entryCount() != 0 {
+		t.Fatalf("a transport failure created a capability entry")
+	}
+}
+
+func TestUDPPayloadCapCounting(t *testing.T) {
+	cases := []struct {
+		name   string
+		target contract.Destination
+		cap    int
+	}{
+		{"ipv4", ip4Destination("127.0.0.1", 9999), contract.UDPPayloadIPv4},
+		{"ipv6", ip6Destination("::1", 9999), contract.UDPPayloadIPv6},
+		{"domain", domainTarget("cap.example", 9999), contract.UDPPayloadIPv6},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := newFakeUDPConn()
+			e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+				return fakeSession(conn, &errorTracker{}), nil
+			})
+			flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, tc.target, 1))
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			defer flow.Close()
+
+			if err := flow.Send(make([]byte, tc.cap), time.Time{}); err != nil {
+				t.Fatalf("send at the cap: %v", err)
+			}
+			if got := conn.writeCount(); got != 1 {
+				t.Fatalf("writes = %d, want 1", got)
+			}
+			err = flow.Send(make([]byte, tc.cap+1), time.Time{})
+			flowErr := asUDPError(t, err)
+			if flowErr.Counter != contract.UDPCounterBlockedPayload || flowErr.Capability {
+				t.Fatalf("over-cap error = %+v", flowErr)
+			}
+			if got := conn.writeCount(); got != 1 {
+				t.Fatalf("an over-cap datagram reached the exit (%d writes)", got)
+			}
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedPayload]; got != 1 {
+				t.Fatalf("blocked_payload = %d, want 1", got)
+			}
+			if strings.Contains(strings.ToLower(flowErr.Error()), "9999") {
+				t.Fatalf("error leaked the destination port: %q", flowErr.Error())
+			}
+		})
+	}
+}
+
+func TestUDPFlowDeadlineTearsDown(t *testing.T) {
+	// A write that never completes: the deadline must return timeout and close.
+	conn := newFakeUDPConn()
+	blocked := make(chan struct{})
+	var once sync.Once
+	slow := &blockingUDPConn{fakeUDPConn: conn, unblock: blocked}
+	target := ip4Destination("127.0.0.1", 4444)
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(slow, &errorTracker{}), nil
+	})
+	flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow.Close()
+
+	start := time.Now()
+	err = flow.Send([]byte("blocked"), time.Now().Add(20*time.Millisecond))
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("write deadline returned after %v", waited)
+	}
+	flowErr := asUDPError(t, err)
+	if flowErr.Failure.Kind != contract.Timeout || flowErr.Counter != "" {
+		t.Fatalf("deadline error = %+v", flowErr)
+	}
+	if !asCoreFlow(t, flow).closed.Load() {
+		t.Fatalf("the flow was not torn down after an expired write deadline")
+	}
+	once.Do(func() { close(blocked) })
+
+	// An expired deadline before the call must not touch the stream at all.
+	conn2 := newFakeUDPConn()
+	e2, exit2 := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn2, &errorTracker{}), nil
+	})
+	flow2, err := e2.OpenUDPFlow(context.Background(), udpFlowRequest(exit2, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow2.Close()
+	err = flow2.Send([]byte("late"), time.Now().Add(-time.Second))
+	if kind := asUDPError(t, err); kind.Failure.Kind != contract.Timeout {
+		t.Fatalf("expired deadline kind = %q", kind.Failure.Kind)
+	}
+	if conn2.writeCount() != 0 {
+		t.Fatalf("an expired deadline still wrote to the exit")
+	}
+	// The flow is still usable after a never-started write.
+	if err := flow2.Send([]byte("ok"), time.Time{}); err != nil {
+		t.Fatalf("send after an expired-before-start deadline: %v", err)
+	}
+	if conn2.writeCount() != 1 {
+		t.Fatalf("writes = %d, want 1", conn2.writeCount())
+	}
+}
+
+type blockingUDPConn struct {
+	*fakeUDPConn
+	unblock chan struct{}
+}
+
+func (c *blockingUDPConn) Write(p []byte) (int, error) {
+	<-c.unblock
+	return 0, net.ErrClosed
+}
+
+func (c *blockingUDPConn) Close() error {
+	err := c.fakeUDPConn.Close()
+	select {
+	case <-c.unblock:
+	default:
+	}
+	return err
+}
+
+// loopUDPConn is a net.Conn over a real loopback UDP socket. Its SetDeadline is
+// a no-op, exactly like the pinned core's conn, so the flow's own deadline
+// handling is what the test measures.
+type loopUDPConn struct {
+	conn *net.UDPConn
+	peer *net.UDPAddr
+	once sync.Once
+}
+
+func (c *loopUDPConn) Write(p []byte) (int, error) { return c.conn.WriteToUDP(p, c.peer) }
+func (c *loopUDPConn) Read(p []byte) (int, error) {
+	n, _, err := c.conn.ReadFromUDP(p)
+	return n, err
+}
+func (c *loopUDPConn) Close() error {
+	var err error
+	c.once.Do(func() { err = c.conn.Close() })
+	return err
+}
+func (c *loopUDPConn) LocalAddr() net.Addr              { return c.conn.LocalAddr() }
+func (c *loopUDPConn) RemoteAddr() net.Addr             { return c.peer }
+func (c *loopUDPConn) SetDeadline(time.Time) error      { return nil }
+func (c *loopUDPConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *loopUDPConn) SetWriteDeadline(time.Time) error { return nil }
+
+func startUDPEcho(t *testing.T) *net.UDPAddr {
+	t.Helper()
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("udp echo: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, addr, err := conn.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			_, _ = conn.WriteToUDP(buf[:n], addr)
+		}
+	}()
+	return conn.LocalAddr().(*net.UDPAddr)
+}
+
+func TestUDPFlowLoopbackEcho(t *testing.T) {
+	echo := startUDPEcho(t)
+	local, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("local socket: %v", err)
+	}
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(&loopUDPConn{conn: local, peer: echo}, &errorTracker{}), nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	flow, err := e.OpenUDPFlow(ctx, udpFlowRequest(exit, ip4Destination("127.0.0.1", uint16(echo.Port)), 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow.Close()
+
+	for _, size := range []int{1, 1200, contract.UDPPayloadIPv4} {
+		payload := make([]byte, size)
+		for i := range payload {
+			payload[i] = byte(i)
+		}
+		if err := flow.Send(payload, time.Now().Add(2*time.Second)); err != nil {
+			t.Fatalf("send %d bytes: %v", size, err)
+		}
+		buf := make([]byte, contract.UDPPayloadIPv4)
+		n, err := flow.Recv(buf, time.Now().Add(2*time.Second))
+		if err != nil {
+			t.Fatalf("recv %d bytes: %v", size, err)
+		}
+		if n != size || string(buf[:n]) != string(payload) {
+			t.Fatalf("echo n=%d, want %d", n, size)
+		}
+	}
+
+	// An expired receive deadline closes the flow; the pinned core has no
+	// interruptible read.
+	start := time.Now()
+	_, err = flow.Recv(make([]byte, contract.UDPPayloadIPv4), time.Now().Add(20*time.Millisecond))
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("recv deadline returned after %v", waited)
+	}
+	if kind := asUDPError(t, err); kind.Failure.Kind != contract.Timeout {
+		t.Fatalf("recv deadline kind = %q", kind.Failure.Kind)
+	}
+	if !asCoreFlow(t, flow).closed.Load() {
+		t.Fatalf("the flow was not torn down after an expired read deadline")
+	}
+}
+
+func TestUDPFlowCloseIsRedactedAndIdempotent(t *testing.T) {
+	conn := &closeErrConn{fakeUDPConn: newFakeUDPConn(), err: errors.New("close canary-close.example")}
+	target := domainTarget("canary-close.example", 8443)
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn, &errorTracker{}), nil
+	})
+	flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := flow.Close(); err == nil {
+		t.Fatalf("a failing close was reported as success")
+	} else if strings.Contains(strings.ToLower(err.Error()), "canary") {
+		t.Fatalf("close error leaked the cause: %q", err)
+	}
+	if err := flow.Close(); err != nil {
+		t.Fatalf("second close: %v", err)
+	}
+	if conn.writeCount() != 0 {
+		t.Fatalf("closed flow wrote to the exit")
+	}
+}
+
+// ---- fences and counters ----
+
+func TestOpenUDPFlowFences(t *testing.T) {
+	open := func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(newFakeUDPConn(), &errorTracker{}), nil
+	}
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", open)
+	target := ip4Destination("127.0.0.1", 4444)
+
+	flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	_ = flow.Close()
+
+	if _, err := e.OpenUDPFlow(context.Background(), udpFlowRequest("", target, 1)); kindOf(err) != contract.PoolUnavailable {
+		t.Fatalf("empty exit kind = %v", err)
+	}
+	if _, err := e.OpenUDPFlow(context.Background(), udpFlowRequest("nope", target, 1)); kindOf(err) != contract.PoolUnavailable {
+		t.Fatalf("unknown exit kind = %v", err)
+	}
+	if _, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 0)); kindOf(err) != contract.Canceled {
+		t.Fatalf("stale version kind = %v", err)
+	}
+	if _, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, ip4Destination("127.0.0.1", 0), 1)); kindOf(err) != contract.InvalidDestination {
+		t.Fatalf("port 0 kind = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.OpenUDPFlow(ctx, udpFlowRequest(exit, target, 1)); kindOf(err) != contract.Canceled {
+		t.Fatalf("canceled context kind = %v", err)
+	}
+
+	e.stopped = true
+	if _, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1)); kindOf(err) != contract.Stopped {
+		t.Fatalf("stopped kind = %v", err)
+	}
+}
+
+func kindOf(err error) contract.ErrorKind {
+	var failure *contract.Failure
+	if errors.As(err, &failure) {
+		return failure.Kind
+	}
+	return ""
+}
+
+func TestUDPCountersSet(t *testing.T) {
+	e := &Engine{}
+	counters := e.UDPCounters()
+	if counters != e.UDPCounters() {
+		t.Fatalf("counter accessor returned two different sets")
+	}
+	snapshot := counters.Snapshot()
+	for _, id := range contract.EngineUDPCounters() {
+		if _, ok := snapshot[id]; !ok {
+			t.Fatalf("snapshot is missing %q", id)
+		}
+	}
+	counters.Add(contract.UDPCounterBlockedPool, 3)
+	counters.Add(contract.UDPCounterPolicyFallbacks, 1)
+	counters.Add(contract.UDPCounterBlockedEngineDown, 5) // TUN-owned, ignored
+	counters.Add("unknown", 5)
+	counters.Add(contract.UDPCounterBlockedPool, 0)
+
+	snapshot = counters.Snapshot()
+	if snapshot[contract.UDPCounterBlockedPool] != 3 || snapshot[contract.UDPCounterPolicyFallbacks] != 1 {
+		t.Fatalf("snapshot = %v", snapshot)
+	}
+	if _, ok := snapshot[contract.UDPCounterBlockedEngineDown]; ok {
+		t.Fatalf("snapshot contains a TUN-owned counter")
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				counters.Add(contract.UDPCounterBlockedFrag, 1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := counters.Snapshot()[contract.UDPCounterBlockedFrag]; got != 5000 {
+		t.Fatalf("concurrent blocked_frag = %d, want 5000", got)
+	}
+}
+
+// closeErrHook lets fakeUDPConn report a close failure without a second type.
+type closeErrConn struct {
+	*fakeUDPConn
+	err error
+}
+
+func (c *closeErrConn) Close() error {
+	_ = c.fakeUDPConn.Close()
+	return c.err
+}

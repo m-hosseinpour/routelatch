@@ -54,17 +54,17 @@ func validateDialDestination(dst contract.Destination) error {
 	return nil
 }
 
-// xrayDestination keeps a hostname as a domain so only the exit resolves it
-// (docs/contracts.md §1.7). The direct path is the only place that resolves.
-func xrayDestination(dst contract.Destination) (commonnet.Destination, error) {
-	var address commonnet.Address
+// xrayAddress maps a contract destination address to the core's address type.
+// A hostname stays a domain so only the exit resolves it (docs/contracts.md
+// §1.7); the direct path is the only place that resolves.
+func xrayAddress(dst contract.Destination) (commonnet.Address, error) {
 	switch dst.Kind {
 	case contract.DestDomain:
-		address = commonnet.ParseAddress(dst.Host)
+		return commonnet.ParseAddress(dst.Host), nil
 	case contract.DestIP:
-		address = commonnet.ParseAddress(dst.Addr.String())
+		return commonnet.ParseAddress(dst.Addr.String()), nil
 	default:
-		return commonnet.Destination{}, &contract.Failure{
+		return nil, &contract.Failure{
 			Kind:        contract.InvalidDestination,
 			Path:        contract.PathLocal,
 			Op:          "engine.dial",
@@ -72,7 +72,26 @@ func xrayDestination(dst contract.Destination) (commonnet.Destination, error) {
 			Message:     "destination kind is not dialable",
 		}
 	}
+}
+
+// xrayDestination keeps a hostname as a domain so only the exit resolves it
+// (docs/contracts.md §1.7). The direct path is the only place that resolves.
+func xrayDestination(dst contract.Destination) (commonnet.Destination, error) {
+	address, err := xrayAddress(dst)
+	if err != nil {
+		return commonnet.Destination{}, err
+	}
 	return commonnet.TCPDestination(address, commonnet.Port(dst.Port)), nil
+}
+
+// xrayUDPDestination is the UDP counterpart of xrayDestination: the core returns
+// a net.Conn that carries one datagram per write for VLESS/Trojan.
+func xrayUDPDestination(dst contract.Destination) (commonnet.Destination, error) {
+	address, err := xrayAddress(dst)
+	if err != nil {
+		return commonnet.Destination{}, err
+	}
+	return commonnet.UDPDestination(address, commonnet.Port(dst.Port)), nil
 }
 
 // dialCore dispatches through one explicit tag on the running core. The forced

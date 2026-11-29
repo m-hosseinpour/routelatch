@@ -34,6 +34,17 @@
 // reset and a clean FIN all collapse into DestinationUnconfirmed on the core
 // path because the pinned core cannot tell them apart (T1 §3).
 //
+// # UDP flows
+//
+// OpenUDPFlow carries one datagram flow over the same exit selection the TCP
+// path uses. Only VLESS (XUDP) and Trojan through the pinned core carry UDP at
+// this stage; SOCKS5, hysteria2, HTTP and XHTTP are explicit capability gaps
+// reported as blocked_capability, never a silent direct path (§11.5). QUICSniffer
+// recovers an in-memory policy domain from a new flow's first QUIC datagrams
+// with an ECH guard; it never logs, persists or returns a domain in an error
+// (D21, §11.6). The UDP capability cache and counters are process-local and
+// never affect TCP health, ranking or cooldown (§11.2, §11.8).
+//
 // # Lifecycle
 //
 // There is no in-process restart. Stop closes the connections this package

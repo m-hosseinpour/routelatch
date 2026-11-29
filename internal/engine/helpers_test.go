@@ -134,12 +134,13 @@ func (s exitSpec) config() []byte {
 			"protocol": "freedom",
 			"tag":      "direct",
 			// The pinned core blocks private destinations in freedom by
-			// default; this loopback fixture explicitly allows 127/8. It is a
-			// test-exit exception, not RouteLatch behaviour (T1 §0).
+			// default; this loopback fixture explicitly allows 127/8 for TCP and
+			// UDP. It is a test-exit exception, not RouteLatch behaviour (T1 §0).
 			"settings": map[string]any{
-				"finalRules": []any{map[string]any{
-					"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8"},
-				}},
+				"finalRules": []any{
+					map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8"}},
+					map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8"}},
+				},
 			},
 		}},
 	}

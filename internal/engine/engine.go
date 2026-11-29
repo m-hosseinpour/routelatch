@@ -115,6 +115,17 @@ type Engine struct {
 
 	warmMu sync.Mutex
 	warm   map[contract.ExitID]WarmTransport
+
+	// udpMu guards the lazily created UDP capability cache and counter set.
+	// Both are process-local, in-memory state: they carry no destination, are
+	// never persisted and never affect TCP health, ranking or cooldown (D21,
+	// docs/contracts.md §11.2–11.4, §11.8).
+	udpMu       sync.Mutex
+	udpCaps     *udpCapabilityCache
+	udpCounters *UDPCounters
+	// udpOpen substitutes the core UDP opener in tests so a specific stream
+	// failure can be injected without a real exit; nil uses the pinned core.
+	udpOpen udpSessionOpener
 }
 
 type exitSpec struct {
