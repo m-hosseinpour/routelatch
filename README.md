@@ -83,17 +83,23 @@ Prerequisites and scope:
 - One helper per machine. TUN captures **all host users'** traffic, including
   other logged-in users, so enabling it is a deliberate system-wide change.
   A per-user/per-app model is not part of this phase.
-- Plain DNS (port 53) is sent **directly**, not through the pool. The TUN UDP
-  route is not switched yet in this source revision: non-DNS UDP/QUIC captured
-  by TUN stays blocked until the R16-J-3 route swap, even though the SOCKS
-  listener can already serve UDP in `on-block`/`on-fallback`. ECH, QUIC and
-  other protocols without a visible TLS/HTTP name can only be matched by
-  IP/CIDR rules; for a served UDP flow, only a complete ECH-free QUIC Initial
-  supplies a domain. System DNS is not changed.
-- With the engine gone, TUN and its routes stay and connections fail closed
-  instead of falling back to direct. A crash or restart of the TUN service
-  itself opens a short fail-open window; a permanent kill-switch is not part of
-  this phase. A status/tray warning shows the state.
+- Plain DNS (port 53) is sent **directly**, not through the pool. Non-DNS
+  UDP/QUIC captured by TUN follows `udp_mode`: `on-block` (the default) sends it
+  through the loopback engine and drops it when the pool/exit/payload path
+  cannot carry it; `on-fallback` does the same but falls back to direct with a
+  warning; `off` sends it direct from the start and refuses SOCKS `UDP
+  ASSOCIATE` with `0x07`. If the engine dies, `on-block` drops and counts the
+  datagrams, `on-fallback` switches the TUN route to direct, and `off` is
+  already direct. Without TUN coverage, a default install now reports the fixed
+  `tun_udp_blocked`/`tun_udp_mode_mismatch` warnings because no UDP route is
+  applied; that is honest status, not a failure. ECH, QUIC and other protocols
+  without a visible TLS/HTTP name can only be matched by IP/CIDR rules; for a
+  served UDP flow, only a complete ECH-free QUIC Initial supplies a domain.
+  System DNS is not changed.
+- With the engine gone, TUN and its routes stay and TCP connections fail closed
+  instead of falling back to direct. UDP follows `udp_mode` as above. A crash or
+  restart of the TUN service itself opens a short fail-open window; a permanent
+  kill-switch is not part of this phase. A status/tray warning shows the state.
 
 One-time install and use:
 
@@ -384,6 +390,21 @@ export GOTOOLCHAIN=local
 ./scripts/build.sh
 ```
 
+`build.sh` first runs `scripts/xray-overlay.sh`, which copies the pinned
+Xray-core module into the git-ignored `.build/xray-core/<version>/` tree and
+generates `overlay.mod`/`overlay.sum`/`overlay.json`. That overlay applies the
+small patched hunks kept under `patches/xray-core/<version>/` (TUN UDP flow
+flush, caps/idle, UDP sniff skip, blackhole drop counter). A plain `go build`
+fails on a compile guard by design instead of silently shipping the unpatched
+core. For direct Go commands without `build.sh`, run the overlay script and use:
+
+```sh
+scripts/xray-overlay.sh .build/xray-core/overlay.json
+export GOFLAGS="-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json"
+go build ./...
+go test -count=1 ./...
+```
+
 This produces static `CGO_ENABLED=0` binaries, `SHA256SUMS` and `BUILD-INFO`
 under `dist/` (gitignored):
 
@@ -562,15 +583,20 @@ other software.
   `routelatch exec`, are not routed. The opt-in TUN helper (D29/R16) is
   available in v1.2.0+ via `sudo routelatch tun setup`; v1.1.0 and earlier
   assets do not contain it.
-- **UDP is SOCKS-only for now; `BIND` and TUN UDP are not covered.** In
-  `on-block` (the default) and `on-fallback`, SOCKS5 `UDP ASSOCIATE` is served by
-  a controlled relay that applies the same approved-destination policy for
-  outbounds that carry UDP (currently VLESS plain/XUDP and Trojan), with
-  per-flow caps, 1472/1452-byte payload limits and an ECH-aware QUIC sniff;
-  limitations block in `on-block` and fall back to direct in `on-fallback`.
-  `udp_mode=off` refuses `UDP ASSOCIATE` with `0x07`, and `BIND` is always
-  refused. UDP captured by TUN is still blocked until the R16-J-3 route swap.
-  This pilot is source-only: it is not released and A18 is not accepted.
+- **UDP pilot is source-only and not fully covered.** In `on-block` (the
+  default) and `on-fallback`, SOCKS5 `UDP ASSOCIATE` and the TUN UDP route are
+  served by a controlled relay that applies the same approved-destination
+  policy for outbounds that carry UDP (currently VLESS plain/XUDP and Trojan),
+  with per-flow caps, a TUN-side cap of 1024 source flows, 64 queued
+  datagrams per flow and a 120-second idle timeout (capped drops are counted),
+  1472/1452-byte payload limits and an ECH-aware QUIC sniff;
+  limitations block and count in `on-block` and fall back to direct in
+  `on-fallback`. `udp_mode=off` refuses `UDP ASSOCIATE` with `0x07` and sends
+  TUN UDP direct; `BIND` is always refused. Still unverified or unimplemented:
+  the SOCKS5/hysteria2/VLESS-Vision exit runtime matrix and payload sizes
+  (R16-J-4), a real-pool sample (R16-J-5), and final A18 acceptance/soak
+  (R16-J-6). This pilot is source-only: it is not released and A18 is not
+  accepted.
 - **No system DNS change** and no fake DNS.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
@@ -580,24 +606,27 @@ other software.
 - **No automatic system-wide "covers everything" mode.** `all-proxy` keeps the
   documented loopback/private exception; the opt-in TUN coverage layer
   (D29/R16, v1.2.0+) sits on top of the existing modes rather than adding a
-  fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is still blocked
-  until R16-J-3; the SOCKS UDP pilot (`udp_mode`, default `on-block`) is
-  implemented in this source revision but not released or accepted (A18).
-  DNS-through-pool remains separate design work (D30/R16-I-1) with its own
-  independent switch and will not silently change the routing mode.
+  fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is proxied in
+  `on-block`/`on-fallback` (direct in `on-fallback` when the engine is down) and
+  direct in `off`; it is not covered for the full transport/exit matrix yet
+  (R16-J-4) and is not part of the released v1.4.0 behaviour, which still blocks
+  non-DNS UDP (A18 not accepted). DNS-through-pool remains separate design work
+  (D30/R16-I-1) with its own independent switch and will not silently change the
+  routing mode.
 
 ## Verified status
 
 The current acceptance suite
 ([`internal/acceptance/`](internal/acceptance/README.md)) drives the shipped
-binary as a real process against loopback-only fixture exits and peers. On this
-source revision it prints **274 PASS, 0 FAIL and 15 NOTE in about 117 s** (run
-2026-11-28). NOTE means a gated or impossible check, not a pass; the gated tests
-stay skipped unless a real desktop or authorized user-manager check is enabled.
-`go build ./...`, `go vet ./...`, the focused package tests and
-`go test -race ./internal/probes ./internal/control ./internal/trayui` are green;
-the full `go test -count=1 ./...` suite (including the acceptance run above) is
-also green on this revision (run 2026-11-28).
+binary as a real process against loopback-only fixture exits and peers. The
+2026-11-28 run on that revision printed **274 PASS, 0 FAIL and 15 NOTE in about
+117 s**; after R16-J-3 the full `go test -count=1 ./...` suite (including the
+acceptance run, about 117–118 s) was green again on 2026-11-30, together with
+`go build ./...`, `go vet ./...`, `gofmt -l internal cmd`,
+`go test -race -count=1 ./internal/tun ./internal/control` and the gated TUN
+matrix at `-count=2`. NOTE means a gated or impossible check, not a pass; the
+gated tests stay skipped unless a real desktop or authorized user-manager check
+is enabled.
 
 Packaging for v1.4.0 was built and published by the `Release` workflow run
 `46147968895` from the annotated tag `v1.4.0` (object
@@ -647,6 +676,17 @@ taken, and no public traffic was sent. Wayland/GNOME, Login/autostart
 auto-enable and `arm64` runtime remain unverified, and this is not end-to-end
 public coverage.
 
+The R16-J-3 TUN UDP path was exercised in a disposable privileged container
+(Ubuntu 26.04, Docker 29.10.1, kernel 7.0.0-44) with the real pinned TUN core,
+engine and a loopback VLESS fixture exit; no host or public traffic was used.
+Approved UDP and approved QUIC SNI reached the pool exit in about 2 ms. An
+engine `SIGKILL` dropped UDP in `on-block` (blackhole route after 643.7 ms,
+three blocked datagrams counted) and switched to direct in `on-fallback`
+(976.0 ms); recovery restored proxied. First non-QUIC datagrams took a 0.722 ms
+median and DNS/53 0.569 ms, and DNS stayed direct with the engine dead.
+Details and limits are in `spike/tun/R16-J-3-UDP-TUN.md`; this is a local
+fixture, not proof of destination delivery or a real-pool result (R-32/J-5).
+
 `v1.2.1` closes the R-28 status-visibility gap found after v1.2.0. For 60
 seconds after an approved egress dial fails with kind `exit_unreachable`,
 top-level `routelatch status` shows the fixed warning
@@ -683,15 +723,16 @@ Three different kinds of gap are kept separate:
   general mux are unsupported by the product; the UDP pilot only allows XUDP on
   its own UDP path. XHTTP over h3/QUIC is still excluded. Windows and GUI are
   later milestones that need a new decision; UDP is a post-v1 pilot
-  (D42/D44/R16-J), implemented only at the SOCKS/engine level in this source
+  (D42/D44/R16-J), implemented at the SOCKS/engine and TUN levels in this source
   revision. TUN coverage was moved from "undefined later milestone" to the
   post-v1 R16 plan (D29) in 2026-11-26; its service, engine connection, CLI,
   tray surface and privileged setup are implemented in this source revision and
   shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
   and remains in the current v1.4.0 release (id `461570166`).
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
-  pool remains later design work (D30/R16-I-1), and the UDP pilot still has no
-  TUN route, real-pool evidence or A18 acceptance.
+  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks the
+  J-4 transport/exit matrix, J-5 real-pool evidence and J-6 A18 acceptance, and
+  is not in the released artifacts.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**
   arm64/riscv64/ppc64le runtime execution (deferred; only amd64 is exercised, the

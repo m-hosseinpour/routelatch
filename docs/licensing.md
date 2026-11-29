@@ -20,8 +20,10 @@ v0.11.0 (MIT)، `clipperhouse/uax29/v2` v2.7.0 (MIT)، و نسخه‌های جد
 `lucasb-eyer/go-colorful`، `mattn/go-isatty`، `mattn/go-runewidth` و
 `xo/terminfo` (همه MIT). نتیجهٔ شمارش فعلی: **۷۲ ماژول ثالث لینک‌شده** و **۷۷
 requirement در `go.mod`**؛ `THIRD-PARTY-NOTICES.md` با همین اعداد/نسخه‌ها
-به‌روز شده و `internal/licensing` سبز است. `replace` و `vendor/` همچنان وجود
-ندارند و `CGO_ENABLED=0` است. `go list -deps` روی amd64 (همراه ماژول اصلی) ۷۳
+به‌روز شده و `internal/licensing` سبز است. `replace` و `vendor/` همچنان در
+`go.mod` مخزن وجود ندارند و `CGO_ENABLED=0` است (از R16-J-3 یک modfile
+تولیدشده و git-ignored برای overlay جدا از `go.mod` استفاده می‌شود؛ بخش MPL
+پایین). `go list -deps` روی amd64 (همراه ماژول اصلی) ۷۳
 entry نشان می‌دهد؛ بقیهٔ معماری‌ها فقط cross-build شده‌اند و ممیزی runtime جدیدی
 ادعا نمی‌شود.
 
@@ -119,23 +121,38 @@ go list -deps -f '{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Dir}}{{e
 | `github.com/xtls/reality` | `v0.0.0-20261108101329-4bb46b2afd8b` | `h1:fAn11r21QiUY2oAGwENWb5ummjhWwMcs2WzkbjDMh+k=` |
 | `layeh.com/gopher-luar` | `v1.0.11` | `h1:8zJudpKI6HWkoh9eyyNFaTM79PY6CAPcIr6X/KTiliw=` |
 
-**بررسی شد، فرض نشد:** MPL کپی‌لفت در سطح فایل است، نه در سطح لینک. جز متن مجوز
-در اسناد notices، هیچ فایل سورس MPL و هیچ `vendor/` در مخزن نیست (`git grep` و
-`git ls-files` بررسی شد)، هیچ فایل MPL تغییر نکرده، و موتور از طریق import بستهٔ
-عمومی Go (`_ "github.com/xtls/xray-core/main/distro/all"` و API `core`) و
-به‌صورت dependency بدون تغییر استفاده می‌شود. `go mod verify` و hashهای
-`go.sum` بالا همین نسخهٔ بدون تغییر را pin می‌کنند. پکیج `connectip` داخل
-xray-core مجوز MIT جدا دارد و در notices انتساب شده است؛ این مجوز جدا، MPL
-فایل‌های دیگر را تغییر نمی‌دهد.
+**بررسی شد، فرض نشد (به‌روزرسانی ۲۰۲۶-۱۱-۳۰ برای R16-J-3):** MPL کپی‌لفت در
+سطح فایل است، نه در سطح لینک. جز متن مجوز در اسناد notices، `vendor/` در مخزن
+نیست و `go.mod`/`go.sum` همان نسخهٔ pin‌شده را بدون تغییر نگه می‌دارند
+(`go mod verify` و hashهای بالا). موتور از طریق import بستهٔ عمومی Go و API
+`core` استفاده می‌شود؛ **با این حال از R16-J-3 فایل‌های تغییرکردهٔ Xray-core
+زیر `patches/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/` در مخزن
+هستند.** این فایل‌ها با همان مسیر نسبی ماژول نگه داشته می‌شوند و
+`scripts/xray-overlay.sh` هنگام build آن‌ها را روی کپی ماژول در
+`.build/xray-core/<version>/` نگاشت می‌کند؛ فایل patch‌شده هرگز داخل module
+cache نوشته نمی‌شود. بنابراین:
+
+- فایل‌های patch‌شده **Covered Software تغییرکرده** و همچنان **MPL-2.0** هستند؛
+  دوباره مجوزدهی نمی‌شوند و RouteLatch (Larger Work) Apache-2.0 می‌ماند.
+- `replace` فقط در `overlay.mod` تولیدشده و git-ignored است؛ `go.mod` مخزن
+  دست‌نخورده و بدون `replace` می‌ماند، پس بررسی drift مجوزها بی‌تغییر است.
+- فهرست hunks، دلیل هرکدام و فرض process-global در
+  `patches/xray-core/README.md` ثبت شده است.
+
+پکیج `connectip` داخل xray-core مجوز MIT جدا دارد و در notices انتساب شده است؛
+این مجوز جدا، MPL فایل‌های دیگر را تغییر نمی‌دهد.
 
 تعهد §3.2 MPL برای توزیع Executable Form:
 
 1. متن مجوز MPL-2.0 همراه توزیع باشد — در `THIRD-PARTY-NOTICES.md` هست.
 2. به دریافت‌کننده گفته شود سورس Covered Software را چگونه به دست آورد —
    در `NOTICE`، با دستور `go mod download <module>@<version>` و نسخهٔ دقیق.
-3. اگر فایل MPL تغییر کند، سورس همان فایل باید MPL و در دسترس باشد. امروز
-   تغییری نیست؛ اگر در آینده patch شود، source offer باید آن patch را هم شامل
-   شود.
+3. **چون فایل‌های Xray-core تغییر کرده‌اند، source offer باید سورس همان فایل‌ها
+   را هم بدهد:** دقیقاً `patches/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/`
+   به‌همراه نسخهٔ upstream pin‌شده (همان `go mod download`). یک notice
+   تغییر/تاریخ باید کنار آن باشد؛ `patches/xray-core/README.md` و بخش
+   «Modified MPL-2.0 source» در `THIRD-PARTY-NOTICES.md` همین کار را می‌کنند.
+   این تعهد در بستهٔ release (نه فقط مخزن) باید همراه شود.
 4. کد خود RouteLatch «Larger Work» است و Apache-2.0 می‌ماند؛ MPL کد ما را
    MPL نمی‌کند.
 
@@ -257,27 +274,33 @@ build معمولی مجاز، در release با `REQUIRE_SINGBOX=1` خطا). ا�
    `BUILD-INFO` مقایسه می‌کند و در
    اختلاف fail می‌کند؛ پس بستهٔ با stamp ناهم‌خوان ساخته نمی‌شود.
    در اسپک RPM متن Apache-2.0 و `NOTICE` در `/usr/share/licenses/routelatch/` و بقیهٔ اسناد (از جمله `THIRD-PARTY-NOTICES.md` و همین سند) در `/usr/share/doc/routelatch/` قرار میگیرند؛ مجوز بسته تغییری نمیکند و sidecar جدیگانهٔ GPL-3.0 همانند قبل همراه میشود.
-2. **Source offer:** برای MPL باید سورس نسخه‌های pin‌شده (و هر patch آینده)
-   در دسترس باشد. بستهٔ فعلی راه **offer نوشتاری** را پیاده می‌کند: `NOTICE`
-   (در `share/doc/routelatch/NOTICE`) نسخهٔ دقیق سه ماژول MPL، دستور
-   `go mod download` و مخزن upstream را می‌دهد. تا وقتی این فایل همراه بسته
-   منتشر شود، دریافت‌کننده مسیر مشخصی به سورس Covered Software دارد.
-   همراه‌کردن source tarball یک جایگزین است، نه الزام؛ اگر مالک پروژه آن را
-   ترجیح دهد، `scripts/package.sh` باید گسترش یابد.
+2. **Source offer:** برای MPL باید سورس نسخه‌های pin‌شده **و فایل‌های
+   patch‌شدهٔ Xray-core** در دسترس باشد. بستهٔ فعلی راه **offer نوشتاری** را
+   پیاده می‌کند: `NOTICE` و `THIRD-PARTY-NOTICES.md` نسخهٔ دقیق سه ماژول MPL،
+   دستور `go mod download`، مسیر `patches/xray-core/<version>/` و notice
+   تغییر را می‌دهند. تا وقتی این فایل‌ها همراه بسته منتشر شوند، دریافت‌کننده
+   مسیر مشخصی به سورس Covered Software دارد. همراه‌کردن source tarball یک
+   جایگزین است، نه الزام؛ اگر مالک پروژه آن را ترجیح دهد، `scripts/package.sh`
+   باید گسترش یابد تا patch‌ها را هم در بسته بگذارد.
 3. **مجوز انتشار:** تصمیم D20 فقط مجوز پروژه را تعیین می‌کند؛ remote/push/tag/
    release و انتشار بسته نیاز به درخواست جدا دارد.
 4. **بازبینی ادعای امنیت و نام:** بخش «ادعای امنیت» A14 و بررسی نام/علامت
    تجاری در T7 باقی است.
 
-## پوشش TUN (D29/R16، طراحی‌شده و پیاده‌سازی‌نشده)
+## پوشش TUN و patch هسته (D29/R16؛ پیاده‌شده)
 
-TUN برای R16 از inbound موجود در همان ماژول Xray pin‌شده استفاده می‌کند که
-پیش‌تر در ممیزی ۶۸ ماژول/۶ کامپوننت دیده شده است؛ helper/setup هم کد
-Apache-2.0 خود پروژه است. بنابراین طراحی D29 **وابستگی یا باینری third-party
-جدید** اضافه نمی‌کند و مجوز بسته را تغییر نمی‌دهد. اگر R16-A به library جدید،
-باینری جدا یا unit/بستهٔ جدید با محتوای مجوز متفاوت رسید، پیش از R16-G باید
-ممیزی dependency/license و به‌روزرسانی `THIRD-PARTY-NOTICES` انجام شود؛ این
-بخش ادعای ممیزی برای کدی که هنوز نوشته نشده نیست.
+TUN برای R16 از inbound موجود در همان ماژول Xray pin‌شده استفاده می‌کند؛
+helper/setup هم کد Apache-2.0 خود پروژه است. بنابراین طراحی D29 **وابستگی یا
+باینری third-party جدید** اضافه نمی‌کند و مجوز بسته را تغییر نمی‌دهد.
+R16-J-3 چند فایل همان ماژول را برای flush/sniff/caps تغییر داد (بخش MPL بالا)؛
+این‌ها dependency جدید نیستند، ولی تعهد source offer/notice را فعال می‌کنند.
+build و تست از R16-J-3 به overlay تولیدشده نیاز دارند:
+`scripts/xray-overlay.sh` و سپس `go build`/`go test` با
+`-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json`
+(یا `GOFLAGS` معادل)؛ `scripts/build.sh` این را خودکار انجام می‌دهد. یک
+`go build` ساده عمداً به compile guard می‌خورد. اگر R16 بعداً library جدید،
+باینری جدا یا محتوای مجوز متفاوت آورد، پیش از انتشار باید ممیزی dependency/
+license و به‌روزرسانی `THIRD-PARTY-NOTICES` انجام شود.
 
 ## جلوگیری از drift
 

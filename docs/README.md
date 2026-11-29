@@ -51,11 +51,17 @@ verdict هر دو `Ready for decision` بود؛ D31 مسیر DNS را «design/c
 را در engine/frontend پیاده کرد: `udp_mode` سه‌حالتی، UDP ASSOCIATE کنترل‌شده
 روی listener SOCKS در `on-block`/`on-fallback` (در `off` همان `0x07`)، sniff QUIC
 با guard ECH، سقف/صف/D13 و `config set udp_mode` زنده؛ بازبینی مستقل `Ready`
-شد. مسیر TUN هنوز عوض نشده، پس UDP از TUN تا R16-J-3 بلاک می‌ماند و A18 پذیرفته
-نشده است؛ این batch منتشر نشد. **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
+شد. **R16-J-3 (۲۰۲۶-۱۱-۳۰)** مسیر TUN را وصل کرد: `tun.configure` با
+`AddRule(shouldAppend=false)`، flush زیر ۵۰۰ms، probe liveness و engine-down
+switch، سقف queue/flow/idle سمت TUN، status/lease، و patch overlay هستهٔ
+pin‌شده (دلیل: محدودیت Go 1.27 برای overlay زیر `GOMODCACHE`)؛ در کانتینر
+ایزوله runtime-verified و بازبینی `Ready with findings` شد. پس UDP از TUN در
+`on-*` proxied و در `off` direct است (نه بلاک سرتاسری)؛ transportها (J-4)،
+نمونهٔ واقعی pool (J-5) و پذیرش A18 (J-6) باز است و **این batch منتشر نشد**.
+**D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
 می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛ محدودیت‌ها block/drop) و
 `on-fallback` (محدودیت‌ها direct؛ قطع engine هم UDP را مستقیم می‌برد). TCP
-همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پیاده‌سازی در R16-J-3..J-6 و
+همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پیاده‌سازی در R16-J-4..J-6 و
 جلسه‌های جدا است. R16-I-1 (DNS) همچنان شروع‌نشده است و DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و

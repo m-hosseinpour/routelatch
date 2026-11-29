@@ -2,10 +2,12 @@
 
 RouteLatch is licensed under the Apache License, Version 2.0 (the full text is in
 [`LICENSE`](LICENSE)). The shipped binary also contains the third-party Go modules
-listed in this file, each used unmodified under its own license.
+listed in this file, used unmodified under their own licenses except for the small,
+documented Xray-core overlay described below.
 
-This inventory was generated on 2026-11-18 and updated on 2026-11-23 for the
-R13-B tray dependency from the modules and packages that the
+This inventory was generated on 2026-11-18 and updated on 2026-11-23 (R13-B tray
+dependency) and 2026-11-30 (R16-J-3 Xray-core patch/overlay) from the modules and
+packages that the
 pinned toolchain actually links into `./cmd/routelatch` for the Linux builds
 (`GOOS=linux`, `GOARCH=amd64`, `arm64`, `riscv64` and `ppc64le`,
 `CGO_ENABLED=0`, Go 1.27.4), and from the
@@ -42,6 +44,38 @@ separately shipped executable described at the end of this file. The MPL-2.0 com
 are `xtls/xray-core`, `xtls/reality` and `layeh.com/gopher-luar`; `juju/ratelimit`
 is LGPL-3.0 with an explicit static-linking exception. Both cases are explained
 below and in the audit record.
+
+## Modified MPL-2.0 source (Xray-core overlay)
+
+R16-J-3 patches a few files of the pinned `github.com/xtls/xray-core` module. These
+are **modifications to MPL-2.0 Covered Software**, not a new dependency:
+
+- Pinned upstream: `github.com/xtls/xray-core`
+  `v1.260327.1-0.20261109052709-676eaf66f8f0` (hash in `go.sum`; unchanged).
+- Modified source in this repository:
+  `patches/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/`. Each file keeps
+  the module's relative path and remains under **MPL-2.0**; it is not relicensed.
+- Files changed: `proxy/tun/udp_fullcone.go`, `proxy/tun/stack.go`,
+  `proxy/tun/handler.go`, `app/dispatcher/default.go`,
+  `proxy/blackhole/blackhole.go`. The reason for each hunk is recorded in
+  `patches/xray-core/README.md`.
+- RouteLatch's own code is a Larger Work and stays Apache-2.0. The patch files do
+  not change the license of `LICENSE`, `NOTICE`, or the rest of the binary.
+
+**Modification notice (2026-11-30):** the files above were modified by the
+RouteLatch project to bound and flush the TUN UDP flow table, export UDP metrics,
+skip UDP sniffing in the dispatcher, and count blackhole UDP drops. They are
+applied at build time through a generated Go overlay
+(`scripts/xray-overlay.sh`); no file inside `GOMODCACHE` is written.
+
+**Source offer for the modified files:** obtain the exact upstream module with
+`go mod download github.com/xtls/xray-core@v1.260327.1-0.20261109052709-676eaf66f8f0`,
+then take the modified files from
+`patches/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/` in this repository
+or the corresponding release source archive. Both parts together are the source
+of the modified Covered Software and are offered under MPL-2.0. The written offer
+in `NOTICE` and `docs/licensing.md` covers this path; release packaging must ship
+these notices and patch files (or an equivalent written offer) with the binary.
 
 ## Modules linked into the binary
 
@@ -127,7 +161,7 @@ Notes:
 - `github.com/klauspost/compress`: The root LICENSE is BSD-3-Clause and also carries an Apache-2.0 section for `gzhttp/`; `gzhttp` is not linked into this binary. The linked `internal/snapref` (BSD-3) and `zstd/internal/xxhash` (MIT) packages have their own license files, listed under embedded components.
 - `github.com/pelletier/go-toml`: MIT for the module, Apache-2.0 for `localtime.go`.
 - `github.com/xtls/reality`: MPL-2.0 for the module; the linked TLS packages are derived from the Go project and covered by `LICENSE-Go` (BSD-3-Clause).
-- `github.com/xtls/xray-core`: MPL-2.0 for the engine; the linked `transport/internet/masque/connectip` package carries its own MIT license.
+- `github.com/xtls/xray-core`: MPL-2.0 for the engine; the linked `transport/internet/masque/connectip` package carries its own MIT license. The five files patched by R16-J-3 are modified MPL-2.0 source listed under “Modified MPL-2.0 source (Xray-core overlay)” above.
 - `gopkg.in/yaml.v2`: Apache-2.0 for the module, MIT for the files ported from libyaml (`LICENSE.libyaml`).
 
 ## Embedded third-party components
@@ -962,12 +996,16 @@ Copyright notices:
 - `github.com/xtls/xray-core` v1.260327.1-0.20261109052709-676eaf66f8f0: Copyright 2024 Marten Seemann (transport/internet/masque/connectip/LICENSE)
 - `layeh.com/gopher-luar` v1.0.11: its LICENSE has no separate copyright line; attribution is in the upstream NOTICE or source headers
 
-The MPL-2.0 components are used unmodified as Go module dependencies. No source
-file from these modules exists in, or was modified by, this repository. Section 3.2
-of the MPL-2.0 requires that a recipient of the executable form be told how to
-obtain the source form of the covered software; `go mod download <module>@<version>`
-from this module's `go.mod` is that route, and `docs/licensing.md` records the exact
-versions and `go.sum` hashes.
+The MPL-2.0 modules are used as Go module dependencies. `xtls/reality` and
+`layeh.com/gopher-luar` are unmodified; `xtls/xray-core` has the five modified
+files listed under “Modified MPL-2.0 source (Xray-core overlay)” above, which
+remain MPL-2.0 and are offered with the pinned upstream version. For the
+unmodified modules, Section 3.2 of the MPL-2.0 is satisfied by telling a recipient
+of the executable form how to obtain the source form with
+`go mod download <module>@<version>` from this module's `go.mod`;
+`docs/licensing.md` records the exact versions and `go.sum` hashes. For the
+modified Xray-core files, the same command plus
+`patches/xray-core/<version>/` is the source route.
 
 ### LGPL-3.0 with the static-linking exception
 

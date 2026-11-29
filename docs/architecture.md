@@ -333,11 +333,12 @@ Windows به named-pipe/ACL و SCM نیاز دارد. Android `VpnService` بو�
 TUN در D29 (۲۰۲۶-۱۱-۲۶) از «مرحلهٔ بعدی مبهم» به یک milestone پس از v1 (R16) تبدیل
 شد و طراحی آن در §۹ آمده است. UDP از pool در D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ pilot
 opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` نوشته شد؛ D44 سه‌حالت
-`udp_mode` را تعریف کرد (`on-block` پیش‌فرض، `on-fallback`، `off`) و R16-J-2 در
-۲۰۲۶-۱۱-۲۹ مسیر UDP را در engine/frontend پیاده کرد (بدون تغییر مسیر TUN).
-رفتار **منتشرشدهٔ v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، UDP فقط
-روی listener SOCKS و برای VLESS plain/XUDP و Trojan سرو می‌شود و مسیر TUN تا
-R16-J-3 بلاک است. در R16-C سرویس جداگانهٔ TUN
+`udp_mode` را تعریف کرد (`on-block` پیش‌فرض، `on-fallback`، `off`)؛ R16-J-2 در
+۲۰۲۶-۱۱-۲۹ مسیر UDP را در engine/frontend و R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN،
+`tun.configure` و flush را پیاده کرد (شاهد runtime در
+`spike/tun/R16-J-3-UDP-TUN.md`). رفتار **منتشرشدهٔ v1.4.0** همچنان UDP غیرDNS را
+بلاک می‌کند؛ در source، UDP روی listener SOCKS و مسیر TUN برای VLESS plain/XUDP
+و Trojan سرو می‌شود و در `off` مستقیم است. در R16-C سرویس جداگانهٔ TUN
 (`internal/tun` و `__tun-service`) با lifecycle، lease، control socket و seam
 interface فیزیکی، در R16-D اتصال engine/bypass، در R16-E سطح CLI
 (`tun status|on|off` و `tun setup|uninstall`)، در R16-F زیرمنوی Coverage و
@@ -431,9 +432,9 @@ mode/rule TCP را دنبال می‌کند و هر محدودیت pool/exit/pin
 proxy را خاموش می‌کند و TUN همهٔ UDP غیرDNS را مستقیم می‌فرستد (SOCKS صریح
 `0x07`). دامنهٔ تأییدشده (IP/CIDR یا QUIC sniff در engine؛ v1/v2/draft29) در
 `on-*` از pool و مقصد غیرتأییدشده در targeted مستقیم می‌رود (all-proxy همه از
-pool، all-direct همه مستقیم). در هدف R16-J-3 سرویس TUN UDP را sniff نمی‌کند و دامنه از payload در engine
-استخراج می‌شود؛ تا patch/per-network آن، dispatcher pin‌شده UDP را هم sniff
-می‌کند و تأخیر ~۲۰۰ms دارد (حذف `quic` از destOverride کافی نیست). دامنه فقط
+pool، all-direct همه مستقیم). از R16-J-3 سرویس TUN UDP را sniff نمی‌کند: patch
+dispatcher مسیر UDP را از sniff کنار می‌گذارد (TCP `http,tls` بدون تغییر) و
+انتظار ~۲۰۰ms حذف شده است؛ دامنه از payload در engine استخراج می‌شود. دامنه فقط
 هویت سیاست است و dial target همان IP datagram می‌ماند.
 ECH/نسخهٔ ناشناس/Initial ناقص فقط IP/CIDR دارد و
 outer SNI هویت مقصد نیست؛ این همان محدودیت TCP/ECH است و ادعای حفاظت ECH
@@ -443,19 +444,59 @@ flow را حمل کند block/drop می‌شود؛ در `on-fallback` همان f
 fail-closed می‌ماند؛ در `on-block` قطع کامل engine برای UDP هم fail-closed است
 و در `on-fallback` TUN مسیر direct را می‌گیرد.
 health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability فقط در حافظه و
-کران‌دار است. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (که امروز DNS
-را هم تحت تأثیر می‌گذارد) با حذف sniff UDP از TUN پیش از عرضه رفع می‌شود. engine و
-frontend در R16-J-2 این مسیر را پیاده کرده‌اند، ولی سرویس TUN تا R16-J-3 مسیر UDP
-را عوض نمی‌کند؛ پس A17 برای TUN دست‌نخورده است و UDP از TUN بلاک می‌ماند.
+کران‌دار است. R16-J-2 مسیر SOCKS/engine و R16-J-3 مسیر TUN را پیاده کردند؛
+patch dispatcher تأخیر sniff UDP را حذف کرد و patch استک سقف flow/queue/idle و
+flush را اعمال می‌کند. A17 برای ترافیک غیرUDP دست‌نخورده است، ولی A18 (pilot
+UDP) هنوز پذیرفته نشده و transportها/نمونهٔ pool واقعی در J-4/J-5 باز است.
+
+**UDP route/configure/flush (R16-J-3).** document ثابت TUN یک outbound
+`rl-tun-udp-direct` (freedom روی interface فیزیکی) را از شروع core دارد، بنابراین
+سوییچ mode هیچ restart درون‌process یا core دوم لازم ندارد. `tun.configure` با
+enum معتبر `udp_mode` مجموعهٔ rule ثابت UDP را بازتولید می‌کند و با
+`AddRule(shouldAppend=false)` هستهٔ pin‌شده جایگزین می‌کند؛ سپس flowهای
+source-keyed را زیر سقف ۵۰۰ms flush می‌کند و `flushed_flows` را برمی‌گرداند.
+flush شکست‌خورده یا خارج از بودجه، route را rollback و `udp_state=mismatch`
+می‌گذارد، نه applied. liveness با TCP connect به SOCKS لوپ‌بک و handshake
+SOCKS5 UDP ASSOCIATE (بدون datagram) سنجیده می‌شود (دو شکست/بازیابی، ~۵۰۰ms،
+timeout ۴۰۰ms)؛ در `on-fallback` مسیر به direct و در `on-block` به blackhole
+(`rl-block`، drop + `blocked_engine_down`) می‌رود. `udp_last` و ring کران‌دار
+`engine_down` (۶۴ entry؛ prune قدیمی‌تر از ۲۴h با نگه‌داشتن جدیدترین) در lease
+می‌مانند تا status پس از restart engine/سرویس صادق بماند. سقف سمت TUN: ۱۰۲۴ flow،
+queue ۶۴، idle ۱۲۰s با reaper؛ dropهای cap در `dropped_caps` شمرده می‌شوند.
+
+**پچ overlay هستهٔ pin‌شده.** RouteLatch هسته را از module cache فقط‌خواندنی
+می‌خواند و فایل‌های تغییرکردهٔ Xray را زیر `patches/xray-core/<version>/` نگه
+می‌دارد. Go 1.27 جایگزینی overlay برای فایلی زیر `GOMODCACHE` را رد می‌کند
+(«Files beneath GOMODCACHE must not be replaced»)، پس `scripts/xray-overlay.sh`
+ماژول pin‌شده را یک‌بار در `.build/xray-core/<version>/` (git-ignored) کپی
+می‌کند و `overlay.mod`/`overlay.sum`/`overlay.json` گذرا می‌سازد؛ `replace`
+فقط در همین modfile تولیدشده است و `go.mod`/`go.sum` مخزن تغییر نمی‌کنند.
+`scripts/build.sh`، CI، build محصول در acceptance و PR template از overlay
+استفاده می‌کنند. compile guard در `internal/tun/patch_guard.go` به marker پکیج
+patch‌شده ارجاع می‌دهد، پس `go build` بدون overlay عمداً شکست می‌خورد.
+hunkها (فایل‌های MPL-2.0، بدون تغییر مجوز RouteLatch):
+
+| فایل | تغییر |
+| --- | --- |
+| `proxy/tun/udp_fullcone.go` | flush کران‌دار map منبع‌محور با generation counter، آزادکردن bufferهای صف، سقف queue ۶۴ و flow ۱۰۲۴، idle ۱۲۰s و reaper، `dropped` |
+| `proxy/tun/stack.go` | `FlushUDPFlows`/`UDPMetrics`، flush/reaper هنگام Close، خواندن `IdleTimeout` |
+| `proxy/tun/handler.go` | marker کامپایل، delegate کردن flush/metrics، idle ۱۲۰s، بستن device TUN پیش از stack |
+| `app/dispatcher/default.go` | رد sniff UDP، بدون تغییر مسیر TCP `http,tls` |
+| `proxy/blackhole/blackhole.go` | شمارندهٔ process-global drop UDP برای `rl-block` |
+
+شمارندهٔ blackhole یک total process-global است و فقط تحت فرض یک core/یک document
+TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اشتراک می‌رفت. جزئیات و
+توجیه هر hunk در `patches/xray-core/README.md` و تعهد مجوز در
+`docs/licensing.md`/`THIRD-PARTY-NOTICES.md` است.
 
 **مسیر بعدی DNS/UDP (D30/D31/D32/D42).** DNS-through-pool و پوشش UDP در فاز اول
 نیستند و هر کدام یک task جدا دارند. DNS یک switch مستقل خواهد داشت که فقط
 مسیر DNS را از pool/مستقیم عوض می‌کند، جدا از mode و سایر ترافیک؛ تا verdict
 آن، DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به pilot جداگانهٔ
 opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش را نوشت.
-R16-J-2 مسیر SOCKS/engine را پیاده کرد، ولی TUN در R16-J-3، transportها در
-J-4، نمونهٔ pool در J-5 و پذیرش A18 در J-6 باقی است؛ تا آن زمان رفتار TUN
-همان بلاک فاز اول است و ادعای پوشش کامل UDP مجاز نیست. D44 پس از پذیرش،
+R16-J-2 مسیر SOCKS/engine و R16-J-3 مسیر TUN/configure/flush را پیاده کردند؛
+transportها در J-4، نمونهٔ pool در J-5 و پذیرش A18 در J-6 باقی است؛ تا آن زمان
+ادعای پوشش کامل UDP مجاز نیست و رفتار **منتشرشده** همان بلاک فاز اول است. D44
 `on-block` را پیش‌فرض می‌کند. هیچ‌کدام بدون قرارداد/acceptance جدید پیاده
 نمی‌شوند و D29 را برای فاز اول تغییر نمی‌دهند.
 
