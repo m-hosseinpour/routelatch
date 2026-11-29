@@ -57,10 +57,10 @@ dial، سپس `200`، سپس replay بایت‌های buffer. برای CONNECT �
 بافر و به exit جاری فرستاده می‌شوند و مرگ پیش از بایت اول با همان بایت‌ها روی exit
 دیگری retry می‌شود (بدون ۲۰۰ دوم و بدون fallback مستقیم؛ `contracts.md §۲.۲`). SOCKS5 با
 `go-socks5 v0.1.4` فقط با resolver بدون lookup (hostname تا خروجی حفظ می‌شود) و
-`WithDialAndRequest`؛ BIND همیشه `0x07` می‌گیرد و UDP ASSOCIATE فقط در حالت
-پیش‌فرض/`udp_enabled=false` صریحاً `0x07` و بدون سوکت UDP؛ با سوئیچ D42
+`WithDialAndRequest`؛ BIND همیشه `0x07` می‌گیرد و UDP ASSOCIATE در
+`udp_mode=off` صریحاً `0x07` و بدون سوکت UDP؛ در `on-block`/`on-fallback`
 (§contracts ۱۱) همان listener یک relay کنترل‌شده و loopback-only دارد.
-در v1 پیش‌فرض، UDP رد است.
+پیش‌فرض `on-block` است، نه «UDP کاملاً رد».
 
 **چرخهٔ عمر موتور.** یک `core.Instance` در هر process (probe هم از همان با tag صریح)؛
 restart درون‌process ممنوع است، چون `core.Stop` وضعیت dialer سراسری gRPC/XHTTP را پاک
@@ -333,7 +333,8 @@ Windows به named-pipe/ACL و SCM نیاز دارد. Android `VpnService` بو�
 TUN در D29 (۲۰۲۶-۱۱-۲۶) از «مرحلهٔ بعدی مبهم» به یک milestone پس از v1 (R16) تبدیل
 شد و طراحی آن در §۹ آمده است. UDP از pool در D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ pilot
 opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` نوشته شده است (بدون کد)؛
-رفتار پیش‌فرض TUN همچنان UDP غیرDNS را بلاک می‌کند. در R16-C سرویس جداگانهٔ TUN
+D44 سه‌حالت `udp_mode` را تعریف کرد (`on-block` پیش‌فرض، `on-fallback`، `off`).
+رفتار **منتشرشدهٔ فعلی** تا پیاده‌سازی همچنان UDP غیرDNS را بلاک می‌کند. در R16-C سرویس جداگانهٔ TUN
 (`internal/tun` و `__tun-service`) با lifecycle، lease، control socket و seam
 interface فیزیکی، در R16-D اتصال engine/bypass، در R16-E سطح CLI
 (`tun status|on|off` و `tun setup|uninstall`)، در R16-F زیرمنوی Coverage و
@@ -361,11 +362,13 @@ D13 تغییر نمی‌کنند. TUN فقط ترافیک برنامه‌های�
         ▼
    TUN (rl-tun0) ── Xray TUN inbound + sniffing ──┐
         │  TCP (domain اگر TLS/HTTP قابل sniff باشد)│
-        │  UDP غیر53 (Sوئیچ D42؛ IP به engine؛ QUIC sniff در engine)
+        │  UDP غیر53 در on-* (IP به engine؛ QUIC sniff در engine)
         └──────────────► SOCKS5 loopback ──► router/registry ──► direct | pool
                               │
         DNS/53 ──► freedom (bind به interface فیزیکی) ──► resolver مستقیم
-        UDP غیر 53 با سوئیچ خاموش ──► engine 0x07/drop (بدون سوکت مستقیم)
+        UDP غیر53 در off ──► freedom (bind به interface فیزیکی) ──► direct
+        UDP غیر53 در on-block با engine مرده ──► rl-block
+        UDP غیر53 در on-fallback با engine مرده ──► freedom (direct)
 ```
 
 **سرویس جدا، نه TUN در engine.** TUN در یک process جدا (`routelatch
@@ -376,8 +379,9 @@ __tun-service`) و با همان هستهٔ pin‌شده اجرا می‌شود.
   جدا یک core تازه در هر enable می‌سازد و با disable خارج می‌شود.
 - TUN به `CAP_NET_ADMIN` نیاز دارد. این capability فقط به سرویس کوچک TUN داده
   می‌شود؛ engine، tray و management با root اجرا نمی‌شوند.
-- TUN می‌تواند مستقل از engine زنده بماند تا در قطع engine اتصال‌ها fail-closed
-  بمانند.
+- TUN می‌تواند مستقل از engine زنده بماند تا در قطع engine اتصال‌های **TCP**
+  fail-closed بمانند؛ UDP در `on-block` هم drop و فقط در `on-fallback` (پس از
+  liveness) مستقیم می‌شود.
 
 **نصب یک‌باره.** `sudo routelatch tun setup` یک systemd **system** unit/socket
 می‌سازد (نه در بسته؛ D26 برای بسته دست‌نخورده می‌ماند). unit با
@@ -416,22 +420,25 @@ unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. 
 **DNS و UDP.** DNS سیستم تغییر نمی‌کند (D15). کوئری plain DNS (TCP/UDP پورت 53)
 توسط Xray TUN دریافت و از طریق `freedom` bind‌شده به interface فیزیکی مستقیم
 فرستاده می‌شود؛ بنابراین نام‌ها در شبکهٔ محلی/resolver دیده می‌شوند و «proxied»
-نیستند. DoH/DoT روی TCP مسیر عادی SOCKS/pool را طی می‌کنند. **پیش‌فرض
-(D29/A17):** UDP غیر از DNS بلاک می‌شود؛ سرویس TUN آن را به engine می‌دهد و
-engine بدون `udp_enabled` هر association را با `0x07`/بدون سوکت رد می‌کند، پس
-هیچ نشت مستقیمی نیست. **pilot opt-in (D42/R16-J-1، `contracts.md §۱۱`):** با
-`udp_enabled=true`، UDP غیرDNS همان ماتریس mode/rule ترافیک TCP را دنبال می‌کند؛
-دامنهٔ تأییدشده (IP/CIDR یا QUIC sniff در engine؛ v1/v2/draft29) از pool و مقصد
-غیرتأییدشده در targeted مستقیم می‌رود (all-proxy همه از pool، all-direct همه
-مستقیم). در هدف R16-J-3 سرویس TUN UDP را sniff نمی‌کند و دامنه از payload در engine
+نیستند. DoH/DoT روی TCP مسیر عادی SOCKS/pool را طی می‌کنند. **سه‌حالت UDP
+(D44/`contracts.md §۱۱`):** `on-block` پیش‌فرض است؛ UDP غیرDNS همان ماتریس
+mode/rule TCP را دنبال می‌کند و هر محدودیت pool/exit/pin/payload را block/drop
+می‌کند. `on-fallback` همان ماتریس را دنبال می‌کند و محدودیت‌ها را مستقیم
+می‌فرستد؛ اگر engine کاملاً قطع شود، TUN مسیر direct را می‌گیرد. `off` UDP
+proxy را خاموش می‌کند و TUN همهٔ UDP غیرDNS را مستقیم می‌فرستد (SOCKS صریح
+`0x07`). دامنهٔ تأییدشده (IP/CIDR یا QUIC sniff در engine؛ v1/v2/draft29) در
+`on-*` از pool و مقصد غیرتأییدشده در targeted مستقیم می‌رود (all-proxy همه از
+pool، all-direct همه مستقیم). در هدف R16-J-3 سرویس TUN UDP را sniff نمی‌کند و دامنه از payload در engine
 استخراج می‌شود؛ تا patch/per-network آن، dispatcher pin‌شده UDP را هم sniff
 می‌کند و تأخیر ~۲۰۰ms دارد (حذف `quic` از destOverride کافی نیست). دامنه فقط
 هویت سیاست است و dial target همان IP datagram می‌ماند.
 ECH/نسخهٔ ناشناس/Initial ناقص فقط IP/CIDR دارد و
 outer SNI هویت مقصد نیست؛ این همان محدودیت TCP/ECH است و ادعای حفاظت ECH
-نیست. UDP اثبات مقصد ندارد؛ طبق D43 اگر pool/exit/pin/payload نتواند flow را
-حمل کند، همان flow **مستقیم** می‌رود (`udp_direct_fallback`، نه بلاک)؛ این
-استثنای صریح و فقط-UDP است و TCP و قطع کامل engine همچنان fail-closed می‌مانند.
+نیست. UDP اثبات مقصد ندارد؛ در `on-block` اگر pool/exit/pin/payload نتواند
+flow را حمل کند block/drop می‌شود؛ در `on-fallback` همان flow **مستقیم** می‌رود
+(`udp_direct_fallback`، نه بلاک) و در `off` از ابتدا direct است. TCP همیشه
+fail-closed می‌ماند؛ در `on-block` قطع کامل engine برای UDP هم fail-closed است
+و در `on-fallback` TUN مسیر direct را می‌گیرد.
 health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability فقط در حافظه و
 کران‌دار است. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (که امروز DNS
 را هم تحت تأثیر می‌گذارد) با حذف sniff UDP از TUN پیش از عرضه رفع می‌شود. این
@@ -443,8 +450,8 @@ R16-J-2..J-6، A17/A12 دست‌نخورده‌اند.
 مسیر DNS را از pool/مستقیم عوض می‌کند، جدا از mode و سایر ترافیک؛ تا verdict
 آن، DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به pilot جداگانهٔ
 opt-in منتقل کرد؛ D42 دامنه را تعیین و R16-J-1 قرارداد/پذیرش را نوشت (بدون
-کد). تا پیاده‌سازی و پذیرش، رفتار پیش‌فرض (UDP غیرDNS بلاک) و A17 دست‌نخورده
-است. هیچ‌کدام بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز
+کد). تا پیاده‌سازی و پذیرش، رفتار منتشرشدهٔ فعلی (UDP غیرDNS بلاک) و A17
+دست‌نخورده است؛ D44 پس از پیاده‌سازی `on-block` را پیش‌فرض می‌کند. هیچ‌کدام بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز
 اول تغییر نمی‌دهند.
 
 **IPv6.** TUN دو-stack است و routeهای `::/1` و `8000::/1` هم به TUN می‌روند تا
@@ -470,8 +477,9 @@ engine همراه است و listenerها با warning باز می‌شوند؛ �
 شکست proxy. بودجهٔ request/shutdown از عملیات ۳۰ثانیه‌ای سرویس و re-sync
 جانبی بزرگ‌تر است تا disable موفق به timeout کاذب تبدیل نشود. با
 مرگ/ crash خود engine، سرویس TUN و routeها می‌مانند و SOCKS در دسترس نیست، پس
-اتصال‌ها refuse/blackhole می‌شوند (fail-closed). restart engine همان TUN را دوباره
-پیدا می‌کند. اگر خود سرویس TUN از کار بیفتد یا restart شود، تا بازسازی TUN یک
+اتصال‌های TCP refuse/blackhole می‌شوند (fail-closed). UDP در `on-block` هم drop
+می‌شود و فقط `on-fallback` پس از liveness مستقیم می‌شود؛ `off` از ابتدا direct است.
+restart engine همان TUN را دوباره پیدا می‌کند. اگر خود سرویس TUN از کار بیفتد یا restart شود، تا بازسازی TUN یک
 پنجرهٔ محدود fail-open وجود دارد؛ status/آیکن باید آن را قرمز/هشدار نشان دهد و
 engine باید بازسازی را retry کند. یک kill-switch دائمی (firewall blackhole مستقل)
 خارج از فاز اول است و تصمیم جدا می‌خواهد.

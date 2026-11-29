@@ -234,27 +234,38 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۱-۲۸): R16-J-1 — قرارداد/پذیرش pilot opt-in UDP نوشته شد
+**کار جاری (۲۰۲۶-۱۱-۲۸/۲۹): R16-J-1 — قرارداد/پذیرش pilot UDP (مدل سه‌حالتی D44) نوشته شد
 (بدون کد).** بر اساس D42 و پاسخ‌های کاربر، `contracts.md §۱۱` دامنه، سیاست
 هم‌ارز TCP، transport matrix (hysteria2/VLESS/XUDP/Vision-udp443/Trojan/SOCKS5)،
 QUIC sniff/ECH، تأخیر sniff، fail-closed، سقف‌ها، D13/D21 و A18 را تعریف
 می‌کند. هیچ کد، سوکت UDP، TUN، تست محصول یا ترافیک واقعی اجرا نشد؛ رفتار
-پیش‌فرض (UDP بلاک) دست‌نخورده است. **بازبینی مستقل:** دور اول `Not ready`
+منتشرشدهٔ فعلی (UDP بلاک) دست‌نخورده است؛ D44 پس از پیاده‌سازی
+`on-block` را پیش‌فرض می‌کند. **بازبینی مستقل:** دور اول `Not ready`
 (نرسیدن دامنهٔ QUIC از TUN به engine)، سپس دو دور رفع و یک دور هدفمند؛ verdict
 نهایی **`Ready` بدون finding مادی** است. **تأیید کاربر:** ۲۰۲۶-۱۱-۲۹ با شرط
 «پوشش حداکثری» ثبت شد (بند ۱۱.۵: همهٔ پروتکل‌ها/transportهای پشتیبانی‌شده با
 capability gap مستند). **قدم بعد:** R16-J-2..J-6 در جلسه‌های جدا (بخش R16-J). نمونهٔ واقعی pool طبق D42 مجاز
 است ولی هنوز اجرا نشده و به R16-J-5 موکول است.
 
-**به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43 — fallback مستقیم UDP):** کاربر تصمیم گرفت
-UDP غیرDNS با `udp_enabled=true` به‌خاطر محدودیت مسیر pool بلاک نشود: pool مرده،
-exit/pin ناتوان یا payload بزرگ → همان flow **مستقیم** می‌رود و `udp_direct_fallback`/reason
-ثابت دیده می‌شود؛ هویت نامعلوم Class Other/`udp_ech_ip_only` است، نه این
-reason. این استثنا فقط UDP است؛ TCP و
-قطع کامل engine همچنان fail-closed می‌مانند. §۱۱/A18/R-32/R-35/R-39 و
-acceptance به‌روز شدند. **بازبینی هدفمند D43:** `Ready with findings` (هفت
-مورد + nit) → رفع همه → **`Ready` بدون finding مادی**. تمرکز: non-silent،
-فقط-UDP، حفظ fail-closed TCP/engine و مسیر direct با bypass فیزیکی.
+**به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43/D44 — مدل سه‌حالتی UDP):** کاربر ابتدا
+fallback مستقیم UDP (D43) و سپس مدل سه‌حالتی `udp_mode` (D44) را تأیید کرد:
+`off` (UDP proxy خاموش؛ TUN همهٔ UDP غیرDNS را مستقیم می‌فرستد، SOCKS `0x07`)،
+`on-block` (**پیش‌فرض**؛ pool-first و محدودیت‌ها block/drop) و `on-fallback`
+(pool-first و محدودیت‌ها direct؛ اگر engine کاملاً قطع شود، TUN UDP را مستقیم
+می‌فرستد). TCP و قطع engine برای TCP همیشه fail-closed؛ DNS/53، local/LAN و
+Self دست‌نخورده. §۱۱/A18/R-32/R-39 و acceptance بازنویسی شدند.
+
+**بازبینی مستقل delta D44 (۲۰۲۶-۱۱-۲۹، docs-only):** دور اول `Not ready`
+(۱۲ finding: بلوک بی‌صدا در `on-block`، تناقض‌های direct fallback، مالکیت
+`tun.udp`، نبود `tun.configure`/flush، دید engine-down، رجیستری و معیارهای
+کهنه). پس از رفع: `Ready with findings` (F1–F8: مالکیت شمارنده‌ها، ادعای
+`tun.udp`، ضمانت atomic/flush، پایداری `engine_down`، shapeهای status)؛ سپس
+`Ready with findings` (N1–N7: truthfulness مسیر خام، شمارندهٔ engine-down،
+تعریف flush/rollback، origin/reset، محل counters، پلن)؛ و پس از اصلاح شکل
+`engine_down.route`: **`Ready`**. هیچ کد/تست محصول اجرا نشد (`go` در این محیط
+نیست)؛ `git diff --check` سبز و تغییرات فقط شش فایل `docs/`. یافته‌های باز
+مادی نداریم. **قدم بعد:** R16-J-2 (engine/frontend) سپس J-3 (TUN + `tun.configure`
++ flush patch) در جلسه‌های جدا.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -1096,8 +1107,8 @@ real-pool sample، caps/D13/status contract.
 مستقیم)، پوشش حداکثری transport (hysteria2 + VLESS/XUDP + Vision
 `-udp443` + Trojan + SOCKS5)، نمونهٔ واقعی کوچک pool و انتخاب «بهترین حالت»
 برای QUIC sniff/تأخیر، دامنه را در **D42** ثبت کرد و تحویل این جلسه را فقط
-قرارداد/پلن تعیین کرد. خروجی `contracts.md §۱۱` است: سوئیچ `udp_enabled`
-(پیش‌فرض خاموش)، ماتریس هم‌ارز TCP، مسیر TUN→engine، UDP ASSOCIATE
+قرارداد/پلن تعیین کرد. خروجی `contracts.md §۱۱` است: مدل سه‌حالتی `udp_mode`
+(سه‌حالت، پیش‌فرض `on-block`)، ماتریس هم‌ارز TCP، مسیر TUN→engine، UDP ASSOCIATE
 کنترل‌شده، fail-closed بدون proof مقصد، transport matrix، QUIC sniff با
 guard ECH، رفع تأخیر ~۲۰۰ms به‌عنوان دروازه، سقف‌ها/D13/D21 و A18.
 **check این جلسه:** docs-only؛ `git diff --check` سبز (go toolchain در این محیط
@@ -1125,25 +1136,38 @@ capability gap مستند) تفسیر و ثبت شده است.
   کنترل‌شده روی SOCKS loopback (peer/source binding، FRAG drop، reply/relay
   loopback مشخص)، flow key بر اساس header destination (IP برای TUN، domain
   برای SOCKS صریح) با `PolicyDestination`/`DialTarget` جدا، flow table/caps/idle،
-  router/registry/`socks5_udp`، direct/pool، **D43 direct fallback**
+  router/registry/`socks5_udp`، direct/pool، **fallback فقط در `on-fallback`**
   (`RouteDirect` + `udp_direct_fallback` + warning) برای pool/exit/pin/payload
-  limitation، D13 sweep، D21/redaction، و `config set udp_enabled` زنده.
+  limitation و drop در `on-block`، D13 sweep، D21/redaction، و
+  `config set udp_mode` زنده؛ سه mode. شمارنده‌های engine-owned
+  (`blocked_pool/capability/payload/direct_rejected/frag`، `policy_fallbacks`)
+  و warning `udp_blocked` در همین task ساخته می‌شوند (`flushed_flows` در J-3).
   **QUIC sniff از payload اولین datagram(ها) با ECH guard و split-Initial
   buffer** (هویت سیاست = دامنه؛ dial target = IP datagram) در همین task است،
   چون بدون آن approved QUIC در targeted به direct می‌رود. **دروازه:** R16-J-1
   تأییدشده؛ تست‌های unit/integration با peer محلی/QUIC fixture؛ صفر direct
   برای approved؛ split/ECH.
-- **R16-J-3 — TUN UDP + حذف sniff UDP/رفع تأخیر.** rule ثابت UDP غیر53 →
-  SOCKS، نگه‌داشتن TCP sniff، **بدون UDP sniff/انتظار در TUN** (patch کوچک یا
-  sniff policy per-network)، TUN-side caps (source flow/queue/idle)،
-  status/warning/`tun.udp`/`udp_direct_fallback`، helper قدیمی/engine قدیمی →
-  blocked صادق.
+- **R16-J-3 — TUN UDP + حذف sniff UDP/رفع تأخیر.** مسیر UDP بر اساس
+  `udp_mode` (`off`→direct، `on-block`/`on-fallback`→SOCKS)، نگه‌داشتن TCP
+  sniff، **بدون UDP sniff/انتظار در TUN** (patch کوچک یا sniff policy
+  per-network)، TUN-side caps (source flow/queue/idle)،
+  status/`tun.udp`/`udp_desired`/`udp_state`/`udp_applied_route`/`udp_last`/
+  `engine_down`/counters (`blocked_engine_down`، `flushed_flows`) و warningهای
+  `udp_direct`/`udp_direct_unexpected`/`udp_direct_fallback`/
+  `udp_direct_engine_down`/`tun_udp_blocked`/`tun_udp_mode_mismatch`،
+  helper/engine قدیمی → blocked صادق، **`tun.configure` با replace-all
+  (`AddRule(shouldAppend=false)`) و probe دوره‌ای TCP+SOCKS5 UDP ASSOCIATE
+  (exempt از registry/caps/D13، بستن relay socket)**، **patch کوچک core برای
+  flush کردن source-keyed `udpConns`** (bounded/best-effort، سقف ۵۰۰ms)،
+  و engine-down route-switch برای `on-fallback` با نگه‌داشتن `on-block` در drop.
   **دروازه:** J-2؛ <۱۰ms برای غیرQUIC/DNS، تست QUIC-through-TUN (engine
-  sniff → pool)، بدون رگرسیون TCP sniff.
+  sniff → pool)، بدون رگرسیون TCP sniff، **تست flow فعال از همان source port
+  در `off→on-block`/engine-down/switch-back و دیده‌شدن `flushed_flows`**.
 - **R16-J-4 — پوشش transport/exit.** importer/engine برای
   `xtls-rprx-vision-udp443`، XUDP فقط در مسیر UDP، hysteria2 sidecar UDP،
   SOCKS5 exit UDP، matrix هر stream transport (`raw`/`tls`/`ws`/`grpc`/`xhttp`)،
-  IPv6، ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B، ۱۴۷۳/۱۵۰۰B drop، exit ناتوان → drop/capability.
+  IPv6، ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B، ۱۴۷۳/۱۵۰۰B تلاش direct، exit ناتوان →
+  `on-block` drop و `on-fallback` direct/capability.
   **دروازه:** J-2؛ fixture محلی برای هر transport.
 - **R16-J-5 — نمونهٔ واقعی pool (مجاز D42).** ≤۱۰ exit، ≤۳ datagram ساختگی،
   timeout ۲s، هم‌زمانی ۲، data-dir/port اختصاصی، بدون مقصد خصوصی/credential/
@@ -1151,8 +1175,9 @@ capability gap مستند) تفسیر و ثبت شده است.
   (مسیر TUN و transportها)؛ توقف در هر نشانهٔ سوءاستفاده/محدودیت.
 - **R16-J-6 — پذیرش A18 و انتشار.** اجرای ماتریس A18/§۱۱.۹، soak/leak/D21،
   docs/README، بازبینی مستقل، سپس گیت‌های انتشار `AGENTS.md`. **دروازه:**
-  همهٔ موارد قبل (شامل acceptance 5/16 برای D43)؛ هر کاهش دامنه صریح و مستند،
-  نه بی‌صدا.
+  همهٔ موارد قبل (شامل acceptance 1/7/8/9/10/14/20 برای D43/D44،
+  engine-down و in-flight flow)؛ **شاهد flush patch و in-flight-flow test بخشی
+  از J-3 است**؛ هر کاهش دامنه صریح و مستند، نه بی‌صدا.
 
 #### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۲۸؛ R16-J-1 قرارداد پیشنهادی نوشته شد، بقیه شروع‌نشده)
 
@@ -1166,11 +1191,11 @@ capability gap مستند) تفسیر و ثبت شده است.
   DNS سیستم بدون تغییر، محدودیت‌های پوشش (systemd-resolved/stub، DoH مرورگر،
   captive portal، split DNS)، D21 با `logLevel: none`، و IPv6/loop/latency.
   دروازه: بازبینی مستقل + تأیید کاربر؛ سپس یک milestone پیاده‌سازی جدا.
-- **R16-J-1 — contract/acceptance برای pilot opt-in UDP (بدون کد): نوشته شد
+- **R16-J-1 — contract/acceptance برای pilot UDP (مدل سه‌حالتی D44، بدون کد): نوشته شد
   (۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ تأیید کاربر ۲۰۲۶-۱۱-۲۹).** ورودی‌ها:
   `spike/tun/R16-J-UDP-RESEARCH.md`، D30/D32، `contracts.md §۱۰` و A17. خروجی
-  `contracts.md §۱۱` + D42/A18: دامنهٔ pilot، مسیر UDP در transport/engine،
-  سیاست هم‌ارز TCP، نشت صفر مستقیم و fail-closed، QUIC sniff/ECH، Vision/443
+  `contracts.md §۱۱` + D42/D43/D44/A18: دامنهٔ pilot، مسیر UDP در transport/engine،
+  سیاست هم‌ارز TCP، سه‌حالت `udp_mode` با مسیر direct اعلام‌شده، QUIC sniff/ECH، Vision/443
   و XUDP، رفع تأخیر ~۲۰۰ms، caps/صف‌ها/D13/status، IPv6، idle/teardown، soak،
   نمونهٔ واقعی pool با مجوز D42، و acceptance. پیاده‌سازی در R16-J-2..J-6.
   دروازه: بازبینی مستقل + تأیید کاربر؛ ضعیف‌کردن بی‌صدای سیاست no-UDP مجاز
