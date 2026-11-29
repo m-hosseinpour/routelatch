@@ -3,8 +3,8 @@ package contract
 import "time"
 
 // Numeric contract. Every value here is derivable from the T1 measurements or
-// is an explicit product bound; docs/contracts.md §3.4, §5.6 and §6.4 cite the
-// same numbers, and a change here is a contract change.
+// is an explicit product bound; docs/contracts.md §3.4, §5.6, §6.4 and §11.8
+// cite the same numbers, and a change here is a contract change.
 //
 // T1 reference points (spike/xray/FINDINGS.md, spike/frontend/FINDINGS.md):
 //   - core.Dial returns nil in 22.7–33.8µs; a live destination is contacted
@@ -122,4 +122,28 @@ const (
 	MaxManagementRequest  = 64 << 10 // one JSON request line
 	MaxManagementResponse = 4 << 20  // one JSON response line; a 2000-record list fits
 	MaxNodeNameRunes      = 120
+
+	// UDP pilot limits (§11.8). These are default product bounds; changing one
+	// needs a contract change and matching evidence. A larger datagram than the
+	// pool-path payload cap is retried directly in on-fallback (bounded by the
+	// direct MTU) and dropped with blocked_payload in on-block.
+	UDPPayloadIPv4 = 1472 // MTU 1500 minus IPv4/UDP headers
+	UDPPayloadIPv6 = 1452 // MTU 1500 minus IPv6/UDP headers
+	// UDPFlowQueueDepth is the per-flow datagram queue. Overflow drops and is
+	// counted without a destination.
+	UDPFlowQueueDepth = 64
+	// MaxUDPFlows bounds the engine's in-memory flow table.
+	MaxUDPFlows = 2048
+	// MaxUDPFlowsPerAssociation bounds flows under one SOCKS UDP association.
+	MaxUDPFlowsPerAssociation = 256
+	// MaxUDPAssociationsPerPeer bounds associations from one TCP peer. There is
+	// deliberately no per-IP cap that would throttle the TUN path.
+	MaxUDPAssociationsPerPeer = 512
+	// UDPFlowIdleTimeout expires an idle flow.
+	UDPFlowIdleTimeout = 120 * time.Second
+	// UDPCapabilityCacheEntries and UDPCapabilityCacheTTL bound the in-memory
+	// per-exit capability cache keyed by exit+port. Only definitive
+	// protocol/feature rejection creates an entry; ambiguous timeouts do not.
+	UDPCapabilityCacheEntries = 256
+	UDPCapabilityCacheTTL     = 30 * time.Minute
 )

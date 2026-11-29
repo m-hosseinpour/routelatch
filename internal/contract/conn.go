@@ -16,6 +16,10 @@ const (
 	ConnHTTPConnect   ConnKind = "http_connect"
 	ConnHTTPForward   ConnKind = "http_forward"
 	ConnSOCKS5Connect ConnKind = "socks5_connect"
+	// ConnSOCKS5UDP is one SOCKS5 UDP association flow. Its registry
+	// Destination is the PolicyDestination, never the dial IP or sniffed
+	// domain text that must stay out of public status/logs (D21, §11.4/§11.8).
+	ConnSOCKS5UDP ConnKind = "socks5_udp"
 )
 
 // ConnState is the lifecycle state reported by the registry.

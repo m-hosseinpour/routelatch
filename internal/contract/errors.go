@@ -10,8 +10,10 @@ const (
 	// InvalidDestination: the target could not be normalized or is not a
 	// dialable destination (unspecified address, empty label, bad port).
 	InvalidDestination ErrorKind = "invalid_destination"
-	// Unsupported: the requested operation exists outside v1: UDP ASSOCIATE,
-	// SOCKS5 BIND, an unknown address type, a removed engine transport.
+	// Unsupported: the requested operation is not available in this state or
+	// build: a SOCKS5 UDP ASSOCIATE while UDP proxying is not active
+	// (udp_mode=off, stopped, or an incompatible helper/engine), SOCKS5 BIND,
+	// an unknown address type, a removed engine transport.
 	Unsupported ErrorKind = "unsupported"
 	// PolicyDenied: local policy refused before the network. This includes
 	// proxy-to-self and destinations that are RouteLatch's own management or

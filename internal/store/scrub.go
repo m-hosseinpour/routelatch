@@ -12,18 +12,42 @@ import (
 	"routelatch/internal/contract"
 )
 
-// Residue is the result of the legacy proposal-history scrub that Open runs.
-// It carries a count for the operational log and fixed, destination-free
-// warnings for doctor. A file the scrub cannot parse is reported and left
-// untouched (D21).
+// Residue is the result of the legacy proposal-history scrub that Open runs,
+// plus the destination-free notices a config load records. It carries a count
+// for the operational log and fixed identifiers for doctor/status. A file the
+// scrub cannot parse is reported and left untouched (D21).
 type Residue struct {
 	Rewritten int
 	Warnings  []string
+	// ConfigWarnings are stable, destination-free identifiers for a config
+	// value that was ignored or replaced by its safe default
+	// (docs/contracts.md §11.2). They are identifiers, not free text, so a
+	// caller can publish them in status without leaking a destination.
+	ConfigWarnings []contract.UDPWarning
 }
 
-// Residue returns what the most recent Open scrubbed. The value is fixed before
-// Open returns, so it is safe to read without a lock.
-func (s *Store) Residue() Residue { return s.residue }
+// Residue returns what the most recent Open scrub and config load recorded.
+func (s *Store) Residue() Residue {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.residue
+	out.Warnings = append([]string(nil), s.residue.Warnings...)
+	out.ConfigWarnings = append([]contract.UDPWarning(nil), s.residue.ConfigWarnings...)
+	return out
+}
+
+// addConfigWarning records one load-level config notice once per store. A
+// repeated Load of an unchanged file therefore does not repeat it; a caller may
+// surface the value without de-duplicating. The caller must hold s.mu, which
+// every readConfigLocked caller does.
+func (s *Store) addConfigWarning(warning contract.UDPWarning) {
+	for _, existing := range s.residue.ConfigWarnings {
+		if existing == warning {
+			return
+		}
+	}
+	s.residue.ConfigWarnings = append(s.residue.ConfigWarnings, warning)
+}
 
 // Note returns the destination-free warnings joined for an error or doctor
 // detail. An empty string means there is nothing to report.

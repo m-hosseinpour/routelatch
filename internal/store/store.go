@@ -350,6 +350,31 @@ func (s *Store) readConfigLocked() (contract.Config, error) {
 		cfg.SchemaVersion = contract.SchemaVersionCurrent
 	}
 	cfg = withConfigDefaults(cfg)
+	// JSON decoding silently drops unknown keys, so the pre-release udp_enabled
+	// key and an invalid udp_mode need an explicit top-level key scan
+	// (docs/contracts.md §11.2). Neither path may ever resolve to off/direct.
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return contract.Config{}, corruptFailure("config file could not be decoded; it was not changed", err)
+	}
+	if _, present := members["udp_enabled"]; present {
+		// No released build wrote this key. Ignore it, including a value that
+		// looks like "on": the effective mode stays on-block.
+		s.addConfigWarning(contract.UDPWarningModeMigrated)
+	}
+	if rawMode, present := members["udp_mode"]; present {
+		var text string
+		mode, valid := contract.DefaultUDPMode, false
+		if err := json.Unmarshal(rawMode, &text); err == nil {
+			mode, valid = contract.ParseUDPMode(text)
+		}
+		if !valid {
+			cfg.UDPMode = contract.DefaultUDPMode
+			s.addConfigWarning(contract.UDPWarningModeInvalid)
+		} else {
+			cfg.UDPMode = mode
+		}
+	}
 	return cfg, nil
 }
 
@@ -378,6 +403,7 @@ func DefaultConfig() contract.Config {
 			CooldownBase: int(contract.ProbeCooldownBase / time.Second),
 			CooldownMax:  int(contract.ProbeCooldownMax / time.Second),
 		},
+		UDPMode: contract.DefaultUDPMode,
 	}
 }
 
@@ -412,6 +438,9 @@ func withConfigDefaults(cfg contract.Config) contract.Config {
 	}
 	if cfg.Probes.Targets == nil {
 		cfg.Probes.Targets = []string{}
+	}
+	if cfg.UDPMode == "" {
+		cfg.UDPMode = def.UDPMode
 	}
 	return cfg
 }

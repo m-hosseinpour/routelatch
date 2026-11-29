@@ -31,6 +31,12 @@ type Config struct {
 	// fields; it is a wish, not proof that TUN is on
 	// (docs/contracts.md §10.2).
 	TunEnabled bool `json:"tun_enabled"`
+	// UDPMode is the persisted UDP proxy preference (D44). It is additive:
+	// schema_version does not change, an older config without the key resolves
+	// to DefaultUDPMode, and the field is always emitted. It is a wish, not
+	// proof that the TUN service applied the matching UDP route
+	// (docs/contracts.md §11.1–11.2).
+	UDPMode UDPMode `json:"udp_mode"`
 }
 
 // DiagnosticsConfig is user-controlled automatic diagnosis (D09). Enabled
