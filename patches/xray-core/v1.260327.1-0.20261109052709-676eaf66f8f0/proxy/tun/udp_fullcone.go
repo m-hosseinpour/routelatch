@@ -41,6 +41,10 @@ type udpConnectionHandler struct {
 	// reaches the write lock after a flush is dropped instead of opening a
 	// flow that would keep using the old route.
 	gen uint64
+	// closed is set once shutdown flushed the table. A datagram still in
+	// flight through the stack must not open a new flow and leak its
+	// goroutine after the flush.
+	closed bool
 
 	handleConnection func(conn net.Conn, dest net.Destination)
 	writePacket      func(data []byte, src net.Destination, dst net.Destination) error
@@ -127,8 +131,13 @@ func (u *udpConnectionHandler) flush() int {
 }
 
 // shutdown stops the idle reaper and flushes every flow; Stack.Close calls it.
+// Marking the handler closed before the flush keeps a datagram that is still
+// in flight from opening a new flow after the table was emptied.
 func (u *udpConnectionHandler) shutdown() {
 	u.stopOnce.Do(func() { close(u.stop) })
+	u.Lock()
+	u.closed = true
+	u.Unlock()
 	u.flush()
 }
 
@@ -150,6 +159,11 @@ func (u *udpConnectionHandler) HandlePacket(src net.Destination, dst net.Destina
 	data.UDP = &dst
 
 	u.RLock()
+	if u.closed {
+		u.RUnlock()
+		data.Release()
+		return
+	}
 	gen := u.gen
 	conn, found := u.udpConns[src]
 	if found {
@@ -169,7 +183,9 @@ func (u *udpConnectionHandler) HandlePacket(src net.Destination, dst net.Destina
 
 	// A flush swapped the table while this packet waited for the write lock:
 	// it belonged to the old route and must not open a flow on the new one.
-	if u.gen != gen {
+	// A shutdown also marks the handler closed so an in-flight datagram cannot
+	// recreate a flow after the final flush.
+	if u.closed || u.gen != gen {
 		u.dropped.Add(1)
 		data.Release()
 		return

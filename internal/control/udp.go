@@ -164,8 +164,10 @@ func (s *Service) udpCountersStatus(tun *contract.TunStatus) map[contract.UDPCou
 	if tun != nil && tun.UDPView != nil {
 		blocked := tun.UDPView.BlockedEngineDown
 		flushed := tun.UDPView.FlushedFlows
+		dropped := tun.UDPView.DroppedCaps
 		out[contract.UDPCounterBlockedEngineDown] = &blocked
 		out[contract.UDPCounterFlushedFlows] = &flushed
+		out[contract.UDPCounterDroppedCaps] = &dropped
 	}
 	return out
 }
@@ -219,32 +221,44 @@ func (s *Service) udpStatusWarnings(snap contract.Snapshot, tun *contract.TunSta
 		// direct. This is the documented explicit exception (D44).
 		set[contract.UDPWarningDirect] = true
 	}
-	if tun != nil && tun.State == contract.TunOn {
-		// These statements are about the route the service actually applied,
-		// not about the configured mode. The engine-down windows are read from
-		// the lease-backed status, so they survive an engine or service
-		// restart (docs/contracts.md §11.2).
-		if tun.UDPState == contract.TunUDPStateMismatch {
-			set[contract.UDPWarningTunModeMismatch] = true
-		}
-		// The blocked path is a statement about the route the service applied
-		// and, for the documented 60s window, about the blocked engine-down
-		// episode it just left. On-block recovers to proxied as soon as the
-		// probe succeeds; the drop is still real and must be visible in the
-		// first status after an engine restart, rebuilt from the lease record
-		// (docs/contracts.md §11.2, §11.9 row 20).
-		blockedWindow := mode == contract.UDPModeOnBlock && tun.EngineDown != nil &&
-			tun.EngineDown.Route == contract.TunUDPRouteBlocked &&
-			(tun.EngineDown.Active() || now.Sub(tun.EngineDown.Until) <= udpWarningWindow)
-		if tun.UDP == contract.TunUDPBlocked || tun.UDPAppliedRoute == contract.TunUDPRouteUnknown || blockedWindow {
+	if tun != nil {
+		switch tun.State {
+		case contract.TunOn:
+			// These statements are about the route the service actually applied,
+			// not about the configured mode. The engine-down windows are read from
+			// the lease-backed status, so they survive an engine or service
+			// restart (docs/contracts.md §11.2).
+			if tun.UDPState == contract.TunUDPStateMismatch {
+				set[contract.UDPWarningTunModeMismatch] = true
+			}
+			// The blocked path is a statement about the route the service applied
+			// and, for the documented 60s window, about the blocked engine-down
+			// episode it just left. On-block recovers to proxied as soon as the
+			// probe succeeds; the drop is still real and must be visible in the
+			// first status after an engine restart, rebuilt from the lease record
+			// (docs/contracts.md §11.2, §11.9 row 20).
+			blockedWindow := mode == contract.UDPModeOnBlock && tun.EngineDown != nil &&
+				tun.EngineDown.Route == contract.TunUDPRouteBlocked &&
+				(tun.EngineDown.Active() || now.Sub(tun.EngineDown.Until) <= udpWarningWindow)
+			if tun.UDP == contract.TunUDPBlocked || tun.UDPAppliedRoute == contract.TunUDPRouteUnknown || blockedWindow {
+				set[contract.UDPWarningTunBlocked] = true
+			}
+			if tun.UDP == contract.TunUDPDirect && mode != contract.UDPModeOff &&
+				!engineDownDirectRecent(tun.EngineDown, now, mode) {
+				set[contract.UDPWarningDirectUnexpected] = true
+			}
+			if mode == contract.UDPModeOnFallback && engineDownDirectRecent(tun.EngineDown, now, mode) {
+				set[contract.UDPWarningDirectEngineDown] = true
+			}
+		case contract.TunOff, contract.TunUnavailable, contract.TunStateError:
+			// No route is applied without coverage. The honest status is
+			// blocked/unknown with a mismatch against the desired route, and
+			// both warnings must say so; a stopped service never reaches here
+			// (docs/contracts.md §11.2).
 			set[contract.UDPWarningTunBlocked] = true
-		}
-		if tun.UDP == contract.TunUDPDirect && mode != contract.UDPModeOff &&
-			!engineDownDirectRecent(tun.EngineDown, now, mode) {
-			set[contract.UDPWarningDirectUnexpected] = true
-		}
-		if mode == contract.UDPModeOnFallback && engineDownDirectRecent(tun.EngineDown, now, mode) {
-			set[contract.UDPWarningDirectEngineDown] = true
+			if tun.UDPState == contract.TunUDPStateMismatch {
+				set[contract.UDPWarningTunModeMismatch] = true
+			}
 		}
 	}
 	if active {

@@ -28,7 +28,7 @@ func TestTunStatusDataContractShape(t *testing.T) {
 			Route: contract.TunUDPRouteProxied,
 			Since: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), Switches: 2,
 		},
-		FlushedFlows: 4,
+		FlushedFlows: 4, DroppedCaps: 2,
 	})
 	svc, _, _, ctx := newTunService(t, rt)
 	data, err := svc.tunStatusOp(ctx)
@@ -65,7 +65,8 @@ func TestTunStatusDataContractShape(t *testing.T) {
 			t.Fatalf("%s = %v, want a real value from a reachable TUN service", id, value)
 		}
 	}
-	if counters["flushed_flows"] != float64(4) || counters["blocked_engine_down"] != float64(0) {
+	if counters["flushed_flows"] != float64(4) || counters["blocked_engine_down"] != float64(0) ||
+		counters["dropped_caps"] != float64(2) {
 		t.Fatalf("TUN counters = %v", counters)
 	}
 
@@ -228,6 +229,50 @@ func TestStatusUDPOnBlockEngineDownIsBlockedNotDirect(t *testing.T) {
 	}
 	if got := status.UDPCounters[contract.UDPCounterBlockedEngineDown]; got == nil || *got != 3 {
 		t.Fatalf("blocked_engine_down = %v, want 3", got)
+	}
+}
+
+// TestStatusTunOffUnavailableErrorReportsBlockedMismatch pins the honest TUN
+// UDP state when no route is applied: blocked/unknown, mismatch against the
+// desired route, and both documented warnings (§11.2). A stopped service is
+// covered separately and emits none.
+func TestStatusTunOffUnavailableErrorReportsBlockedMismatch(t *testing.T) {
+	cases := []struct {
+		name string
+		st   contract.TunStatus
+	}{
+		{"off", contract.TunStatus{State: contract.TunOff, Helper: contract.TunHelperInstalled}},
+		{"unavailable", contract.TunStatus{
+			State: contract.TunUnavailable, Helper: contract.TunHelperMissing,
+			LastError: contract.TunReasonServiceUnavailable,
+		}},
+		{"error", contract.TunStatus{
+			State: contract.TunStateError, Helper: contract.TunHelperInstalled,
+			LastError: contract.TunReasonServiceUnavailable,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &fakeTun{status: tc.st}
+			svc, _, _, ctx := newTunService(t, rt)
+			status, err := svc.status(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.Tun.UDP != contract.TunUDPBlocked ||
+				status.Tun.UDPAppliedRoute != contract.TunUDPRouteUnknown ||
+				status.Tun.UDPState != contract.TunUDPStateMismatch {
+				t.Fatalf("tun UDP = %v/%v/%v, want blocked/unknown/mismatch",
+					status.Tun.UDP, status.Tun.UDPAppliedRoute, status.Tun.UDPState)
+			}
+			for _, want := range []contract.UDPWarning{
+				contract.UDPWarningTunBlocked, contract.UDPWarningTunModeMismatch,
+			} {
+				if !warningsContain(status.Warnings, string(want)) {
+					t.Fatalf("warnings = %v, want %s", status.Warnings, want)
+				}
+			}
+		})
 	}
 }
 

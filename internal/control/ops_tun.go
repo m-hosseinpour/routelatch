@@ -60,8 +60,18 @@ func deriveTunUDP(st *contract.TunStatus, mode contract.UDPMode) {
 	st.UDPAppliedRoute = raw
 	st.UDP = contract.TunUDPPathForRoute(raw)
 	if st.State != contract.TunOn {
+		// No confirmed coverage: the real path is unknown and the reported
+		// path is blocked, never an optimistic direct/proxied claim. Only a
+		// starting/stopping transition is still applying; off, unavailable and
+		// error cannot match any desired route, so they are a mismatch
+		// (docs/contracts.md §11.2).
 		st.UDP = contract.TunUDPBlocked
-		st.UDPState = contract.TunUDPStateApplied
+		switch st.State {
+		case contract.TunStarting, contract.TunStopping:
+			st.UDPState = contract.TunUDPStateApplying
+		default:
+			st.UDPState = contract.TunUDPStateMismatch
+		}
 		return
 	}
 	activeDown := st.EngineDown != nil && st.EngineDown.Active()

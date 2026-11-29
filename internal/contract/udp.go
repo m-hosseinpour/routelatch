@@ -121,6 +121,10 @@ const (
 	// The TUN service owns these; R16-J-3 implements their behavior.
 	UDPCounterBlockedEngineDown UDPCounter = "blocked_engine_down" // datagrams
 	UDPCounterFlushedFlows      UDPCounter = "flushed_flows"       // flows
+	// UDPCounterDroppedCaps counts datagrams discarded by the TUN-side caps
+	// (per-flow queue depth or the source-flow limit), never a policy decision
+	// (docs/contracts.md §11.8, §11.9 row 11).
+	UDPCounterDroppedCaps UDPCounter = "dropped_caps" // datagrams
 )
 
 // EngineUDPCounters lists the engine-owned counters in status order. Each
@@ -142,6 +146,7 @@ func TunServiceUDPCounters() []UDPCounter {
 	return []UDPCounter{
 		UDPCounterBlockedEngineDown,
 		UDPCounterFlushedFlows,
+		UDPCounterDroppedCaps,
 	}
 }
 
@@ -182,8 +187,8 @@ const (
 	// UDPWarningBlocked: in on-block a flow was blocked/dropped by a
 	// pool/exit/pin/payload limitation.
 	UDPWarningBlocked UDPWarning = "udp_blocked"
-	// UDPWarningTunBlocked: TUN is on and the UDP route is blocked or
-	// incompatible.
+	// UDPWarningTunBlocked: the UDP route is blocked or incompatible — an
+	// engine-down window in on-block, a helper/engine skew, or TUN off.
 	UDPWarningTunBlocked UDPWarning = "tun_udp_blocked"
 	// UDPWarningTunModeMismatch: the applied UDP route differs from the route
 	// the configured udp_mode desires.

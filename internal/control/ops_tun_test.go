@@ -187,8 +187,8 @@ func TestTunWithoutRuntimeIsHonest(t *testing.T) {
 	if status.Tun == nil || status.Tun.State != contract.TunOff || status.Tun.Desired {
 		t.Fatalf("initial tun=%+v, want off and not desired", status.Tun)
 	}
-	if got := tunWarningsOf(status.Warnings); len(got) != 0 {
-		t.Fatalf("off TUN emitted warnings %v", got)
+	if got := tunWarningsOf(status.Warnings); len(got) != 1 || got[0] != string(contract.TunWarningUDPBlocked) {
+		t.Fatalf("off TUN warnings = %v, want only tun_udp_blocked (no coverage, no route)", got)
 	}
 
 	if _, err := svc.tunEnable(ctx); err == nil {
@@ -217,6 +217,7 @@ func TestTunWithoutRuntimeIsHonest(t *testing.T) {
 	want := []string{
 		string(contract.TunWarningHelperMissing),
 		string(contract.TunWarningServiceUnavailable),
+		string(contract.TunWarningUDPBlocked),
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("warnings=%v, want %v", got, want)
@@ -265,9 +266,12 @@ func TestTunStatusErrorReportsUnverifiedHelper(t *testing.T) {
 		t.Fatalf("helper=%q, want the documented conservative missing value", status.Tun.Helper)
 	}
 	got := tunWarningsOf(status.Warnings)
-	want := []string{string(contract.TunWarningServiceUnavailable)}
+	want := []string{
+		string(contract.TunWarningServiceUnavailable),
+		string(contract.TunWarningUDPBlocked),
+	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("warnings=%v, want only service_unavailable", got)
+		t.Fatalf("warnings=%v, want %v", got, want)
 	}
 }
 

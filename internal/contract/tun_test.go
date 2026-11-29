@@ -55,7 +55,10 @@ func TestTunStatusJSONShape(t *testing.T) {
 		Desired: true, State: contract.TunOn, Interface: "rl-tun0", Since: now,
 		DNS: contract.TunDNSDirect, UDP: contract.TunUDPBlocked, IPv6: true,
 		Helper: contract.TunHelperInstalled, LastError: contract.TunReasonConflict,
-		Detail: "fixed text",
+		UDPMode: contract.UDPModeOnBlock, UDPDesired: contract.TunUDPRouteProxied,
+		UDPState: contract.TunUDPStateApplied, UDPAppliedRoute: contract.TunUDPRouteUnknown,
+		UDPLast: contract.TunUDPLast{Route: contract.TunUDPRouteProxied, Since: now, Switches: 2},
+		Detail:  "fixed text",
 	}
 	raw, err := json.Marshal(st)
 	if err != nil {
@@ -67,8 +70,9 @@ func TestTunStatusJSONShape(t *testing.T) {
 	}
 	wantKeys := map[string]bool{
 		"desired": true, "state": true, "interface": true, "since": true,
-		"dns": true, "udp": true, "ipv6": true, "helper": true,
-		"last_error": true, "detail": true,
+		"dns": true, "udp": true, "udp_mode": true, "udp_desired": true,
+		"udp_state": true, "udp_applied_route": true, "udp_last": true,
+		"ipv6": true, "helper": true, "last_error": true, "detail": true,
 	}
 	for key := range decoded {
 		if !wantKeys[key] {
@@ -87,6 +91,14 @@ func TestTunStatusJSONShape(t *testing.T) {
 	}
 	if decoded["state"] != "on" || decoded["dns"] != "direct" || decoded["udp"] != "blocked" {
 		t.Fatalf("tun JSON = %s", raw)
+	}
+	if decoded["udp_mode"] != "on-block" || decoded["udp_desired"] != "proxied" ||
+		decoded["udp_state"] != "applied" || decoded["udp_applied_route"] != "unknown" {
+		t.Fatalf("tun UDP JSON = %s", raw)
+	}
+	last, _ := decoded["udp_last"].(map[string]any)
+	if last["route"] != "proxied" || last["switches"] != float64(2) {
+		t.Fatalf("tun udp_last JSON = %s", raw)
 	}
 }
 

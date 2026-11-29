@@ -160,17 +160,22 @@ func parseEngineDownRing(raw []leaseEngineDown) []contract.TunEngineDown {
 
 // pruneEngineDown drops entries older than the TTL and keeps only the newest
 // limit. An active window is always kept: its start is what status must show.
+// The newest closed entry is also kept even when it is older than the TTL: it
+// carries the cumulative episode count, which may reset only on a boot-id
+// change or an explicit lease removal, never because a quiet period passed
+// (docs/contracts.md §11.2).
 func pruneEngineDown(ring []contract.TunEngineDown, now time.Time, ttl time.Duration) []contract.TunEngineDown {
 	if len(ring) == 0 {
 		return nil
 	}
+	newest := len(ring) - 1
 	out := make([]contract.TunEngineDown, 0, len(ring))
-	for _, entry := range ring {
+	for i, entry := range ring {
 		ref := entry.Until
 		if ref.IsZero() {
 			ref = entry.Since
 		}
-		if ttl > 0 && now.Sub(ref) > ttl && !entry.Active() {
+		if ttl > 0 && now.Sub(ref) > ttl && !entry.Active() && i != newest {
 			continue
 		}
 		out = append(out, entry)

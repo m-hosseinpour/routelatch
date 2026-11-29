@@ -122,19 +122,48 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 		s.mu.Unlock()
 		return view, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
 	}
+	// An open engine-down window is the only truthful route until the probe
+	// recovers. Configure must install the dead route for the new mode rather
+	// than put UDP back on the dead path. off is the exception: it has no dead
+	// state and selects the direct route explicitly.
+	dead := s.udpDead && mode != contract.UDPModeOff
 	nextRoute := contract.TunUDPRouteForMode(mode)
+	if dead {
+		nextRoute = deadRouteForMode(mode)
+	}
 	if s.udpState == contract.TunUDPStateApplied && s.udpMode == mode && s.udpRoute == nextRoute {
 		view := s.udpViewLocked()
 		s.mu.Unlock()
 		return view, nil
 	}
 
+	var deadCore UDPDeadRouteController
+	if dead {
+		var ok bool
+		deadCore, ok = s.core.(UDPDeadRouteController)
+		if !ok {
+			// A core that cannot express the dead route must not claim the
+			// normal (live) path while the engine is down (R-38).
+			view := s.udpViewLocked()
+			s.mu.Unlock()
+			return view, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
+		}
+	}
+
 	prevMode, prevRoute, prevState := s.udpMode, s.udpRoute, s.udpState
 	prevLast := s.udpLast
+	prevDead := s.udpDead
+	prevRing := append([]contract.TunEngineDown(nil), s.engineDown...)
 	changed := mode != prevMode || nextRoute != prevRoute
 
 	s.setUDPState(contract.TunUDPStateApplying)
-	if err := rc.ReplaceUDPRoute(mode); err != nil {
+	var err error
+	if dead {
+		err = deadCore.ReplaceUDPDeadRoute(mode)
+	} else {
+		err = rc.ReplaceUDPRoute(mode)
+	}
+	if err != nil {
 		// AddRule builds and publishes atomically, so a failed swap left the
 		// old table in place.
 		s.setUDPState(prevState)
@@ -163,6 +192,13 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 		s.udpLast.Since = s.now()
 		s.udpLast.Switches++
 	}
+	if dead {
+		// The open window now describes the dead path of the new mode; the
+		// episode itself (and its cumulative count) is unchanged.
+		if n := len(s.engineDown); n > 0 && s.engineDown[n-1].Active() {
+			s.engineDown[n-1].Route = nextRoute
+		}
+	}
 	if mode == contract.UDPModeOff {
 		// off never probes or uses the engine path, so an open engine-down
 		// window ends here instead of staying active forever. The ring keeps
@@ -174,7 +210,7 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 	if err := s.writeLease(s.leaseDesired()); err != nil {
 		// Keep the lease, config value and live route together: undo the
 		// swap rather than leaving a route the engine will not persist.
-		if rollbackErr := rc.ReplaceUDPRoute(prevMode); rollbackErr != nil {
+		if rollbackErr := s.replaceUDPRouteAs(rc, prevMode, prevDead); rollbackErr != nil {
 			s.udpRoute = nextRoute
 			s.udpState = contract.TunUDPStateMismatch
 			if changed {
@@ -188,6 +224,7 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 		}
 		s.udpMode, s.udpRoute, s.udpState = prevMode, prevRoute, prevState
 		s.udpLast = prevLast
+		s.udpDead, s.engineDown = prevDead, prevRing
 		s.notifyUDPState(prevState)
 		return s.udpViewLocked(), &contract.TunError{Kind: contract.Internal, Err: err}
 	}
@@ -199,7 +236,7 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 // back; only a failed rollback leaves mismatch, and then the remaining flows
 // are force-closed and counted (docs/contracts.md §11.2 guarantee 3).
 func (s *Service) failConfigureLocked(rc UDPRouteController, prevMode contract.UDPMode, prevRoute contract.TunUDPRoute, prevState contract.TunUDPState, prevLast contract.TunUDPLast, nextRoute contract.TunUDPRoute, changed bool, res flushResult, pending <-chan flushResult) (contract.TunUDPView, error) {
-	if rollbackErr := rc.ReplaceUDPRoute(prevMode); rollbackErr != nil {
+	if rollbackErr := s.replaceUDPRouteLocked(rc, prevMode); rollbackErr != nil {
 		s.udpRoute = nextRoute
 		s.udpState = contract.TunUDPStateMismatch
 		if changed {
@@ -225,6 +262,22 @@ func (s *Service) failConfigureLocked(rc UDPRouteController, prevMode contract.U
 	return s.udpViewLocked(), &contract.TunError{Kind: contract.Internal, Err: res.err}
 }
 
+// replaceUDPRouteLocked restores or installs the route that belongs to mode.
+// While the engine-down window is open, the dead route is the only truthful
+// one, so a rollback must not put traffic back on the dead path.
+func (s *Service) replaceUDPRouteLocked(rc UDPRouteController, mode contract.UDPMode) error {
+	return s.replaceUDPRouteAs(rc, mode, s.udpDead)
+}
+
+func (s *Service) replaceUDPRouteAs(rc UDPRouteController, mode contract.UDPMode, dead bool) error {
+	if dead && mode != contract.UDPModeOff {
+		if controller, ok := s.core.(UDPDeadRouteController); ok {
+			return controller.ReplaceUDPDeadRoute(mode)
+		}
+	}
+	return rc.ReplaceUDPRoute(mode)
+}
+
 func (s *Service) udpViewLocked() contract.TunUDPView {
 	route := s.udpRoute
 	if s.state != contract.TunOn {
@@ -245,6 +298,7 @@ func (s *Service) udpViewLocked() contract.TunUDPView {
 	if counter, ok := s.core.(UDPFlowController); ok {
 		if metrics, err := counter.UDPMetrics(); err == nil {
 			view.BlockedEngineDown = metrics.BlockedEngineDown
+			view.DroppedCaps = metrics.Dropped
 		}
 	}
 	return view

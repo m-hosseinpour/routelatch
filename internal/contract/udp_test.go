@@ -140,6 +140,7 @@ func TestUDPIdentifiersStable(t *testing.T) {
 	tun := map[contract.UDPCounter]string{
 		contract.UDPCounterBlockedEngineDown: "blocked_engine_down",
 		contract.UDPCounterFlushedFlows:      "flushed_flows",
+		contract.UDPCounterDroppedCaps:       "dropped_caps",
 	}
 	for got, want := range tun {
 		if string(got) != want {

@@ -32,10 +32,18 @@ repo=$(pwd)
 module=github.com/xtls/xray-core
 out=${1:-}
 
-moddir=$(go list -m -f '{{.Dir}}' "$module")
-version=$(go list -m -f '{{.Version}}' "$module")
+# `go list -m -f '{{.Dir}}'` prints an empty Dir and exits 0 on a cold module
+# cache, so download the pinned module first instead of treating that as a
+# missing patch target. This keeps CI and scripts/build.sh working on a cache
+# miss. GOFLAGS is cleared for these lookups: when a caller exported the
+# overlay modfile (which replaces the module with our .build copy), resolving
+# through it would point at the copy this script is about to manage.
+GOFLAGS= go mod download "$module"
+
+moddir=$(GOFLAGS= go list -m -f '{{.Dir}}' "$module")
+version=$(GOFLAGS= go list -m -f '{{.Version}}' "$module")
 if [ -z "$moddir" ] || [ ! -d "$moddir" ]; then
-	echo "cannot locate $module in the module cache; run 'go mod download' first" >&2
+	echo "cannot locate $module in the module cache after 'go mod download'" >&2
 	exit 1
 fi
 patchdir="patches/xray-core/$version"

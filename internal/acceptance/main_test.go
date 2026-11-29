@@ -36,18 +36,18 @@ func TestMain(m *testing.M) {
 	bin := filepath.Join(dir, "routelatch")
 	// The product embeds the patched Xray core. Prepare the same overlay and
 	// alternate modfile that scripts/build.sh uses, so this test never builds
-	// an unpatched product (the compile guard would reject it anyway).
+	// an unpatched product (the compile guard would reject it anyway). Always
+	// regenerate: a stale overlay from an earlier patch set or module version
+	// must not be silently reused.
 	root := filepath.Join("..", "..")
-	if _, err := os.Stat(filepath.Join(root, ".build/xray-core/overlay.json")); err != nil {
-		prep := exec.Command("sh", "scripts/xray-overlay.sh", ".build/xray-core/overlay.json")
-		prep.Dir = root
-		prep.Stdout = os.Stdout
-		prep.Stderr = os.Stderr
-		if err := prep.Run(); err != nil {
-			fmt.Printf("FAIL A13 cannot prepare the Xray overlay: %v\n", err)
-			_ = os.RemoveAll(dir)
-			os.Exit(1)
-		}
+	prep := exec.Command("sh", "scripts/xray-overlay.sh", ".build/xray-core/overlay.json")
+	prep.Dir = root
+	prep.Stdout = os.Stdout
+	prep.Stderr = os.Stderr
+	if err := prep.Run(); err != nil {
+		fmt.Printf("FAIL A13 cannot prepare the Xray overlay: %v\n", err)
+		_ = os.RemoveAll(dir)
+		os.Exit(1)
 	}
 	build := exec.Command("go", "build",
 		"-modfile=.build/xray-core/overlay.mod",

@@ -296,7 +296,12 @@ func (t *Handler) HandleConnection(conn net.Conn, destination net.Destination) {
 
 // Close implements common.Closable.
 func (t *Handler) Close() error {
-	return errors.Combine(common.CloseIfExists(t.stack), common.CloseIfExists(t.tun))
+	// Close the tun first. The read loop then stops feeding the stack before it
+	// is shut down; a datagram read in this gap could otherwise open a new
+	// source-keyed flow after shutdown() flushed the table. The handler also
+	// rejects packets once shutdown started, so this ordering is defensive
+	// rather than the only guard.
+	return errors.Combine(common.CloseIfExists(t.tun), common.CloseIfExists(t.stack))
 }
 
 // Network implements proxy.Inbound

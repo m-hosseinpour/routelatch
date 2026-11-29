@@ -479,13 +479,13 @@ func TestStatusUDPWarningsWindowAndStatics(t *testing.T) {
 	if !warningsContain(status.Warnings, string(contract.UDPWarningUnapprovedDirect)) {
 		t.Fatalf("warnings=%v, want udp_unapproved_direct in targeted mode", status.Warnings)
 	}
-	// Warnings that need the J-3 applied-route/lease view are not emitted yet.
+	// Direct-route warnings still need an applied route/lease view; with TUN
+	// off the blocked/mismatch pair is now the honest answer.
 	for _, future := range []contract.UDPWarning{
 		contract.UDPWarningDirectUnexpected, contract.UDPWarningDirectEngineDown,
-		contract.UDPWarningTunBlocked, contract.UDPWarningTunModeMismatch,
 	} {
 		if warningsContain(status.Warnings, string(future)) {
-			t.Fatalf("status emitted %s before J-3: %v", future, status.Warnings)
+			t.Fatalf("status emitted %s without a live route: %v", future, status.Warnings)
 		}
 	}
 }

@@ -221,7 +221,7 @@ func TestProbeOnBlockBlocksAndCounts(t *testing.T) {
 		ProbeTimeout:       20 * time.Millisecond,
 		ProbeFailThreshold: 2,
 	})
-	core.udpMetrics = UDPMetrics{BlockedEngineDown: 7}
+	core.udpMetrics = UDPMetrics{BlockedEngineDown: 7, Dropped: 5}
 	startProbe(t, svc)
 
 	waitUntil(t, 2*time.Second, "on-block engine-down route", func() bool {
@@ -233,6 +233,9 @@ func TestProbeOnBlockBlocksAndCounts(t *testing.T) {
 	}
 	if s.UDPView.BlockedEngineDown != 7 {
 		t.Fatalf("blocked_engine_down = %d, want 7", s.UDPView.BlockedEngineDown)
+	}
+	if s.UDPView.DroppedCaps != 5 {
+		t.Fatalf("dropped_caps = %d, want 5", s.UDPView.DroppedCaps)
 	}
 	if s.UDPView.Last.Route != contract.TunUDPRouteBlocked || s.UDPView.Last.Switches != 1 {
 		t.Fatalf("udp_last = %+v", s.UDPView.Last)
@@ -291,6 +294,60 @@ func TestConfigureOffClosesEngineDownWindow(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if calls.Load() != before {
 		t.Fatalf("off kept probing: %d -> %d calls", before, calls.Load())
+	}
+}
+
+// TestConfigureWhileEngineDownInstallsDeadRoute pins the configure/death
+// interaction: a configure that arrives while the engine-down window is open
+// must keep the dead route for the (new) mode instead of putting UDP back on
+// the dead path and claiming applied.
+func TestConfigureWhileEngineDownInstallsDeadRoute(t *testing.T) {
+	cases := []struct {
+		name string
+		next contract.UDPMode
+		want contract.TunUDPRoute
+	}{
+		{"same mode", contract.UDPModeOnFallback, contract.TunUDPRouteDirect},
+		{"switch to on-block", contract.UDPModeOnBlock, contract.TunUDPRouteBlocked},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, core := probeService(t, contract.UDPModeOnFallback, Options{
+				Probe:              func(context.Context, string) error { return errors.New("down") },
+				ProbeInterval:      5 * time.Millisecond,
+				ProbeTimeout:       10 * time.Millisecond,
+				ProbeFailThreshold: 1,
+			})
+			startProbe(t, svc)
+			waitUntil(t, 2*time.Second, "engine-down route", func() bool {
+				return routeOf(svc) == contract.TunUDPRouteDirect
+			})
+			before := svc.currentStatus().UDPView.Last.Switches
+
+			view, err := svc.Configure(context.Background(), tc.next)
+			if err != nil {
+				t.Fatalf("configure while dead: %v", err)
+			}
+			if view.Route != tc.want || view.State != contract.TunUDPStateApplied ||
+				view.Last.Route != tc.want {
+				t.Fatalf("configure view = %+v, want the dead route %s", view, tc.want)
+			}
+			if view.EngineDown == nil || !view.EngineDown.Active() || view.EngineDown.Route != tc.want {
+				t.Fatalf("engine_down = %+v, want the active %s window", view.EngineDown, tc.want)
+			}
+			if tc.next == contract.UDPModeOnFallback && view.Last.Switches != before {
+				t.Fatalf("same-mode configure switched udp_last %d -> %d", before, view.Last.Switches)
+			}
+			if got := core.deadApplied(); got == 0 {
+				t.Fatal("configure never installed a dead route")
+			}
+			// The probe is still failing: the dead route must stick rather than
+			// being replaced by the next probe tick.
+			time.Sleep(30 * time.Millisecond)
+			if got := routeOf(svc); got != tc.want {
+				t.Fatalf("route after configure while dead = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -362,12 +419,16 @@ func TestEngineDownRingLeaseRoundTrip(t *testing.T) {
 		t.Fatalf("restart lost udp_last: %+v", svc2.udpLast)
 	}
 
-	// Expiry and the 64-entry bound.
+	// The newest closed episode survives the TTL so the cumulative count
+	// cannot restart at 1 after a quiet period; older history is still
+	// discarded (docs/contracts.md §11.2).
 	old := now.Add(-25 * time.Hour)
-	if kept := pruneEngineDown([]contract.TunEngineDown{{
-		Since: old, Until: old.Add(time.Second), Route: contract.TunUDPRouteDirect, Count: 1,
-	}}, now, engineDownRingTTL); len(kept) != 0 {
-		t.Fatalf("expired entry survived: %+v", kept)
+	kept := pruneEngineDown([]contract.TunEngineDown{
+		{Since: old.Add(-time.Hour), Until: old.Add(-time.Hour + time.Second), Route: contract.TunUDPRouteDirect, Count: 4},
+		{Since: old, Until: old.Add(time.Second), Route: contract.TunUDPRouteDirect, Count: 5},
+	}, now, engineDownRingTTL)
+	if len(kept) != 1 || kept[0].Count != 5 {
+		t.Fatalf("pruned stale ring = %+v, want only the newest entry and its count", kept)
 	}
 	for i := 0; i < 100; i++ {
 		at := now.Add(-time.Minute)

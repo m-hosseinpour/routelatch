@@ -118,6 +118,20 @@ func TestUDPIdleTimeoutClosesFlow(t *testing.T) {
 	waitFlowCount(t, stack, 0)
 }
 
+func TestUDPInputAfterCloseCreatesNoFlow(t *testing.T) {
+	stack, _ := newPatchTestStack(t, time.Minute)
+	if err := stack.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	// A datagram that is still in flight during Handler.Close must not open a
+	// source-keyed flow after shutdown() flushed the table: that flow would
+	// never be closed and its goroutine would live until process exit.
+	stack.Input(udpPacket(40002, 443, []byte("after close")))
+	if got := stack.UDPMetrics().Flows; got != 0 {
+		t.Fatalf("flows after close = %d, want 0", got)
+	}
+}
+
 func TestUDPFlowCapDropsInsteadOfGrowing(t *testing.T) {
 	stack, _ := newPatchTestStack(t, time.Minute)
 	for i := 0; i < 1024; i++ {

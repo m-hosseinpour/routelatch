@@ -139,6 +139,10 @@ type TunUDPView struct {
 	// route is the engine-down blackhole. It is in-memory and resets with the
 	// service (docs/contracts.md §11.2).
 	BlockedEngineDown uint64 `json:"blocked_engine_down"`
+	// DroppedCaps is the TUN-owned datagram drop total for the UDP caps
+	// (per-flow queue depth and the source-flow limit). It makes a bounded
+	// overflow visible instead of a silent drop (§11.8, §11.9 row 11).
+	DroppedCaps uint64 `json:"dropped_caps"`
 }
 
 // TunUDPRouteForMode is the single mode-to-route mapping used by rule
