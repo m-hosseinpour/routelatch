@@ -34,11 +34,31 @@ type TunDNSMode string
 
 const TunDNSDirect TunDNSMode = "direct"
 
-// TunUDPMode is the first-phase non-DNS UDP behavior. It is blocked so no
-// UDP/QUIC traffic leaks around the pool (docs/contracts.md §10.5, D30).
+// TunUDPMode is the known non-DNS UDP path reported by status. It is always
+// derived from the route the service actually installed, never from the
+// configured udp_mode, and it is the real path even when that differs from the
+// wish (docs/contracts.md §11.2).
 type TunUDPMode string
 
-const TunUDPBlocked TunUDPMode = "blocked"
+const (
+	TunUDPDirect  TunUDPMode = "direct"
+	TunUDPProxied TunUDPMode = "proxied"
+	TunUDPBlocked TunUDPMode = "blocked"
+)
+
+// TunUDPPathForRoute maps the raw service route onto the status path. Unknown
+// is pathless and therefore blocked: absence of proof is never reported as a
+// working path.
+func TunUDPPathForRoute(route TunUDPRoute) TunUDPMode {
+	switch route {
+	case TunUDPRouteDirect:
+		return TunUDPDirect
+	case TunUDPRouteProxied:
+		return TunUDPProxied
+	default:
+		return TunUDPBlocked
+	}
+}
 
 // TunReason is a stable, destination-free reason safe to show in status and
 // error details. It is not an ErrorKind: TUN operations reuse the frozen
@@ -89,15 +109,36 @@ type TunUDPLast struct {
 	Switches uint64      `json:"switches"`
 }
 
-// TunUDPView is the TUN service's current UDP route state. R16-J-3 carries it
-// only on the private service socket and stores it in the lease; the public
-// status.tun surface is R16-J-4's job (docs/contracts.md §11.2).
+// TunEngineDown is one recorded engine-down episode of the TUN UDP path. The
+// route is the path the service used for the whole window (direct for
+// on-fallback, blocked for on-block); Count is the cumulative episode count
+// across every mode. It carries no destination (docs/contracts.md §11.2,
+// §11.9 row 20).
+type TunEngineDown struct {
+	Since time.Time   `json:"since"`
+	Until time.Time   `json:"until,omitzero"`
+	Route TunUDPRoute `json:"route"`
+	Count uint64      `json:"count"`
+}
+
+// Active reports whether the episode has not closed, so the path it describes
+// is the one currently in use.
+func (w TunEngineDown) Active() bool { return w.Until.IsZero() }
+
+// TunUDPView is the TUN service's current UDP route state. It travels only on
+// the private service socket and is stored in the lease; the management layer
+// promotes it into the public status.tun fields (docs/contracts.md §11.2).
 type TunUDPView struct {
-	Mode         UDPMode     `json:"udp_mode"`
-	Route        TunUDPRoute `json:"udp_applied_route"`
-	State        TunUDPState `json:"udp_state"`
-	Last         TunUDPLast  `json:"udp_last"`
-	FlushedFlows uint64      `json:"flushed_flows"`
+	Mode         UDPMode        `json:"udp_mode"`
+	Route        TunUDPRoute    `json:"udp_applied_route"`
+	State        TunUDPState    `json:"udp_state"`
+	Last         TunUDPLast     `json:"udp_last"`
+	EngineDown   *TunEngineDown `json:"engine_down,omitempty"`
+	FlushedFlows uint64         `json:"flushed_flows"`
+	// BlockedEngineDown is the TUN-owned datagram drop total while the UDP
+	// route is the engine-down blackhole. It is in-memory and resets with the
+	// service (docs/contracts.md §11.2).
+	BlockedEngineDown uint64 `json:"blocked_engine_down"`
 }
 
 // TunUDPRouteForMode is the single mode-to-route mapping used by rule
@@ -159,9 +200,26 @@ type TunStatus struct {
 	Interface string     `json:"interface"`
 	Since     time.Time  `json:"since,omitzero"`
 	DNS       TunDNSMode `json:"dns"`
-	UDP       TunUDPMode `json:"udp"`
-	IPv6      bool       `json:"ipv6"`
-	Helper    TunHelper  `json:"helper"`
+	// UDP is the real, known non-DNS path (direct|proxied|blocked). It is
+	// blocked only when no raw route is known; it is never derived
+	// optimistically from config (docs/contracts.md §11.2).
+	UDP TunUDPMode `json:"udp"`
+	// UDPMode is the configured preference (the wish), while UDPDesired is the
+	// route that preference expects and UDPState says whether the known route
+	// matches it.
+	UDPMode         UDPMode     `json:"udp_mode"`
+	UDPDesired      TunUDPRoute `json:"udp_desired"`
+	UDPState        TunUDPState `json:"udp_state"`
+	UDPAppliedRoute TunUDPRoute `json:"udp_applied_route"`
+	// UDPLast is the last applied route and the total switch count since the
+	// first start recorded in the lease (docs/contracts.md §11.2).
+	UDPLast TunUDPLast `json:"udp_last"`
+	// EngineDown is the most recent engine-down window (active or closed). It
+	// is rebuilt from the lease so status keeps the recent window after an
+	// engine or service restart.
+	EngineDown *TunEngineDown `json:"engine_down,omitempty"`
+	IPv6       bool           `json:"ipv6"`
+	Helper     TunHelper      `json:"helper"`
 	// LastError is one of the stable TunReason values. It is omitted when the
 	// last operation left no error.
 	LastError TunReason `json:"last_error,omitempty"`

@@ -664,6 +664,10 @@ func (c *cli) printStatus(d map[string]any) {
 	if diag, ok := d["diagnostics"].(map[string]any); ok {
 		fmt.Fprintf(c.stdout, "diagnostics: enabled=%v queued=%v\n", diag["enabled"], diag["queued"])
 	}
+	if tun, ok := d["tun"].(map[string]any); ok {
+		fmt.Fprintf(c.stdout, "tun: %v (udp %v, mode %v)\n",
+			tun["state"], tun["udp"], tun["udp_mode"])
+	}
 	if warnings, ok := d["warnings"].([]any); ok {
 		for _, w := range warnings {
 			fmt.Fprintln(c.stderr, "warning:", w)
@@ -672,6 +676,13 @@ func (c *cli) printStatus(d map[string]any) {
 }
 
 func (c *cli) printTun(d map[string]any) {
+	// `tun status` returns {tun, warnings, udp_counters}; `tun on/off` still
+	// return the flat tun object. Accept both so neither shape is misread.
+	counters, _ := d["udp_counters"].(map[string]any)
+	warnings, _ := d["warnings"].([]any)
+	if inner, ok := d["tun"].(map[string]any); ok {
+		d = inner
+	}
 	fmt.Fprintf(c.stdout, "tun: %v (desired: %v, helper: %v)\n",
 		control.SanitizeTerminal(fmt.Sprint(d["state"])), yesNo(d["desired"]),
 		control.SanitizeTerminal(fmt.Sprint(d["helper"])))
@@ -679,6 +690,27 @@ func (c *cli) printTun(d map[string]any) {
 		fmt.Fprintf(c.stdout, "interface: %v\n", control.SanitizeTerminal(iface))
 	}
 	fmt.Fprintf(c.stdout, "dns: %v, udp: %v, ipv6: %v\n", d["dns"], d["udp"], yesNo(d["ipv6"]))
+	if mode, ok := d["udp_mode"]; ok {
+		fmt.Fprintf(c.stdout, "udp mode: %v (desired %v, state %v, applied %v)\n",
+			mode, d["udp_desired"], d["udp_state"], d["udp_applied_route"])
+	}
+	if last, ok := d["udp_last"].(map[string]any); ok {
+		fmt.Fprintf(c.stdout, "udp last: %v since %v (%v switch(es))\n",
+			last["route"], last["since"], last["switches"])
+	}
+	if down, ok := d["engine_down"].(map[string]any); ok {
+		if until, present := down["until"]; present && until != "" {
+			fmt.Fprintf(c.stdout, "engine down: %v since %v until %v (%v episode(s))\n",
+				down["route"], down["since"], until, down["count"])
+		} else {
+			fmt.Fprintf(c.stdout, "engine down: %v since %v (active, %v episode(s))\n",
+				down["route"], down["since"], down["count"])
+		}
+	}
+	if counters != nil {
+		fmt.Fprintf(c.stdout, "udp counters: blocked_engine_down=%v flushed_flows=%v\n",
+			counterText(counters["blocked_engine_down"]), counterText(counters["flushed_flows"]))
+	}
 	if since, _ := d["since"].(string); since != "" {
 		fmt.Fprintf(c.stdout, "since: %v\n", control.SanitizeTerminal(since))
 	}
@@ -688,6 +720,18 @@ func (c *cli) printTun(d map[string]any) {
 	if detail, _ := d["detail"].(string); detail != "" {
 		fmt.Fprintf(c.stdout, "detail: %v\n", control.SanitizeTerminal(detail))
 	}
+	for _, w := range warnings {
+		fmt.Fprintln(c.stderr, "warning:", w)
+	}
+}
+
+// counterText keeps an unavailable owner distinct from a real zero: a null
+// counter prints as "unknown", not 0 (docs/contracts.md §11.2).
+func counterText(v any) any {
+	if v == nil {
+		return "unknown"
+	}
+	return v
 }
 
 func nested(m map[string]any, keys ...string) any {

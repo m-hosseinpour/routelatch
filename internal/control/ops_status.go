@@ -101,7 +101,6 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		Pool:                  poolStatusData{Total: counts.Total, Usable: counts.Usable, Healthy: counts.Healthy, Cooling: counts.Cooling},
 		Diagnostics:           diagnosticsData{Enabled: snap.Config.Diagnostics.Enabled},
 		UDPMode:               effectiveUDPMode(snap.Config.UDPMode),
-		UDPCounters:           s.udpCountersStatus(),
 	}
 	if s.diag != nil {
 		st := s.diag.Stats()
@@ -134,6 +133,7 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	}
 	tun := s.tunStatus(ctx, snap)
 	out.Tun = &tun
+	out.UDPCounters = s.udpCountersStatus(&tun)
 	out.Warnings = statusWarnings(snap, now, s.listenersOpen, s.stopped, resumeRequiresRestart, warmTransports)
 	if s.egressFailureRecent(now) {
 		out.Warnings = append(out.Warnings, egressFailureWarning)

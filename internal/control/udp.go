@@ -69,6 +69,21 @@ func (d *directUDPDialer) DialUDP(ctx context.Context, dst contract.Destination)
 // destination and is never persisted (docs/contracts.md §11.2).
 const udpWarningWindow = 60 * time.Second
 
+// engineDownDirectRecent reports whether a lease-backed engine-down window
+// makes the direct route the documented on-fallback path. An open window is
+// direct for its whole life; a closed one stays visible for the 60s warning
+// window after until, so the first status after an engine restart still shows
+// it (docs/contracts.md §11.2, §11.9 row 20).
+func engineDownDirectRecent(window *contract.TunEngineDown, now time.Time, mode contract.UDPMode) bool {
+	if window == nil || window.Route != contract.TunUDPRouteDirect || mode != contract.UDPModeOnFallback {
+		return false
+	}
+	if window.Active() {
+		return true
+	}
+	return now.Sub(window.Until) <= udpWarningWindow
+}
+
 // effectiveUDPMode resolves a persisted preference to an accepted value. An
 // unknown value is on-block, never off (default safety, §11.2).
 func effectiveUDPMode(mode contract.UDPMode) contract.UDPMode {
@@ -129,9 +144,9 @@ func (s *Service) udpCountersSnapshot() map[contract.UDPCounter]uint64 {
 // udpCountersStatus merges every documented counter for the additive
 // status.udp_counters object. A counter whose owner is unavailable is a nil
 // pointer (JSON null), not a zero: engine counters need a live engine, and the
-// TUN-service counters have no owner until R16-J-3 adds the route/lease view
-// (docs/contracts.md §11.2).
-func (s *Service) udpCountersStatus() map[contract.UDPCounter]*uint64 {
+// TUN-owned counters need a reachable service route view. A reachable service
+// reports a real, possibly zero, monotonic value (docs/contracts.md §11.2).
+func (s *Service) udpCountersStatus(tun *contract.TunStatus) map[contract.UDPCounter]*uint64 {
 	engine := s.udpCountersSnapshot()
 	out := make(map[contract.UDPCounter]*uint64, len(contract.EngineUDPCounters())+len(contract.TunServiceUDPCounters()))
 	for _, id := range contract.EngineUDPCounters() {
@@ -143,11 +158,14 @@ func (s *Service) udpCountersStatus() map[contract.UDPCounter]*uint64 {
 			}
 		}
 	}
-	// blocked_engine_down and flushed_flows belong to the TUN service. J-3
-	// builds that route/lease view; until then no owner exists, so they stay
-	// null rather than a fabricated zero.
 	for _, id := range contract.TunServiceUDPCounters() {
 		out[id] = nil
+	}
+	if tun != nil && tun.UDPView != nil {
+		blocked := tun.UDPView.BlockedEngineDown
+		flushed := tun.UDPView.FlushedFlows
+		out[contract.UDPCounterBlockedEngineDown] = &blocked
+		out[contract.UDPCounterFlushedFlows] = &flushed
 	}
 	return out
 }
@@ -195,10 +213,30 @@ func (s *Service) udpStatusWarnings(snap contract.Snapshot, tun *contract.TunSta
 			set[warning] = true
 		}
 	}
+	now := s.now()
 	if mode == contract.UDPModeOff && tun != nil && tun.State == contract.TunOn {
 		// Coverage is active but the UDP proxy is off, so non-DNS UDP goes
 		// direct. This is the documented explicit exception (D44).
 		set[contract.UDPWarningDirect] = true
+	}
+	if tun != nil && tun.State == contract.TunOn {
+		// These statements are about the route the service actually applied,
+		// not about the configured mode. The engine-down windows are read from
+		// the lease-backed status, so they survive an engine or service
+		// restart (docs/contracts.md §11.2).
+		if tun.UDPState == contract.TunUDPStateMismatch {
+			set[contract.UDPWarningTunModeMismatch] = true
+		}
+		if tun.UDP == contract.TunUDPBlocked || tun.UDPAppliedRoute == contract.TunUDPRouteUnknown {
+			set[contract.UDPWarningTunBlocked] = true
+		}
+		if tun.UDP == contract.TunUDPDirect && mode != contract.UDPModeOff &&
+			!engineDownDirectRecent(tun.EngineDown, now, mode) {
+			set[contract.UDPWarningDirectUnexpected] = true
+		}
+		if mode == contract.UDPModeOnFallback && engineDownDirectRecent(tun.EngineDown, now, mode) {
+			set[contract.UDPWarningDirectEngineDown] = true
+		}
 	}
 	if active {
 		// The proxy relay is available: QUIC/ECH identities that cannot be

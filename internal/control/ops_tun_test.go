@@ -517,11 +517,11 @@ func TestTunDisableErrorsStayInternal(t *testing.T) {
 				t.Fatalf("persisted tun_enabled=%v err=%v, want false", snap.Config.TunEnabled, err)
 			}
 			status, _ := svc.tunStatusOp(ctx)
-			if status.State == contract.TunOff {
-				t.Fatalf("failed disable claimed off: %+v", status)
+			if status.Tun.State == contract.TunOff {
+				t.Fatalf("failed disable claimed off: %+v", status.Tun)
 			}
-			if status.Desired || status.LastError != contract.TunReasonConflict {
-				t.Fatalf("failed disable status=%+v, want not desired with tun_conflict", status)
+			if status.Tun.Desired || status.Tun.LastError != contract.TunReasonConflict {
+				t.Fatalf("failed disable status=%+v, want not desired with tun_conflict", status.Tun)
 			}
 			if !svc.bypass.Active() || !svc.tunCoverageUncertain {
 				t.Fatal("active coverage was reported but the bypass was released")
@@ -907,7 +907,6 @@ func TestTunModeStoppedDisablesWhenStatusFails(t *testing.T) {
 
 func TestTunWarningsOnlyWhenTruthful(t *testing.T) {
 	dns := string(contract.TunWarningDNSDirect)
-	udp := string(contract.TunWarningUDPBlocked)
 	helper := string(contract.TunWarningHelperMissing)
 	service := string(contract.TunWarningServiceUnavailable)
 	desktop := string(contract.TunWarningDesktopProxyOverlap)
@@ -923,13 +922,13 @@ func TestTunWarningsOnlyWhenTruthful(t *testing.T) {
 	}{
 		{
 			name: "on", tun: &contract.TunStatus{Desired: true, State: contract.TunOn, Helper: contract.TunHelperInstalled},
-			mode: contract.ModeTargeted, want: []string{dns, udp},
+			mode: contract.ModeTargeted, want: []string{dns},
 		},
 		{
 			name: "on-all-direct-overlap",
 			tun:  &contract.TunStatus{Desired: true, State: contract.TunOn, Helper: contract.TunHelperInstalled},
 			mode: contract.ModeDirectAll, desktop: true,
-			want: []string{dns, udp, desktop, allDirect},
+			want: []string{dns, desktop, allDirect},
 		},
 		{
 			name: "desired-unavailable",

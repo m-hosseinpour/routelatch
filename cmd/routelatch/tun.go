@@ -206,7 +206,8 @@ func (c *cli) tunUsage() {
   uninstall   remove only the helper installed by setup (sudo; CLI only)
 
 TUN is an overlay on targeted|all-proxy|all-direct. Plain DNS stays direct and
-non-DNS UDP stays blocked. The helper is installed once with:
+non-DNS UDP follows udp_mode (off|on-block|on-fallback). The helper is installed
+once with:
   sudo routelatch tun setup
 Run 'routelatch tun help' for this text.`)
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"routelatch/internal/contract"
 	"routelatch/internal/control"
@@ -183,6 +184,67 @@ func TestTunStatusOnOffAndAdditiveJSON(t *testing.T) {
 	again := runCLI(t, dir, "tun", "on")
 	if again.code != 0 || tunData(t, again)["state"] != "on" {
 		t.Fatalf("idempotent tun on = %+v (exit %d)", again.env, again.code)
+	}
+}
+
+// TestTunStatusContractShapeAndHumanOutput pins the documented tun.status
+// payload {tun, warnings, udp_counters} and the human lines that show the
+// applied UDP route without inventing one.
+func TestTunStatusContractShapeAndHumanOutput(t *testing.T) {
+	rt := &cliTunRuntime{status: contract.TunStatus{
+		State: contract.TunOn, Desired: true, Helper: contract.TunHelperInstalled,
+		IPv6: true, UDPView: &contract.TunUDPView{
+			Mode: contract.UDPModeOnBlock, Route: contract.TunUDPRouteProxied,
+			State: contract.TunUDPStateApplied,
+			Last:  contract.TunUDPLast{Route: contract.TunUDPRouteProxied, Switches: 1},
+			EngineDown: &contract.TunEngineDown{
+				Since: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC),
+				Until: time.Date(2026, 11, 29, 10, 0, 5, 0, time.UTC),
+				Route: contract.TunUDPRouteDirect, Count: 1,
+			},
+			FlushedFlows: 2,
+		},
+	}}
+	dir := startInProcessWithTun(t, rt)
+
+	got := runCLI(t, dir, "tun", "status")
+	if got.code != 0 || !got.env.OK || got.env.Command != "tun status" {
+		t.Fatalf("tun status = %+v (exit %d)", got.env, got.code)
+	}
+	data := tunData(t, got)
+	if len(data) != 3 {
+		t.Fatalf("tun status keys = %v, want tun/warnings/udp_counters", data)
+	}
+	tunObj, ok := data["tun"].(map[string]any)
+	if !ok {
+		t.Fatalf("tun status lacks the tun object: %v", data)
+	}
+	if tunObj["udp"] != "proxied" || tunObj["udp_mode"] != "on-block" ||
+		tunObj["udp_desired"] != "proxied" || tunObj["udp_state"] != "applied" ||
+		tunObj["udp_applied_route"] != "proxied" {
+		t.Fatalf("tun status UDP fields = %v", tunObj)
+	}
+	if last, ok := tunObj["udp_last"].(map[string]any); !ok || last["switches"] != float64(1) {
+		t.Fatalf("udp_last = %v", tunObj["udp_last"])
+	}
+	if down, ok := tunObj["engine_down"].(map[string]any); !ok || down["route"] != "direct" {
+		t.Fatalf("engine_down = %v", tunObj["engine_down"])
+	}
+	counters, _ := data["udp_counters"].(map[string]any)
+	if counters["flushed_flows"] != float64(2) || counters["blocked_engine_down"] != float64(0) {
+		t.Fatalf("udp_counters = %v", counters)
+	}
+
+	humanOut := &strings.Builder{}
+	humanErr := &strings.Builder{}
+	if code := Execute(context.Background(), []string{"--data-dir", dir, "tun", "status"}, humanOut, humanErr); code != 0 {
+		t.Fatalf("human tun status exit = %d (%s)", code, humanErr.String())
+	}
+	text := humanOut.String()
+	for _, want := range []string{"udp mode: on-block", "udp last: proxied", "engine down: direct", "udp counters:"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("human tun status missing %q:\n%s", want, text)
+		}
 	}
 }
 

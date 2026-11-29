@@ -83,11 +83,25 @@ type xrayRule struct {
 // This is the one place the mode is translated into a rule
 // (docs/contracts.md §11.4).
 func buildXrayRouting(mode contract.UDPMode) (xrayRouting, error) {
+	return buildXrayRoutingFor(mode, false)
+}
+
+// buildXrayRoutingFor is buildXrayRouting with the engine-down path. dead only
+// changes the non-DNS UDP rule: on-fallback stays direct, on-block moves to
+// rl-block. Everything else, including the final catch-all block, is identical.
+func buildXrayRoutingFor(mode contract.UDPMode, dead bool) (xrayRouting, error) {
 	if !mode.Valid() {
 		return xrayRouting{}, fmt.Errorf("unknown udp_mode")
 	}
 	udpTag := socksTag
-	if contract.TunUDPRouteForMode(mode) == contract.TunUDPRouteDirect {
+	switch {
+	case dead:
+		if mode == contract.UDPModeOnFallback {
+			udpTag = udpDirectTag
+		} else {
+			udpTag = blockTag
+		}
+	case contract.TunUDPRouteForMode(mode) == contract.TunUDPRouteDirect:
 		udpTag = udpDirectTag
 	}
 	return xrayRouting{

@@ -43,7 +43,7 @@ type controlResponse struct {
 	// status (D21).
 	SocksAddress string `json:"socks_address,omitempty"`
 	// UDP is the service's current route state. It travels only on the
-	// private 0600 socket; the public status surface is R16-J-4's job.
+	// private 0600 socket; the engine promotes it into public status.
 	UDP *contract.TunUDPView `json:"udp,omitempty"`
 	// FlushedFlows mirrors the monotonic configure total for callers that read
 	// the private response directly.

@@ -24,8 +24,11 @@ type fakeCore struct {
 	onStart  func()
 
 	replaces        []contract.UDPMode
+	deadReplaces    []contract.UDPMode
 	replaceErr      error
+	deadReplaceErr  error
 	failReplaceFrom int // 1-based call number that fails; 0 never
+	udpMetrics      UDPMetrics
 	flushErr        error
 	flushDelay      time.Duration
 	flushN          int
@@ -72,6 +75,28 @@ func (c *fakeCore) ReplaceUDPRoute(mode contract.UDPMode) error {
 		return errors.New("route replace failed")
 	}
 	return nil
+}
+
+func (c *fakeCore) ReplaceUDPDeadRoute(mode contract.UDPMode) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deadReplaces = append(c.deadReplaces, mode)
+	if c.calls != nil {
+		*c.calls = append(*c.calls, "route.dead."+string(mode))
+	}
+	return c.deadReplaceErr
+}
+
+func (c *fakeCore) UDPMetrics() (UDPMetrics, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.udpMetrics, nil
+}
+
+func (c *fakeCore) deadApplied() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.deadReplaces)
 }
 
 func (c *fakeCore) FlushUDPFlows() (int, error) {

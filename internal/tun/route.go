@@ -24,6 +24,14 @@ type UDPRouteController interface {
 	FlushUDPFlows() (int, error)
 }
 
+// UDPDeadRouteController is the optional engine-down switch. It installs the
+// fixed dead route for the mode through the same atomic replace-all: direct
+// for on-fallback, rl-block for on-block. A core without it keeps the known
+// route and reports it honestly instead of switching to direct silently.
+type UDPDeadRouteController interface {
+	ReplaceUDPDeadRoute(mode contract.UDPMode) error
+}
+
 var errFlushTimeout = errors.New("the TUN UDP flow flush exceeded its bound")
 
 type flushResult struct {
@@ -155,6 +163,14 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 		s.udpLast.Since = s.now()
 		s.udpLast.Switches++
 	}
+	if mode == contract.UDPModeOff {
+		// off never probes or uses the engine path, so an open engine-down
+		// window ends here instead of staying active forever. The ring keeps
+		// it as the recent window.
+		s.udpDead = false
+		s.closeEngineDownLocked(s.now())
+		s.resetProbeCountsLocked()
+	}
 	if err := s.writeLease(s.leaseDesired()); err != nil {
 		// Keep the lease, config value and live route together: undo the
 		// swap rather than leaving a route the engine will not persist.
@@ -215,13 +231,23 @@ func (s *Service) udpViewLocked() contract.TunUDPView {
 		// No live route is applied while coverage is off or transitional.
 		route = contract.TunUDPRouteUnknown
 	}
-	return contract.TunUDPView{
+	view := contract.TunUDPView{
 		Mode:         s.udpMode,
 		Route:        route,
 		State:        s.udpState,
 		Last:         s.udpLast,
 		FlushedFlows: s.flushedFlows,
 	}
+	if n := len(s.engineDown); n > 0 {
+		window := s.engineDown[n-1]
+		view.EngineDown = &window
+	}
+	if counter, ok := s.core.(UDPFlowController); ok {
+		if metrics, err := counter.UDPMetrics(); err == nil {
+			view.BlockedEngineDown = metrics.BlockedEngineDown
+		}
+	}
+	return view
 }
 
 func (s *Service) leaseDesired() string {
@@ -252,4 +278,6 @@ func (s *Service) resetUDPLocked() {
 	s.udpRoute = contract.TunUDPRouteProxied
 	s.udpState = contract.TunUDPStateApplied
 	s.udpLast = contract.TunUDPLast{Route: contract.TunUDPRouteProxied}
+	s.udpDead = false
+	s.engineDown = nil
 }

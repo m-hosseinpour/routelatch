@@ -23,6 +23,78 @@ import (
 // every other field comes from the runtime (or a conservative default when no
 // runtime is wired). It contains no destination, domain or flow data (D21).
 func (s *Service) tunStatus(ctx context.Context, snap contract.Snapshot) contract.TunStatus {
+	st := s.tunStatusRaw(ctx, snap)
+	deriveTunUDP(&st, effectiveUDPMode(snap.Config.UDPMode))
+	return st
+}
+
+// deriveTunUDP promotes the private service route view into the documented
+// status fields. UDP is the real known path, never the configured wish; the
+// raw route stays in UDPAppliedRoute and uncertainty stays in UDPState
+// (docs/contracts.md §11.2).
+func deriveTunUDP(st *contract.TunStatus, mode contract.UDPMode) {
+	st.UDPMode = mode
+	st.UDPDesired = contract.TunUDPRouteForMode(mode)
+	raw := contract.TunUDPRouteUnknown
+	serviceState := contract.TunUDPStateApplied
+	if st.UDPView != nil {
+		raw = st.UDPView.Route
+		serviceState = st.UDPView.State
+		st.UDPLast = st.UDPView.Last
+		if st.UDPView.EngineDown != nil {
+			window := *st.UDPView.EngineDown
+			st.EngineDown = &window
+		}
+	}
+	if !validTunStatusRoute(raw) {
+		raw = contract.TunUDPRouteUnknown
+	}
+	if !validTunStatusRoute(st.UDPLast.Route) {
+		st.UDPLast.Route = st.UDPDesired
+	}
+	if st.State != contract.TunOn {
+		// No confirmed coverage: the real path is unknown and the reported
+		// path is blocked, never an optimistic direct/proxied claim.
+		raw = contract.TunUDPRouteUnknown
+	}
+	st.UDPAppliedRoute = raw
+	st.UDP = contract.TunUDPPathForRoute(raw)
+	if st.State != contract.TunOn {
+		st.UDP = contract.TunUDPBlocked
+		st.UDPState = contract.TunUDPStateApplied
+		return
+	}
+	activeDown := st.EngineDown != nil && st.EngineDown.Active()
+	switch {
+	case serviceState == contract.TunUDPStateApplying:
+		st.UDPState = contract.TunUDPStateApplying
+	case serviceState == contract.TunUDPStateMismatch:
+		st.UDPState = contract.TunUDPStateMismatch
+	case raw == contract.TunUDPRouteUnknown:
+		st.UDPState = contract.TunUDPStateMismatch
+	case raw == st.UDPDesired:
+		st.UDPState = contract.TunUDPStateApplied
+	case activeDown && raw == contract.TunUDPRouteDirect && mode == contract.UDPModeOnFallback:
+		// The documented transport fallback for a dead engine, not a policy
+		// mismatch.
+		st.UDPState = contract.TunUDPStateApplied
+	case activeDown && raw == contract.TunUDPRouteBlocked && mode == contract.UDPModeOnBlock:
+		st.UDPState = contract.TunUDPStateApplied
+	default:
+		st.UDPState = contract.TunUDPStateMismatch
+	}
+}
+
+func validTunStatusRoute(route contract.TunUDPRoute) bool {
+	switch route {
+	case contract.TunUDPRouteDirect, contract.TunUDPRouteProxied, contract.TunUDPRouteBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) tunStatusRaw(ctx context.Context, snap contract.Snapshot) contract.TunStatus {
 	st := contract.TunStatus{
 		Desired: snap.Config.TunEnabled,
 		State:   contract.TunOff,
@@ -126,14 +198,11 @@ func normalizeTunStatus(st contract.TunStatus) contract.TunStatus {
 			st.LastError = contract.TunReasonServiceUnavailable
 		}
 	}
-	// First-phase DNS-direct/UDP-blocked are fixed values, not runtime
-	// choices (§10.2, §10.5/D30). Pin them so a defect cannot report a
-	// resolver, address or arbitrary text through these fields.
+	// DNS-direct is a fixed value, not a runtime choice (§10.2, §10.5/D30).
+	// Pin it so a defect cannot report a resolver through this field. UDP is
+	// derived from the raw route after normalization (§11.2).
 	if st.DNS != contract.TunDNSDirect {
 		st.DNS = contract.TunDNSDirect
-	}
-	if st.UDP != contract.TunUDPBlocked {
-		st.UDP = contract.TunUDPBlocked
 	}
 	switch st.Helper {
 	case contract.TunHelperInstalled, contract.TunHelperMissing, contract.TunHelperIncompatible:
@@ -309,10 +378,30 @@ func tunReasonFromError(err error) contract.TunReason {
 	return contract.TunReasonServiceUnavailable
 }
 
-func (s *Service) tunStatusOp(ctx context.Context) (contract.TunStatus, error) {
+// TunStatusData is the documented `tun.status` payload: the same tun object
+// status reports, the TUN subset of warnings and the merged, owner-scoped UDP
+// counters (docs/contracts.md §10.3, §11.2).
+type TunStatusData struct {
+	Tun         contract.TunStatus              `json:"tun"`
+	Warnings    []string                        `json:"warnings"`
+	UDPCounters map[contract.UDPCounter]*uint64 `json:"udp_counters"`
+}
+
+func (s *Service) tunStatusOp(ctx context.Context) (TunStatusData, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	return s.tunStatus(ctx, s.Snapshot()), nil
+	snap := s.Snapshot()
+	st := s.tunStatus(ctx, snap)
+	warnings := tunWarnings(&st, snap.State.Mode, snap.State.Desktop.Applied)
+	warnings = append(warnings, s.udpStatusWarnings(snap, &st, s.listenersOpen, s.stopped)...)
+	if warnings == nil {
+		warnings = []string{}
+	}
+	return TunStatusData{
+		Tun:         st,
+		Warnings:    warnings,
+		UDPCounters: s.udpCountersStatus(&st),
+	}, nil
 }
 
 func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
@@ -859,7 +948,10 @@ func tunWarnings(tun *contract.TunStatus, mode contract.Mode, desktopApplied boo
 	}
 	var out []string
 	if tun.State == contract.TunOn {
-		out = append(out, string(contract.TunWarningDNSDirect), string(contract.TunWarningUDPBlocked))
+		// Non-DNS UDP is no longer unconditionally blocked once udp_mode is
+		// active; the truthful tun_udp_blocked warning is derived from the
+		// applied route by udpStatusWarnings (§11.2).
+		out = append(out, string(contract.TunWarningDNSDirect))
 	}
 	if tun.Desired && tun.Helper == contract.TunHelperMissing &&
 		tun.LastError != contract.TunReasonServiceUnavailable {

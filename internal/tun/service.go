@@ -68,6 +68,17 @@ type Options struct {
 	// It is a small observability seam for tests and U3; it never receives a
 	// destination or route text.
 	OnUDPState func(contract.TunUDPState)
+	// Probe checks the engine's UDP path (TCP + SOCKS5 UDP ASSOCIATE). Nil
+	// uses probeSocksUDP; tests inject a fake that needs no listener.
+	Probe LivenessProbe
+	// ProbeInterval, ProbeTimeout and the two thresholds bound the liveness
+	// loop. Zero values use the pinned production defaults; tests shorten
+	// them. The defaults (500ms interval, 400ms timeout, two consecutive
+	// results) keep the engine-down switch within the documented 2s target.
+	ProbeInterval         time.Duration
+	ProbeTimeout          time.Duration
+	ProbeFailThreshold    int
+	ProbeRecoverThreshold int
 }
 
 // Service is the TUN helper's state machine. It owns no policy and never sees a
@@ -109,6 +120,17 @@ type Service struct {
 	flushedFlows uint64
 	flushBound   time.Duration
 	onUDPState   func(contract.TunUDPState)
+	// udpDead is the engine path judgement; engineDown is the bounded lease
+	// ring of episodes. probe* are the liveness loop seams and counters.
+	udpDead               bool
+	engineDown            []contract.TunEngineDown
+	probe                 LivenessProbe
+	probeInterval         time.Duration
+	probeTimeout          time.Duration
+	probeFailThreshold    int
+	probeRecoverThreshold int
+	probeFails            int
+	probeSuccesses        int
 
 	exitCh   chan struct{}
 	exitOnce sync.Once
@@ -140,23 +162,48 @@ func NewService(opts Options) (*Service, error) {
 	if flushBound <= 0 {
 		flushBound = UDPFlushBound
 	}
+	probe := opts.Probe
+	if probe == nil {
+		probe = probeSocksUDP
+	}
+	probeInterval := opts.ProbeInterval
+	if probeInterval <= 0 {
+		probeInterval = probeIntervalDefault
+	}
+	probeTimeout := opts.ProbeTimeout
+	if probeTimeout <= 0 {
+		probeTimeout = probeTimeoutDefault
+	}
+	failThreshold := opts.ProbeFailThreshold
+	if failThreshold <= 0 {
+		failThreshold = probeFailThreshold
+	}
+	recoverThreshold := opts.ProbeRecoverThreshold
+	if recoverThreshold <= 0 {
+		recoverThreshold = probeRecoverThreshold
+	}
 	return &Service{
-		cfg:        opts.Config,
-		factory:    opts.CoreFactory,
-		net:        opts.Network,
-		leasePath:  opts.LeasePath,
-		now:        opts.Now,
-		bootID:     opts.BootID,
-		log:        opts.Logger,
-		exitOnOff:  opts.ExitAfterDisable,
-		state:      contract.TunOff,
-		udpMode:    contract.DefaultUDPMode,
-		udpRoute:   contract.TunUDPRouteProxied,
-		udpState:   contract.TunUDPStateApplied,
-		udpLast:    contract.TunUDPLast{Route: contract.TunUDPRouteProxied},
-		flushBound: flushBound,
-		onUDPState: opts.OnUDPState,
-		exitCh:     make(chan struct{}),
+		cfg:                   opts.Config,
+		factory:               opts.CoreFactory,
+		net:                   opts.Network,
+		leasePath:             opts.LeasePath,
+		now:                   opts.Now,
+		bootID:                opts.BootID,
+		log:                   opts.Logger,
+		exitOnOff:             opts.ExitAfterDisable,
+		state:                 contract.TunOff,
+		udpMode:               contract.DefaultUDPMode,
+		udpRoute:              contract.TunUDPRouteProxied,
+		udpState:              contract.TunUDPStateApplied,
+		udpLast:               contract.TunUDPLast{Route: contract.TunUDPRouteProxied},
+		flushBound:            flushBound,
+		onUDPState:            opts.OnUDPState,
+		probe:                 probe,
+		probeInterval:         probeInterval,
+		probeTimeout:          probeTimeout,
+		probeFailThreshold:    failThreshold,
+		probeRecoverThreshold: recoverThreshold,
+		exitCh:                make(chan struct{}),
 	}, nil
 }
 
@@ -290,6 +337,35 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	}
 
 	route := contract.TunUDPRouteForMode(s.udpMode)
+	if s.udpDead && s.udpMode != contract.UDPModeOff {
+		// The lease recorded an open engine-down window (for example a service
+		// restart while the engine is still down). Install the same dead route
+		// before reporting coverage: the probe loop can then restore the
+		// proxied route after the engine is back.
+		if dead, ok := s.core.(UDPDeadRouteController); ok {
+			if err := dead.ReplaceUDPDeadRoute(s.udpMode); err != nil {
+				stopErr := core.Stop(context.Background())
+				s.core = nil
+				detail := "the engine-down UDP route could not be installed"
+				if cleanupErr := s.net.Remove(context.Background(), InterfaceName); cleanupErr != nil {
+					detail = "the TUN interface could not be removed"
+				} else {
+					s.ownsLink = false
+				}
+				if stopErr != nil {
+					s.coreCreated = true
+				}
+				s.failLocked(err, detail)
+				s.log.Printf("enable failed: engine-down UDP route")
+				return &contract.TunError{Kind: contract.Internal}
+			}
+			route = deadRouteForMode(s.udpMode)
+		} else {
+			// An older core cannot express the dead route; reporting the
+			// proxied route would claim a path that is not live.
+			s.udpDead = false
+		}
+	}
 	s.udpRoute = route
 	// A lease that recorded a failed rollback stays mismatch until a successful
 	// tun.configure repairs it, even though this fresh core was built from the
@@ -297,7 +373,7 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	if s.udpState != contract.TunUDPStateMismatch {
 		s.udpState = contract.TunUDPStateApplied
 	}
-	if s.udpLast.Route == "" {
+	if s.udpLast.Route == "" || s.udpDead {
 		s.udpLast.Route = route
 	}
 	if s.udpLast.Since.IsZero() {
@@ -546,6 +622,9 @@ func serviceErrorCode(err error) (code string, reason contract.TunReason) {
 // supplied by the caller so tests use a private directory.
 func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	s.adopt(ctx)
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	defer cancelProbe()
+	go s.probeLoop(probeCtx)
 
 	done := make(chan struct{})
 	acceptErr := make(chan error, 1)

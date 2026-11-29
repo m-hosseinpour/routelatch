@@ -133,6 +133,7 @@ type UDPMetrics struct {
 
 var _ UDPFlowController = (*xrayCore)(nil)
 var _ UDPRouteController = (*xrayCore)(nil)
+var _ UDPDeadRouteController = (*xrayCore)(nil)
 
 // ReplaceUDPRoute regenerates the fixed rule set for mode and replaces the
 // running router's rules with one atomic AddRule(shouldAppend=false). The
@@ -140,6 +141,27 @@ var _ UDPRouteController = (*xrayCore)(nil)
 // so a packet never observes a half-built table. No core restart, second core
 // or manual route edit is involved (docs/contracts.md §11.2, §11.4).
 func (c *xrayCore) ReplaceUDPRoute(mode contract.UDPMode) error {
+	doc, err := buildXrayRouting(mode)
+	if err != nil {
+		return err
+	}
+	return c.replaceRouting(doc)
+}
+
+// ReplaceUDPDeadRoute installs the fixed engine-down rule set for mode through
+// the same atomic replace-all. on-block points the UDP rule at rl-block; that
+// drops and counts instead of leaking direct (docs/contracts.md §11.4, §11.9
+// row 20).
+func (c *xrayCore) ReplaceUDPDeadRoute(mode contract.UDPMode) error {
+	doc, err := buildXrayRoutingFor(mode, true)
+	if err != nil {
+		return err
+	}
+	return c.replaceRouting(doc)
+}
+
+// replaceRouting builds and publishes one routing table atomically.
+func (c *xrayCore) replaceRouting(doc xrayRouting) error {
 	if c.inst == nil {
 		return fmt.Errorf("the TUN core is not started")
 	}
@@ -147,10 +169,6 @@ func (c *xrayCore) ReplaceUDPRoute(mode contract.UDPMode) error {
 	r, ok := feature.(routing.Router)
 	if !ok || r == nil {
 		return fmt.Errorf("the pinned core has no router")
-	}
-	doc, err := buildXrayRouting(mode)
-	if err != nil {
-		return err
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
