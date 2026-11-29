@@ -24,6 +24,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Generate the Xray overlay
+        run: |
+          scripts/xray-overlay.sh "$PWD/.build/xray-core/overlay.json"
+          echo "GOFLAGS=-modfile=$PWD/.build/xray-core/overlay.mod -overlay=$PWD/.build/xray-core/overlay.json" >> "$GITHUB_ENV"
+
       - name: Download pinned modules
         run: go mod download
 
@@ -61,6 +66,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Generate the Xray overlay
+        run: |
+          scripts/xray-overlay.sh "$PWD/.build/xray-core/overlay.json"
+          echo "GOFLAGS=-modfile=$PWD/.build/xray-core/overlay.mod -overlay=$PWD/.build/xray-core/overlay.json" >> "$GITHUB_ENV"
 
       - name: Build every package for ${{ matrix.arch }}
         run: go build ./...

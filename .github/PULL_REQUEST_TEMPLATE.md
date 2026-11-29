@@ -4,6 +4,9 @@ What changes, and why?
 
 ## Checks
 
+- [ ] `scripts/xray-overlay.sh .build/xray-core/overlay.json` and
+      `export GOFLAGS="-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json"`
+      first, so the Go checks below build the patched core
 - [ ] `go build ./...`
 - [ ] `go vet ./...`
 - [ ] `go test -count=1 ./...`

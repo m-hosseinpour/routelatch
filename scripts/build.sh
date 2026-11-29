@@ -22,6 +22,14 @@ repo=$(pwd)
 dist=${DIST:-$repo/dist}
 arches=${ARCHES:-"amd64 arm64 riscv64 ppc64le"}
 
+# The pinned core is read-only in the module cache; RouteLatch's UDP patches
+# are applied through a generated Go overlay and alternate modfile. Every go
+# build in this script must carry both, to compile the patched API and to keep
+# the compile guard in internal/tun satisfied. .build is git-ignored.
+overlay=$repo/.build/xray-core/overlay.json
+modfile=$repo/.build/xray-core/overlay.mod
+scripts/xray-overlay.sh "$overlay"
+
 VERSION=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}
 COMMIT=${COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo unknown)}
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
@@ -50,7 +58,7 @@ build_arch() {
 	mkdir -p "$(dirname "$out")"
 	echo "building linux/$arch -> ${out#"$repo"/}"
 	CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
-		go build -mod=readonly -buildvcs=false -trimpath \
+		go build -modfile="$modfile" -mod=readonly -buildvcs=false -trimpath -overlay="$overlay" \
 		-ldflags "$LDFLAGS" -o "$out" ./cmd/routelatch
 }
 

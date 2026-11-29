@@ -5,6 +5,8 @@
 /routelatch
 /dist/
 /release/
+# Generated Xray overlay build tree (scripts/xray-overlay.sh)
+/.build/
 *.tar.gz
 
 # Spike binaries and Go test/profile output

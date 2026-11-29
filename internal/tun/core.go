@@ -10,9 +10,11 @@ import (
 	"strings"
 
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/inbound"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"
-	_ "github.com/xtls/xray-core/proxy/tun"
+	"github.com/xtls/xray-core/proxy"
+	coretun "github.com/xtls/xray-core/proxy/tun"
 
 	"routelatch/internal/contract"
 )
@@ -56,6 +58,8 @@ func (xrayCoreFactory) New(socksAddress string) (Core, error) {
 
 type xrayCore struct {
 	inst *core.Instance
+	// udp is the patched TUN inbound handler; nil before Start and after Stop.
+	udp *coretun.Handler
 }
 
 func (c *xrayCore) Start(context.Context) error {
@@ -68,7 +72,84 @@ func (c *xrayCore) Start(context.Context) error {
 		}
 		return &contract.TunError{Kind: contract.Internal, Err: err}
 	}
+	if err := c.bindUDPHandler(); err != nil {
+		_ = c.inst.Close()
+		c.inst = nil
+		return &contract.TunError{Kind: contract.Internal, Err: err}
+	}
 	return nil
+}
+
+// bindUDPHandler reaches the running TUN inbound through the pinned core's
+// inbound manager. The overlay makes that handler expose the flow flush and
+// counters; a missing handler means the document or module is not the expected
+// one, so enable fails instead of running with weaker UDP behaviour.
+func (c *xrayCore) bindUDPHandler() error {
+	manager, ok := c.inst.GetFeature(inbound.ManagerType()).(inbound.Manager)
+	if !ok || manager == nil {
+		return fmt.Errorf("the pinned core has no inbound manager")
+	}
+	handler, err := manager.GetHandler(context.Background(), inboundTag)
+	if err != nil {
+		return fmt.Errorf("the TUN inbound handler is unavailable: %w", err)
+	}
+	// The manager stores the generic AlwaysOnInboundHandler; the TUN proxy is
+	// the object it wraps and the one that owns the stack.
+	wrapped, ok := handler.(interface{ GetInbound() proxy.Inbound })
+	if !ok {
+		return fmt.Errorf("the TUN inbound handler does not expose its proxy")
+	}
+	udp, ok := wrapped.GetInbound().(*coretun.Handler)
+	if !ok {
+		return fmt.Errorf("the TUN inbound is not the patched handler")
+	}
+	c.udp = udp
+	return nil
+}
+
+// UDPFlowController is the optional part of a started core that the service
+// uses to flush TUN UDP flows and read the total-only counters. U2 asserts it
+// before offering a live udp_mode switch; a core that does not implement it
+// cannot honour the bounded flush guarantee.
+type UDPFlowController interface {
+	FlushUDPFlows() (int, error)
+	UDPMetrics() (UDPMetrics, error)
+}
+
+// UDPMetrics mirrors the overlay's total-only snapshot without exposing a
+// destination or domain. BlockedEngineDown is the blackhole drop total, which
+// the fixed document reaches only for blocked UDP.
+type UDPMetrics struct {
+	Flows             int
+	Flushed           uint64
+	Dropped           uint64
+	BlockedEngineDown uint64
+}
+
+var _ UDPFlowController = (*xrayCore)(nil)
+
+// FlushUDPFlows closes every TUN UDP flow and reports how many were closed.
+// The caller enforces the 500ms switch bound; the close itself does no I/O.
+func (c *xrayCore) FlushUDPFlows() (int, error) {
+	if c.udp == nil {
+		return 0, fmt.Errorf("the TUN core is not started")
+	}
+	return c.udp.FlushUDPFlows(), nil
+}
+
+// UDPMetrics returns the TUN-side counters. Flushed and Dropped are
+// process-lifetime totals.
+func (c *xrayCore) UDPMetrics() (UDPMetrics, error) {
+	if c.udp == nil {
+		return UDPMetrics{}, fmt.Errorf("the TUN core is not started")
+	}
+	m := c.udp.UDPMetrics()
+	return UDPMetrics{
+		Flows:             m.Flows,
+		Flushed:           m.Flushed,
+		Dropped:           m.Dropped,
+		BlockedEngineDown: m.BlockedEngineDown,
+	}, nil
 }
 
 // Stop closes the fresh core and lets the pinned implementation remove its
@@ -79,6 +160,7 @@ func (c *xrayCore) Stop(context.Context) error {
 	}
 	err := c.inst.Close()
 	c.inst = nil
+	c.udp = nil
 	if err != nil {
 		return &contract.TunError{Kind: contract.Internal, Err: err}
 	}
