@@ -620,3 +620,28 @@ func TestConcurrentCloseWaitsForTheSocket(t *testing.T) {
 		t.Fatalf("peer did not observe teardown after the release")
 	}
 }
+
+// A socks5_udp flow has no dial phase: it must register as open so status
+// counts it under connections.open and a sweep reports it as Closed, not
+// PendingCancel (docs/contracts.md §11.4, §11.8).
+func TestRegisterUDPFlowStartsOpen(t *testing.T) {
+	r := conns.New()
+	s := spec("udp-1", contract.RouteDirect, 1)
+	s.Kind = contract.ConnSOCKS5UDP
+	h, err := r.Register(s)
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	snapshot := r.Snapshot()
+	if len(snapshot) != 1 || snapshot[0].State != contract.ConnOpen || snapshot[0].Kind != contract.ConnSOCKS5UDP {
+		t.Fatalf("snapshot = %+v, want one open socks5_udp flow", snapshot)
+	}
+	report, err := r.CloseAll(context.Background(), contract.CloseModeSwitch)
+	if err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if report.Closed != 1 || report.PendingCancel != 0 {
+		t.Fatalf("close report = %+v, want closed=1 pending=0", report)
+	}
+	_ = h
+}

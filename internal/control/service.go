@@ -166,6 +166,12 @@ type Service struct {
 	usageMu sync.Mutex
 	usageAt map[contract.ExitID]time.Time
 
+	// udpWarnMu guards the in-memory 60s warning window for the UDP data path;
+	// udpSwitchMu serializes live udp_mode switches (docs/contracts.md §11.2).
+	udpWarnMu   sync.Mutex
+	udpWarnAt   map[contract.UDPWarning]time.Time
+	udpSwitchMu sync.Mutex
+
 	// egressMu guards the in-memory timestamp of the last approved-egress dial
 	// failure. It is never persisted and never feeds health or ranking; status
 	// only reports it for a bounded TTL (docs/contracts.md R-28).
@@ -433,13 +439,16 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		s.now,
 	)
 	s.reranker = innerPool
-	s.pool = &fencedPool{svc: s, inner: innerPool}
+	fenced := &fencedPool{svc: s, inner: innerPool}
+	s.pool = fenced
 
 	direct := s.direct
 	if direct == nil {
 		direct = newDirectDialer(selfPorts(snap.Config), s.bypass)
 	}
 	s.direct = &diagnosticDialer{inner: direct, svc: s}
+	udpSelfPorts := frontend.NewSelfPorts(selfPorts(snap.Config))
+	udpDirect := newDirectUDPDialer(udpSelfPorts, s.bypass)
 
 	// A TUN service that cannot start must not block listener readiness; the
 	// status/doctor surface reports the safe reason instead (§10.2). The
@@ -490,6 +499,14 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	fe, err := frontend.New(frontend.Options{
 		Router: routerView{s: s}, Pool: &usagePool{svc: s, inner: s.pool}, Direct: s.direct, Registry: s.reg,
 		ReportExitFailure: s.recordTunnelFailure,
+		UDPMode:           s.currentUDPMode,
+		UDPEngine:         eng,
+		UDPSelector:       fenced,
+		UDPDirect:         udpDirect,
+		NewSniffer:        frontend.EngineSniffer,
+		UDPCounters:       eng.UDPCounters(),
+		ReportUDPWarning:  s.noteUDPWarning,
+		SelfPorts:         udpSelfPorts,
 	})
 	if err != nil {
 		s.stopTunAfterListenerFailure(ctx)
@@ -844,13 +861,31 @@ func (s *Service) sweep(ctx context.Context, cause contract.CloseCause, next con
 
 // routeKeep keeps a connection only when the new policy still chooses the same
 // route for its destination. It is pure and is called under the registry fence.
+//
+// A UDP flow that fell back to direct is pinned to direct for its lifetime by
+// matching the reason and policy destination: the router still says pool for
+// that destination, so a bare Route comparison would close an unchanged
+// fallback flow on every unrelated sweep. Port 53 is always direct for UDP, so
+// a policy that says pool there must not close the flow (docs/contracts.md
+// §11.4, D13).
 func routeKeep(p *routing.Policy) func(contract.ConnInfo) bool {
 	return func(ci contract.ConnInfo) bool {
 		if p == nil {
 			return false
 		}
 		dec, err := p.Decide(context.Background(), ci.Destination)
-		return err == nil && dec.Route == ci.Route
+		if err != nil {
+			return false
+		}
+		if ci.Kind == contract.ConnSOCKS5UDP {
+			switch ci.Reason {
+			case frontend.UDPDirectFallbackReason:
+				return dec.Route == contract.RoutePool
+			case frontend.UDPDNSDirectReason:
+				return ci.Route == contract.RouteDirect && dec.Route != contract.RouteRefuse
+			}
+		}
+		return dec.Route == ci.Route
 	}
 }
 
@@ -973,6 +1008,33 @@ func (p *fencedPool) DialPool(ctx context.Context, req contract.PoolDialRequest)
 		}
 	}
 	return res, nil
+}
+
+func (p *fencedPool) SelectUDPExit(ctx context.Context, req contract.PoolDialRequest) (contract.ExitID, error) {
+	if err := p.admitted(req.PolicyVersion); err != nil {
+		return "", err
+	}
+	selector, ok := p.inner.(interface {
+		SelectUDPExit(context.Context, contract.PoolDialRequest) (contract.ExitID, error)
+	})
+	if !ok {
+		return "", &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathPool, Op: "control.udp",
+			Destination: req.Destination, Message: "the pool dialer cannot select a UDP exit",
+		}
+	}
+	exit, err := selector.SelectUDPExit(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	if !p.current(req.PolicyVersion) && !p.completedUnderCurrentPolicy(ctx, req.Destination, exit) {
+		return "", &contract.Failure{
+			Kind: contract.Canceled, Path: contract.PathLocal, Op: "control.udp",
+			Destination: req.Destination, Retryable: true,
+			Message: "policy changed while the UDP exit was selected; select again",
+		}
+	}
+	return exit, nil
 }
 
 // admitted reports whether reqVersion is the currently published policy

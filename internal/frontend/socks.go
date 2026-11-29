@@ -67,7 +67,7 @@ func (f *Frontend) serveSOCKS(raw net.Conn) {
 		socks5.WithResolver(noLookup{}),
 		socks5.WithDialAndRequest(st.dial),
 		socks5.WithBindHandle(refuseSOCKSAuxiliary),
-		socks5.WithAssociateHandle(refuseSOCKSAuxiliary),
+		socks5.WithAssociateHandle(st.associate),
 	)
 	_ = srv.ServeConn(st.client)
 }

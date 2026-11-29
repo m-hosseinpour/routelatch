@@ -80,13 +80,22 @@ func (r *Registry) Register(spec contract.ConnSpec) (contract.ConnHandle, error)
 		}
 	}
 
+	// A UDP association flow has no dial phase and no upstream socket: it is
+	// open as soon as it is registered, so a sweep counts it as Closed rather
+	// than PendingCancel and status counts it under connections.open
+	// (docs/contracts.md §11.4, §11.8).
+	state := contract.ConnDialing
+	if spec.Kind == contract.ConnSOCKS5UDP {
+		state = contract.ConnOpen
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &handle{
 		reg:    r,
 		spec:   spec,
 		ctx:    ctx,
 		cancel: cancel,
-		state:  contract.ConnDialing,
+		state:  state,
 		done:   make(chan struct{}),
 	}
 	r.conns[spec.ID] = h

@@ -66,6 +66,7 @@ type serviceConfig struct {
 	SOCKSListen string
 	Diagnostics map[string]any
 	Probes      map[string]any
+	UDPMode     string
 }
 
 type service struct {
@@ -110,6 +111,9 @@ func writeConfig(t *testing.T, dir string, cfg serviceConfig) string {
 	}
 	if cfg.Probes != nil {
 		doc["probes"] = cfg.Probes
+	}
+	if cfg.UDPMode != "" {
+		doc["udp_mode"] = cfg.UDPMode
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

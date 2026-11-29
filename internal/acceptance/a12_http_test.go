@@ -25,7 +25,7 @@ func TestA12Forwarding(t *testing.T) {
 	}
 	origin := newRecordingOrigin(t)
 	_ = newFixtureSet(t)
-	svc := startService(t, env, dir, serviceConfig{})
+	svc := startService(t, env, dir, serviceConfig{UDPMode: "off"})
 	t.Cleanup(func() { _ = svc.stop() })
 
 	target := fmt.Sprintf("127.0.0.1:%d", origin.port())
@@ -122,7 +122,9 @@ func TestA12Forwarding(t *testing.T) {
 		r.fail("A12", "unbounded stream: bytes=%d elapsed=%s err=%v", n, elapsed, err)
 	}
 
-	// UDP and BIND are refused with 0x07 and create no UDP socket.
+	// UDP and BIND are refused with 0x07 and create no UDP socket. This test
+	// runs with udp_mode=off, the mode whose contract guarantees exactly that;
+	// on-block/on-fallback accept a controlled UDP ASSOCIATE instead (A18).
 	udpCode, udpErr := socksCommand(t, svc.socksAddr, 0x03, "127.0.0.1", 53)
 	bindCode, bindErr := socksCommand(t, svc.socksAddr, 0x02, "127.0.0.1", int(origin.port()))
 	if udpErr == nil && bindErr == nil && udpCode == 0x07 && bindCode == 0x07 {

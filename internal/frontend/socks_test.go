@@ -188,10 +188,11 @@ func TestSOCKSCanceledHasNoReply(t *testing.T) {
 	}
 }
 
-func TestSOCKSBindAndUDPAssociateAreRefused(t *testing.T) {
+func TestSOCKSBindAndUDPAssociateAreRefusedInOffMode(t *testing.T) {
+	off := func(s *testStack) { s.udpMode = contract.UDPModeOff }
 	for _, cmd := range []byte{0x02, 0x03} {
 		t.Run("command "+string(rune('0'+cmd)), func(t *testing.T) {
-			s := newStack(t, nil)
+			s := newStack(t, off)
 			c := dialProxy(t, s.f.SOCKSAddr().String())
 			socksHandshake(t, c)
 			mustWrite(t, c, string(socksRequest(cmd, net.IPv4(127, 0, 0, 1), 80)))
@@ -207,7 +208,7 @@ func TestSOCKSBindAndUDPAssociateAreRefused(t *testing.T) {
 
 	// A domain-form BIND must be refused without any lookup: the library's
 	// resolver hook performs no I/O.
-	s := newStack(t, nil)
+	s := newStack(t, off)
 	c := dialProxy(t, s.f.SOCKSAddr().String())
 	socksHandshake(t, c)
 	req := []byte{0x05, 0x02, 0x00, 0x03, byte(len("byname.invalid"))}

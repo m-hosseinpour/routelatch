@@ -1,0 +1,1162 @@
+package frontend
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	socks5 "github.com/things-go/go-socks5"
+	"github.com/things-go/go-socks5/statute"
+
+	"routelatch/internal/contract"
+	"routelatch/internal/routing"
+)
+
+// SOCKS5 UDP data path (docs/contracts.md §11.4, §11.7, §11.8).
+//
+// The library's default associate handler is never used: it opens a real socket
+// and logs client and destination addresses. This relay is controlled instead.
+// It binds one relay socket per association to concrete loopback, binds the
+// association to the TCP peer, pins the first observed source port for a
+// wildcard request, drops FRAG != 0, normalizes every header destination,
+// decides with the current policy version and registers each flow as
+// socks5_udp. Nothing here logs, persists or exposes a destination (D21).
+
+const (
+	// UDPDirectFallbackReason marks a flow that the router sent to the pool but
+	// the pool/exit/pin/payload path could not carry in on-fallback mode. The
+	// flow stays direct for its lifetime (D43/D44, §11.4). It is a Decision
+	// reason stored in memory and in the private registry only.
+	UDPDirectFallbackReason contract.DecisionReason = "udp_direct_fallback"
+	// UDPUnapprovedDirectReason marks a targeted flow whose identity is IP-only
+	// or unapproved, so the matrix sends it direct. It is distinct from the
+	// fallback reason so status/reasons never claim a pool failure happened.
+	UDPUnapprovedDirectReason contract.DecisionReason = "udp_unapproved_direct"
+	// UDPECHIPOnlyReason marks a flow that stayed IP-only because a QUIC
+	// Initial was incomplete or ECH-protected. The outer SNI is never used.
+	UDPECHIPOnlyReason contract.DecisionReason = "udp_ech_ip_only"
+	// UDPDNSDirectReason marks the documented always-direct port 53 path.
+	UDPDNSDirectReason contract.DecisionReason = "udp_dns_direct"
+)
+
+// UDPSniffResult is one datagram-driven policy identity. A non-empty Domain is
+// a complete, ECH-free QUIC ClientHello SNI; anything else stays IP-only.
+type UDPSniffResult struct {
+	Domain string
+	Done   bool
+}
+
+// UDPSniffer is the narrow seam over the engine's QUIC sniffer. One sniffer
+// belongs to one flow and is used only by that flow's goroutine.
+type UDPSniffer interface {
+	Offer(datagram []byte) UDPSniffResult
+	Deadline() time.Time
+	Finish() UDPSniffResult
+}
+
+// UDPEngine opens one UDP flow through one explicitly selected exit.
+type UDPEngine interface {
+	OpenUDPFlow(ctx context.Context, req engineUDPFlowRequest) (engineUDPFlow, error)
+}
+
+// UDPSelector applies the TCP pool/manual-pin selection to a UDP flow.
+type UDPSelector interface {
+	SelectUDPExit(ctx context.Context, req contract.PoolDialRequest) (contract.ExitID, error)
+}
+
+// UDPDirectDialer opens one direct, connected UDP socket. The production
+// implementation resolves locally (D15) and binds through the egress
+// controller so TUN mode stays outside the tunnel (§10.6).
+type UDPDirectDialer interface {
+	DialUDP(ctx context.Context, dst contract.Destination) (net.Conn, error)
+}
+
+// UDPCounterSink accepts the engine-owned UDP counters the frontend classifies.
+// The engine's own UDPCounters implements it.
+type UDPCounterSink interface {
+	Add(counter contract.UDPCounter, n uint64)
+}
+
+// SelfPorts is the shared set of RouteLatch's own loopback ports. It holds the
+// two traffic listener ports and every live SOCKS UDP relay port. The UDP path
+// consults it before deciding, and the direct UDP dialer consults it after a
+// local resolve, so neither can loop into a relay or listener (§11.4).
+type SelfPorts struct {
+	mu    sync.RWMutex
+	ports map[uint16]struct{}
+}
+
+// NewSelfPorts returns a set seeded with ports.
+func NewSelfPorts(ports []uint16) *SelfPorts {
+	s := &SelfPorts{ports: make(map[uint16]struct{}, len(ports))}
+	for _, port := range ports {
+		s.Add(port)
+	}
+	return s
+}
+
+// Add records port and reports whether it was new.
+func (s *SelfPorts) Add(port uint16) bool {
+	if s == nil || port == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ports == nil {
+		s.ports = make(map[uint16]struct{})
+	}
+	if _, ok := s.ports[port]; ok {
+		return false
+	}
+	s.ports[port] = struct{}{}
+	return true
+}
+
+// Remove forgets port. It is used when a relay socket closes.
+func (s *SelfPorts) Remove(port uint16) {
+	if s == nil || port == 0 {
+		return
+	}
+	s.mu.Lock()
+	delete(s.ports, port)
+	s.mu.Unlock()
+}
+
+// Contains reports whether port is one of our ports.
+func (s *SelfPorts) Contains(port uint16) bool {
+	if s == nil || port == 0 {
+		return false
+	}
+	s.mu.RLock()
+	_, ok := s.ports[port]
+	s.mu.RUnlock()
+	return ok
+}
+
+// UDPRelayPorts returns the live relay ports (tests and doctor use it).
+func (s *SelfPorts) UDPRelayPorts() []uint16 {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	out := make([]uint16, 0, len(s.ports))
+	for port := range s.ports {
+		out = append(out, port)
+	}
+	s.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// udpAssociation is one accepted SOCKS5 UDP ASSOCIATE control connection.
+type udpAssociation struct {
+	f      *Frontend
+	id     contract.UDPAssociationID
+	ctx    context.Context
+	cancel context.CancelFunc
+	relay  *net.UDPConn
+
+	peerIP       netip.Addr
+	explicitPort uint16
+
+	mu            sync.Mutex
+	pinnedPort    uint16
+	clientAddr    *net.UDPAddr
+	flows         map[contract.UDPFlowKey]*udpFlow
+	closed        bool
+	relayPort     uint16
+	selfPortAdded bool
+}
+
+// associate is the WithAssociateHandle callback. It answers 0x07 in off mode
+// and before any socket exists, then relays until the TCP control connection
+// closes.
+func (s *socksConn) associate(_ context.Context, writer io.Writer, req *socks5.Request) error {
+	f := s.f
+	if !f.udpRelayAvailable() {
+		return socks5.SendReply(writer, statute.RepCommandNotSupported, nil)
+	}
+	tcpPeer, ok := req.RemoteAddr.(*net.TCPAddr)
+	if !ok || tcpPeer.IP == nil {
+		return socks5.SendReply(writer, statute.RepServerFailure, nil)
+	}
+	peerIP, ok := netip.AddrFromSlice(tcpPeer.IP)
+	if !ok {
+		return socks5.SendReply(writer, statute.RepServerFailure, nil)
+	}
+	peerIP = peerIP.Unmap()
+
+	var explicitPort uint16
+	if src := req.RawDestAddr; src != nil {
+		if src.FQDN != "" {
+			// A UDP association source must be an IP literal; a domain here
+			// would require a lookup that we never perform.
+			return socks5.SendReply(writer, statute.RepAddrTypeNotSupported, nil)
+		}
+		if src.IP != nil {
+			ip, ok := netip.AddrFromSlice(src.IP)
+			if !ok {
+				return socks5.SendReply(writer, statute.RepAddrTypeNotSupported, nil)
+			}
+			ip = ip.Unmap()
+			if !ip.IsUnspecified() && ip != peerIP {
+				// The association belongs to the TCP peer; it cannot announce a
+				// different source address (§11.4).
+				return socks5.SendReply(writer, statute.RepServerFailure, nil)
+			}
+		}
+		if src.Port < 0 || src.Port > 65535 {
+			return socks5.SendReply(writer, statute.RepServerFailure, nil)
+		}
+		explicitPort = uint16(src.Port)
+	}
+
+	bindIP := net.IPv4(127, 0, 0, 1)
+	if local, ok := req.LocalAddr.(*net.TCPAddr); ok && local.IP != nil {
+		if ip, ok := netip.AddrFromSlice(local.IP); ok && ip.Unmap().Is6() {
+			bindIP = net.IPv6loopback
+		}
+	}
+	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: bindIP})
+	if err != nil {
+		return socks5.SendReply(writer, statute.RepServerFailure, nil)
+	}
+	relayAddr, ok := relay.LocalAddr().(*net.UDPAddr)
+	if !ok || relayAddr.IP == nil || !relayAddr.IP.IsLoopback() || relayAddr.Port == 0 {
+		_ = relay.Close()
+		return socks5.SendReply(writer, statute.RepServerFailure, nil)
+	}
+	if !f.addUDPAssociation(peerIP, explicitPort, relay, uint16(relayAddr.Port)) {
+		_ = relay.Close()
+		return socks5.SendReply(writer, statute.RepServerFailure, nil)
+	}
+
+	if err := socks5.SendReply(writer, statute.RepSuccess, relayAddr); err != nil {
+		f.removeUDPAssociationByRelay(uint16(relayAddr.Port))
+		_ = relay.Close()
+		return err
+	}
+	assoc := f.lookupUDPAssociation(uint16(relayAddr.Port))
+	if assoc == nil {
+		_ = relay.Close()
+		return nil
+	}
+	// The library closes the TCP control connection when this handler returns.
+	// Reading it is the only portable "association closed" signal; anything a
+	// client sends there is discarded, not interpreted.
+	go func() {
+		_, _ = io.Copy(io.Discard, req.Reader)
+		assoc.close()
+	}()
+	assoc.serve()
+	return nil
+}
+
+func (f *Frontend) udpRelayAvailable() bool {
+	if f.udpModeValue() == contract.UDPModeOff {
+		return false
+	}
+	return f.opts.UDPEngine != nil && f.opts.UDPDirect != nil && f.opts.UDPSelector != nil
+}
+
+// addUDPAssociation registers one association if the per-peer cap allows and
+// the UDP path is still on. It is one atomic step against a mode switch.
+func (f *Frontend) addUDPAssociation(peer netip.Addr, explicitPort uint16, relay *net.UDPConn, relayPort uint16) bool {
+	f.udpMu.Lock()
+	defer f.udpMu.Unlock()
+	if f.udpModeValue() == contract.UDPModeOff {
+		return false
+	}
+	key := peer.String()
+	if f.udpPeers[key] >= contract.MaxUDPAssociationsPerPeer {
+		return false
+	}
+	if f.udpAssocs == nil {
+		f.udpAssocs = make(map[uint16]*udpAssociation)
+	}
+	ctx, cancel := context.WithCancel(f.baseCtx)
+	assoc := &udpAssociation{
+		f: f, id: contract.UDPAssociationID(f.udpNextAssoc.Add(1)),
+		ctx: ctx, cancel: cancel, relay: relay, peerIP: peer,
+		explicitPort: explicitPort, flows: make(map[contract.UDPFlowKey]*udpFlow),
+		relayPort: relayPort,
+	}
+	f.udpAssocs[relayPort] = assoc
+	f.udpPeers[key]++
+	if f.opts.SelfPorts != nil {
+		assoc.selfPortAdded = f.opts.SelfPorts.Add(relayPort)
+	}
+	return true
+}
+
+func (f *Frontend) lookupUDPAssociation(relayPort uint16) *udpAssociation {
+	f.udpMu.Lock()
+	defer f.udpMu.Unlock()
+	return f.udpAssocs[relayPort]
+}
+
+// removeUDPAssociationByRelay drops an association whose reply failed before
+// serve began.
+func (f *Frontend) removeUDPAssociationByRelay(relayPort uint16) {
+	f.udpMu.Lock()
+	assoc := f.udpAssocs[relayPort]
+	delete(f.udpAssocs, relayPort)
+	key := ""
+	if assoc != nil {
+		key = assoc.peerIP.String()
+		if f.udpPeers[key] <= 1 {
+			delete(f.udpPeers, key)
+		} else {
+			f.udpPeers[key]--
+		}
+	}
+	f.udpMu.Unlock()
+	if assoc != nil && assoc.selfPortAdded && f.opts.SelfPorts != nil {
+		f.opts.SelfPorts.Remove(relayPort)
+	}
+}
+
+func (f *Frontend) detachUDPAssociation(assoc *udpAssociation) {
+	f.udpMu.Lock()
+	if f.udpAssocs[assoc.relayPort] == assoc {
+		delete(f.udpAssocs, assoc.relayPort)
+	}
+	key := assoc.peerIP.String()
+	if f.udpPeers[key] <= 1 {
+		delete(f.udpPeers, key)
+	} else {
+		f.udpPeers[key]--
+	}
+	f.udpMu.Unlock()
+	if assoc.selfPortAdded && f.opts.SelfPorts != nil {
+		f.opts.SelfPorts.Remove(assoc.relayPort)
+	}
+}
+
+// closeUDPAll closes every association, used by Stop and by a switch to off.
+func (f *Frontend) closeUDPAll() int {
+	f.udpMu.Lock()
+	list := make([]*udpAssociation, 0, len(f.udpAssocs))
+	for _, assoc := range f.udpAssocs {
+		list = append(list, assoc)
+	}
+	f.udpMu.Unlock()
+	total := 0
+	for _, assoc := range list {
+		total += assoc.close()
+	}
+	return total
+}
+
+// ApplyUDPMode applies a live udp_mode switch to the already accepted relay.
+// off closes every association and refuses new ASSOCIATE requests;
+// on-fallback -> on-block closes the flows that had fallen back to direct,
+// because their class/decision is no longer allowed. It returns a CloseReport
+// whose counts are flow/association closes and the flows still open.
+func (f *Frontend) ApplyUDPMode(ctx context.Context, next contract.UDPMode) (contract.CloseReport, error) {
+	if !next.Valid() {
+		return contract.CloseReport{}, errors.New("frontend: invalid udp mode")
+	}
+	if err := ctx.Err(); err != nil {
+		return contract.CloseReport{}, err
+	}
+	f.udpMu.Lock()
+	prev := f.udpModeValue()
+	f.udpMode.Store(next)
+	var associations []*udpAssociation
+	switch {
+	case next == contract.UDPModeOff:
+		for _, assoc := range f.udpAssocs {
+			associations = append(associations, assoc)
+		}
+	case prev == contract.UDPModeOnFallback && next == contract.UDPModeOnBlock:
+		for _, assoc := range f.udpAssocs {
+			associations = append(associations, assoc)
+		}
+	}
+	f.udpMu.Unlock()
+
+	report := contract.CloseReport{Cause: contract.CloseModeSwitch}
+	for _, assoc := range associations {
+		if next == contract.UDPModeOff {
+			report.Closed += assoc.close()
+			continue
+		}
+		report.Closed += assoc.closeFallbackFlows()
+	}
+	report.Kept = int(f.udpFlowCount.Load())
+	return report, nil
+}
+
+// closeFallbackFlows closes only the flows pinned to direct by on-fallback.
+func (a *udpAssociation) closeFallbackFlows() int {
+	a.mu.Lock()
+	list := make([]*udpFlow, 0, len(a.flows))
+	for _, fl := range a.flows {
+		if fl.isFallback() {
+			list = append(list, fl)
+		}
+	}
+	a.mu.Unlock()
+	for _, fl := range list {
+		fl.close()
+	}
+	return len(list)
+}
+
+// acceptSource enforces the peer/source binding and pins the first source port
+// of a wildcard association (§11.4).
+func (a *udpAssociation) acceptSource(src *net.UDPAddr) bool {
+	if src == nil {
+		return false
+	}
+	ip, ok := netip.AddrFromSlice(src.IP)
+	if !ok || ip.Unmap() != a.peerIP {
+		return false
+	}
+	port := uint16(src.Port)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return false
+	}
+	if a.explicitPort != 0 && port != a.explicitPort {
+		return false
+	}
+	if a.pinnedPort == 0 {
+		a.pinnedPort = port
+		a.clientAddr = &net.UDPAddr{IP: append(net.IP(nil), src.IP...), Port: src.Port}
+		return true
+	}
+	return port == a.pinnedPort
+}
+
+func (a *udpAssociation) client() *net.UDPAddr {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.clientAddr == nil {
+		return nil
+	}
+	return &net.UDPAddr{IP: append(net.IP(nil), a.clientAddr.IP...), Port: a.clientAddr.Port}
+}
+
+// serve reads client datagrams until the relay closes.
+func (a *udpAssociation) serve() {
+	buf := make([]byte, 64<<10)
+	for {
+		n, src, err := a.relay.ReadFromUDP(buf)
+		if err != nil {
+			return
+		}
+		if n <= 0 || !a.acceptSource(src) {
+			continue
+		}
+		if n < 4 || buf[0] != 0 || buf[1] != 0 {
+			continue
+		}
+		if buf[2] != 0 {
+			// The pilot never reassembles; any fragment marker is dropped and
+			// counted before the address is even considered (§11.4).
+			a.f.count(contract.UDPCounterBlockedFrag, 1)
+			continue
+		}
+		header, payload, _, ok := parseSOCKS5UDPDatagram(buf[:n])
+		if !ok {
+			continue
+		}
+		a.dispatch(header, payload)
+	}
+}
+
+// dispatch finds or creates the flow for one normalized header destination and
+// queues the datagram. It never blocks the association's read loop.
+func (a *udpAssociation) dispatch(header contract.Destination, payload []byte) {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return
+	}
+	key := contract.UDPFlowKey{Association: a.id, Header: header}
+	fl := a.flows[key]
+	if fl == nil {
+		if len(a.flows) >= contract.MaxUDPFlowsPerAssociation || !a.f.acquireUDPFlow() {
+			a.mu.Unlock()
+			a.f.count(contract.UDPCounterBlockedPool, 1)
+			return
+		}
+		fl = newUDPFlow(a, key, header)
+		a.flows[key] = fl
+		go fl.run()
+	}
+	a.mu.Unlock()
+	fl.enqueue(payload)
+}
+
+func (a *udpAssociation) removeFlow(key contract.UDPFlowKey, fl *udpFlow) {
+	a.mu.Lock()
+	if a.flows[key] == fl {
+		delete(a.flows, key)
+	}
+	a.mu.Unlock()
+}
+
+func (a *udpAssociation) close() int {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return 0
+	}
+	a.closed = true
+	flows := make([]*udpFlow, 0, len(a.flows))
+	for _, fl := range a.flows {
+		flows = append(flows, fl)
+	}
+	a.mu.Unlock()
+
+	a.cancel()
+	_ = a.relay.Close()
+	for _, fl := range flows {
+		fl.close()
+	}
+	a.f.detachUDPAssociation(a)
+	return len(flows)
+}
+
+// reply writes one SOCKS5 UDP response datagram to the pinned client source.
+// The reply header repeats the dial destination the client sent the datagram
+// to, never a sniffed policy domain.
+func (a *udpAssociation) reply(header contract.Destination, payload []byte) {
+	client := a.client()
+	if client == nil {
+		return
+	}
+	datagram, ok := encodeSOCKS5UDPDatagram(header, payload)
+	if !ok {
+		return
+	}
+	_ = a.relay.SetWriteDeadline(time.Now().Add(contract.LocalCloseDeadline))
+	_, _ = a.relay.WriteToUDP(datagram, client)
+}
+
+// parseSOCKS5UDPDatagram validates RSV/FRAG/ATYP and returns the normalized
+// header destination plus payload. A malformed datagram is dropped.
+func parseSOCKS5UDPDatagram(p []byte) (contract.Destination, []byte, bool, bool) {
+	if len(p) < 4 || p[0] != 0 || p[1] != 0 {
+		return contract.Destination{}, nil, false, false
+	}
+	frag := p[2] != 0
+	atyp := p[3]
+	pos := 4
+	var host string
+	switch atyp {
+	case 0x01:
+		if len(p) < pos+4+2 {
+			return contract.Destination{}, nil, false, false
+		}
+		addr, ok := netip.AddrFromSlice(p[pos : pos+4])
+		if !ok {
+			return contract.Destination{}, nil, false, false
+		}
+		host = addr.Unmap().String()
+		pos += 4
+	case 0x04:
+		if len(p) < pos+16+2 {
+			return contract.Destination{}, nil, false, false
+		}
+		addr, ok := netip.AddrFromSlice(p[pos : pos+16])
+		if !ok {
+			return contract.Destination{}, nil, false, false
+		}
+		host = addr.Unmap().String()
+		pos += 16
+	case 0x03:
+		if len(p) < pos+1 {
+			return contract.Destination{}, nil, false, false
+		}
+		l := int(p[pos])
+		pos++
+		if l == 0 || len(p) < pos+l+2 {
+			return contract.Destination{}, nil, false, false
+		}
+		host = string(p[pos : pos+l])
+		pos += l
+	default:
+		return contract.Destination{}, nil, false, false
+	}
+	port := binary.BigEndian.Uint16(p[pos : pos+2])
+	pos += 2
+	if port == 0 {
+		return contract.Destination{}, nil, false, false
+	}
+	// routing.NormalizeDestination is the single normalizer (§1.2); it never
+	// resolves and never echoes the input in a failure.
+	dst, err := routing.NormalizeDestination(net.JoinHostPort(host, strconv.Itoa(int(port))))
+	if err != nil || dst.Port != port || dst.Kind == contract.DestCIDR {
+		return contract.Destination{}, nil, false, false
+	}
+	return dst, p[pos:], frag, true
+}
+
+// encodeSOCKS5UDPDatagram builds a SOCKS5 UDP response header for dst.
+func encodeSOCKS5UDPDatagram(dst contract.Destination, payload []byte) ([]byte, bool) {
+	var addr []byte
+	switch dst.Kind {
+	case contract.DestDomain:
+		if len(dst.Host) == 0 || len(dst.Host) > 255 {
+			return nil, false
+		}
+		addr = append(addr, 0x03, byte(len(dst.Host)))
+		addr = append(addr, dst.Host...)
+	case contract.DestIP:
+		ip := dst.Addr.Unmap()
+		if ip.Is4() {
+			b := ip.As4()
+			addr = append(addr, 0x01)
+			addr = append(addr, b[:]...)
+		} else if ip.Is6() {
+			b := ip.As16()
+			addr = append(addr, 0x04)
+			addr = append(addr, b[:]...)
+		} else {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	out := make([]byte, 0, 3+len(addr)+2+len(payload))
+	out = append(out, 0, 0, 0)
+	out = append(out, addr...)
+	out = binary.BigEndian.AppendUint16(out, dst.Port)
+	out = append(out, payload...)
+	return out, true
+}
+
+// ---- per-flow relay ----
+
+type udpRoute uint8
+
+const (
+	udpRouteNone udpRoute = iota
+	udpRoutePool
+	udpRouteDirect
+)
+
+type udpFlow struct {
+	a    *udpAssociation
+	f    *Frontend
+	key  contract.UDPFlowKey
+	head contract.Destination // normalized SOCKS header destination = dial target
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	in     chan []byte
+
+	// decision is written by the flow goroutine only; mu protects the fields a
+	// close or a mode switch reads concurrently.
+	mu       sync.Mutex
+	decision contract.Decision
+	fallback bool
+
+	policyDst  contract.Destination
+	route      udpRoute
+	handle     contract.ConnHandle
+	engineFlow engineUDPFlow
+	eb         net.Conn
+	gen        uint64
+	stopWatch  func() bool
+	failCh     chan uint64
+	activity   chan struct{}
+
+	closeOnce sync.Once
+}
+
+func newUDPFlow(a *udpAssociation, key contract.UDPFlowKey, head contract.Destination) *udpFlow {
+	ctx, cancel := context.WithCancel(a.ctx)
+	return &udpFlow{
+		a: a, f: a.f, key: key, head: head,
+		ctx: ctx, cancel: cancel, in: make(chan []byte, contract.UDPFlowQueueDepth),
+		failCh: make(chan uint64, 1), activity: make(chan struct{}, 1),
+	}
+}
+
+func (fl *udpFlow) enqueue(payload []byte) {
+	buf := make([]byte, len(payload))
+	copy(buf, payload)
+	select {
+	case fl.in <- buf:
+	default:
+		// Queue overflow drops the datagram and is counted without a
+		// destination. The flow's route decides which documented pool/direct
+		// counter names the drop.
+		fl.mu.Lock()
+		route := fl.route
+		fl.mu.Unlock()
+		switch route {
+		case udpRouteDirect:
+			fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
+		default:
+			fl.f.count(contract.UDPCounterBlockedPool, 1)
+		}
+	}
+}
+
+func (fl *udpFlow) isFallback() bool {
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	return fl.fallback
+}
+
+func (fl *udpFlow) run() {
+	defer fl.close()
+	policyDst, pending, ok := fl.sniff()
+	if !ok {
+		return
+	}
+	if !fl.admit(policyDst, pending) {
+		return
+	}
+	for _, datagram := range pending {
+		if !fl.send(datagram) {
+			return
+		}
+	}
+	idle := time.NewTimer(fl.f.udpIdle)
+	defer idle.Stop()
+	for {
+		select {
+		case <-fl.ctx.Done():
+			return
+		case datagram := <-fl.in:
+			if !fl.send(datagram) {
+				return
+			}
+		case <-fl.activity:
+			if !idle.Stop() {
+				select {
+				case <-idle.C:
+				default:
+				}
+			}
+			idle.Reset(fl.f.udpIdle)
+		case gen := <-fl.failCh:
+			fl.mu.Lock()
+			current := fl.gen
+			fl.mu.Unlock()
+			if gen != current {
+				continue
+			}
+			// A downstream read failure cannot recover the datagrams already
+			// lost, so it ends the flow; only pool setup/egress limitations use
+			// the on-fallback direct path.
+			return
+		case <-idle.C:
+			return
+		}
+	}
+}
+
+func (fl *udpFlow) touch() {
+	select {
+	case fl.activity <- struct{}{}:
+	default:
+	}
+}
+
+// sniff buffers the first datagrams of an IP-header flow until the engine's
+// QUIC sniffer proves a domain or the 4-datagram/8KiB/10ms budget expires. An
+// explicit domain header is already an identity and is not sniffed.
+func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool) {
+	var first []byte
+	select {
+	case first = <-fl.in:
+	case <-fl.ctx.Done():
+		return contract.Destination{}, nil, false
+	}
+	if fl.head.Kind == contract.DestDomain || fl.f.opts.NewSniffer == nil {
+		return fl.head, [][]byte{first}, true
+	}
+	sn := fl.f.opts.NewSniffer()
+	if sn == nil {
+		return fl.head, [][]byte{first}, true
+	}
+	pending := [][]byte{first}
+	res := sn.Offer(first)
+	for !res.Done {
+		wait := time.Until(sn.Deadline())
+		if wait <= 0 {
+			res = sn.Finish()
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case d := <-fl.in:
+			pending = append(pending, d)
+			res = sn.Offer(d)
+		case <-timer.C:
+			res = sn.Finish()
+		case <-fl.ctx.Done():
+			timer.Stop()
+			return contract.Destination{}, nil, false
+		}
+		timer.Stop()
+	}
+	if res.Domain == "" {
+		return fl.head, pending, true
+	}
+	authority := net.JoinHostPort(res.Domain, strconv.Itoa(int(fl.head.Port)))
+	policy, err := routing.NormalizeDestination(authority)
+	if err != nil || policy.Kind != contract.DestDomain {
+		return fl.head, pending, true
+	}
+	return policy, pending, true
+}
+
+// admit decides the policy destination, opens exactly one route and registers
+// the flow. No route other than the selected one is ever attempted, and there
+// is no second-exit failover.
+func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte) bool {
+	mode := fl.f.udpModeValue()
+	if mode == contract.UDPModeOff {
+		return false
+	}
+	if fl.f.udpSelfDestination(policyDst) {
+		return false
+	}
+	dec, ferr := fl.f.decide(fl.ctx, policyDst)
+	if ferr != nil {
+		return false
+	}
+	if dec.Route == contract.RouteRefuse {
+		return false
+	}
+	if policyDst.Port == 53 {
+		// DNS/53 is always direct, before the engine and in every mode; it is
+		// never pooled even in all-proxy (§11.1, §11.7).
+		dec.Route = contract.RouteDirect
+		dec.Reason = UDPDNSDirectReason
+	}
+
+	// A payload above the pooled cap is a pool-path limitation. on-block drops
+	// the oversized datagrams; on-fallback moves the whole flow to direct and
+	// pins it there.
+	if dec.Route == contract.RoutePool {
+		kept := pending[:0]
+		for _, datagram := range pending {
+			if len(datagram) > pooledPayloadCap(fl.head) {
+				fl.f.count(contract.UDPCounterBlockedPayload, 1)
+				continue
+			}
+			kept = append(kept, datagram)
+		}
+		if len(kept) != len(pending) {
+			if mode == contract.UDPModeOnFallback {
+				// The direct path is bounded by its own MTU; try the same
+				// datagrams there instead of dropping them.
+				dec.Route = contract.RouteDirect
+				dec.Reason = UDPDirectFallbackReason
+			} else {
+				fl.f.warn(contract.UDPWarningBlocked)
+				pending = kept
+			}
+		}
+		if mode == contract.UDPModeOnBlock && len(pending) == 0 {
+			return false
+		}
+	}
+
+	if dec.Route == contract.RouteDirect && dec.Reason == contract.ReasonUnapproved {
+		dec.Reason = UDPUnapprovedDirectReason
+	}
+	fl.setPolicyDst(policyDst)
+
+	var (
+		route      udpRoute
+		handle     contract.ConnHandle
+		engineFlow engineUDPFlow
+		eb         net.Conn
+		exit       contract.ExitID
+	)
+
+	switch dec.Route {
+	case contract.RoutePool:
+		selected, err := fl.f.opts.UDPSelector.SelectUDPExit(fl.ctx, contract.PoolDialRequest{
+			Destination: policyDst, RuleID: dec.RuleID, PolicyVersion: dec.PolicyVersion,
+		})
+		if err == nil {
+			engineFlow, err = fl.f.opts.UDPEngine.OpenUDPFlow(fl.ctx, engineUDPFlowRequest{
+				Exit: selected, Target: contract.DialTarget{Destination: fl.head},
+				PolicyVersion: dec.PolicyVersion,
+			})
+			if err == nil {
+				exit, route = selected, udpRoutePool
+			}
+		}
+		if route != udpRoutePool {
+			if mode == contract.UDPModeOnFallback {
+				dec.Route = contract.RouteDirect
+				dec.Reason = UDPDirectFallbackReason
+				eb, err = fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
+				if err != nil {
+					fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
+					return false
+				}
+				route = udpRouteDirect
+				fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
+				fl.f.warn(contract.UDPWarningDirectFallback)
+			} else {
+				fl.f.countPoolRefusal(err, len(pending))
+				fl.f.warn(contract.UDPWarningBlocked)
+				return false
+			}
+		}
+	case contract.RouteDirect:
+		conn, err := fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
+		if err != nil {
+			fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
+			return false
+		}
+		eb, route = conn, udpRouteDirect
+	default:
+		return false
+	}
+
+	handle, ferr = fl.f.register(contract.ConnSOCKS5UDP, policyDst, dec, nil)
+	if ferr != nil {
+		if engineFlow != nil {
+			_ = engineFlow.Close()
+		}
+		if eb != nil {
+			_ = eb.Close()
+		}
+		return false
+	}
+	if exit != "" {
+		handle.SetExit(exit)
+	}
+
+	fl.mu.Lock()
+	fl.decision = dec
+	fl.fallback = dec.Reason == UDPDirectFallbackReason
+	fl.route = route
+	fl.handle = handle
+	fl.engineFlow = engineFlow
+	fl.eb = eb
+	fl.gen++
+	gen := fl.gen
+	fl.mu.Unlock()
+	fl.watch(handle)
+	fl.startReader(gen)
+	return true
+}
+
+// send writes one datagram on the current route. It returns false when the
+// flow is finished.
+func (fl *udpFlow) send(datagram []byte) bool {
+	fl.mu.Lock()
+	route, engineFlow, conn := fl.route, fl.engineFlow, fl.eb
+	fl.mu.Unlock()
+	fl.touch()
+
+	switch route {
+	case udpRoutePool:
+		err := engineFlow.Send(datagram, time.Now().Add(contractDirectSendDeadline))
+		if err == nil {
+			return true
+		}
+		if fl.ctx.Err() != nil {
+			return false
+		}
+		if fl.f.udpModeValue() == contract.UDPModeOnFallback {
+			if migrateErr := fl.migrateDirect(); migrateErr != nil {
+				return false
+			}
+			return fl.send(datagram)
+		}
+		fl.f.countPoolRefusal(err, 1)
+		fl.f.warn(contract.UDPWarningBlocked)
+		return !poolFlowFatal(err)
+	case udpRouteDirect:
+		if err := conn.SetWriteDeadline(time.Now().Add(contractDirectSendDeadline)); err != nil {
+			return false
+		}
+		if _, err := conn.Write(datagram); err != nil {
+			if fl.ctx.Err() == nil {
+				fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
+			}
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// migrateDirect closes the pooled route and continues the same flow directly.
+// It is used only in on-fallback; on-block never calls it.
+func (fl *udpFlow) migrateDirect() error {
+	fl.mu.Lock()
+	if fl.route == udpRouteDirect {
+		fl.mu.Unlock()
+		return nil
+	}
+	if fl.route != udpRoutePool || fl.f.udpModeValue() != contract.UDPModeOnFallback {
+		fl.mu.Unlock()
+		return errors.New("udp flow cannot fall back")
+	}
+	oldFlow, oldHandle := fl.engineFlow, fl.handle
+	stopWatch := fl.stopWatch
+	fl.mu.Unlock()
+
+	if stopWatch != nil {
+		stopWatch()
+	}
+	conn, err := fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
+	if err != nil {
+		if fl.ctx.Err() == nil {
+			fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
+		}
+		return err
+	}
+	if oldFlow != nil {
+		_ = oldFlow.Close()
+	}
+	dec := contract.Decision{Route: contract.RouteDirect, Reason: UDPDirectFallbackReason}
+	fl.mu.Lock()
+	dec = fl.decision
+	dec.Route = contract.RouteDirect
+	dec.Reason = UDPDirectFallbackReason
+	policyDst := fl.policyDst
+	fl.mu.Unlock()
+
+	handle, ferr := fl.f.register(contract.ConnSOCKS5UDP, policyDst, dec, nil)
+	if ferr != nil {
+		_ = conn.Close()
+		if oldHandle != nil {
+			fl.f.untrackHandle(oldHandle)
+			_ = oldHandle.Close()
+		}
+		return ferr
+	}
+	if oldHandle != nil {
+		fl.f.untrackHandle(oldHandle)
+		_ = oldHandle.Close()
+	}
+
+	fl.mu.Lock()
+	fl.route = udpRouteDirect
+	fl.eb = conn
+	fl.engineFlow = nil
+	fl.handle = handle
+	fl.decision = dec
+	fl.fallback = true
+	fl.gen++
+	gen := fl.gen
+	fl.mu.Unlock()
+	fl.watch(handle)
+	fl.startReader(gen)
+	fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
+	fl.f.warn(contract.UDPWarningDirectFallback)
+	return nil
+}
+
+// decisionDestination returns the policy destination recorded for the flow.
+func (fl *udpFlow) decisionDestination() contract.Destination {
+	fl.mu.Lock()
+	defer fl.mu.Unlock()
+	return fl.policyDst
+}
+
+// policyDst is stored on the flow at admission for re-registration.
+func (fl *udpFlow) setPolicyDst(dst contract.Destination) {
+	fl.mu.Lock()
+	fl.policyDst = dst
+	fl.mu.Unlock()
+}
+
+func (fl *udpFlow) watch(handle contract.ConnHandle) {
+	stop := context.AfterFunc(handle.Context(), fl.cancel)
+	fl.mu.Lock()
+	fl.stopWatch = stop
+	fl.mu.Unlock()
+}
+
+func (fl *udpFlow) startReader(gen uint64) {
+	fl.mu.Lock()
+	route, flow, conn := fl.route, fl.engineFlow, fl.eb
+	fl.mu.Unlock()
+	go func() {
+		buf := make([]byte, 64<<10)
+		for {
+			var (
+				n   int
+				err error
+			)
+			switch route {
+			case udpRoutePool:
+				if flow == nil {
+					return
+				}
+				n, err = flow.Recv(buf, time.Now().Add(fl.f.udpIdle))
+			case udpRouteDirect:
+				if conn == nil {
+					return
+				}
+				if derr := conn.SetReadDeadline(time.Now().Add(fl.f.udpIdle)); derr != nil {
+					return
+				}
+				n, err = conn.Read(buf)
+			default:
+				return
+			}
+			if n > 0 {
+				fl.a.reply(fl.head, buf[:n])
+				fl.touch()
+			}
+			if err != nil {
+				if fl.ctx.Err() != nil {
+					return
+				}
+				select {
+				case fl.failCh <- gen:
+				default:
+				}
+				return
+			}
+		}
+	}()
+}
+
+// close releases the route, the engine flow, the registry handle and the flow's
+// slot in the global cap. It is idempotent and safe from any goroutine.
+func (fl *udpFlow) close() {
+	fl.closeOnce.Do(func() {
+		fl.cancel()
+		fl.mu.Lock()
+		stop := fl.stopWatch
+		handle, flow, conn := fl.handle, fl.engineFlow, fl.eb
+		fl.handle, fl.engineFlow, fl.eb = nil, nil, nil
+		fl.mu.Unlock()
+		if stop != nil {
+			stop()
+		}
+		if flow != nil {
+			_ = flow.Close()
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if handle != nil {
+			fl.f.untrackHandle(handle)
+			_ = handle.Close()
+		}
+		fl.a.removeFlow(fl.key, fl)
+		fl.f.releaseUDPFlow()
+	})
+}

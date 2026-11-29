@@ -94,6 +94,21 @@ type Options struct {
 	NewID func(contract.ConnKind) contract.ConnID
 	// Now supplies StartedAt. The default is time.Now.
 	Now func() time.Time
+
+	// UDP is the product UDP data path (docs/contracts.md §11.4). UDPMode
+	// seeds the live mode; UDPEngine, UDPSelector and UDPDirect are required
+	// for an association to be accepted. Missing wiring refuses ASSOCIATE,
+	// never silently sends it direct.
+	UDPMode          func() contract.UDPMode
+	UDPEngine        UDPEngine
+	UDPSelector      UDPSelector
+	UDPDirect        UDPDirectDialer
+	NewSniffer       func() UDPSniffer
+	UDPCounters      UDPCounterSink
+	ReportUDPWarning func(contract.UDPWarning)
+	// SelfPorts is the shared listener/relay port set. Nil means the UDP path
+	// only trusts the router's configured self ports.
+	SelfPorts *SelfPorts
 }
 
 // Frontend owns both listeners and every connection they accept.
@@ -113,6 +128,16 @@ type Frontend struct {
 	httpSrv *http.Server
 	httpLn  net.Listener
 	socksLn net.Listener
+
+	// UDP relay state. udpMu guards the association and per-peer maps and
+	// orders association admission against a live udp_mode switch.
+	udpMu        sync.Mutex
+	udpMode      atomic.Value // contract.UDPMode
+	udpAssocs    map[uint16]*udpAssociation
+	udpPeers     map[string]int
+	udpNextAssoc atomic.Uint64
+	udpFlowCount atomic.Int64
+	udpIdle      time.Duration
 
 	stopOnce sync.Once
 	stopDone chan struct{}
@@ -138,12 +163,26 @@ func New(opts Options) (*Frontend, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &Frontend{
-		opts:     opts,
-		conns:    make(map[net.Conn]struct{}),
-		handles:  make(map[contract.ConnHandle]struct{}),
-		stopDone: make(chan struct{}),
-		baseCtx:  ctx,
-		baseStop: cancel,
+		opts:      opts,
+		conns:     make(map[net.Conn]struct{}),
+		handles:   make(map[contract.ConnHandle]struct{}),
+		udpAssocs: make(map[uint16]*udpAssociation),
+		udpPeers:  make(map[string]int),
+		stopDone:  make(chan struct{}),
+		baseCtx:   ctx,
+		baseStop:  cancel,
+	}
+	mode := contract.UDPModeOff
+	if opts.UDPMode != nil {
+		if m := opts.UDPMode(); m.Valid() {
+			mode = m
+		}
+	}
+	f.udpMode.Store(mode)
+	f.udpIdle = contract.UDPFlowIdleTimeout
+	if opts.SelfPorts == nil {
+		opts.SelfPorts = NewSelfPorts(nil)
+		f.opts.SelfPorts = opts.SelfPorts
 	}
 	if opts.NewID == nil {
 		f.opts.NewID = func(kind contract.ConnKind) contract.ConnID {
@@ -229,6 +268,9 @@ func (f *Frontend) Stop(ctx context.Context) error {
 		if sl != nil {
 			_ = sl.Close()
 		}
+		// Close the UDP relay first so no new flow is admitted while the
+		// registry handles are being closed.
+		f.closeUDPAll()
 		f.closeTracked()
 		go func() {
 			f.wg.Wait()

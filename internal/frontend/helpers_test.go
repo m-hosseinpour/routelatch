@@ -129,7 +129,7 @@ func (r *testRegistry) Register(spec contract.ConnSpec) (contract.ConnHandle, er
 		return nil, r.registerErr
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &testHandle{id: spec.ID, ctx: ctx, cancel: cancel}
+	h := &testHandle{id: spec.ID, ctx: ctx, cancel: cancel, spec: spec}
 	r.specs = append(r.specs, spec)
 	r.handles = append(r.handles, h)
 	return h, nil
@@ -194,6 +194,7 @@ type testHandle struct {
 	id     contract.ConnID
 	ctx    context.Context
 	cancel context.CancelFunc
+	spec   contract.ConnSpec
 
 	mu       sync.Mutex
 	client   net.Conn
@@ -254,7 +255,12 @@ func (h *testHandle) close() bool {
 func (h *testHandle) info() contract.ConnInfo {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return contract.ConnInfo{ID: h.id, Exit: h.exit, Proof: h.proof}
+	return contract.ConnInfo{
+		ID: h.id, Kind: h.spec.Kind, Destination: h.spec.Destination,
+		Route: h.spec.Decision.Route, Mode: h.spec.Decision.Mode,
+		Reason: h.spec.Decision.Reason, PolicyVersion: h.spec.Decision.PolicyVersion,
+		Exit: h.exit, Proof: h.proof,
+	}
 }
 
 func (h *testHandle) isClosed() bool {
@@ -279,15 +285,43 @@ type testStack struct {
 	registry  *testRegistry
 	normalize NormalizeFunc
 	report    func(contract.ExitID, contract.ErrorKind)
+
+	udpMode     contract.UDPMode
+	udpEngine   *testUDPEngine
+	udpSelector *testUDPSelector
+	udpDirect   *testUDPDirect
+	udpCounters *testUDPCounters
+	warnMu      sync.Mutex
+	udpWarnings []contract.UDPWarning
+	udpSniff    func() UDPSniffer
+	selfPorts   *SelfPorts
+}
+
+func (s *testStack) addWarning(w contract.UDPWarning) {
+	s.warnMu.Lock()
+	s.udpWarnings = append(s.udpWarnings, w)
+	s.warnMu.Unlock()
+}
+
+func (s *testStack) warnings() []contract.UDPWarning {
+	s.warnMu.Lock()
+	defer s.warnMu.Unlock()
+	return append([]contract.UDPWarning(nil), s.udpWarnings...)
 }
 
 func newStack(t *testing.T, mutate func(*testStack)) *testStack {
 	t.Helper()
 	s := &testStack{
-		router:   &testRouter{version: 1},
-		direct:   &testDirect{},
-		pool:     &testPool{},
-		registry: &testRegistry{},
+		router:      &testRouter{version: 1},
+		direct:      &testDirect{},
+		pool:        &testPool{},
+		registry:    &testRegistry{},
+		udpMode:     contract.UDPModeOff,
+		udpEngine:   &testUDPEngine{},
+		udpSelector: &testUDPSelector{exit: "x-udp"},
+		udpDirect:   &testUDPDirect{},
+		udpCounters: &testUDPCounters{values: map[contract.UDPCounter]uint64{}},
+		selfPorts:   NewSelfPorts(nil),
 	}
 	if mutate != nil {
 		mutate(s)
@@ -299,6 +333,14 @@ func newStack(t *testing.T, mutate func(*testStack)) *testStack {
 		Registry:          s.registry,
 		Normalize:         s.normalize,
 		ReportExitFailure: s.report,
+		UDPMode:           func() contract.UDPMode { return s.udpMode },
+		UDPEngine:         s.udpEngine,
+		UDPSelector:       s.udpSelector,
+		UDPDirect:         s.udpDirect,
+		NewSniffer:        s.udpSniff,
+		UDPCounters:       s.udpCounters,
+		ReportUDPWarning:  s.addWarning,
+		SelfPorts:         s.selfPorts,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
