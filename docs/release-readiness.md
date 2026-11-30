@@ -26,7 +26,7 @@ real delay and an always-available clear (2026-11-28)" below. **v1.5.0** added
 the UDP pilot accepted with limits in R16-J-6; the pilot is on by default
 (`on-block`), so the release changed UDP behaviour and `udp_mode=off` restores
 the previous one. **v1.5.1**, the current public release, is its patch for a
-fallback-flow mode-switch race. **v1.6.0** adds the UDP control surface from the
+fallback-flow mode-switch race. **v1.6.0**, the current public release, adds the UDP control surface from the
 CLI, tray and interactive menu and is **pending tag/CI**. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
@@ -59,7 +59,7 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
-## v1.6.0 — UDP control surface in the CLI, tray and menu (D45; pending tag/CI)
+## v1.6.0 — UDP control surface in the CLI, tray and menu (2026-11-30)
 
 New user-facing capability: commit `16139f5` adds full control of the UDP pilot
 from the tray, the CLI and the interactive menu. `routelatch udp status` reports
@@ -87,7 +87,11 @@ the `AGENTS.md` version semantics it is a **minor** release from `v1.5.1` to
   reproducible 17-asset artifacts with `SHA256SUMS`; updated release notes and
   notices; a release note carrying this capability (and the `udp_mode=off`
   rollback); no secrets or private connection data; and no new remote or change
-  of publication destination. **Tag/CI has not been run for v1.6.0 yet.**
+  of publication destination. Annotated tag `v1.6.0` (tag object
+  `593e4906d8ede4715797939e81ca828136a636e4`) sits on `main` commit `96e0b9e` and is
+  pushed to both remotes; CI on `main` (run `46416667716`), the tag's CI run
+  (`46417522152`) and `Release` (`46417522301`) succeeded, and public Release id
+  `463342326` (not draft, not prerelease) carries 17 assets including `SHA256SUMS`.
 
 ## v1.5.1 — fallback UDP flow closed on a conflicting mode switch (2026-11-30)
 
