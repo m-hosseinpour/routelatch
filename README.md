@@ -338,8 +338,8 @@ routing/pool policy of its own. The menu is in English in this release.
 
 | Menu | What it does |
 | --- | --- |
-| Status line | Mode, usable exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. With no usable exit in `targeted`/`all-proxy` it shows `… · no usable exit · retrying`. |
-| Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s`, plus one desktop notification that stays until dismissed. When an exit is usable again, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
+| Status line | Mode, usable exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. With no usable exit in `targeted`/`all-proxy` it shows `… · no usable exit · retrying`, or `… · nothing to check` when the pool has nothing probeable. |
+| Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s` (or `No usable exit — add or import an exit, or configure a probe target` when nothing is probeable), plus one desktop notification that stays until dismissed. When an exit is usable again, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |

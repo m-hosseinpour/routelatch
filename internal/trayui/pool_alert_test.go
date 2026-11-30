@@ -12,13 +12,13 @@ import (
 
 const (
 	poolAlertBody        = "No usable exit: retrying every 60s."
-	poolAlertNothingBody = "No usable exit: the pool has nothing to check; add or import an exit."
+	poolAlertNothingBody = "No usable exit: add or import an exit, or configure a probe target."
 	poolRecoveredBody    = "Pool recovered: an exit is available again"
 )
 
 const (
 	poolAlertRow     = "No usable exit — checking the pool every 60s"
-	poolAlertNoRetry = "No usable exit — the pool has nothing to check; add or import an exit"
+	poolAlertNoRetry = "No usable exit — add or import an exit, or configure a probe target"
 )
 
 // poolStatusData builds one status.pool object. active adds the complete alert
@@ -283,7 +283,8 @@ func TestPoolAlertMenuAttentionAndTooltip(t *testing.T) {
 }
 
 // A pool with nothing probeable must not promise a retry that cannot happen:
-// the notification, root row and tooltip say there is nothing to check.
+// the notification and root row name both remedies, and the tooltip says there
+// is nothing to check.
 func TestPoolAlertNothingProbeableUsesNoRetryText(t *testing.T) {
 	fx := newFixture()
 	fx.status["pool"] = poolStatusActiveNoRetry()

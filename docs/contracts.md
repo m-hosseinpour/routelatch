@@ -1489,7 +1489,7 @@ sanitize شده است. اگر host رادیو/checkmark را رندر نکند 
 RouteLatch
   <status line>                                  disabled
   No usable exit — checking the pool every 60s    disabled (D48 alert, retrying)
-  No usable exit — nothing to check; add/import   disabled (D48 alert, retrying=false)
+  No usable exit — add/import or probe target     disabled (D48 alert, retrying=false)
   Mode ▸
     Targeted | All proxy | All direct            radio
     Stop listening
@@ -1634,13 +1634,13 @@ cursor به ترتیب پایدار pool (همان order کاربر از `pool.B
 **هشدار ماندگار صفر-usable (D48).** فقط با engine آماده (Ready) و mode
 targeted/all-proxy که `status.pool.alert.active=true` باشد، یک ردیف disabled در ریشه
 (`No usable exit — checking the pool every 60s` وقتی `retrying=true`، وگرنه
-`No usable exit — the pool has nothing to check; add or import an exit`)، متن هدر
+`No usable exit — add or import an exit, or configure a probe target`)، متن هدر
 (`… · no usable exit · retrying` یا `… · no usable exit · nothing to check`) و badge
 کهربایی پایدار روی آیکن نمایش داده می‌شود.
 badge artwork موتور را جایگزین نمی‌کند (موتور ممکن است سالم باشد) و جای TUN badge
 را نمی‌گیرد. روی گذار به این حالت یک notification ماندگار با متن ثابت
 `No usable exit: retrying every 60s.` (یا بدون retry:
-`No usable exit: the pool has nothing to check; add or import an exit.`) و hintهای
+`No usable exit: add or import an exit, or configure a probe target.`) و hintهای
 `urgency=2` و `expire_timeout=0` (تا dismiss کاربر بماند) فرستاده می‌شود؛ روی recovery یک
 notification عادی `Pool recovered: an exit is available again` و پاک‌شدن badge/ردیف.
 notification ماندگار و نتیجهٔ jobها دو slot کران‌دار جدا دارند تا نتیجهٔ job هشدار را

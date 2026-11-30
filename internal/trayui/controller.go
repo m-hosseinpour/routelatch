@@ -278,7 +278,7 @@ func poolAlertNotificationBody(retrying bool) string {
 	if retrying {
 		return "No usable exit: retrying every 60s."
 	}
-	return "No usable exit: the pool has nothing to check; add or import an exit."
+	return "No usable exit: add or import an exit, or configure a probe target."
 }
 
 // needsFreshDesktopStatus reports whether a click must re-read desktop.status
@@ -1147,17 +1147,6 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 	// no useful work; never report it as a completed check. An exit the scan
 	// could not verify is reported, never counted as checked.
 	if total > 0 && tested == 0 {
-		if canceled > 0 {
-			// A canceled probe is not a missing egress target; name the real
-			// cause first, and mention skipped exits only as context.
-			message := fmt.Sprintf("pool check verified none of %d exits: %d probe results were canceled", total, canceled)
-			if skipped > 0 {
-				message += fmt.Sprintf("; %d need a configured egress target", skipped)
-			}
-			return "", &contract.Failure{
-				Kind: contract.Canceled, Path: contract.PathPool, Op: "pool.scan", Message: message,
-			}
-		}
 		if skipped > 0 {
 			return "", &contract.Failure{
 				Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",

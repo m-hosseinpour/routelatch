@@ -134,7 +134,7 @@ func poolAlertRowLabel(retrying bool) string {
 	if retrying {
 		return "No usable exit — checking the pool every 60s"
 	}
-	return "No usable exit — the pool has nothing to check; add or import an exit"
+	return "No usable exit — add or import an exit, or configure a probe target"
 }
 
 func poolAlertStatusLabel(mode string, retrying bool) string {

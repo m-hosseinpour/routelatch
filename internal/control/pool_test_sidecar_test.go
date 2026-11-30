@@ -36,9 +36,6 @@ func TestPoolTestDefaultListSkipsSidecarExits(t *testing.T) {
 	}
 }
 
-// TestPoolTestExplicitSidecarWithoutTargetIsUsage checks that naming a
-// hysteria2 exit explicitly without a target explains the egress requirement
-// instead of returning a generic unsupported probe row.
 // TestPoolTestOnlySidecarWithoutTargetNamesEgress keeps the failure honest: the
 // pool is usable, it just has no TCP-testable exit, so the message asks for an
 // egress target instead of claiming the pool has no usable exit.
@@ -75,6 +72,9 @@ func TestPoolTestEmptyPoolKeepsNoUsableMessage(t *testing.T) {
 	}
 }
 
+// TestPoolTestExplicitSidecarWithoutTargetIsUsage checks that naming a
+// hysteria2 exit explicitly without a target explains the egress requirement
+// instead of returning a generic unsupported probe row.
 func TestPoolTestExplicitSidecarWithoutTargetIsUsage(t *testing.T) {
 	records := []contract.Record{scanSidecarRecord("x-hy", 0), scanRecord("x-socks", 1)}
 	svc := newPoolScanService(t, records, nil, nil)

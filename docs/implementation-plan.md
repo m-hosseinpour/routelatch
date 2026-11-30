@@ -503,8 +503,8 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   `alertKnown`/`alertActive` مدیریت می‌کند تا status ناموفق alert/recovery جعلی
   نسازد؛ فقط engine آماده + mode targeted/all-proxy + `alert.active` باعث attention
   می‌شود. `internal/trayui/menu.go` ردیف ریشهٔ disabled را با متن وابسته به
-  `retrying` («No usable exit — checking the pool every 60s» یا «… the pool has
-  nothing to check …») و هدر `… · no usable exit · retrying`/`… · nothing to check`
+  `retrying` («No usable exit — checking the pool every 60s» یا «… add or import
+  an exit, or configure a probe target») و هدر `… · no usable exit · retrying`/`… · nothing to check`
   اضافه می‌کند و `backend.go`/`types.go` پرچم `PoolAlert` و parse امن
   `since`/`next_retry_at` را می‌دهند. `internal/app/tray.go` badge کهربایی مستقل
   (artwork موتور و TUN badge دست‌نخورده) و hintهای `urgency=2`/`expire_timeout=0`

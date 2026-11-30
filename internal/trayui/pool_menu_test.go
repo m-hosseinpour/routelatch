@@ -657,14 +657,12 @@ func TestPoolScanJobFailsWhenNoExitCouldBeVerified(t *testing.T) {
 	}
 }
 
-// TestPoolScanJobNamesCanceledProbes keeps the zero-tested failure honest when
-// the reason was canceled probes, not a missing egress target.
+// TestPoolScanJobNamesCanceledProbes keeps the all-canceled failure honest even
+// when some exits were also unverified: cancellation is the real outcome.
 func TestPoolScanJobNamesCanceledProbes(t *testing.T) {
 	fx := newFixture()
-	fx.pool, fx.counts = fixturePool(2)
-	zero := 0
-	fx.scanTested = &zero
-	fx.scanSkipped = 2
+	fx.pool, fx.counts = fixturePool(3)
+	fx.scanSkipped = 1
 	canceled := contract.OutcomeCanceled
 	fx.scanOutcome = &canceled
 	s := newSetup(t, fx, nil)
