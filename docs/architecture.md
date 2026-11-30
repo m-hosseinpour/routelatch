@@ -336,11 +336,15 @@ opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` ن�
 `udp_mode` را تعریف کرد (`on-block` پیش‌فرض، `on-fallback`، `off`)؛ R16-J-2 در
 ۲۰۲۶-۱۱-۲۹ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN،
 `tun.configure` و flush، و R16-J-4 transport/exit و ماتریس runtime را پیاده کردند
-(شاهد J-3 در `spike/tun/R16-J-3-UDP-TUN.md`). رفتار **منتشرشدهٔ v1.4.0** همچنان
-UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و مسیر TUN برای
-VLESS (plain/XUDP و Vision `-udp443`)، Trojan، SOCKS5 و hysteria2 سرو می‌شود،
-`raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP همچنان gap
-است و در `off` مسیر مستقیم است. در R16-C سرویس جداگانهٔ TUN
+(شاهد J-3 در `spike/tun/R16-J-3-UDP-TUN.md`). R16-J-5 نمونهٔ واقعی pool را اجرا
+کرد (۰/۱۰) و R16-J-6 ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند پذیرفت
+(`spike/tun/R16-J-6-A18-ACCEPTANCE.md`)؛ **A18 Accepted with limits و R16-J
+کامل است**، ولی بازبینی مستقل batch J-6 pending است. رفتار **منتشرشدهٔ
+v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و
+مسیر TUN برای VLESS (plain/XUDP و Vision `-udp443`)، Trojan، SOCKS5 و hysteria2
+سرو می‌شود، `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP
+همچنان gap است و در `off` مسیر مستقیم است؛ `v1.5.0` (minor) پس از گیت‌های
+CI/آرتیفکت/notices منتشر می‌شود. در R16-C سرویس جداگانهٔ TUN
 (`internal/tun` و `__tun-service`) با lifecycle، lease، control socket و seam
 interface فیزیکی، در R16-D اتصال engine/bypass، در R16-E سطح CLI
 (`tun status|on|off` و `tun setup|uninstall`)، در R16-F زیرمنوی Coverage و
@@ -354,7 +358,7 @@ unit/tmpfiles/helper ندارد و TUN-active واقعی روی یک هاست Pl
 helper و رویدادهای D-Bus منوی tray تأیید شد (کلیک فیزیکی pointer/panel و
 Wayland/GNOME آزمون‌نشده‌اند؛ `spike/tun/H-TRAY-HOST.md`).
 
-## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits)
+## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل)
 
 **مرز.** TUN یک **حالت پنجم نیست**؛ یک لایهٔ پوشش روی `targeted`/`all-proxy`/
 `all-direct` است. جدول تصمیم §۳، فهرست تأییدشده، انتخاب exit، registry، D11 و
@@ -449,8 +453,9 @@ health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capabili
 کران‌دار است. R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN و R16-J-4
 transport/exit را پیاده کردند؛ patch dispatcher تأخیر sniff UDP را حذف کرد و
 patch استک سقف flow/queue/idle و flush را اعمال می‌کند. A17 برای ترافیک غیرUDP
-دست‌نخورده است، ولی A18 (pilot UDP) هنوز پذیرفته نشده؛ R16-J-5 نمونهٔ واقعی pool
-را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰) و soak/پذیرش نهایی (J-6) باز است.
+دست‌نخورده است؛ **A18 در R16-J-6 (۲۰۲۶-۱۱-۳۰) با ماتریس ۲۰/۲۰ PASS و
+محدودیت‌های مستند Accepted with limits شد و R16-J کامل است**؛ نمونهٔ real-exit
+منفی ماند (۰/۱۰) و بازبینی مستقل batch J-6 pending است.
 
 **UDP transport/exit (R16-J-4).** importer و engine برای VLESS فقط سه flow
 خالی، `xtls-rprx-vision` و `xtls-rprx-vision-udp443` را می‌پذیرند؛ هر flow دیگر
@@ -468,8 +473,8 @@ SOCKS5 (`0x02` ruleset denial، `0x07` unsupported، `0x08` ATYP unsupported) ک
 incapability می‌سازد؛ کدهای گذرا `exit_unreachable` می‌مانند.
 
 **payload/MTU policy (R16-J-4).** سقف pool همان ۱۴۷۲ IPv4/۱۴۵۲ IPv6 است و
-engine بزرگ‌تر از آن را با `blocked_payload` رد می‌کند (۱۴۷۳ runtime؛ ۱۴۵۳ با
-همان شاخهٔ family در source). در `on-fallback` یک تلاش direct با
+engine بزرگ‌تر از آن را با `blocked_payload` رد می‌کند (۱۴۷۳/۱۵۰۰ IPv4 و
+۱۴۵۳/۱۵۰۰ IPv6 در J-6 runtime؛ در J-4 فقط ۱۴۷۳ runtime و ۱۴۵۳ source بود). در `on-fallback` یک تلاش direct با
 `policy_fallbacks` و `udp_direct_fallback` انجام می‌شود و اگر direct هم رد کند
 دقیقاً یک‌بار drop و شمارش می‌شود؛ `on-block` هیچ تلاشی نمی‌کند. مسیر direct
 عادی (LAN و DNS/EDNS0) سقف ۱۴۷۲/۱۴۵۲ ندارد تا datagram بزرگ LAN/DNS قابل‌تحویل
@@ -532,11 +537,12 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش را نوشت.
 R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4
 transport/exit + ماتریس runtime را پیاده کردند؛ J-5 نمونهٔ واقعی pool را اجرا
-کرد ولی شاهد عبور UDP نداد (۰/۱۰) و پذیرش A18 در J-6 باقی است؛ تا آن زمان ادعای
-پوشش کامل UDP مجاز نیست و رفتار
-**منتشرشده** همان بلاک فاز اول است. D44 `on-block` را پیش‌فرض می‌کند. هیچ‌کدام
-بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز اول تغییر
-نمی‌دهند.
+کرد ولی شاهد عبور UDP نداد (۰/۱۰) و R16-J-6 ماتریس A18 را ۲۰/۲۰ PASS با
+محدودیت‌های مستند پذیرفت؛ **A18 Accepted with limits است و R16-J کامل است** و
+ادعای پوشش فقط در همان محدودهٔ اثبات‌شده مجاز است. رفتار **منتشرشده** همان بلاک
+فاز اول است و `v1.5.0` (minor) پس از گیت‌های انتشار می‌آید. D44 `on-block` را
+پیش‌فرض می‌کند. هیچ‌کدام بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را
+برای فاز اول تغییر نمی‌دهند.
 
 **IPv6.** TUN دو-stack است و routeهای `::/1` و `8000::/1` هم به TUN می‌روند تا
 نشت IPv6 نباشد. gatewayهای غیرقابل‌مسیریابی (IPv4 benchmarking و ULA) انتخاب

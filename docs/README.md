@@ -5,7 +5,7 @@
 این پوشه نتیجهٔ طوفان فکری، بررسی دو پیاده‌سازی قبلی و منابع عمومی است.
 **اپ اجرایی و بستهٔ ساخت وجود دارد و با آزمون پذیرش loopback آزموده می‌شود؛ نصب
 سرویس `systemd --user`، proxy دسکتاپ KDE و یک نمونهٔ محدود خروجی عمومی در
-R1/R2/R4 اثبات شده‌اند. A01 در ۲۰۲۶-۱۱-۲۱ با شهادت کاربر بسته شد؛ اجرای runtime سه معماری دیگر به‌تعویق افتاده (فقط amd64 اجرا شده)؛ بسته‌های `.deb`، اسپک‌های RPM و RPMهای باینری (R12) در ریلیزهای `v0.1.1`، `v0.1.2`، `v0.1.3`، `v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0`، `v1.2.1`، `v1.3.0` و `v1.4.0` منتشر شدند (هر کدام ۱۷ دارایی: چهار tarball، چهار `.deb`، چهار اسپک، چهار RPM باینری و `SHA256SUMS`)؛ `v1.0.1` اولین ریلیز ساخته‌شده در CI و `v1.4.0` آخرین ریلیز عمومی است (بررسی کامل pool، تأخیر واقعی، قوانین جدیدترین‌اول، Clear همیشه‌موجود و منوی تودرتو)؛ کد در GitHub و forgejo منتشر شد.** شاهدهای
+R1/R2/R4 اثبات شده‌اند. A01 در ۲۰۲۶-۱۱-۲۱ با شهادت کاربر بسته شد؛ اجرای runtime سه معماری دیگر به‌تعویق افتاده (فقط amd64 اجرا شده)؛ بسته‌های `.deb`، اسپک‌های RPM و RPMهای باینری (R12) در ریلیزهای `v0.1.1`، `v0.1.2`، `v0.1.3`، `v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0`، `v1.2.1`، `v1.3.0` و `v1.4.0` منتشر شدند (هر کدام ۱۷ دارایی: چهار tarball، چهار `.deb`، چهار اسپک، چهار RPM باینری و `SHA256SUMS`)؛ `v1.0.1` اولین ریلیز ساخته‌شده در CI و `v1.4.0` آخرین ریلیز عمومی است (بررسی کامل pool، تأخیر واقعی، قوانین جدیدترین‌اول، Clear همیشه‌موجود و منوی تودرتو)؛ `v1.5.0` (minor، pilot UDP) هنوز تگ/منتشر نشده و A18 با محدودیت‌ها پذیرفته شده است؛ کد در GitHub و forgejo منتشر شد.** شاهدهای
 `T1` در `spike/`، قراردادهای ساخت در `contracts.md` و `internal/contract/`، و
 آزمون پذیرش در `internal/acceptance/` هستند.
 
@@ -63,16 +63,25 @@ matrix runtime VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 و
 oversize در `on-fallback` یک‌بار direct و در `on-block` بدون تلاش drop، و bypass
 seam برای سوکت‌های engine. بازبینی پس از رفع‌ها `Ready with findings` شد. پس UDP از TUN در `on-*`
 proxied و در `off` direct است (نه بلاک سرتاسری)؛ **XHTTP gap، خروجی واقعی
-عمومی/hysteria2 QUIC/UDP-443 واقعی و ۱۴۵۳/۱۵۰۰ IPv6 آزمون‌نشده‌اند**. **R16-J-5
-(۲۰۲۶-۱۱-۳۰)** نمونهٔ واقعی pool را اجرا کرد: ۱۰ exit و ۳۰ datagram، **۰ carried**
-(همه timeout مبهم، بدون شمارنده/`udp_blocked`)، در حالی که کنترل direct عبور
-کرد؛ hysteria2/SOCKS5/raw/IPv6/UDP-443 واقعی نمونه نشدند و **پذیرش A18 (J-6)
-باز است**؛ **این batch منتشر نشد** (`spike/tun/R16-J-5-REAL-POOL.md`).
-**D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
-می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛ محدودیت‌ها block/drop) و
-`on-fallback` (محدودیت‌ها direct؛ قطع engine هم UDP را مستقیم می‌برد). TCP
-همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پذیرش در R16-J-6 و
-جلسه‌های جدا است؛ J-5 شاهد عبور real-exit نداد. R16-I-1 (DNS) همچنان شروع‌نشده است و DNS مستقیم می‌ماند.
+عمومی/hysteria2 QUIC/UDP-443 واقعی و ۱۴۵۳/۱۵۰۰ IPv6 در آن زمان آزمون‌نشده
+بودند** (J-6 بعداً ۱۴۵۳/۱۵۰۰ محلی را پوشش داد). **R16-J-5 (۲۰۲۶-۱۱-۳۰)** نمونهٔ واقعی pool را اجرا کرد: ۱۰ exit و ۳۰ datagram،
+**۰ carried** (همه timeout مبهم، بدون شمارنده/`udp_blocked`)، در حالی که کنترل
+direct عبور کرد؛ hysteria2/SOCKS5/raw/IPv6/UDP-443 واقعی نمونه نشدند
+(`spike/tun/R16-J-5-REAL-POOL.md`). **R16-J-6 (همان تاریخ)** ماتریس
+A18/`contracts.md §۱۱.۹` را اجرا کرد: هر ۲۰ ردیف PASS با محدودیت‌های مستند،
+شامل all-proxy routing، oversize هر دو family، TUN disable/enable با flow فعال،
+D21 canary، سقف association per peer، flood bounded، هدر domain صریح SOCKS،
+reason ECH در fallback و drop+count نوشتن direct. **A18 Accepted with limits و
+R16-J کامل است**؛ شاهد `spike/tun/R16-J-6-A18-ACCEPTANCE.md` و
+`spike/tun/evidence/r16j6-2026-11-30/`. محدودیت‌ها: real-exit (۰/۱۰)،
+hysteria2/QUIC واقعی، UDP/443 واقعی، XHTTP gap، نبود RSS sampler، D21 سطح tray
+ساختاری، و per-app/DNS-through-pool/Windows/Android/GUI خارج از دامنه؛ بازبینی
+مستقل batch J-6 pending است. **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN
+همهٔ UDP غیرDNS را مستقیم می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛
+محدودیت‌ها block/drop) و `on-fallback` (محدودیت‌ها direct؛ قطع engine هم UDP را
+مستقیم می‌برد). TCP همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. رفتار
+منتشرشدهٔ `v1.4.0` همان بلاک UDP است و `v1.5.0` (minor) پس از گیت‌های انتشار
+می‌آید؛ R16-I-1 (DNS) همچنان design-only و شروع‌نشده است و DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و

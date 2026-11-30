@@ -9,7 +9,9 @@ added a fail-closed status warning, `v1.3.0` added single-click tray controls
 and supervisor stability fixes, and `v1.4.0` is the current release with
 whole-pool checks, measured delay, newest-first rules, an always-available
 desktop Clear and nested paging. Released packages
-remain loopback-only unless you opt in to TUN.
+remain loopback-only unless you opt in to TUN. An opt-in **UDP pilot**
+(`udp_mode`) is accepted with documented limits in this source revision and is
+planned for `v1.5.0`; the published `v1.4.0` assets still block non-DNS UDP.
 
 You import share links (VLESS, Trojan or SOCKS5), approve destinations by
 domain, domain suffix, IP or CIDR, and pick a mode. In the default `targeted`
@@ -583,27 +585,29 @@ other software.
   `routelatch exec`, are not routed. The opt-in TUN helper (D29/R16) is
   available in v1.2.0+ via `sudo routelatch tun setup`; v1.1.0 and earlier
   assets do not contain it.
-- **UDP pilot is source-only and not fully covered.** In `on-block` (the
-  default) and `on-fallback`, SOCKS5 `UDP ASSOCIATE` and the TUN UDP route are
-  served by a controlled relay that applies the same approved-destination
-  policy for outbounds that carry UDP: VLESS (plain/XUDP, and Vision with the
-  `xtls-rprx-vision-udp443` flow), Trojan, SOCKS5 exit nodes (through their own
-  UDP ASSOCIATE adapter), and hysteria2 through the local sing-box sidecar's
-  `mixed` inbound. VLESS and Trojan carry UDP over `raw`, `tls`, `ws` and
-  `grpc` on IPv4 and IPv6 in the loopback runtime matrix; `xhttp` remains a
-  documented capability gap, and plain Vision on port 443 stays a gap
-  unless the `-udp443` flow is present. The relay has per-flow caps, a TUN-side
-  cap of 1024 source flows, 64 queued datagrams per flow and a 120-second idle
-  timeout (capped drops are counted), 1472/1452-byte pool payload limits
-  (ordinary direct LAN/DNS paths are not capped), and an ECH-aware QUIC sniff;
-  limitations block and count in `on-block` and fall back to direct in
-  `on-fallback`. `udp_mode=off` refuses `UDP ASSOCIATE` with `0x07` and sends
-  TUN UDP direct; `BIND` is always refused. Still unverified or unimplemented:
-  real public exits, a real hysteria2/QUIC outbound, a real privileged
-  UDP/443 bind, XHTTP, IPv6 1453/1500 and later-datagram oversize, `ws`/`grpc`
-  combined with TLS, a real-pool sample (R16-J-5), and final A18 acceptance/soak
-  (R16-J-6). This pilot is source-only: this batch is not released and A18 is
-  not accepted.
+- **UDP pilot is opt-in and accepted with limits.** `udp_mode` has three
+  values and defaults to `on-block`: `on-block` serves non-DNS UDP through the
+  engine and blocks or drops it when the pool, exit, pin or payload limit cannot
+  carry it; `on-fallback` serves it the same way but falls back to direct with a
+  fixed warning; `off` refuses SOCKS5 `UDP ASSOCIATE` with `0x07` and sends TUN
+  UDP direct. In `on-block`/`on-fallback`, approved destinations follow the same
+  policy as TCP, while local/LAN and DNS port 53 stay direct; `BIND` is always
+  refused. Coverage is the SOCKS5 listener plus the optional TUN route, with
+  VLESS (plain/XUDP, and Vision with the `xtls-rprx-vision-udp443` flow), Trojan,
+  SOCKS5 exit nodes through our own UDP ASSOCIATE adapter, and hysteria2 through
+  the local sing-box sidecar's `mixed` inbound. VLESS and Trojan carry UDP over
+  `raw`, `tls`, `ws` and `grpc` on IPv4 and IPv6 in the loopback matrix. Caps are
+  1472 bytes on IPv4 / 1452 on IPv6 for the pool path, 64 queued datagrams per
+  flow, 1024 TUN flows, 2048 global and 256 per-association engine flows, 512
+  associations per peer, and a 120-second idle timeout; capped or oversized drops
+  are counted (ordinary direct LAN/DNS paths are not capped). Honest limits: a
+  real pool exit may block or rate-limit UDP, and the 10-exit sample carried none,
+  so no real-exit UDP claim is made; a real hysteria2/QUIC server and a privileged
+  UDP/443 bind are unproven; XHTTP remains a capability gap; ECH and unknown QUIC
+  versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
+  a TUN service restart opens a short fail-open window; and there is no MITM, root
+  CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published
+  v1.4.0 assets still block non-DNS UDP; this source change is planned for v1.5.0.
 - **No system DNS change** and no fake DNS.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
@@ -617,8 +621,9 @@ other software.
   `on-block`/`on-fallback` (direct in `on-fallback` when the engine is down) and
   direct in `off`; the loopback matrix proves VLESS/Trojan over `raw`, `tls`,
   `ws` and `grpc`, plus SOCKS5 and hysteria2 sidecar UDP, but XHTTP and real
-  public exits remain outside that evidence (R16-J-5) and it is not part of the
-  released v1.4.0 behaviour, which still blocks non-DNS UDP (A18 not accepted).
+  public exits remain outside that evidence (R16-J-5 carried 0/10). The pilot is
+  accepted with these limits for the planned v1.5.0 release; the published
+  v1.4.0 behaviour still blocks non-DNS UDP.
   DNS-through-pool remains separate design work (D30/R16-I-1) with its own
   independent switch and will not silently change the routing mode.
 
@@ -627,12 +632,12 @@ other software.
 The current acceptance suite
 ([`internal/acceptance/`](internal/acceptance/README.md)) drives the shipped
 binary as a real process against loopback-only fixture exits and peers. The
-2026-11-28 run on that revision printed **274 PASS, 0 FAIL and 15 NOTE in about
-117 s**; after R16-J-4 the full `go test -count=1 ./...` suite (including the
-acceptance run, about 118–124 s) was green in each round, together with
-`go build ./...`, `go vet ./...`, `gofmt -l`,
-`go test -count=1 -race ./internal/engine ./internal/frontend ./internal/control`
-and the real-sidecar test when `dist/singbox` is present (it skips cleanly
+2026-11-30 run after R16-J-6 was green: `go test -count=1 ./...` (the acceptance
+package took 118.459 s), `gofmt -l internal cmd`, `go build ./...`,
+`go vet ./...`, and
+`go test -count=1 -race ./internal/engine ./internal/frontend ./internal/control
+./internal/tun`, plus the real-sidecar test when `dist/singbox` is present (it
+skips cleanly
 otherwise). NOTE means a gated or impossible check, not a pass; the
 gated tests stay skipped unless a real desktop or authorized user-manager check
 is enabled.
@@ -696,6 +701,16 @@ median and DNS/53 0.569 ms, and DNS stayed direct with the engine dead.
 Details and limits are in `spike/tun/R16-J-3-UDP-TUN.md`; this is a local
 fixture, not proof of destination delivery or a real-pool result (R-32/J-5).
 
+The R16-J-6 A18 run executed all 20 acceptance rows: the loopback and
+container-gated matrix, all-proxy routing, oversize payloads in both families,
+TUN disable/enable with an active flow, D21 canary coverage, association and
+flow caps, and a bounded many-source flood that released afterward. It found no
+product defect and changed no product code. The real-pool sample remains
+negative (10 exits, 30 synthetic datagrams, 0 carried), so A18 is accepted with
+that documented limit, not as real-exit UDP coverage; details are in
+`spike/tun/R16-J-6-A18-ACCEPTANCE.md` and
+`spike/tun/evidence/r16j6-2026-11-30/`.
+
 `v1.2.1` closes the R-28 status-visibility gap found after v1.2.0. For 60
 seconds after an approved egress dial fails with kind `exit_unreachable`,
 top-level `routelatch status` shows the fixed warning
@@ -733,16 +748,18 @@ Three different kinds of gap are kept separate:
   its own UDP path. XHTTP over h3/QUIC is still excluded. Windows and GUI are
   later milestones that need a new decision; UDP is a post-v1 pilot
   (D42/D44/R16-J), implemented at the SOCKS/engine, TUN and transport/exit
-  levels in this source revision. TUN coverage was moved from "undefined later milestone" to the
+  levels and accepted with limits in this source revision (A18/R16-J-6). TUN
+  coverage was moved from "undefined later milestone" to the
   post-v1 R16 plan (D29) in 2026-11-26; its service, engine connection, CLI,
   tray surface and privileged setup are implemented in this source revision and
   shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
   and remains in the current v1.4.0 release (id `461570166`).
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
-  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks
-  real public-exit evidence (J-5) and J-6 A18 acceptance; the J-4 loopback
-  transport/payload matrix is implemented and proven in source, and this batch
-  is not in the released artifacts.
+  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks real
+  public-exit evidence (J-5: 0/10) and a real hysteria2/QUIC or privileged
+  UDP/443 run; XHTTP, ECH-only identity and per-app routing remain limits. This
+  source batch is not in the released v1.4.0 artifacts and is planned for
+  v1.5.0.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**
   arm64/riscv64/ppc64le runtime execution (deferred; only amd64 is exercised, the

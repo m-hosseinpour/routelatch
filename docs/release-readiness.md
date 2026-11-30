@@ -23,7 +23,8 @@ status warning (2026-11-27)" below. **v1.3.0** added single-click tray controls
 delay, newest-first rules, an always-available desktop Clear and nested page
 menus, with the R19 independent-review corrections; its evidence is in
 "v1.4.0 — whole-pool checks, real delay and an always-available clear
-(2026-11-28)" below. The v1.0.1
+(2026-11-28)" below. A planned **v1.5.0** (minor) adds the opt-in UDP pilot
+accepted with limits in R16-J-6; it is not tagged or published yet. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -54,6 +55,38 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## v1.5.0 — opt-in UDP pilot (pending tag and CI)
+
+This batch is user-facing because it adds the opt-in `udp_mode` capability, so
+under the `AGENTS.md` version semantics it is a **minor** release from `v1.4.0`
+to **v1.5.0**. Nothing is tagged, built for publication or published yet.
+
+- **Scope and acceptance:** R16-J-6 ran the 20-row A18 matrix on `ca4b174`
+  (test/evidence only; no product code changed). All rows PASS with documented
+  limits, so A18 is **Accepted with limits**; R16-J is complete. Evidence:
+  `spike/tun/R16-J-6-A18-ACCEPTANCE.md` and
+  `spike/tun/evidence/r16j6-2026-11-30/`. The independent review of this
+  documentation/release batch is still pending.
+- **Local checks (overlay wrapper, user Go 1.27.4, `GOTOOLCHAIN=local`):**
+  `gofmt -l internal cmd` clean; `go build ./...`; `go vet ./...`;
+  `go test -count=1 ./...` (acceptance 118.459 s); and
+  `go test -count=1 -race ./internal/engine ./internal/frontend
+  ./internal/control ./internal/tun`.
+- **Known limits to keep in the notes:** the 10-exit real-pool sample carried
+  0/30 datagrams (all provider-side timeouts, no explicit refusal), so no
+  real-exit UDP claim is made and more sampling needs a new D42 window; a real
+  hysteria2/QUIC server and a real privileged UDP/443 bind are unproven; XHTTP
+  is a documented gap; ECH/unknown QUIC Initials are IP/CIDR-only; no RSS
+  sampler (bounded caps plus a goroutine check); tray D21 is
+  structural/source-inspected; per-app/per-UID, DNS-through-pool and
+  Windows/Android/GUI are out of scope.
+- **Publication gates:** green CI on the tagged commit, reproducible artifacts
+  with checksums, updated notes/notices, no secrets or private connection data,
+  and no new remote or destination change. The patched MPL-2.0 Xray files are
+  already covered by `THIRD-PARTY-NOTICES.md` and the written source offer
+  (R16-J-3). Tag/push and the `Release` workflow remain to be done; this section
+  records the pending state, not a release.
 
 ## v1.4.0 — whole-pool checks, real delay and an always-available clear (2026-11-28)
 

@@ -2169,7 +2169,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-33 | دامنه برای QUIC فقط با sniff نسخه‌های v1/v2/draft29 در engine (از payload؛ از R16-J-3، TUN UDP را sniff نمی‌کند) قابل بازیابی است؛ Initial ناقص/split، ECH و نسخهٔ ناشناس فقط IP/CIDR دارند. در targeted، مقصد تأییدشده‌ای که هویتش قابل بازیابی نیست مانند TCP/ECH «other» شمرده می‌شود و مستقیم می‌رود؛ ادعای حفاظت ECH یا «همهٔ UDP تأییدشده از pool» مجاز نیست | محدودیت در status/docs و قرارداد §۱۱.۳؛ FakeIP/DNS capture تصمیم جدا (R16-I-1) |
 | R-34 | در targeted، UDP مقصد غیرتأییدشده عمداً مستقیم است (همان رفتار TCP)؛ بنابراین WebRTC/QUIC به IP یا دامنهٔ بدون قانون مستقیم می‌رود. برای عبور از pool باید قانون IP/CIDR اضافه شود یا mode برابر all-proxy باشد؛ این یک انتخاب صریح D42/D44 است، نه نشت پنهان | warning ثابت `udp_unapproved_direct` در targeted با `on-*`؛ docs |
 | R-35 | transportهای UDP هزینه/محدودیت دارند: VLESS/Trojan روی TCP (HOL و setup RTT)، XUDP برای غیر53/443، Vision/UDP-443 فقط با `xtls-rprx-vision-udp443`، hysteria2 با loss burst و وابستگی به sidecar، SOCKS5 با relay وابسته به deployment؛ datagram بزرگ‌تر از سقف payload (۱۴۷۲ IPv4/۱۴۵۲ IPv6 با MTU 1500) در `on-fallback` direct و در `on-block` drop می‌شود (اگر direct هم نپذیرد drop) و IPv6 UDP از خروجی واقعی هنوز آزمون‌نشده است | R16-J-5 (خروجی واقعی و hysteria2 QUIC)؛ اگر طرف مقابل/direct پشتیبانی نکند drop؛ fallback با warning؛ محدودیت در docs |
-| R-36 | UDP host-wide است (بدون per-app/per-UID)؛ سقف flow/صف/idle قابل‌تنظیم نیست و یک برنامهٔ محلی می‌تواند منابع را مصرف کند. R16-J-3 سقف TUN-side را اعمال کرد (۱۰۲۴ flow، queue ۶۴، idle ۱۲۰s با reaper و `dropped_caps`)؛ سقف engine جدا می‌ماند. پنجرهٔ fail-open restart سرویس TUN با UDP هم دیده می‌شود و kill-switch دائمی وجود ندارد | R-24/R-25 و §۱۱.۸؛ اعمال caps در J-3 انجام شد؛ soak/acceptance در R16-J-6 |
+| R-36 | UDP host-wide است (بدون per-app/per-UID)؛ سقف flow/صف/idle قابل‌تنظیم نیست و یک برنامهٔ محلی می‌تواند منابع را مصرف کند. R16-J-3 سقف TUN-side را اعمال کرد (۱۰۲۴ flow، queue ۶۴، idle ۱۲۰s با reaper و `dropped_caps`)؛ سقف engine جدا می‌ماند. پنجرهٔ fail-open restart سرویس TUN با UDP هم دیده می‌شود و kill-switch دائمی وجود ندارد | R-24/R-25 و §۱۱.۸؛ اعمال caps در J-3 و soak/acceptance در R16-J-6 انجام شد (بدون RSS sampler؛ سقف bounded + بازگشت goroutine) |
 | R-37 | استثنای XUDP/mux فقط برای مسیر UDP pilot است؛ mux/XHTTP/h3/REALITY/ECH و TCP transport همچنان پشتیبانی نمی‌شوند. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (و DNS) با patch J-3 رفع شد و اولین datagram در ~۰٫۷ms عبور کرد | تصمیم D42/D44؛ رفع در R16-J-3 انجام و runtime-verified شد؛ sniff TCP/TLS/HTTP بدون رگرسیون آزموده شد |
 | R-38 | helper قدیمی‌تر از build فعلی UDP را به engine/مسیر direct نمی‌دهد؛ با `on-block`/`on-fallback`/`off`، status باید `blocked` و `tun_udp_mode_mismatch` بماند و `tun setup` دوباره لازم است. برعکس، helper جدید با engine قدیمی هم باید با capability/version check به blocked برسد، نه routed جعلی. نسخهٔ باینری سرویس از `/proc/self/exe` هنگام setup کپی می‌شود و upgrade خودکار نیست | R16-J-3/§۱۱.۲؛ status صادق و warning ثابت؛ تست version skew هر دو جهت؛ هیچ ادعای UDP بدون مسیر واقعی |
 | R-39 | **D43/D44** در `on-fallback` برای UDP غیرDNS، در صورت نبود مسیر pool (pool مرده/exit ناتوان/pin ناتوان/payload بزرگ) direct fallback می‌دهد؛ بنابراین مقصد تأییدشده ممکن است IP واقعی را ببیند. در `on-block` همان موارد drop می‌شوند (fail-closed) و در `off` UDP از ابتدا direct است. این استثنا با `udp_direct_fallback`/`udp_blocked` و reason ثابت دیده می‌شود؛ TCP fail-closed است؛ fallback به exit دیگر یا fallback بی‌صدا مجاز نیست | تصمیم D43/D44 و §۱۱.۳–۱۱.۴؛ acceptance 7/18/20؛ docs/status این پیامد را صریح نشان می‌دهند |
@@ -2627,36 +2627,38 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 
 DNS-through-pool و پوشش UDP در D30/R16-I/J تعریف شده‌اند و **بخشی از این
 قرارداد فاز اول نیستند**؛ DNS یک switch مستقل خواهد داشت (جدا از `udp_mode`) و
-تا verdict آن، DNS مستقیم می‌ماند. UDP تا پیاده‌سازی/پذیرش A18 همان رفتار
-منتشرشده (block) را دارد. تحقیق R16-I/J (۲۰۲۶-۱۱-۲۷، هر دو
+تا verdict آن، DNS مستقیم می‌ماند. تحقیق R16-I/J (۲۰۲۶-۱۱-۲۷، هر دو
 `Ready for decision`) ثبت شده و D31/D32 مسیر را تعیین کرده‌اند: DNS فقط
-design/contract اول و UDP/QUIC یک pilot جداگانه با مدل سه‌حالتی؛ این قرارداد و رفتار
-فاز اول تا تأیید بخش/acceptance جدید بدون تغییر می‌مانند. **D42/R16-J-1
+design/contract اول و UDP/QUIC یک pilot جداگانه با مدل سه‌حالتی. **D42/R16-J-1
 (۲۰۲۶-۱۱-۲۸/۲۹):** قرارداد/پذیرش pilot UDP در §۱۱ نوشته و بازبینی شد و کاربر
-در ۲۰۲۶-۱۱-۲۹ آن را با شرط پوشش حداکثری تأیید کرد؛ هنوز هیچ کد محصولی وجود
-ندارد؛ پس از پیاده‌سازی پیش‌فرض `on-block` خواهد بود (UDP proxy روشن با block
-روی محدودیت‌ها) و A17/A12 برای همین حالت بازنگری شده‌اند. رفتار منتشرشدهٔ فعلی
-همچنان UDP را بلاک می‌کند. هر پیاده‌سازی نیازمند پذیرش A18 در همین سند است، نه
-تغییر خاموش A17.
+در ۲۰۲۶-۱۱-۲۹ آن را با شرط پوشش حداکثری تأیید کرد؛ پیاده‌سازی R16-J-2..J-6 انجام
+شد و A18 در ۲۰۲۶-۱۱-۳۰ با ماتریس ۲۰/۲۰ و محدودیت‌های مستند پذیرفته شد (§۱۱.۹)،
+پس پیش‌فرض `on-block` است (UDP proxy روشن با block روی محدودیت‌ها) و A17/A12
+برای همین حالت بازنگری شده‌اند. رفتار منتشرشدهٔ `v1.4.0` همچنان UDP غیرDNS را
+بلاک می‌کند و `v1.5.0` (minor) پس از گیت‌های CI/آرتیفکت/notices منتشر می‌شود.
+هر تغییر بعدی نیازمند پذیرش/تصمیم در همین سند است، نه تغییر خاموش A17.
 
 **قدم بعد:** R16-B/C/D (مدل داده، سرویس، اتصال engine و bypass)، R16-E (CLI،
 layout/معنای setup و uninstall با fake paths/systemctl)، R16-F (tray) و R16-G
 (نصب/readiness/rollback، بسته‌بندی و مستندات کاربر) پیاده، تست و commit شده‌اند
 (`8a8ec72`، `b0438f2`، `7729205`، `c678f20`، `c575d6d`، `5144cbf`). R16-H در
 ۲۰۲۶-۱۱-۲۷ روی `7ff128c` A17 را با limits پذیرفت (CI `45974444673` سبز)؛
-release طبق گیت‌های `AGENTS.md` است. R16-I-1 (design/contract DNS) تعریف شده و
-شروع نشده است؛ R16-J-1 (contract/acceptance UDP) در ۲۰۲۶-۱۱-۲۸ نوشته، بازبینی و
-در ۲۰۲۶-۱۱-۲۹ با شرط پوشش حداکثری تأیید شد؛ R16-J-2 مسیر UDP را در engine/
-frontend، R16-J-3 (۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush و R16-J-4 transport/
-exit و ماتریس runtime را پیاده/اثبات کردند (بازبینی `Ready`/`Ready with
-findings`)؛ J-5 نیز در ۲۰۲۶-۱۱-۳۰ اجرا شد ولی عبور UDP از exitها را نشان نداد
-(۰/۱۰) و J-6 باقی است.
+release طبق گیت‌های `AGENTS.md` است. **R16-I-1 (design/contract DNS) تعریف شده،
+شروع نشده و تنها کار باز R16 است؛ شروعش تصمیم/تأیید جدا می‌خواهد.** R16-J-1
+(contract/acceptance UDP) در ۲۰۲۶-۱۱-۲۸ نوشته، بازبینی و در ۲۰۲۶-۱۱-۲۹ با شرط
+پوشش حداکثری تأیید شد؛ R16-J-2 مسیر UDP را در engine/frontend، R16-J-3
+(۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush و R16-J-4 transport/exit و ماتریس
+runtime را پیاده/اثبات کردند (بازبینی `Ready`/`Ready with findings`)؛ J-5 در
+همان تاریخ اجرا شد ولی عبور UDP از exitها را نشان نداد (۰/۱۰)؛ **R16-J-6 ماتریس
+A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 Accepted with limits است؛
+R16-J کامل و هیچ کار باز v1 نمانده است.** `v1.5.0` (minor) در انتظار گیت‌های
+انتشار است.
 در v1.1.0 هیچ TUN وجود نداشت؛
 v1.2.0 (release `460485888`) آن را opt-in اضافه کرد.
 
 ## ۱۱. Pilot UDP/QUIC (D32/D42/D43/D44؛ قرارداد R16-J-1 — ۲۰۲۶-۱۱-۲۹)
 
-**وضعیت (به‌روزرسانی ۲۰۲۶-۱۱-۳۰، پس از R16-J-5):** این بخش قرارداد/پذیرش است و
+**وضعیت (به‌روزرسانی ۲۰۲۶-۱۱-۳۰، پس از R16-J-6):** این بخش قرارداد/پذیرش است و
 D42/D43 با شرط «پوشش حداکثری» و D44 (سه‌حالت `udp_mode`) در ۲۰۲۶-۱۱-۲۹ تأیید
 شدند؛ بازبینی مستقل delta نیز انجام شد (بند ۱۱.۱۰). دامنهٔ حداکثری در بند ۱۱.۵
 تعریف شده (همهٔ پروتکل‌ها/transportهای پشتیبانی‌شده با capability gap مستند).
@@ -2682,11 +2684,18 @@ hysteria2 از `mixed` inbound sidecar، و ماتریس runtime برای VLESS/
 محدودیت‌ها/هشدارهای همین بخش). خروجی‌های UDP در source اکنون VLESS (plain/XUDP و
 Vision با `xtls-rprx-vision-udp443`)، Trojan، SOCKS5 (UDP ASSOCIATE) و hysteria2
 (از `mixed` inbound sidecar) هستند؛ plain Vision/443، HTTP و XHTTP همچنان
-capability gapاند. **J-5 اجرا شد ولی شاهد عبور از exit نداد (۰/۱۰)؛ باقی‌مانده:**
-نمونهٔ real-exit با exit دارای UDP (و hysteria2 QUIC واقعی) در صورت مجوز جدید،
-و R16-J-6 (پذیرش A18/soak/D21). A18 هنوز پذیرفته نشده و
-رفتار **منتشرشدهٔ v1.4.0** همان بلاک فاز اول است؛ فقط کد source تغییر کرده و
-برای این batch ریلیزی ساخته نشده است. تصمیم دامنه D42 است؛ این بخش A17 را برای
+**R16-J-6 (۲۰۲۶-۱۱-۳۰):** ماتریس A18/§۱۱.۹ روی `ca4b174`
+(تست/شاهد، بدون تغییر کد محصول) اجرا شد؛ هر ۲۰ ردیف PASS (با محدودیت‌های مستند)
+و هیچ ردیف NOT RUN نبود. شاهد: `spike/tun/R16-J-6-A18-ACCEPTANCE.md` و
+`spike/tun/evidence/r16j6-2026-11-30/`. **A18 با محدودیت‌ها پذیرفته شد و R16-J
+کامل است.** محدودیت‌های باز: نمونهٔ real-exit (J-5: ۰/۱۰؛ پنجرهٔ مجاز D42 تازه)،
+hysteria2/QUIC واقعی، UDP/443 واقعی، XHTTP gap، نبود sampler حافظه (سقف bounded +
+بازگشت goroutine)، D21 سطح tray ساختاری/source-inspected، و per-app/per-UID/
+DNS-through-pool/Windows/Android/GUI خارج از دامنه. بازبینی مستقل batch J-6
+pending است (A18 خود بر شاهد اجراشده استوار است، نه بر PASS بی‌صدا).
+رفتار **منتشرشدهٔ v1.4.0** همان بلاک فاز اول است؛ این batch user-facing است و
+`v1.5.0` (minor) پس از گیت‌های CI/آرتیفکت/notices تگ می‌شود، ولی هنوز منتشر
+نشده است. تصمیم دامنه D42 است؛ این بخش A17 را برای
 ترافیک غیرUDP تغییر نمی‌دهد و D24 را فقط در همان حد استثنای XUDP (بند ۱۱.۵)
 باز می‌کند.
 
@@ -3002,7 +3011,9 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   است) مستقیم است؛ هرگز pool نمی‌شود.
 - **IPv6:** dual-stack با همان قاعده؛ اگر exit IPv6 UDP نداشته باشد در
   `on-fallback`/`off` مستقیم و در `on-block` drop می‌شود؛ به IPv4 سوییچ
-  نمی‌شود. IPv6 UDP از exit واقعی تا R16-J-5 آزمون‌نشده ماند و در J-5 هم نمونه نشد (R-35).
+  نمی‌شود. IPv6 UDP از exit واقعی تا R16-J-5 آزمون‌نشده ماند و در J-5 هم نمونه
+  نشد؛ J-6 ماتریس oversize محلی IPv6 (۱۴۵۳/۱۵۰۰) را پوشش داد ولی exit واقعی
+  IPv6 همچنان نمونه نشده است (R-35).
 - **D13:** تغییر mode/rule/manual pin/`udp_mode`، flowهای ناسازگار UDP را با
   همان sweep می‌بندد؛ `CloseReport` تعداد را می‌شمارد. تغییر `udp_mode` با
   `tun.configure` یا engine-down switch **flow table سمت TUN را هم flush
@@ -3038,7 +3049,7 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   SOCKS5 و Hysteria2 — و stream transportهای `raw`/`tls`/`ws`/`grpc` در matrix
   J-4 **runtime-اثبات** شدند؛ `xhttp` همچنان **capability gap مستند** است و HTTP
   خارج از پشتیبانی است. در همین matrix فقط ترکیب هر transport به‌تنهایی آزموده
-  شد؛ ترکیب `ws`/`grpc` با TLS جزء موارد آزمون‌نشدهٔ J-5/J-6 است. هر ترکیبی که
+  شد؛ ترکیب `ws`/`grpc` با TLS در J-5/J-6 هم آزموده نشد. هر ترکیبی که
   server/transport UDP را حمل نکند یک **capability gap مستند** است: در
   `on-fallback` برای flow تأییدشده direct fallback با `udp_direct_fallback` و در
   `on-block` drop + counter `blocked_capability`؛ اگر خود direct/transport هم
@@ -3062,8 +3073,10 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   ۳۰ datagram STUN در `all-proxy` با pin دستی و `on-block`؛ هیچ datagram برنگشت
   (۳۰/۳۰ timeout مبهم، بدون شمارنده و بدون warning مسیر pool). کنترل direct در
   targeted عبور کرد. snapshot فقط یک source قابل‌استفاده داشت و hysteria2 آن
-  cooling بود؛ پس شاهد «عبور واقعی از exit» به‌دست نیامد و A18 بدون شاهد
-  real-exit باقی است. جزئیات/محدودیت‌ها: `spike/tun/R16-J-5-REAL-POOL.md`.
+  cooling بود؛ پس شاهد «عبور واقعی از exit» به‌دست نیامد. R16-J-6 این محدودیت را
+  صریح نگه داشت و A18 را با همین limit (نه با ادعای real-exit) پذیرفت؛ برای
+  نمونهٔ بیشتر پنجرهٔ مجاز D42 تازه لازم است. جزئیات/محدودیت‌ها:
+  `spike/tun/R16-J-5-REAL-POOL.md`.
 
 ### ۱۱.۶ sniff، QUIC و تأخیر ۲۰۰ms
 
@@ -3136,10 +3149,12 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   queue ۱۰۲۴/flow و idle ۳۰۰s داشت که `IdleTimeout` آن خوانده نمی‌شد
   (`udp_fullcone.go`، `handler.go`). patch overlay سقف ۱۰۲۴ flow، queue ۶۴ و
   idle ۱۲۰s (با reaper و آزادکردن bufferهای صف) را اعمال می‌کند؛ dropهای
-  cap/queue در `dropped_caps` شمرده می‌شوند. flood و many-source-port در soak
-  همان gate R16-J-6 است.
+  cap/queue در `dropped_caps` شمرده می‌شوند. flood و many-source-port در J-6
+  آزموده شدند (`TestUDPManySourceFloodIsBoundedAndReleases`: ۲۸۸ مقصد →
+  سقف ۲۵۶ flow per association، overflow شمرده و پس از sweep آزاد شد) و درحالیکه
+  sampler RSS وجود ندارد، سقف bounded + بازگشت goroutine شاهد leak است.
 - سقف‌ها کراندار و قابل‌آزمون‌اند؛ soak (flood، many-source-port، حافظه،
-  expiry، mode switch، restart سرویس/engine) بخشی از A18 است (R-36).
+  expiry، mode switch، restart سرویس/engine) در A18/R16-J-6 اجرا شد (R-36).
 - سوئیچ host-wide است؛ per-app/per-UID خارج از دامنه. یک برنامهٔ محلی می‌تواند
   سهم بقیه را مصرف کند؛ این محدودیت در docs/status مستند است. multicast/broadcast
   نیز طبق ClassLocal مستقیم است، ولی انتخاب interface/join و mDNS در این pilot
@@ -3159,7 +3174,7 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 | 5 | ECH/نسخهٔ ناشناس/Initial ناقص یا split (۴ datagram/۸KiB/۱۰ms): فقط IP/CIDR؛ در targeted بدون قانون IP → direct/`udp_ech_ip_only`؛ outer SNI استفاده نمی‌شود |
 | 6 | all-proxy: `on-block` pool و محدودیت→block، `on-fallback` pool و محدودیت→direct، `off` همه direct؛ local/LAN direct؛ all-direct direct؛ stopped بدون پوشش |
 | 7 | pool خالی/مرده/pin ناتوان: `on-block` block/drop + `blocked_pool`؛ `on-fallback` direct fallback؛ `off` direct؛ timeout مبهم → بدون entry capability/Healthy؛ TCP تأییدشده همچنان fail-closed |
-| 8 | transport matrix: hysteria2، VLESS plain/XUDP، Vision-udp443، Trojan، SOCKS5 و stream transportها؛ ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B عبور؛ ۱۴۷۳/۱۵۰۰B در `on-fallback` تلاش direct و در `on-block` drop + counter؛ اگر direct رد شد drop (بدون Healthy/Proof)؛ exit ناتوان در `on-block` drop و در `on-fallback` direct؛ `off` هیچ exitی ندارد. **وضعیت J-4 (۲۰۲۶-۱۱-۳۰):** VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` و IPv4/IPv6 با ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6) و Vision-udp443 روی TLS runtime-اثبات شدند؛ hysteria2 از `mixed` inbound و SOCKS5 از relay لوپ‌بک runtime-اثبات شدند. XHTTP همچنان gap است و ۱۴۵۳/۱۵۰۰ IPv6، oversize بعدی IPv6، UDP/443 واقعی، hysteria2/QUIC واقعی و ترکیب ws/grpc+TLS آزمون‌نشده‌اند (J-5/J-6) |
+| 8 | transport matrix: hysteria2، VLESS plain/XUDP، Vision-udp443، Trojan، SOCKS5 و stream transportها؛ ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B عبور؛ ۱۴۷۳/۱۵۰۰B در `on-fallback` تلاش direct و در `on-block` drop + counter؛ اگر direct رد شد drop (بدون Healthy/Proof)؛ exit ناتوان در `on-block` drop و در `on-fallback` direct؛ `off` هیچ exitی ندارد. **وضعیت J-4 (۲۰۲۶-۱۱-۳۰):** VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` و IPv4/IPv6 با ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6) و Vision-udp443 روی TLS runtime-اثبات شدند؛ hysteria2 از `mixed` inbound و SOCKS5 از relay لوپ‌بک runtime-اثبات شدند. XHTTP همچنان gap است؛ UDP/443 واقعی، hysteria2/QUIC واقعی و ترکیب ws/grpc+TLS همچنان آزمون‌نشده‌اند، ولی J-6 ماتریس oversize ۱۴۵۳/۱۵۰۰ IPv6 را در هر دو mode پوشش داد |
 | 9 | TUN: `off`→direct، `on-block`/`on-fallback`→engine با QUIC sniff؛ engine kill: `on-block` UDP drop، `on-fallback` UDP direct (≤۲s) و بازگشت پس از restart، `off` direct؛ TCP در همه حالت‌ها fail-closed؛ **`applying`≤۵۰۰ms و مسیر شناخته‌شده گزارش می‌شود؛ flush خارج از سقف → شکست/rollback، نه ادعای applied**؛ **flow فعال از همان source port در `off→on-block`، engine-down و switch-back نباید روی مسیر قبلی بماند**؛ IPv6؛ `tun off/on`؛ restart سرویس/fail-open window؛ ترتیب stop/Quit |
 | 10 | D13: تغییر mode/rule/pin/`udp_mode` flowهای متعارض UDP را می‌بندد؛ fallback flow با reason پین است؛ بستن association؛ `CloseReport`؛ `flushed_flows` در status دیده می‌شود؛ FRAG!=0 drop؛ چند مقصد از یک source → flow جدا |
 | 11 | D21: canary مقصد در log/state/backup/tray/helper دیده نمی‌شود؛ جدول flow/capability persist نمی‌شود؛ caps/expiry |
@@ -3172,6 +3187,16 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 | 18 | `on-fallback` D43: فقط flowهایی که تصمیم pool گرفته‌اند و pool/exit/pin/payload آن را نبرد، `Decision.Route=direct` + `udp_direct_fallback` + warning دارند؛ Class Other/هویت نامعلوم reasonهای `udp_ech_ip_only`/`udp_unapproved_direct` را نگه می‌دارد؛ هیچ fallback بی‌صدایی نیست؛ TCP fail-closed |
 | 19 | fallback/engine-down که direct آن را رد کند یا `FRAG != 0` → drop + شمارنده، بدون `ProofConfirmed`/Healthy، بدون تغییر health/ranking/cooldown TCP، بدون entry capability و بدون حلقهٔ retry؛ warning ادعای تحویل نمی‌کند؛ sweep D13 با reason تطبیق می‌دهد |
 | 20 | `on-fallback` engine-down: مسیر TUN به direct سوییچ می‌کند، `engine_down{since,until?,route,count}`/`udp_last` و warning `udp_direct_engine_down` **پس از restart** از lease/فایل status خوانده می‌شوند، و پس از بازگشت engine به proxied برمی‌گردد؛ `on-block` در همان قطعی drop می‌ماند (**«بدون switch» یعنی بدون switch به direct**؛ swap به `rl-block` انجام می‌شود و همان است که drop را قابل‌شمارش می‌کند: `engine_down{route=blocked,count≥1}`، `blocked_engine_down` و `tun_udp_blocked` دیده می‌شوند) و `off` همیشه direct است |
+
+**وضعیت پذیرش (۲۰۲۶-۱۱-۳۰):** R16-J-6 این جدول را روی `ca4b174` (تست/شاهد،
+بدون تغییر کد محصول) اجرا کرد؛ هر ۲۰ ردیف PASS (چند ردیف با محدودیت مستند) و
+هیچ ردیف NOT RUN نیست، پس **A18 Accepted with limits** است. شاهد:
+`spike/tun/R16-J-6-A18-ACCEPTANCE.md` + `spike/tun/evidence/r16j6-2026-11-30/`.
+محدودیت‌ها صریح‌اند: ردیف ۱۳ منفی است (J-5: ۰/۱۰) و نمونهٔ بیشتر پنجرهٔ D42
+می‌خواهد؛ hysteria2/QUIC واقعی و UDP/443 واقعی نمونه نشده‌اند؛ XHTTP gap است؛
+ردیف ۱۵ شاهد RSS ندارد (سقف bounded + بازگشت goroutine)؛ ردیف ۱۱ سطح tray
+ساختاری/source-inspected است؛ per-app/per-UID، DNS-through-pool و
+Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل batch J-6 pending است.
 
 ### ۱۱.۱۰ خارج از دامنه و دروازه‌ها
 
@@ -3188,11 +3213,13 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   (۴) پوشش transport/exit و ماتریس payload در R16-J-4 پیاده و runtime-اثبات
   شد (`Ready with findings`)؛ XHTTP همچنان gap است و خروجی واقعی/hysteria2 QUIC
   در J-5 بررسی شد ولی عبور UDP دیده نشد؛ (۵) نمونهٔ واقعی pool در R16-J-5 اجرا
-  شد (نتیجهٔ منفی، ۰/۱۰)؛ (۶) A18 در R16-J-6. اگر هر دروازه شکست بخورد، pilot
-  محدود/بلاک می‌شود؛ کاهش بی‌صدا، fallback بی‌صدا، حذف fail-closed یا ادعای
-  پوشش بدون شاهد مجاز نیست.
-- این بخش (D44) تأیید کاربر دارد؛ R16-J-2 بخش SOCKS/engine، R16-J-3 مسیر TUN و
-  R16-J-4 transport/exit را پیاده کردند و J-5 نمونهٔ واقعی را اجرا کرد (بدون شاهد
-  عبور)؛ تا پذیرش A18 (R16-J-6) ادعای پوشش کامل UDP مجاز نیست. رفتار **منتشرشده** (v1.4.0) همچنان UDP غیرDNS
-  را بلاک می‌کند؛ تفاوت source و release باید در README/یادداشت‌ها صریح بماند و
-  برای این batch ریلیزی ساخته نشده است.
+  شد (نتیجهٔ منفی، ۰/۱۰)؛ (۶) **A18 در R16-J-6 در ۲۰۲۶-۱۱-۳۰ با ۲۰/۲۰ PASS و
+  محدودیت‌های مستند پذیرفته شد** و بازبینی مستقل batch J-6 pending است. اگر هر
+  دروازه شکست بخورد، pilot محدود/بلاک می‌شود؛ کاهش بی‌صدا، fallback بی‌صدا، حذف
+  fail-closed یا ادعای پوشش بدون شاهد مجاز نیست.
+- این بخش (D44) تأیید کاربر دارد؛ R16-J-2 بخش SOCKS/engine، R16-J-3 مسیر TUN،
+  R16-J-4 transport/exit را پیاده کردند، J-5 نمونهٔ واقعی را اجرا کرد (بدون شاهد
+  عبور) و J-6 A18 را با limits پذیرفت؛ ادعای پوشش کامل UDP فقط در همان محدودهٔ
+  اثبات‌شده مجاز است. رفتار **منتشرشده** (v1.4.0) همچنان UDP غیرDNS را بلاک
+  می‌کند؛ `v1.5.0` (minor) پس از گیت‌های CI/آرتیفکت/notices منتشر می‌شود و تفاوت
+  source و release باید در README/یادداشت‌ها صریح بماند.
