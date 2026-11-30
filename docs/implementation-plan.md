@@ -244,8 +244,9 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
 **کار جاری تازه (۲۰۲۶-۱۱-۳۰): R21 — قانون suffix برای namespaceهای خصوصی PSL
-(D46) پیاده شد؛ بازبینی مستقل و انتشار در جریان است.** جزئیات، دامنه و checkها
-در بخش R21 آمده‌اند؛ کار باز دیگر R16-I-1 (DNS، design-only) است.
+(D46) پیاده شد و بازبینی مستقل `Ready` گرفت؛ انتشار `v1.7.0` در جریان است.**
+جزئیات، دامنه و checkها در بخش R21 آمده‌اند؛ کار باز دیگر R16-I-1 (DNS،
+design-only) است.
 
 **کار جاری (۲۰۲۶-۱۱-۳۰): R16-J-6 — پذیرش A18 انجام شد؛ A18 با محدودیت‌های
 مستند پذیرفته شد و R16-J کامل است.** روی درخت محصول `be630ef` + تست‌های همان واحد (بعداً `ca4b174`؛ تست/شاهد؛ بدون تغییر کد
@@ -388,7 +389,7 @@ Self دست‌نخورده. §۱۱/A18/R-32/R-39 و acceptance بازنویسی 
   بودند و Release عمومی id `463342326` (نه draft، نه prerelease) با ۱۷ دارایی
   شامل `SHA256SUMS` منتشر شد. تنها کار باز دیگر، R16-I-1 (DNS، design-only) است.
 
-### R21 — قانون suffix برای namespaceهای خصوصی PSL (D46؛ پیاده‌سازی و check انجام شد، بازبینی/انتشار در جریان)
+### R21 — قانون suffix برای namespaceهای خصوصی PSL (D46؛ بازبینی `Ready`؛ پیاده‌سازی و check انجام شد، انتشار `v1.7.0` در جریان)
 
 **وضعیت واحد: پیاده‌سازی شد (۲۰۲۶-۱۱-۳۰).** کاربر خواست یک قانون واحد برای کل
 `githubusercontent.com` و موارد مشابه داشته باشد؛ N11 قبلاً هر entry فهرست Public
@@ -407,12 +408,26 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   بسیاری از این entryها رجیستری مشترک‌اند، پس یک suffix می‌تواند میزبان مشتریان
   مستقل را هم تأیید کند؛ این پوشش گسترده انتخاب صریح کاربر است، نه یک قاعدهٔ
   خودکار. یک قانون exact روی همان دامنه فقط خود میزبان را match می‌کند و notice
-  این تفاوت را نشان می‌دهد. بازبینی مستقل هنوز انجام نشده است.
+  این تفاوت را نشان می‌دهد.
+- **بازبینی مستقل:** دور اول `Ready with findings` با یک یافتهٔ Important: ادعای
+  «namespace در کنترل یک ارائه‌دهنده» برای entryهای shared-hosting نادرست بود و
+  می‌توانست informed consent را کم‌برآورد کند. D46/README/notice و R21 اصلاح
+  شدند (shared registry بودن و تأیید مستأجران مستقل صریح شد)، مسیر duplicate-add
+  راهنمای suffix را حفظ کرد، `IsPrivateSuffix` به case/نقطهٔ انتهایی مقاوم شد و
+  تست match برای exact-vs-suffix اضافه شد. دور دوم فقط یک Nit لحن notice داشت که
+  با پیشنهاد خود بازبین اصلاح شد و دور سوم verdict نهایی **`Ready` بدون یافته**
+  داد. هیچ یافتهٔ مادی باز نماند و کد رفتار مسیریابی/ذخیره‌سازی در دورهای رفع
+  تغییر نکرد.
 - **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛ `go build ./...` و
   `go vet ./...` با overlay؛ `go test -count=1 ./...` سبز (acceptance ~۱۱۹s)؛
-  تست‌های تازه: apexهای private PSL در normalization و rule، رد شدن `co.uk`،
-  مصرف `IsPrivateSuffix` و notice قانون exact. محیط: Go 1.27.4 کاربری
-  (`~/sdk/go1.27.4`)، `GOTOOLCHAIN=local`، `.toolchain` mod/gocache.
+  `go test -count=1 -race ./internal/routing ./internal/control ./internal/frontend`
+  سبز؛ تست‌های تازه: apexهای private PSL در normalization و rule، رد شدن `co.uk`،
+  `IsPrivateSuffix`، notice exact و shared-registry، duplicate-add، و
+  exact-vs-suffix در `Match`. محیط: Go 1.27.4 کاربری (`~/sdk/go1.27.4`)،
+  `GOTOOLCHAIN=local`، `.toolchain` mod/gocache.
+- **انتشار:** این batch یک contract extension سازگار و user-facing است، پس طبق
+  `AGENTS.md` یک **minor** از `v1.6.0` به `v1.7.0` است. وضعیت CI/tag/Release پس
+  از push در همین بخش به‌روز می‌شود.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
