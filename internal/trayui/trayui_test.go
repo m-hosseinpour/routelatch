@@ -405,6 +405,8 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(control.UDPModeData{UDPMode: mode, Closed: closed})
 	case control.OpProposalsClear:
 		return ok(control.ProposalStatusData{Cleared: 2})
+	case control.OpProposalsClearAll:
+		return ok(control.ProposalStatusData{Cleared: 5})
 	case control.OpRulesRemove:
 		return ok(control.RuleRemoveData{Removed: contract.RuleID(req.ID), Closed: 1})
 	case control.OpPoolRemove:

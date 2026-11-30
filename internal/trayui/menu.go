@@ -406,6 +406,9 @@ func (c *Controller) proposalsMenuLocked(engine EngineState) Node {
 	clear := c.actionItem("proposals.clear", "Clear decided/expired", ActionProposalsClear, Target{})
 	clear.Enabled = clear.Enabled && c.snap.ListsKnown
 	children = append(children, clear)
+	clearAll := c.actionItem("proposals.clear_all", "Clear all proposals (including pending)", ActionProposalsClearAll, Target{})
+	clearAll.Enabled = clearAll.Enabled && c.snap.ListsKnown
+	children = append(children, clearAll)
 	proposalsLabel := fmt.Sprintf("Proposals (%d)", len(pending))
 	if !c.snap.ListsKnown {
 		proposalsLabel = "Proposals"

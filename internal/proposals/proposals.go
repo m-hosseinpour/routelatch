@@ -401,6 +401,18 @@ func (r *Registry) Clear() int {
 	return n
 }
 
+// ClearAll explicitly removes every proposal and unroute suggestion regardless
+// of status or retention, including pending and accepted entries. It deletes
+// only registry memory; approved rules belong to the store and are untouched.
+// It is idempotent: a second call removes nothing and returns 0.
+func (r *Registry) ClearAll() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.byID)
+	clear(r.byID)
+	return n
+}
+
 // EntryAddress renders destination:port for evidence. It keeps a hostname
 // unresolved and never includes userinfo, a path or a query.
 func EntryAddress(dst contract.Destination) string {

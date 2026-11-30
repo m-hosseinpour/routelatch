@@ -300,6 +300,15 @@ func (s *Service) clearProposals(ctx context.Context) (ProposalStatusData, error
 	return ProposalStatusData{Cleared: n}, nil
 }
 
+// clearAllProposals removes every proposal regardless of status or retention.
+// It never touches approved rules: those live in the store, not the registry.
+func (s *Service) clearAllProposals(ctx context.Context) (ProposalStatusData, error) {
+	s.propsMu.Lock()
+	defer s.propsMu.Unlock()
+	n := s.props.ClearAll()
+	return ProposalStatusData{Cleared: n}, nil
+}
+
 func mapProposalError(err error) error {
 	switch {
 	case errors.Is(err, proposals.ErrNotFound):

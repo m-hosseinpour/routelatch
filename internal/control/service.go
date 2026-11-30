@@ -758,6 +758,8 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.recheckProposal(ctx, req.ID)
 	case OpProposalsClear:
 		return s.clearProposals(ctx)
+	case OpProposalsClearAll:
+		return s.clearAllProposals(ctx)
 	case OpConfigGet:
 		return s.configGet()
 	case OpConfigSet:

@@ -80,6 +80,61 @@ func requireUsageError(t *testing.T, err error) {
 	}
 }
 
+// TestClearAllProposalsRemovesEveryStatusAndKeepsRules covers the explicit
+// all-clear operation: pending, decided and suggestion records go, while
+// approved rules and routing state stay exactly as they were.
+func TestClearAllProposalsRemovesEveryStatusAndKeepsRules(t *testing.T) {
+	svc := newProposalService(t)
+	ctx := context.Background()
+	added, err := svc.addRule(ctx, Request{Input: "keep.example"})
+	if err != nil {
+		t.Fatalf("seed rule: %v", err)
+	}
+	keepDst := contract.Destination{Kind: contract.DestDomain, Host: "keep.example", Port: 443}
+	accepted := seedRouteProposal(t, svc, keepDst)
+	if _, err := acceptViaHandle(t, svc, accepted.ID, ""); err != nil {
+		t.Fatalf("accept seed proposal: %v", err)
+	}
+	seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "pending.example", Port: 443})
+	rejected := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "rejected.example", Port: 443})
+	if err := svc.props.Reject(rejected.ID, "not now"); err != nil {
+		t.Fatalf("reject seed proposal: %v", err)
+	}
+	if _, _, err := svc.props.SuggestUnroute(added.Rule.ID, keepDst, ""); err != nil {
+		t.Fatalf("seed unroute suggestion: %v", err)
+	}
+	if got := len(svc.props.List()) + len(svc.props.ListUnroutes()); got != 4 {
+		t.Fatalf("seeded proposals = %d, want 4", got)
+	}
+
+	out, err := svc.Handle(ctx, Request{Op: OpProposalsClearAll})
+	if err != nil {
+		t.Fatalf("clear all: %v", err)
+	}
+	data, ok := out.(ProposalStatusData)
+	if !ok || data.Cleared != 4 {
+		t.Fatalf("clear all returned %#v, want 4 cleared", out)
+	}
+	if got := len(svc.props.List()) + len(svc.props.ListUnroutes()); got != 0 {
+		t.Fatalf("proposals after clear all = %d, want 0", got)
+	}
+	rules := svc.Snapshot().State.Rules
+	if len(rules) != 1 || rules[0].ID != added.Rule.ID || rules[0].Host != "keep.example" {
+		t.Fatalf("rules after clear all = %+v, want the untouched keep.example rule", rules)
+	}
+	if _, ok := routing.Match(rules, keepDst); !ok {
+		t.Fatal("clear all removed an approved rule from routing")
+	}
+
+	out, err = svc.Handle(ctx, Request{Op: OpProposalsClearAll})
+	if err != nil {
+		t.Fatalf("second clear all: %v", err)
+	}
+	if data, ok := out.(ProposalStatusData); !ok || data.Cleared != 0 {
+		t.Fatalf("second clear all returned %#v, want 0 cleared", out)
+	}
+}
+
 // TestAcceptProposalDomainSuffix covers the tray's "Accept as domain suffix"
 // request end to end through the protocol handler: one suffix rule for the
 // proposal hostname, the proposal consumed, and a replay refused without a

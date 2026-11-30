@@ -318,6 +318,17 @@ func TestProposalRejectRecheckAndClearReachTheSocketOnce(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Cleared 2 proposals" {
 		t.Fatalf("last action after clear = %q", got)
 	}
+
+	res, err = s.ctl.Trigger(ctx, ActionProposalsClearAll, Target{})
+	if err != nil || res.Status != ResultCompleted {
+		t.Fatalf("clear all = %+v, %v", res, err)
+	}
+	if s.caller.countOp(control.OpProposalsClearAll) != 1 {
+		t.Fatal("clear all did not reach the socket once")
+	}
+	if got := s.ctl.View().LastAction; got != "Cleared 5 proposals" {
+		t.Fatalf("last action after clear all = %q", got)
+	}
 }
 
 func TestMaliciousProposalAndRuleIDsStayOutOfKeysAndLabels(t *testing.T) {

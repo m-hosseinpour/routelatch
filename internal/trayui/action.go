@@ -24,6 +24,7 @@ const (
 	ActionProposalReject
 	ActionProposalRecheck
 	ActionProposalsClear
+	ActionProposalsClearAll
 	ActionRuleRemove
 	ActionPoolSelectAuto
 	ActionPoolSelect
@@ -65,6 +66,7 @@ var allActions = []Action{
 	ActionProposalReject,
 	ActionProposalRecheck,
 	ActionProposalsClear,
+	ActionProposalsClearAll,
 	ActionRuleRemove,
 	ActionPoolSelectAuto,
 	ActionPoolSelect,
@@ -120,6 +122,8 @@ func (a Action) String() string {
 		return "proposal.recheck"
 	case ActionProposalsClear:
 		return "proposals.clear"
+	case ActionProposalsClearAll:
+		return "proposals.clear-all"
 	case ActionRuleRemove:
 		return "rule.remove"
 	case ActionPoolSelectAuto:
@@ -204,7 +208,7 @@ const (
 func kindOf(a Action) actionKind {
 	switch a {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening,
-		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear,
+		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
 		ActionRuleRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
@@ -255,6 +259,8 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpProposalsRecheck, ID: string(t.ProposalID)}, true
 	case ActionProposalsClear:
 		return control.Request{Op: control.OpProposalsClear}, true
+	case ActionProposalsClearAll:
+		return control.Request{Op: control.OpProposalsClearAll}, true
 	case ActionRuleRemove:
 		return control.Request{Op: control.OpRulesRemove, ID: string(t.RuleID)}, true
 	case ActionPoolSelectAuto:

@@ -166,7 +166,16 @@ func (c *cli) proposals(ctx context.Context, args []string) int {
 		}
 		return c.call(ctx, control.Request{Op: control.OpProposalsRecheck, ID: args[1]})
 	case "clear":
-		return c.call(ctx, control.Request{Op: control.OpProposalsClear})
+		fs := c.newFlags("proposals clear")
+		all := fs.Bool("all", false, "remove every proposal, including pending")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+			return c.localFailure("proposals clear", usageErr("proposals clear takes no arguments; use --all to remove every proposal"))
+		}
+		op := control.OpProposalsClear
+		if *all {
+			op = control.OpProposalsClearAll
+		}
+		return c.call(ctx, control.Request{Op: op})
 	default:
 		return c.localFailure("proposals", usageErr(helpUnknownMessage("proposals", args[0])))
 	}

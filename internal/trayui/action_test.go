@@ -45,6 +45,7 @@ func TestActionRequestTable(t *testing.T) {
 		{ActionProposalReject, control.Request{Op: control.OpProposalsReject, ID: string(id)}},
 		{ActionProposalRecheck, control.Request{Op: control.OpProposalsRecheck, ID: string(id)}},
 		{ActionProposalsClear, control.Request{Op: control.OpProposalsClear}},
+		{ActionProposalsClearAll, control.Request{Op: control.OpProposalsClearAll}},
 		{ActionRuleRemove, control.Request{Op: control.OpRulesRemove, ID: string(rule)}},
 		{ActionPoolSelectAuto, control.Request{Op: control.OpPoolSelect, ID: "auto"}},
 		{ActionPoolSelect, control.Request{Op: control.OpPoolSelect, ID: string(exit)}},

@@ -570,6 +570,40 @@ func TestPoolRerankJSONShape(t *testing.T) {
 	}
 }
 
+func TestCLIProposalsClearAllParsesAndIsDocumented(t *testing.T) {
+	dir := t.TempDir()
+	help := runCLI(t, dir, "help", "proposals", "clear")
+	if help.code != 0 {
+		t.Fatalf("help proposals clear exit = %d", help.code)
+	}
+	if !strings.Contains(help.stderr, "--all") {
+		t.Fatalf("help proposals clear does not document --all:\n%s", help.stderr)
+	}
+
+	// Without a service both forms fail at the same command, so a successful
+	// parse is visible as the documented stopped exit rather than a usage exit.
+	for _, args := range [][]string{
+		{"proposals", "clear"},
+		{"proposals", "clear", "--all"},
+	} {
+		got := runCLI(t, dir, args...)
+		if got.code != 3 || got.env.Error == nil || got.env.Error.Kind != contract.Stopped {
+			t.Fatalf("%v = %d %+v, want stopped exit 3", args, got.code, got.env)
+		}
+		if got.env.Command != "proposals clear" {
+			t.Fatalf("%v command = %q, want proposals clear", args, got.env.Command)
+		}
+	}
+	for _, args := range [][]string{
+		{"proposals", "clear", "--bogus"},
+		{"proposals", "clear", "extra"},
+	} {
+		if got := runCLI(t, dir, args...); got.code != 2 {
+			t.Fatalf("%v exit = %d, want usage 2", args, got.code)
+		}
+	}
+}
+
 func TestCLIProposalsListWithoutServiceExplainsMemoryOnlyHistory(t *testing.T) {
 	dir := t.TempDir()
 	got := runCLI(t, dir, "proposals", "list")

@@ -149,6 +149,58 @@ func TestClearKeepsRetainedDecidedProposal(t *testing.T) {
 	}
 }
 
+func TestClearAllRemovesEveryStatusAndIsIdempotent(t *testing.T) {
+	r, c := newTestRegistry()
+	expired, _, _ := r.Upsert(domain("expired.example", 443), refused("expired.example:443", c.t), "")
+	c.t = c.t.Add(contract.ProposalRetention + time.Second)
+	if n := r.Expire(); n != 1 {
+		t.Fatalf("expired count = %d, want 1", n)
+	}
+
+	pending, _, _ := r.Upsert(domain("pending.example", 443), refused("pending.example:443", c.t), "")
+	rejected, _, _ := r.Upsert(domain("rejected.example", 443), refused("rejected.example:443", c.t), "")
+	if err := r.Reject(rejected.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	accepted, _, _ := r.Upsert(domain("accepted.example", 443), refused("accepted.example:443", c.t), "")
+	if _, err := r.Accept(accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.SuggestUnroute("r-1", domain("rule.example", 443), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(r.listAll()); got != 5 {
+		t.Fatalf("entries = %d, want pending, rejected, accepted, expired and one unroute", got)
+	}
+
+	if n := r.ClearAll(); n != 5 {
+		t.Fatalf("ClearAll removed %d entries, want 5", n)
+	}
+	if got := len(r.listAll()); got != 0 {
+		t.Fatalf("entries after ClearAll = %d, want 0", got)
+	}
+	for _, id := range []contract.ProposalID{pending.ID, rejected.ID, accepted.ID, expired.ID} {
+		if _, ok := r.Get(id); ok {
+			t.Fatalf("proposal %s survived ClearAll", id)
+		}
+	}
+	if got := len(r.ListUnroutes()); got != 0 {
+		t.Fatalf("unroutes after ClearAll = %d, want 0", got)
+	}
+	if n := r.ClearAll(); n != 0 {
+		t.Fatalf("second ClearAll removed %d entries, want 0", n)
+	}
+
+	// The existing Clear keeps pending entries and still respects retention.
+	fresh, _, _ := r.Upsert(domain("fresh.example", 443), refused("fresh.example:443", c.t), "")
+	if n := r.Clear(); n != 0 {
+		t.Fatalf("Clear removed %d live pending proposals", n)
+	}
+	if _, ok := r.Get(fresh.ID); !ok {
+		t.Fatal("Clear removed a live pending proposal")
+	}
+}
+
 func TestEvidenceValidationRejectsRequestMaterial(t *testing.T) {
 	r, c := newTestRegistry()
 	bad := refused("https://user:pass@example.com/p?token=secret", c.t)

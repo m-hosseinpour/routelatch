@@ -42,6 +42,7 @@ func menuChoices() []menuChoice {
 		{"proposals.reject", "Reject a proposal"},
 		{"proposals.recheck", "Recheck a proposal"},
 		{"proposals.clear", "Clear decided proposals"},
+		{"proposals.clear_all", "Clear all proposals"},
 		{"config.get", "Show configuration"},
 		{"config.set", "Change a configuration value"},
 		{"config.path", "Show data paths"},
@@ -115,6 +116,8 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"proposals", "recheck", operand}, true
 	case "proposals.clear":
 		return []string{"proposals", "clear"}, true
+	case "proposals.clear_all":
+		return []string{"proposals", "clear", "--all"}, true
 	case "config.get":
 		return []string{"config", "get"}, true
 	case "config.path":
@@ -281,6 +284,11 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		return menuCommand(key, id, "", "")
 	case "proposals.clear":
 		if !c.confirm(ctx, "Clear decided and expired proposals?") {
+			return nil, false
+		}
+		return menuCommand(key, "", "", "")
+	case "proposals.clear_all":
+		if !c.confirm(ctx, "Clear ALL proposals, including pending ones? Approved rules are not removed.") {
 			return nil, false
 		}
 		return menuCommand(key, "", "", "")

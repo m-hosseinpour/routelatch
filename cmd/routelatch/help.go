@@ -353,8 +353,11 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "proposals clear",
-		summary: "clear decided and expired proposals",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals clear"},
+		summary: "clear decided and expired proposals, or all proposals with --all",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals clear [--all]"},
+		flags: []helpField{
+			{"--all", "remove every proposal, including pending ones, without waiting for retention (default: off)"},
+		},
 	},
 	{
 		path:    "config",

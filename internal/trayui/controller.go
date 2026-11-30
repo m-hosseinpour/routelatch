@@ -848,7 +848,7 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 		c.applyDesktop(desktopFromData(data))
 		message = "Desktop status refreshed"
-	case ActionProposalsClear:
+	case ActionProposalsClear, ActionProposalsClearAll:
 		var data control.ProposalStatusData
 		if err := decodeData(env, &data); err == nil {
 			message = fmt.Sprintf("Cleared %d proposals", data.Cleared)

@@ -257,7 +257,7 @@ func TestStoppedDisablesDynamicAndMutationActions(t *testing.T) {
 	s := newSetup(t, fx, nil)
 	view := s.ctl.View()
 	for _, key := range []string{
-		"mode.stop", "proposals.clear", "rules.r-000.remove",
+		"mode.stop", "proposals.clear", "proposals.clear_all", "rules.r-000.remove",
 		"pool.auto", "pool.refresh", "pool.rerank", "pool.scan", "pool.test.first20",
 		"desktop.set", "diagnostics.doctor",
 	} {
@@ -393,6 +393,24 @@ func TestDiagnosticsDisabledOnlyDisablesProposalDecisions(t *testing.T) {
 	}
 	if n, _ := findNode(view.Root, "proposals.clear"); !n.Enabled {
 		t.Fatal("clear must stay available")
+	}
+	if n, ok := findNode(view.Root, "proposals.clear_all"); !ok || !n.Enabled || n.Action != ActionProposalsClearAll {
+		t.Fatalf("clear all = %+v, want an enabled all-clear action", n)
+	}
+}
+
+func TestProposalsClearAllNeedsKnownLists(t *testing.T) {
+	s := newSetup(t, newFixture(), nil)
+	s.caller.setFail(control.OpProposalsList, contract.ExternalToolFailed, "list failed")
+	if err := s.ctl.RefreshLists(context.Background()); err == nil {
+		t.Fatal("expected the list refresh to fail")
+	}
+	view := s.ctl.View()
+	if n, ok := findNode(view.Root, "proposals.clear_all"); !ok || n.Enabled {
+		t.Fatalf("clear all = %+v, want it disabled while lists are unknown", n)
+	}
+	if n, ok := findNode(view.Root, "proposals.clear"); !ok || n.Enabled {
+		t.Fatalf("clear = %+v, want it disabled while lists are unknown", n)
 	}
 }
 
