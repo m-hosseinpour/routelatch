@@ -1,0 +1,5 @@
+$ go test -count=1 -race ./internal/engine ./internal/frontend ./internal/control ./internal/tun
+ok  	routelatch/internal/engine	31.958s
+ok  	routelatch/internal/frontend	5.766s
+ok  	routelatch/internal/control	4.333s
+ok  	routelatch/internal/tun	2.564s

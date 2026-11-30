@@ -1,0 +1,217 @@
+$ go test -count=1 -v ./internal/engine -run 'TestUDP|TestSocks5UDP|TestHysteria2UDP|TestQUICSniffer|TestSniffedHostValidation'
+=== RUN   TestQUICSnifferProvenDomains
+=== RUN   TestQUICSnifferProvenDomains/v1
+=== RUN   TestQUICSnifferProvenDomains/v2
+=== RUN   TestQUICSnifferProvenDomains/draft29
+--- PASS: TestQUICSnifferProvenDomains (0.00s)
+    --- PASS: TestQUICSnifferProvenDomains/v1 (0.00s)
+    --- PASS: TestQUICSnifferProvenDomains/v2 (0.00s)
+    --- PASS: TestQUICSnifferProvenDomains/draft29 (0.00s)
+=== RUN   TestQUICSnifferSplitClientHello
+=== RUN   TestQUICSnifferSplitClientHello/parts_2
+=== RUN   TestQUICSnifferSplitClientHello/parts_3
+=== RUN   TestQUICSnifferSplitClientHello/parts_4
+--- PASS: TestQUICSnifferSplitClientHello (0.00s)
+    --- PASS: TestQUICSnifferSplitClientHello/parts_2 (0.00s)
+    --- PASS: TestQUICSnifferSplitClientHello/parts_3 (0.00s)
+    --- PASS: TestQUICSnifferSplitClientHello/parts_4 (0.00s)
+=== RUN   TestQUICSnifferOutOfOrderCrypto
+--- PASS: TestQUICSnifferOutOfOrderCrypto (0.00s)
+=== RUN   TestQUICSnifferECHIsIPOnly
+--- PASS: TestQUICSnifferECHIsIPOnly (0.00s)
+=== RUN   TestQUICSnifferRejectsNonIdentities
+=== RUN   TestQUICSnifferRejectsNonIdentities/not_quic
+=== RUN   TestQUICSnifferRejectsNonIdentities/unknown_version
+=== RUN   TestQUICSnifferRejectsNonIdentities/no_sni
+=== RUN   TestQUICSnifferRejectsNonIdentities/sni_is_an_ip_literal
+=== RUN   TestQUICSnifferRejectsNonIdentities/sni_trailing_dot
+=== RUN   TestQUICSnifferRejectsNonIdentities/sni_bad_label
+=== RUN   TestQUICSnifferRejectsNonIdentities/sni_non_ascii
+=== RUN   TestQUICSnifferRejectsNonIdentities/truncated_initial
+--- PASS: TestQUICSnifferRejectsNonIdentities (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/not_quic (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/unknown_version (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/no_sni (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/sni_is_an_ip_literal (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/sni_trailing_dot (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/sni_bad_label (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/sni_non_ascii (0.00s)
+    --- PASS: TestQUICSnifferRejectsNonIdentities/truncated_initial (0.00s)
+=== RUN   TestQUICSnifferCoalescedZeroRTT
+--- PASS: TestQUICSnifferCoalescedZeroRTT (0.00s)
+=== RUN   TestQUICSnifferDatagramBudget
+--- PASS: TestQUICSnifferDatagramBudget (0.00s)
+=== RUN   TestQUICSnifferByteBudget
+--- PASS: TestQUICSnifferByteBudget (0.00s)
+=== RUN   TestQUICSnifferDeadline
+--- PASS: TestQUICSnifferDeadline (0.00s)
+=== RUN   TestQUICSnifferFinishKeepsProvenDomain
+--- PASS: TestQUICSnifferFinishKeepsProvenDomain (0.00s)
+=== RUN   TestQUICSnifferPaddedDatagram
+--- PASS: TestQUICSnifferPaddedDatagram (0.00s)
+=== RUN   TestSniffedHostValidation
+--- PASS: TestSniffedHostValidation (0.00s)
+=== RUN   TestUDPCapabilityCacheTTLSizeAndIsolation
+--- PASS: TestUDPCapabilityCacheTTLSizeAndIsolation (0.00s)
+=== RUN   TestUDPStaticGapMatrix
+=== RUN   TestUDPStaticGapMatrix/vless_raw
+=== RUN   TestUDPStaticGapMatrix/vless_ws
+=== RUN   TestUDPStaticGapMatrix/vless_grpc
+=== RUN   TestUDPStaticGapMatrix/vless_xhttp
+=== RUN   TestUDPStaticGapMatrix/vless_vision_443
+=== RUN   TestUDPStaticGapMatrix/vless_vision_8443
+=== RUN   TestUDPStaticGapMatrix/vless_vision_udp443
+=== RUN   TestUDPStaticGapMatrix/vless_vision_udp443_8443
+=== RUN   TestUDPStaticGapMatrix/trojan_tls
+=== RUN   TestUDPStaticGapMatrix/trojan_xhttp
+=== RUN   TestUDPStaticGapMatrix/socks5
+=== RUN   TestUDPStaticGapMatrix/hysteria2
+=== RUN   TestUDPStaticGapMatrix/http
+--- PASS: TestUDPStaticGapMatrix (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_raw (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_ws (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_grpc (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_xhttp (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_vision_443 (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_vision_8443 (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_vision_udp443 (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/vless_vision_udp443_8443 (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/trojan_tls (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/trojan_xhttp (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/socks5 (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/hysteria2 (0.00s)
+    --- PASS: TestUDPStaticGapMatrix/http (0.00s)
+=== RUN   TestUDPVisionUDP443ReachesTheCorePath
+--- PASS: TestUDPVisionUDP443ReachesTheCorePath (0.00s)
+=== RUN   TestUDPHysteria2WithoutSidecarIsBlockedCapability
+--- PASS: TestUDPHysteria2WithoutSidecarIsBlockedCapability (0.00s)
+=== RUN   TestUDPCapabilityRejectionEvidence
+--- PASS: TestUDPCapabilityRejectionEvidence (0.00s)
+=== RUN   TestUDPFlowExplicitRejectionCachesCapability
+--- PASS: TestUDPFlowExplicitRejectionCachesCapability (0.00s)
+=== RUN   TestUDPFlowAmbiguousFailureDoesNotCache
+--- PASS: TestUDPFlowAmbiguousFailureDoesNotCache (0.01s)
+=== RUN   TestUDPFlowTrackedTransportFailureIsUnreachable
+--- PASS: TestUDPFlowTrackedTransportFailureIsUnreachable (0.00s)
+=== RUN   TestUDPPayloadCapCounting
+=== RUN   TestUDPPayloadCapCounting/ipv4
+=== RUN   TestUDPPayloadCapCounting/ipv6
+=== RUN   TestUDPPayloadCapCounting/domain
+--- PASS: TestUDPPayloadCapCounting (0.00s)
+    --- PASS: TestUDPPayloadCapCounting/ipv4 (0.00s)
+    --- PASS: TestUDPPayloadCapCounting/ipv6 (0.00s)
+    --- PASS: TestUDPPayloadCapCounting/domain (0.00s)
+=== RUN   TestUDPFlowDeadlineTearsDown
+--- PASS: TestUDPFlowDeadlineTearsDown (0.07s)
+=== RUN   TestUDPFlowLoopbackEcho
+--- PASS: TestUDPFlowLoopbackEcho (0.02s)
+=== RUN   TestUDPFlowCloseIsRedactedAndIdempotent
+--- PASS: TestUDPFlowCloseIsRedactedAndIdempotent (0.00s)
+=== RUN   TestUDPCountersSet
+--- PASS: TestUDPCountersSet (0.00s)
+=== RUN   TestHysteria2UDPUsesSidecarHandoff
+--- PASS: TestHysteria2UDPUsesSidecarHandoff (0.00s)
+=== RUN   TestHysteria2UDPRefusalMapsToBlockedCapability
+--- PASS: TestHysteria2UDPRefusalMapsToBlockedCapability (0.00s)
+=== RUN   TestHysteria2UDPSidecarDownMapsToBlockedCapability
+=== RUN   TestHysteria2UDPSidecarDownMapsToBlockedCapability/no_handoff
+=== RUN   TestHysteria2UDPSidecarDownMapsToBlockedCapability/process_gone
+--- PASS: TestHysteria2UDPSidecarDownMapsToBlockedCapability (0.00s)
+    --- PASS: TestHysteria2UDPSidecarDownMapsToBlockedCapability/no_handoff (0.00s)
+    --- PASS: TestHysteria2UDPSidecarDownMapsToBlockedCapability/process_gone (0.00s)
+=== RUN   TestHysteria2UDPRealSidecarBinary
+--- PASS: TestHysteria2UDPRealSidecarBinary (0.08s)
+=== RUN   TestSocks5UDPExitDomainTargetAndSizes
+--- PASS: TestSocks5UDPExitDomainTargetAndSizes (0.00s)
+=== RUN   TestSocks5UDPExitAuthenticatedAssociation
+--- PASS: TestSocks5UDPExitAuthenticatedAssociation (0.00s)
+=== RUN   TestSocks5UDPExitIPv4PayloadSizes
+--- PASS: TestSocks5UDPExitIPv4PayloadSizes (0.00s)
+=== RUN   TestSocks5UDPExitIPv6Target
+--- PASS: TestSocks5UDPExitIPv6Target (0.00s)
+=== RUN   TestSocks5UDPExitWildcardBND
+--- PASS: TestSocks5UDPExitWildcardBND (0.00s)
+=== RUN   TestSocks5UDPExitFRAGDroppedAndCounted
+--- PASS: TestSocks5UDPExitFRAGDroppedAndCounted (0.00s)
+=== RUN   TestSocks5UDPExitIgnoresNonRelaySource
+--- PASS: TestSocks5UDPExitIgnoresNonRelaySource (0.00s)
+=== RUN   TestSocks5UDPExitRefusalCachesCapability
+--- PASS: TestSocks5UDPExitRefusalCachesCapability (0.00s)
+=== RUN   TestSocks5UDPExitMalformedReplyDoesNotCache
+--- PASS: TestSocks5UDPExitMalformedReplyDoesNotCache (0.00s)
+=== RUN   TestSocks5UDPExitDeadlinesAndRedaction
+--- PASS: TestSocks5UDPExitDeadlinesAndRedaction (0.03s)
+=== RUN   TestSocks5UDPBypassReachesControlAndRelay
+--- PASS: TestSocks5UDPBypassReachesControlAndRelay (0.00s)
+=== RUN   TestSocks5UDPLoopbackRelaySkipsBypass
+--- PASS: TestSocks5UDPLoopbackRelaySkipsBypass (0.00s)
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x01
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x02
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x03
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x04
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x05
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x06
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x07
+=== RUN   TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x08
+--- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals (0.01s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x01 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x02 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x03 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x04 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x05 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x06 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x07 (0.00s)
+    --- PASS: TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals/0x08 (0.00s)
+=== RUN   TestHysteria2UDPCancellationMapsToCanceled
+--- PASS: TestHysteria2UDPCancellationMapsToCanceled (0.00s)
+=== RUN   TestSocks5UDPReadBufferBound
+--- PASS: TestSocks5UDPReadBufferBound (0.00s)
+=== RUN   TestUDPFlowThroughPinnedCore
+=== RUN   TestUDPFlowThroughPinnedCore/vless
+=== RUN   TestUDPFlowThroughPinnedCore/trojan
+--- PASS: TestUDPFlowThroughPinnedCore (0.07s)
+    --- PASS: TestUDPFlowThroughPinnedCore/vless (0.04s)
+    --- PASS: TestUDPFlowThroughPinnedCore/trojan (0.03s)
+=== RUN   TestUDPTransportMatrix
+=== RUN   TestUDPTransportMatrix/vless/raw/ipv4
+=== RUN   TestUDPTransportMatrix/vless/raw/ipv6
+=== RUN   TestUDPTransportMatrix/vless/tls/ipv4
+=== RUN   TestUDPTransportMatrix/vless/tls/ipv6
+=== RUN   TestUDPTransportMatrix/vless/ws/ipv4
+=== RUN   TestUDPTransportMatrix/vless/ws/ipv6
+=== RUN   TestUDPTransportMatrix/vless/grpc/ipv4
+=== RUN   TestUDPTransportMatrix/vless/grpc/ipv6
+=== RUN   TestUDPTransportMatrix/trojan/raw/ipv4
+=== RUN   TestUDPTransportMatrix/trojan/raw/ipv6
+=== RUN   TestUDPTransportMatrix/trojan/tls/ipv4
+=== RUN   TestUDPTransportMatrix/trojan/tls/ipv6
+=== RUN   TestUDPTransportMatrix/trojan/ws/ipv4
+=== RUN   TestUDPTransportMatrix/trojan/ws/ipv6
+=== RUN   TestUDPTransportMatrix/trojan/grpc/ipv4
+=== RUN   TestUDPTransportMatrix/trojan/grpc/ipv6
+--- PASS: TestUDPTransportMatrix (0.59s)
+    --- PASS: TestUDPTransportMatrix/vless/raw/ipv4 (0.03s)
+    --- PASS: TestUDPTransportMatrix/vless/raw/ipv6 (0.03s)
+    --- PASS: TestUDPTransportMatrix/vless/tls/ipv4 (0.05s)
+    --- PASS: TestUDPTransportMatrix/vless/tls/ipv6 (0.04s)
+    --- PASS: TestUDPTransportMatrix/vless/ws/ipv4 (0.03s)
+    --- PASS: TestUDPTransportMatrix/vless/ws/ipv6 (0.04s)
+    --- PASS: TestUDPTransportMatrix/vless/grpc/ipv4 (0.04s)
+    --- PASS: TestUDPTransportMatrix/vless/grpc/ipv6 (0.03s)
+    --- PASS: TestUDPTransportMatrix/trojan/raw/ipv4 (0.03s)
+    --- PASS: TestUDPTransportMatrix/trojan/raw/ipv6 (0.04s)
+    --- PASS: TestUDPTransportMatrix/trojan/tls/ipv4 (0.04s)
+    --- PASS: TestUDPTransportMatrix/trojan/tls/ipv6 (0.05s)
+    --- PASS: TestUDPTransportMatrix/trojan/ws/ipv4 (0.04s)
+    --- PASS: TestUDPTransportMatrix/trojan/ws/ipv6 (0.04s)
+    --- PASS: TestUDPTransportMatrix/trojan/grpc/ipv4 (0.03s)
+    --- PASS: TestUDPTransportMatrix/trojan/grpc/ipv6 (0.03s)
+=== RUN   TestUDPVisionUDP443Fixture
+--- PASS: TestUDPVisionUDP443Fixture (0.04s)
+=== RUN   TestUDPVisionOn443IsCapabilityGap
+--- PASS: TestUDPVisionOn443IsCapabilityGap (0.00s)
+=== RUN   TestUDPFlowUnknownExitIsPoolUnavailable
+--- PASS: TestUDPFlowUnknownExitIsPoolUnavailable (0.00s)
+PASS
+ok  	routelatch/internal/engine	0.972s

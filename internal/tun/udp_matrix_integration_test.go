@@ -1264,6 +1264,44 @@ func TestTunEngineUDPMatrix(t *testing.T) {
 			status.Tun.EngineDown.Count)
 	})
 
+	// ---- tun off/on with an active UDP flow: coverage removal is a real stop,
+	// not a mode switch, and a fresh coverage session still carries UDP ----
+	t.Run("tun/disable-enable-active-flow", func(t *testing.T) {
+		active := matrixAppSocket(t, matrixFlowAddr)
+		sendMarker(t, active, "tun-active")
+		peer.waitSink(t, "B", "tun-active", 3*time.Second)
+
+		if err := client.Disable(context.Background()); err != nil {
+			t.Fatalf("disable: %v", err)
+		}
+		select {
+		case <-tunWait:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the TUN helper did not exit after disable")
+		}
+		waitLink(t, false, 5*time.Second)
+		t.Logf("tun off with an active UDP flow stopped coverage and the helper exited")
+
+		tunCmd, tunWait = startTunHelperProcess(t, cfgPath, socketPath, leasePath, tunLog)
+		waitService(t, client, "off", 20*time.Second)
+		if err := client.Enable(context.Background()); err != nil {
+			t.Fatalf("re-enable: %v", err)
+		}
+		waitService(t, client, "on", 20*time.Second)
+		waitLink(t, true, 5*time.Second)
+		addMatrixRoutes(t)
+		eng.waitStatus(func(st matrixStatus) bool {
+			return st.Tun != nil && st.Tun.State == contract.TunOn &&
+				st.Tun.UDP == contract.TunUDPProxied
+		}, 10*time.Second)
+
+		fresh := matrixAppSocket(t, matrixFlowAddr)
+		sendMarker(t, fresh, "tun-reon")
+		peer.waitSink(t, "B", "tun-reon", 3*time.Second)
+		peer.assertSinkAbsent(t, "A", "tun-reon", 250*time.Millisecond)
+		t.Logf("tun on after the stop carried a fresh UDP flow through the pool again")
+	})
+
 	after, err := os.ReadFile("/etc/resolv.conf")
 	if err != nil {
 		t.Fatal(err)

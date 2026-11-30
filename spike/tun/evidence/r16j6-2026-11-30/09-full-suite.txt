@@ -1,0 +1,28 @@
+$ go test -count=1 ./...
+ok  	routelatch/cmd/routelatch	2.293s
+ok  	routelatch/internal/acceptance	118.459s
+ok  	routelatch/internal/app	18.988s
+ok  	routelatch/internal/autostart	0.021s
+ok  	routelatch/internal/conns	0.124s
+ok  	routelatch/internal/contract	0.003s
+ok  	routelatch/internal/control	1.560s
+ok  	routelatch/internal/diagnostics	0.050s
+ok  	routelatch/internal/egress	0.004s
+ok  	routelatch/internal/engine	11.866s
+ok  	routelatch/internal/frontend	4.514s
+ok  	routelatch/internal/imports	0.035s
+ok  	routelatch/internal/instance	0.013s
+ok  	routelatch/internal/licensing	0.014s
+ok  	routelatch/internal/platform	0.018s
+ok  	routelatch/internal/pool	0.012s
+ok  	routelatch/internal/probes	0.964s
+ok  	routelatch/internal/proposals	0.012s
+ok  	routelatch/internal/routing	0.007s
+ok  	routelatch/internal/service	0.016s
+ok  	routelatch/internal/singbox	0.117s
+ok  	routelatch/internal/store	0.015s
+ok  	routelatch/internal/systemd	0.004s
+ok  	routelatch/internal/trayui	1.069s
+ok  	routelatch/internal/tun	1.462s
+ok  	routelatch/internal/tun/setup	0.019s
+?   	routelatch/spike/tun/r16i/dnssrv	[no test files]

@@ -1,0 +1,9 @@
+# Non-privileged checks, same overlay build
+$ gofmt -l internal cmd
+[exit 0]
+$ go build ./...
+[exit 0]
+$ go vet ./...
+[exit 0]
+
+# Note: gofmt -l printed nothing.

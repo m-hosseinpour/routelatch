@@ -1,0 +1,43 @@
+$ go test -count=1 -v ./internal/acceptance -run 'TestA05D21Canary|TestA12Forwarding'
+=== RUN   TestA05D21Canary
+PASS A05  an unapproved canary destination fails direct (HTTP 502) without a rule or pool exit
+    main_test.go:76: PASS A05 an unapproved canary destination fails direct (HTTP 502) without a rule or pool exit
+PASS A05  the automatic diagnostic probe produced a pending in-memory proposal that proposals list shows live
+    main_test.go:76: PASS A05 the automatic diagnostic probe produced a pending in-memory proposal that proposals list shows live
+PASS A05  reject leaves the proposal rejected (recheck exit 6) and creates no rule
+    main_test.go:76: PASS A05 reject leaves the proposal rejected (recheck exit 6) and creates no rule
+PASS A05  a mode switch and a backup ran with the canary only in memory (backup ref state-20261130T033638.604277466Z.json)
+    main_test.go:76: PASS A05 a mode switch and a backup ran with the canary only in memory (backup ref state-20261130T033638.604277466Z.json)
+PASS A05  after a restart proposals list is empty: the automatic proposal existed only in process memory (D21)
+    main_test.go:76: PASS A05 after a restart proposals list is empty: the automatic proposal existed only in process memory (D21)
+PASS A05  the unapproved canary appears in no file under the temp HOME/XDG tree (state, config, backup, log/rotations, locks)
+    main_test.go:76: PASS A05 the unapproved canary appears in no file under the temp HOME/XDG tree (state, config, backup, log/rotations, locks)
+PASS A05  the canary appears in no captured service stdout/stderr (only the live proposals view names it)
+    main_test.go:76: PASS A05 the canary appears in no captured service stdout/stderr (only the live proposals view names it)
+PASS A05  an approved canary appears in the user's approved rules (rule r-8b0b4bc3c08ebca489c0ee85)
+    main_test.go:76: PASS A05 an approved canary appears in the user's approved rules (rule r-8b0b4bc3c08ebca489c0ee85)
+PASS A05  the approved canary appears only in the approved rule set (/tmp/TestA05D21Canary911538031/001/home/d21-approved/state.json), not in the log, config, backups or locks
+    main_test.go:76: PASS A05 the approved canary appears only in the approved rule set (/tmp/TestA05D21Canary911538031/001/home/d21-approved/state.json), not in the log, config, backups or locks
+PASS A05  the approved canary appears in no captured service stdout/stderr
+    main_test.go:76: PASS A05 the approved canary appears in no captured service stdout/stderr
+--- PASS: TestA05D21Canary (0.83s)
+=== RUN   TestA12Forwarding
+PASS A12  HEAD is forwarded and returns the origin headers with no body (Content-Length 12, X-RL-Method HEAD)
+    main_test.go:76: PASS A12 HEAD is forwarded and returns the origin headers with no body (Content-Length 12, X-RL-Method HEAD)
+PASS A12  POST with a body is forwarded byte for byte (origin received the declared 10 bytes)
+    main_test.go:76: PASS A12 POST with a body is forwarded byte for byte (origin received the declared 10 bytes)
+PASS A12  a chunked request body is forwarded with its framing intact (origin saw chunked abcdef)
+    main_test.go:76: PASS A12 a chunked request body is forwarded with its framing intact (origin saw chunked abcdef)
+PASS A12  a streaming response reaches the client before the origin finishes (first 5 bytes at 501ms before the origin end)
+    main_test.go:76: PASS A12 a streaming response reaches the client before the origin finishes (first 5 bytes at 501ms before the origin end)
+PASS A12  an unbounded stream is forwarded incrementally (64 KiB in 338ms, no length cap)
+    main_test.go:76: PASS A12 an unbounded stream is forwarded incrementally (64 KiB in 338ms, no length cap)
+PASS A12  SOCKS5 UDP ASSOCIATE and BIND are refused with 0x07
+    main_test.go:76: PASS A12 SOCKS5 UDP ASSOCIATE and BIND are refused with 0x07
+PASS A12  the product process owns no UDP socket after the refused UDP ASSOCIATE
+    main_test.go:76: PASS A12 the product process owns no UDP socket after the refused UDP ASSOCIATE
+PASS A12  absolute-form https is refused with exactly 501 and zero upstream accepts/bytes (no MITM); an unsupported scheme is 405/501
+    main_test.go:76: PASS A12 absolute-form https is refused with exactly 501 and zero upstream accepts/bytes (no MITM); an unsupported scheme is 405/501
+--- PASS: TestA12Forwarding (1.08s)
+PASS
+ok  	routelatch/internal/acceptance	3.324s

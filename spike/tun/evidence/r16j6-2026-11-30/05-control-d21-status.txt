@@ -1,0 +1,69 @@
+$ go test -count=1 -v ./internal/control -run 'TestUDP|TestRouteKeep|TestApplyUDPMode|TestConfigSetUDPMode|TestStatus.*UDP|TestTunStatusData|TestStoppedAndAllDirect|TestVisitedDestinationsNeverReachDisk'
+=== RUN   TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart
+--- PASS: TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart (0.00s)
+=== RUN   TestTunStatusDataContractShape
+--- PASS: TestTunStatusDataContractShape (0.00s)
+=== RUN   TestStatusUDPDirectUnexpectedAndMismatch
+--- PASS: TestStatusUDPDirectUnexpectedAndMismatch (0.00s)
+=== RUN   TestStatusUDPEngineDownWindows
+--- PASS: TestStatusUDPEngineDownWindows (0.00s)
+=== RUN   TestStatusUDPOnBlockEngineDownSurvivesRecovery
+--- PASS: TestStatusUDPOnBlockEngineDownSurvivesRecovery (0.00s)
+=== RUN   TestStatusUDPOnBlockEngineDownIsBlockedNotDirect
+--- PASS: TestStatusUDPOnBlockEngineDownIsBlockedNotDirect (0.00s)
+=== RUN   TestTunStatusDataWarningsAreSafe
+--- PASS: TestTunStatusDataWarningsAreSafe (0.00s)
+=== RUN   TestUDPD21CanaryAcrossStateLogBackupStatus
+--- PASS: TestUDPD21CanaryAcrossStateLogBackupStatus (0.00s)
+=== RUN   TestUDPOversizeDirectPolicy
+=== RUN   TestUDPOversizeDirectPolicy/on-fallback/1473
+=== RUN   TestUDPOversizeDirectPolicy/on-fallback/1500
+=== RUN   TestUDPOversizeDirectPolicy/on-block/1473
+=== RUN   TestUDPOversizeDirectPolicy/on-block/1500
+--- PASS: TestUDPOversizeDirectPolicy (0.63s)
+    --- PASS: TestUDPOversizeDirectPolicy/on-fallback/1473 (0.16s)
+    --- PASS: TestUDPOversizeDirectPolicy/on-fallback/1500 (0.16s)
+    --- PASS: TestUDPOversizeDirectPolicy/on-block/1473 (0.16s)
+    --- PASS: TestUDPOversizeDirectPolicy/on-block/1500 (0.16s)
+=== RUN   TestConfigSetUDPModeValidInvalidAndPersists
+--- PASS: TestConfigSetUDPModeValidInvalidAndPersists (0.00s)
+=== RUN   TestConfigSetUDPModeRollsBackOnPersistFailure
+--- PASS: TestConfigSetUDPModeRollsBackOnPersistFailure (0.00s)
+=== RUN   TestConfigSetUDPModeClosesFallbackFlowsLive
+--- PASS: TestConfigSetUDPModeClosesFallbackFlowsLive (0.01s)
+=== RUN   TestStatusUDPCountersOwnerAvailability
+--- PASS: TestStatusUDPCountersOwnerAvailability (0.00s)
+=== RUN   TestStatusShowsUDPModeRollbackMismatch
+--- PASS: TestStatusShowsUDPModeRollbackMismatch (0.00s)
+=== RUN   TestStatusUDPWarningsWindowAndStatics
+--- PASS: TestStatusUDPWarningsWindowAndStatics (0.00s)
+=== RUN   TestUDPDirectWarnOnlyWithCoverage
+--- PASS: TestUDPDirectWarnOnlyWithCoverage (0.00s)
+=== RUN   TestStoppedAndAllDirectDoNotClaimUDPCoverage
+--- PASS: TestStoppedAndAllDirectDoNotClaimUDPCoverage (0.00s)
+=== RUN   TestStatusWarningsDoNotCarryUDPDestinations
+--- PASS: TestStatusWarningsDoNotCarryUDPDestinations (0.00s)
+=== RUN   TestRouteKeepMatchesUDPFallbackReason
+--- PASS: TestRouteKeepMatchesUDPFallbackReason (0.00s)
+=== RUN   TestApplyUDPModeWithoutFrontendAndValidation
+--- PASS: TestApplyUDPModeWithoutFrontendAndValidation (0.00s)
+=== RUN   TestApplyUDPModeReportsFrontendCloses
+--- PASS: TestApplyUDPModeReportsFrontendCloses (0.00s)
+=== RUN   TestUDPWarningsUseFixedWindowAndNoDestination
+--- PASS: TestUDPWarningsUseFixedWindowAndNoDestination (0.00s)
+=== RUN   TestUDPStatusAndStateDoNotExposeDestination
+--- PASS: TestUDPStatusAndStateDoNotExposeDestination (0.00s)
+=== RUN   TestConfigSetUDPModeClearsLoadWarnings
+--- PASS: TestConfigSetUDPModeClearsLoadWarnings (0.00s)
+=== RUN   TestUDPSweepKeepsFallbackFlowByReason
+--- PASS: TestUDPSweepKeepsFallbackFlowByReason (0.00s)
+=== RUN   TestConfigSetUDPModeConfiguresTunBeforePersist
+--- PASS: TestConfigSetUDPModeConfiguresTunBeforePersist (0.00s)
+=== RUN   TestConfigSetUDPModeConfigureFailureKeepsValue
+--- PASS: TestConfigSetUDPModeConfigureFailureKeepsValue (0.00s)
+=== RUN   TestConfigSetUDPModeSkipsConfigureWhenTunOff
+--- PASS: TestConfigSetUDPModeSkipsConfigureWhenTunOff (0.00s)
+=== RUN   TestConfigSetUDPModeOldRuntimeIsUnsupported
+--- PASS: TestConfigSetUDPModeOldRuntimeIsUnsupported (0.00s)
+PASS
+ok  	routelatch/internal/control	0.679s
