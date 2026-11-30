@@ -1039,6 +1039,7 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Request) (string, error) {
 	cursor := 0
 	tested := 0
+	skipped := 0
 	total := 0
 	rows := 0
 	canceled := 0
@@ -1061,15 +1062,23 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 		}
 		total = data.Total
 		tested += data.Tested
-		c.setJobName(j, fmt.Sprintf("pool check %d/%d", tested, total))
-		if data.Next < 0 || data.Tested == 0 || data.Next <= cursor {
+		skipped += data.Skipped
+		c.setJobName(j, fmt.Sprintf("pool check %d/%d", tested+skipped, total))
+		if data.Next < 0 || (data.Tested == 0 && data.Skipped == 0) || data.Next <= cursor {
 			break
 		}
 		cursor = data.Next
 	}
 	// A page that makes no progress or a scan whose every row was canceled did
-	// no useful work; never report it as a completed check.
+	// no useful work; never report it as a completed check. An exit the scan
+	// could not verify is reported, never counted as checked.
 	if total > 0 && tested == 0 {
+		if skipped > 0 {
+			return "", &contract.Failure{
+				Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
+				Message: fmt.Sprintf("pool check verified none of %d exits: %d need a configured egress target", total, skipped),
+			}
+		}
 		return "", &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
 			Message: fmt.Sprintf("pool check stopped without testing any of %d exits", total),
@@ -1080,6 +1089,12 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 			Kind: contract.Canceled, Path: contract.PathPool, Op: "pool.scan",
 			Message: fmt.Sprintf("all %d probe results of the pool check were canceled", canceled),
 		}
+	}
+	if skipped > 0 {
+		if canceled > 0 {
+			return fmt.Sprintf("Pool checked (%d of %d exits; %d unverified, %d probes canceled)", tested, total, skipped, canceled), nil
+		}
+		return fmt.Sprintf("Pool checked (%d of %d exits; %d unverified: no egress target)", tested, total, skipped), nil
 	}
 	if canceled > 0 {
 		return fmt.Sprintf("Pool checked (%d of %d exits; %d probes canceled)", tested, total, canceled), nil

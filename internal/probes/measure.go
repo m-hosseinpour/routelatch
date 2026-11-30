@@ -52,8 +52,10 @@ func (e *Engine) measureTransport(ctx context.Context, req contract.ProbeRequest
 	// A protocol v1 cannot dial is never probed, including a legacy unknown
 	// record for http or an unknown scheme (pool.EffectiveStatus derives it as
 	// unsupported) and a stored hysteria2 gecko record with no obfs password.
+	// A sidecar protocol (hysteria2) has no TCP endpoint to measure: probing it
+	// over TCP would report a healthy QUIC/UDP exit as unreachable and cool it.
 	// An empty protocol keeps its previous handling.
-	if !probeable(rec) {
+	if !transportProbeable(rec) {
 		m.Result.Outcome = contract.OutcomeRejected
 		m.Result.Failure = contract.Unsupported
 		m.Result.Duration = e.opts.Clock().Sub(start)
@@ -95,9 +97,9 @@ func (e *Engine) measureTransport(ctx context.Context, req contract.ProbeRequest
 	return m
 }
 
-// probeable reports whether a transport probe would actually dial the record,
-// matching the guard in measureTransport. Rotation skips the rest so a record
-// that can never gain health cannot hold the front of every batch.
+// probeable reports whether a record can gain health at all, matching the
+// guards in the probe paths. Rotation skips the rest so a record that can never
+// gain health cannot hold the front of every batch.
 func probeable(rec contract.Record) bool {
 	if rec.Status == contract.RecordInvalid || rec.Status == contract.RecordUnsupported {
 		return false
@@ -116,6 +118,14 @@ func probeable(rec contract.Record) bool {
 		return false
 	}
 	return true
+}
+
+// transportProbeable additionally excludes protocols dialed through the
+// sidecar over QUIC/UDP: their TCP port is not their transport endpoint, so a
+// TCP connect (or TLS handshake) is not evidence about the exit. Their honest
+// automatic probe is egress through the pool (docs/contracts.md §5.4, §6.1).
+func transportProbeable(rec contract.Record) bool {
+	return probeable(rec) && !rec.Protocol.RequiresSidecar()
 }
 
 func (e *Engine) measureEgress(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {

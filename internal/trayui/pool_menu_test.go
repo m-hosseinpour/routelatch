@@ -619,6 +619,44 @@ func TestPoolScanJobDoesNotClaimSuccessWhenEveryRowIsCanceled(t *testing.T) {
 	}
 }
 
+// TestPoolScanJobReportsUnverifiedExits keeps the visible check honest: an
+// exit the scan could not verify is reported, never counted as checked.
+func TestPoolScanJobReportsUnverifiedExits(t *testing.T) {
+	fx := newFixture()
+	fx.pool, fx.counts = fixturePool(3)
+	tested := 2
+	fx.scanTested = &tested
+	fx.scanSkipped = 1
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+		t.Fatalf("scan trigger: %v", err)
+	}
+	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
+	if got, want := s.ctl.View().LastAction, "Pool checked (2 of 3 exits; 1 unverified: no egress target)"; got != want {
+		t.Fatalf("last action = %q, want %q", got, want)
+	}
+}
+
+// TestPoolScanJobFailsWhenNoExitCouldBeVerified covers a pool where every exit
+// needs a configured egress target: the check must not report success.
+func TestPoolScanJobFailsWhenNoExitCouldBeVerified(t *testing.T) {
+	fx := newFixture()
+	fx.pool, fx.counts = fixturePool(2)
+	zero := 0
+	fx.scanTested = &zero
+	fx.scanSkipped = 2
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+		t.Fatalf("scan trigger: %v", err)
+	}
+	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
+	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+		t.Fatalf("last action = %q, want a failed check that names the missing target", got)
+	}
+}
+
 func TestPoolScanJobDoesNotClaimSuccessOnZeroProgress(t *testing.T) {
 	fx := newFixture()
 	fx.pool, fx.counts = fixturePool(2)

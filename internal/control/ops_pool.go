@@ -538,12 +538,23 @@ func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, erro
 		kind = contract.ProbeEgress
 	}
 	snap := s.Snapshot()
+	p := pool.Build(snap.State, s.now().UTC())
 	var exits []contract.ExitID
 	if req.ID != "" {
-		exits = []contract.ExitID{contract.ExitID(req.ID)}
+		exit := contract.ExitID(req.ID)
+		if kind == contract.ProbeTransport {
+			if rec, ok := p.Record(exit); ok && rec.Protocol.RequiresSidecar() {
+				return PoolTestData{}, usage("a hysteria2 exit is reached over QUIC/UDP through the sidecar and has no TCP endpoint; test it with an egress target: pool test --exit <id> <host:port>")
+			}
+		}
+		exits = []contract.ExitID{exit}
 	} else {
-		p := pool.Build(snap.State, s.now().UTC())
 		for _, rec := range p.Records() {
+			// Without a target the default list only holds exits a TCP transport
+			// probe can speak for; a sidecar exit would be a false failure.
+			if kind == contract.ProbeTransport && rec.Protocol.RequiresSidecar() {
+				continue
+			}
 			if p.Usable(contract.ExitID(rec.ID)) {
 				exits = append(exits, contract.ExitID(rec.ID))
 			}
@@ -605,11 +616,14 @@ func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, erro
 }
 
 // PoolScanData is one `pool.scan` slice. Next is the cursor for the following
-// call, or -1 when every exit was checked. Tested counts exits attempted, not
-// probes (an exit with a configured target gets a transport and an egress
-// probe). Results carries the same documented rows as `pool test`.
+// call, or -1 when every exit was visited. Tested counts exits actually probed,
+// not probes (an exit with a configured target gets a transport and an egress
+// probe); Skipped counts visited exits that could not be verified honestly and
+// therefore received no probe. Results carries the same documented rows as
+// `pool test`.
 type PoolScanData struct {
 	Tested    int               `json:"tested"`
+	Skipped   int               `json:"skipped,omitempty"`
 	Total     int               `json:"total"`
 	Next      int               `json:"next"`
 	Results   []ProbeTestResult `json:"results,omitempty"`
@@ -674,20 +688,46 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 	results := make([]ProbeTestResult, 0, limit)
 	measurements := make([]probes.Measurement, 0, limit)
 	tested := 0
+	skipped := 0
+	visited := 0
 	end := cursor
-	for end < total && tested < limit && scanCtx.Err() == nil {
+	for end < total && visited < limit && scanCtx.Err() == nil {
 		exit := exits[end]
-		probeCtx, cancel := context.WithTimeout(scanCtx, contract.ProbeTimeout+2*time.Second)
-		m, err := s.prober.RunMeasurement(probeCtx, contract.ProbeRequest{
-			Kind: contract.ProbeTransport, Exit: exit, Trigger: contract.TriggerManual,
-			PolicyVersion: snap.State.PolicyVersion,
-		})
-		cancel()
-		if err != nil {
-			results = append(results, probeErrorResult(exit, contract.ProbeTransport, err))
-		} else {
-			measurements = append(measurements, m)
-			results = append(results, probeResultRow(exit, m))
+		rec, ok := p.Record(exit)
+		if !ok {
+			skipped++
+			visited++
+			end++
+			continue
+		}
+		sidecar := rec.Protocol.RequiresSidecar()
+		if sidecar && len(targets) == 0 {
+			// A hysteria2 exit is QUIC/UDP through the sidecar; its TCP port is
+			// not evidence and a transport probe would falsely cool it. Without
+			// a configured egress target there is no honest probe, so write no
+			// health and do not count the exit as checked.
+			skipped++
+			visited++
+			end++
+			continue
+		}
+		runEgress := sidecar
+		if !sidecar {
+			probeCtx, cancel := context.WithTimeout(scanCtx, contract.ProbeTimeout+2*time.Second)
+			m, err := s.prober.RunMeasurement(probeCtx, contract.ProbeRequest{
+				Kind: contract.ProbeTransport, Exit: exit, Trigger: contract.TriggerManual,
+				PolicyVersion: snap.State.PolicyVersion,
+			})
+			cancel()
+			if err != nil {
+				results = append(results, probeErrorResult(exit, contract.ProbeTransport, err))
+			} else {
+				measurements = append(measurements, m)
+				results = append(results, probeResultRow(exit, m))
+				runEgress = true
+			}
+		}
+		if runEgress {
 			for _, dst := range targets {
 				if scanCtx.Err() != nil {
 					break
@@ -707,6 +747,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 			}
 		}
 		tested++
+		visited++
 		end++
 	}
 
@@ -721,7 +762,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 		return nil
 	})
 	if err != nil {
-		return PoolScanData{Tested: tested, Total: total, Next: -1, Results: results}, err
+		return PoolScanData{Tested: tested, Skipped: skipped, Total: total, Next: -1, Results: results}, err
 	}
 	s.snap.Store(&after)
 	next := end
@@ -729,8 +770,8 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 		next = -1
 	}
 	truncated := next != -1
-	s.logger.Logf(levelInfo, "pool.scan", "tested=%d total=%d next=%d truncated=%t", tested, total, next, truncated)
-	return PoolScanData{Tested: tested, Total: total, Next: next, Results: results, Truncated: truncated}, nil
+	s.logger.Logf(levelInfo, "pool.scan", "tested=%d skipped=%d total=%d next=%d truncated=%t", tested, skipped, total, next, truncated)
+	return PoolScanData{Tested: tested, Skipped: skipped, Total: total, Next: next, Results: results, Truncated: truncated}, nil
 }
 
 func probeResultRow(exit contract.ExitID, m probes.Measurement) ProbeTestResult {

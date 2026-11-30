@@ -106,6 +106,12 @@ type Engine struct {
 	rotations  uint64
 	lastProbe  map[string]time.Time
 	inflight   map[string]bool
+	// attempts remembers when a health probe last actually started for an
+	// exit. Rotation orders by this time as well as applied evidence, so a
+	// record whose probes produce no applicable evidence (canceled,
+	// non-attributable, unconfirmed) cannot hold the batch head forever. It is
+	// memory-only: coverage is a live scheduling property, not persisted data.
+	attempts map[contract.ExitID]time.Time
 
 	retention *Retention
 }
@@ -167,6 +173,7 @@ func NewEngine(opts Options) *Engine {
 		retention: NewRetention(opts.Clock),
 		lastProbe: make(map[string]time.Time),
 		inflight:  make(map[string]bool),
+		attempts:  make(map[contract.ExitID]time.Time),
 	}
 	e.cond = sync.NewCond(&e.mu)
 	go e.dispatch()
@@ -266,6 +273,9 @@ func (e *Engine) measureRequest(ctx context.Context, req contract.ProbeRequest, 
 			return Measurement{}, canceledFailure("probes.run")
 		}
 	}
+	// A probe that starts is an attempt even when its result carries no
+	// applicable evidence; rotation uses this timestamp to rotate the head.
+	e.recordAttempt(req.Exit)
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -323,6 +333,44 @@ func (e *Engine) releaseProbe(key string) {
 	defer e.mu.Unlock()
 	delete(e.inflight, key)
 	e.lastProbe[key] = e.opts.Clock()
+}
+
+// recordAttempt remembers that a health probe started for an exit. It is the
+// rotation ordering's fallback evidence: a probe that is canceled, fails
+// non-attributably, or reports an unconfirmed stream writes no health, but it
+// still consumed a slot and must move behind records that have not been tried.
+func (e *Engine) recordAttempt(exit contract.ExitID) {
+	if exit == "" {
+		return
+	}
+	at := e.opts.Clock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if prev, ok := e.attempts[exit]; !ok || at.After(prev) {
+		e.attempts[exit] = at
+	}
+}
+
+// attemptTimes snapshots the in-memory attempt times and drops entries for
+// records no longer in the pool, so a long-lived process does not accumulate
+// ids across refreshes.
+func (e *Engine) attemptTimes(records []contract.Record) map[contract.ExitID]time.Time {
+	keep := make(map[contract.ExitID]struct{}, len(records))
+	for _, rec := range records {
+		keep[contract.ExitID(rec.ID)] = struct{}{}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for id := range e.attempts {
+		if _, ok := keep[id]; !ok {
+			delete(e.attempts, id)
+		}
+	}
+	out := make(map[contract.ExitID]time.Time, len(e.attempts))
+	for id, at := range e.attempts {
+		out[id] = at
+	}
+	return out
 }
 
 func isDestinationProbe(req contract.ProbeRequest) bool {
@@ -404,6 +452,7 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 	if len(records) == 0 {
 		return nil
 	}
+	attempts := e.attemptTimes(records)
 	type candidate struct {
 		rec  contract.Record
 		last time.Time
@@ -421,6 +470,12 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 					last = h.LastFailureAt
 				}
 			}
+		}
+		// An attempt that produced no applicable evidence still advances the
+		// record, so a non-attributable or canceled result cannot pin it to the
+		// front of every batch while later records are never reached.
+		if at := attempts[contract.ExitID(rec.ID)]; at.After(last) {
+			last = at
 		}
 		candidates = append(candidates, candidate{rec: rec, last: last})
 	}
@@ -465,6 +520,12 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 		transportLimit = 1
 	}
 	for i := 0; i < len(candidates) && len(batch) < transportLimit; i++ {
+		// A sidecar protocol (hysteria2) is reached over QUIC/UDP; a TCP
+		// transport probe would falsely report it unreachable and cool it. Its
+		// honest automatic evidence is the egress probe below.
+		if !transportProbeable(candidates[i].rec) {
+			continue
+		}
 		batch = append(batch, contract.ProbeRequest{
 			Kind: contract.ProbeTransport, Exit: contract.ExitID(candidates[i].rec.ID),
 			Trigger: contract.TriggerRotate,

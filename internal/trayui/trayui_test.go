@@ -159,6 +159,9 @@ type fixture struct {
 	// scanTested overrides the Tested count of a fixture pool.scan page so a
 	// test can check that a page making no progress is not claimed as success.
 	scanTested *int
+	// scanSkipped adds the Skipped count a fixture pool.scan page reports, so a
+	// test can check that unverifiable exits are never claimed as checked.
+	scanSkipped int
 	// clearResult overrides the desktop.clear response when set, so tests can
 	// cover the service's no-op/user-modified outcomes.
 	clearResult *control.DesktopData
@@ -448,7 +451,7 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		if fx.scanTested != nil {
 			tested = *fx.scanTested
 		}
-		return ok(control.PoolScanData{Tested: tested, Total: len(fx.pool), Next: next, Truncated: next != -1, Results: results})
+		return ok(control.PoolScanData{Tested: tested, Skipped: fx.scanSkipped, Total: len(fx.pool), Next: next, Truncated: next != -1, Results: results})
 	case control.OpDesktopSet, control.OpDesktopRestore:
 		data := fx.desktop
 		data.Applied = req.Op == control.OpDesktopSet
