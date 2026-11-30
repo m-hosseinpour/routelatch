@@ -3,7 +3,10 @@ package control
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
+
+	"routelatch/internal/contract"
 )
 
 // TestAddRulePrependsAndSurvivesReload pins the stored newest-first contract:
@@ -68,6 +71,37 @@ func TestRemoveRulePreservesRemainingOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRuleOrder(t, svc, []string{"new.example", "old.example"})
+}
+
+// TestAddRulePrivateSuffixNotice proves a provider-controlled PSL namespace is
+// storeable: an exact rule warns that it does not cover subdomains, while an
+// explicit suffix rule is the requested whole-namespace approval (D46).
+func TestAddRulePrivateSuffixNotice(t *testing.T) {
+	st, paths := newServiceStore(t)
+	svc := newTestService(t, st, paths)
+	ctx := context.Background()
+
+	exact, err := svc.addRule(ctx, Request{Input: "GitHubUserContent.com."})
+	if err != nil {
+		t.Fatalf("add exact private suffix: %v", err)
+	}
+	if exact.Rule.Kind != contract.RuleDomain || exact.Rule.Host != "githubusercontent.com" {
+		t.Fatalf("exact rule = %+v", exact.Rule)
+	}
+	if !strings.Contains(exact.Notice, "domain_suffix") {
+		t.Fatalf("exact private-suffix notice = %q, want the subdomain hint", exact.Notice)
+	}
+
+	suffix, err := svc.addRule(ctx, Request{Input: "githubusercontent.com", RuleKind: "suffix"})
+	if err != nil {
+		t.Fatalf("add suffix private suffix: %v", err)
+	}
+	if suffix.Rule.Kind != contract.RuleDomainSuffix || suffix.Rule.Host != "githubusercontent.com" {
+		t.Fatalf("suffix rule = %+v", suffix.Rule)
+	}
+	if suffix.Notice != "" {
+		t.Fatalf("suffix private-suffix notice = %q, want none", suffix.Notice)
+	}
 }
 
 func assertRuleOrder(t *testing.T, svc *Service, want []string) {

@@ -248,7 +248,7 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 		return RuleAddData{}, err
 	}
 
-	notice := ruleInputNotice(input)
+	notice := ruleAddNotice(input, parsed)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	before := s.Snapshot()
@@ -287,6 +287,20 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 	}
 	s.logger.Logf(levelInfo, "rules.add", "rule=%s kind=%s", parsed.ID, parsed.Kind)
 	return RuleAddData{Rule: ruleView(parsed), Normalized: ruleOperand(parsed), Notice: notice}, nil
+}
+
+// ruleAddNotice combines the notices that keep the stored rule's meaning
+// visible: a discarded URL port, and an exact rule on a provider-controlled
+// private suffix where only a suffix rule covers subdomains (D46).
+func ruleAddNotice(input string, rule contract.Rule) string {
+	notices := make([]string, 0, 2)
+	if n := ruleInputNotice(input); n != "" {
+		notices = append(notices, n)
+	}
+	if rule.Kind == contract.RuleDomain && routing.IsPrivateSuffix(rule.Host) {
+		notices = append(notices, "this rule matches only "+rule.Host+"; use --kind domain_suffix to cover its subdomains")
+	}
+	return strings.Join(notices, "; ")
 }
 
 // ruleInputNotice tells the user when a URL's port was discarded. A rule is

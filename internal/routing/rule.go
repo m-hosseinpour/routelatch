@@ -124,9 +124,9 @@ func validateRulePrefix(p netip.Prefix) error {
 }
 
 // ValidateRule validates a complete persisted rule: kind and operand must be
-// canonical, never a port, never Local/LAN, never a public suffix, and the rule
-// must carry the id and the user origin required by the contract. Origin is
-// never used by Match.
+// canonical, never a port, never Local/LAN, never an ICANN public suffix, and
+// the rule must carry the id and the user origin required by the contract.
+// Origin is never used by Match.
 func ValidateRule(r contract.Rule) error {
 	if r.ID == "" {
 		return invalidDestination("rule has no id")

@@ -178,7 +178,9 @@ func normalizeAddr(raw string) (netip.Addr, error) {
 }
 
 // normalizeDomain applies N8–N13: character and label limits, IDNA, one
-// optional trailing dot, public-suffix rejection and the numeric-name trap.
+// optional trailing dot, ICANN public-suffix rejection and the numeric-name
+// trap. Private Public Suffix List namespaces are accepted because one provider
+// controls them; only an explicit domain-suffix rule covers their subdomains.
 func normalizeDomain(host string, port uint16) (contract.Destination, error) {
 	if strings.ContainsFunc(host, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
@@ -232,14 +234,27 @@ func normalizeDomain(host string, port uint16) (contract.Destination, error) {
 
 	ps, icann := publicsuffix.PublicSuffix(ascii)
 	if len(labels) >= 2 {
-		if ps == ascii {
-			return contract.Destination{}, invalidDestination("hostname is a public or private suffix")
+		// An ICANN entry (co.uk) spans independent registrations, so it is never
+		// an approvable destination. A private entry (github.io,
+		// githubusercontent.com) is one provider's namespace; the user may
+		// explicitly approve all of it with a domain-suffix rule (D46).
+		if icann && ps == ascii {
+			return contract.Destination{}, invalidDestination("hostname is a public suffix")
 		}
 	} else if icann && ps == ascii {
 		return contract.Destination{}, invalidDestination("hostname is a top-level domain")
 	}
 
 	return domainDestination(ascii, port), nil
+}
+
+// IsPrivateSuffix reports whether host is exactly a private Public Suffix List
+// entry (a provider-controlled namespace such as githubusercontent.com).
+// An exact domain rule for such a host matches only that host; covering every
+// provider-allocated subdomain needs an explicit domain-suffix rule (D46).
+func IsPrivateSuffix(host string) bool {
+	ps, icann := publicsuffix.PublicSuffix(host)
+	return !icann && ps == host && strings.Contains(host, ".")
 }
 
 func domainDestination(host string, port uint16) contract.Destination {

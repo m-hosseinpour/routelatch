@@ -84,6 +84,8 @@ func TestNormalizeDestinationBoundaryTable(t *testing.T) {
 		{name: "idn", raw: "bücher.de", want: domainDst("xn--bcher-kva.de", 0), wantClass: contract.ClassOther},
 		{name: "punycode stable", raw: "XN--BCHER-KVA.DE", want: domainDst("xn--bcher-kva.de", 0), wantClass: contract.ClassOther},
 		{name: "private suffix child", raw: "foo.github.io", want: domainDst("foo.github.io", 0), wantClass: contract.ClassOther},
+		{name: "private suffix apex", raw: "github.io", want: domainDst("github.io", 0), wantClass: contract.ClassOther},
+		{name: "provider namespace apex", raw: "GitHubUserContent.com.", want: domainDst("githubusercontent.com", 0), wantClass: contract.ClassOther},
 		{name: "single label lan", raw: "example", want: domainDst("example", 0), wantClass: contract.ClassLAN},
 		{name: "single label intranet", raw: "intranet", want: domainDst("intranet", 0), wantClass: contract.ClassLAN},
 		{name: "localhost", raw: "localhost", want: domainDst("localhost", 0), wantClass: contract.ClassLocal},
@@ -135,7 +137,6 @@ func TestNormalizeDestinationBoundaryTable(t *testing.T) {
 		{name: "wildcard only", raw: "*", wantErr: contract.InvalidDestination},
 		{name: "tld", raw: "com", wantErr: contract.InvalidDestination},
 		{name: "public suffix", raw: "co.uk", wantErr: contract.InvalidDestination},
-		{name: "private suffix", raw: "github.io", wantErr: contract.InvalidDestination},
 		{name: "icann single label", raw: "dev", wantErr: contract.InvalidDestination},
 		{name: "unspecified v4", raw: "0.0.0.0", wantErr: contract.InvalidDestination},
 		{name: "unspecified v6", raw: "::", wantErr: contract.InvalidDestination},
@@ -270,6 +271,27 @@ func TestNormalizeDestinationClassBoundaries(t *testing.T) {
 				t.Fatalf("class(%q) = %s, want %s", tc.raw, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIsPrivateSuffix(t *testing.T) {
+	tests := []struct {
+		host string
+		want bool
+	}{
+		{"githubusercontent.com", true},
+		{"github.io", true},
+		{"raw.githubusercontent.com", false},
+		{"free.github.io", false},
+		{"co.uk", false},
+		{"com", false},
+		{"github.com", false},
+		{"intranet", false},
+	}
+	for _, tc := range tests {
+		if got := IsPrivateSuffix(tc.host); got != tc.want {
+			t.Fatalf("IsPrivateSuffix(%q) = %v, want %v", tc.host, got, tc.want)
+		}
 	}
 }
 

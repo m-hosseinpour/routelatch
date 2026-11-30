@@ -30,6 +30,7 @@ func TestNormalizeRuleInfersKind(t *testing.T) {
 		{name: "uppercase and dot", raw: "API.Example.COM.", want: contract.Rule{Kind: contract.RuleDomain, Host: "api.example.com"}},
 		{name: "idn", raw: "bücher.de", want: contract.Rule{Kind: contract.RuleDomain, Host: "xn--bcher-kva.de"}},
 		{name: "private suffix child", raw: "foo.github.io", want: contract.Rule{Kind: contract.RuleDomain, Host: "foo.github.io"}},
+		{name: "private suffix apex infers exact", raw: "GitHubUserContent.com.", want: contract.Rule{Kind: contract.RuleDomain, Host: "githubusercontent.com"}},
 		{name: "url credentials dropped", raw: "https://user:pass@Example.com:8443/p?q=1#f", want: contract.Rule{Kind: contract.RuleDomain, Host: "example.com"}},
 		{name: "ip", raw: "203.0.113.8", want: contract.Rule{Kind: contract.RuleIP, Addr: mustAddr(t, "203.0.113.8")}},
 		{name: "mapped ip", raw: "::ffff:8.8.8.8", want: contract.Rule{Kind: contract.RuleIP, Addr: mustAddr(t, "8.8.8.8")}},
@@ -58,6 +59,14 @@ func TestNormalizeRuleAsExplicitKinds(t *testing.T) {
 	}
 	if suffix.Kind != contract.RuleDomainSuffix || suffix.Host != "api.example.com" {
 		t.Fatalf("suffix rule = %+v", suffix)
+	}
+
+	privateSuffix, err := NormalizeRuleAs(contract.RuleDomainSuffix, "GitHubUserContent.com.")
+	if err != nil {
+		t.Fatalf("suffix on private PSL namespace: %v", err)
+	}
+	if privateSuffix.Kind != contract.RuleDomainSuffix || privateSuffix.Host != "githubusercontent.com" {
+		t.Fatalf("private-suffix rule = %+v", privateSuffix)
 	}
 
 	exact, err := NormalizeRuleAs(contract.RuleDomain, "api.example.com")
@@ -107,7 +116,6 @@ func TestNormalizeRuleRejections(t *testing.T) {
 		{name: "port on bracketed ipv6", kind: "", raw: "[2001:db8::1]:443", wantErr: contract.InvalidDestination},
 		{name: "tld", kind: "", raw: "com", wantErr: contract.InvalidDestination},
 		{name: "public suffix", kind: "", raw: "co.uk", wantErr: contract.InvalidDestination},
-		{name: "private suffix", kind: "", raw: "github.io", wantErr: contract.InvalidDestination},
 		{name: "wildcard", kind: "", raw: "*.example.com", wantErr: contract.InvalidDestination},
 		{name: "single label", kind: "", raw: "example", wantErr: contract.InvalidDestination},
 		{name: "localhost", kind: "", raw: "localhost", wantErr: contract.InvalidDestination},
