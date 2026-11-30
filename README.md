@@ -9,14 +9,16 @@ added a fail-closed status warning, `v1.3.0` added single-click tray controls
 and supervisor stability fixes, `v1.4.0` added whole-pool checks, measured
 delay, newest-first rules, an always-available desktop Clear and nested paging,
 `v1.5.0` added the **UDP pilot** (`udp_mode`), `v1.5.1` fixed its
-fallback-switch race, and `v1.6.0` is the current release with full UDP controls
-in the CLI, tray and menu. The pilot is **on by default**
+fallback-switch race, `v1.6.0` added full UDP controls in the CLI, tray and
+menu, and `v1.7.0` is the current release with suffix rules for private Public
+Suffix List namespaces. The pilot is **on by default**
 (`on-block`), so upgrading from `v1.4.0` changes UDP behaviour: set
 `udp_mode=off` to restore the previous direct/`0x07` behaviour. Its limits are
 documented: provider-side filtering may block UDP (the real-pool sample carried
 nothing), XHTTP is unsupported and ECH or incomplete QUIC Initials are
-IP/CIDR-only. The published `v1.6.0` assets add the `routelatch udp` command and the
-tray/menu UDP controls.
+IP/CIDR-only. The published `v1.7.0` assets add one-rule coverage for private
+PSL namespaces such as `githubusercontent.com`; `v1.6.0` added the
+`routelatch udp` command and tray/menu UDP controls.
 
 You import share links (VLESS, Trojan or SOCKS5), approve destinations by
 domain, domain suffix, IP or CIDR, and pick a mode. In the default `targeted`
@@ -205,16 +207,16 @@ non-zero.
 
 ## Install
 
-The current published release, `v1.6.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.6.0):
+The current published release, `v1.7.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.7.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.6.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.6.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-1.7.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v1.7.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.6.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v1.7.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script. `v1.1.0` added
 the tray control surface, the additive `status.resume_requires_restart` field
@@ -224,8 +226,9 @@ the first click and fixes early-signal and tray quit/exit races in the app
 supervisor; `v1.4.0` adds whole-pool checks with measured delay, newest-first
 rules, an always-available desktop Clear and nested page menus; `v1.5.0` adds
 the **UDP pilot** (`on-block` by default, `udp_mode=off` as the rollback),
-`v1.5.1` fixes its fallback-switch race, and `v1.6.0` adds the CLI, tray and
-menu controls for it. **Upgrade from
+`v1.5.1` fixes its fallback-switch race, `v1.6.0` adds the CLI, tray and
+menu controls for it, and `v1.7.0` adds suffix rules for private PSL
+namespaces. **Upgrade from
 `v0.1.3` requires stopping and removing its old user unit** (`/usr/lib/systemd/user/routelatch.service`)
 before installing; a leftover unit would either lose its main process or start
 an app where a service is expected. The opt-in service unit is created only by
@@ -242,7 +245,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.6.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.7.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -258,22 +261,22 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.6.0-linux-amd64.tar.gz
-cd routelatch-v1.6.0-linux-amd64
+tar xzf routelatch-v1.7.0-linux-amd64.tar.gz
+cd routelatch-v1.7.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.6.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v1.7.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.6.0_amd64.deb
-sudo rpm -i routelatch-1.6.0-1.x86_64.rpm
+sudo apt install ./routelatch_1.7.0_amd64.deb
+sudo rpm -i routelatch-1.7.0-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under
@@ -665,7 +668,8 @@ other software.
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root
   CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published
-  v1.6.0 assets include the pilot and its CLI/tray/menu controls.
+  v1.7.0 assets include the pilot, its CLI/tray/menu controls and the private-PSL
+  suffix rules.
 - **No system DNS change** and no fake DNS.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
@@ -681,7 +685,8 @@ other software.
   `ws` and `grpc`, plus SOCKS5 and hysteria2 sidecar UDP, but XHTTP and real
   public exits remain outside that evidence (R16-J-5 carried 0/10). The pilot is
   accepted with these limits and published since v1.5.0, on by default with
-  `udp_mode=off` as the rollback; v1.6.0 adds the CLI/tray/menu controls.
+  `udp_mode=off` as the rollback; v1.6.0 adds the CLI/tray/menu controls and
+  v1.7.0 adds suffix rules for private PSL namespaces.
   DNS-through-pool remains separate design work (D30/R16-I-1) with its own
   independent switch and will not silently change the routing mode.
 
@@ -811,12 +816,13 @@ Three different kinds of gap are kept separate:
   post-v1 R16 plan (D29) in 2026-11-26; its service, engine connection, CLI,
   tray surface and privileged setup are implemented in this source revision and
   shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
-  and remains in the published releases (v1.5.1 id `463090665`, v1.6.0 id `463342326`).
+  and remains in the published releases (v1.5.1 id `463090665`, v1.6.0 id
+  `463342326`, v1.7.0 id `463567620`).
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
   pool remains later design work (D30/R16-I-1). The UDP pilot still lacks real
   public-exit evidence (J-5: 0/10) and a real hysteria2/QUIC or privileged
   UDP/443 run; XHTTP, ECH-only identity and per-app routing remain limits. The
-  UDP pilot and its control surface are both in the published v1.6.0 artifacts.
+  UDP pilot and its control surface are both in the published v1.7.0 artifacts.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**
   arm64/riscv64/ppc64le runtime execution (deferred; only amd64 is exercised, the

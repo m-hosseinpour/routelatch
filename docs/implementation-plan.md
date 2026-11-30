@@ -244,7 +244,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
 **کار جاری تازه (۲۰۲۶-۱۱-۳۰): R21 — قانون suffix برای namespaceهای خصوصی PSL
-(D46) پیاده شد و بازبینی مستقل `Ready` گرفت؛ انتشار `v1.7.0` در جریان است.**
+(D46) پیاده شد، بازبینی مستقل `Ready` گرفت و `v1.7.0` (minor) منتشر شد.**
 جزئیات، دامنه و checkها در بخش R21 آمده‌اند؛ کار باز دیگر R16-I-1 (DNS،
 design-only) است.
 
@@ -389,7 +389,7 @@ Self دست‌نخورده. §۱۱/A18/R-32/R-39 و acceptance بازنویسی 
   بودند و Release عمومی id `463342326` (نه draft، نه prerelease) با ۱۷ دارایی
   شامل `SHA256SUMS` منتشر شد. تنها کار باز دیگر، R16-I-1 (DNS، design-only) است.
 
-### R21 — قانون suffix برای namespaceهای خصوصی PSL (D46؛ بازبینی `Ready`؛ پیاده‌سازی و check انجام شد، انتشار `v1.7.0` در جریان)
+### R21 — قانون suffix برای namespaceهای خصوصی PSL (D46؛ بازبینی `Ready`؛ منتشرشده با `v1.7.0`، ۲۰۲۶-۱۱-۳۰)
 
 **وضعیت واحد: پیاده‌سازی شد (۲۰۲۶-۱۱-۳۰).** کاربر خواست یک قانون واحد برای کل
 `githubusercontent.com` و موارد مشابه داشته باشد؛ N11 قبلاً هر entry فهرست Public
@@ -425,9 +425,13 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   `IsPrivateSuffix`، notice exact و shared-registry، duplicate-add، و
   exact-vs-suffix در `Match`. محیط: Go 1.27.4 کاربری (`~/sdk/go1.27.4`)،
   `GOTOOLCHAIN=local`، `.toolchain` mod/gocache.
-- **انتشار:** این batch یک contract extension سازگار و user-facing است، پس طبق
-  `AGENTS.md` یک **minor** از `v1.6.0` به `v1.7.0` است. وضعیت CI/tag/Release پس
-  از push در همین بخش به‌روز می‌شود.
+- **انتشار (۲۰۲۶-۱۱-۳۰):** این batch یک contract extension سازگار و user-facing
+  است، پس طبق `AGENTS.md` یک **minor** از `v1.6.0` به `v1.7.0` است. CI `main`
+  روی `04393db` (run `46448456148`) سبز بود؛ تگ annotated `v1.7.0` (شیء
+  `780e1c5b…`) روی همان commit push شد؛ CI تگ (run `46449544912`) و `Release`
+  (run `46449544938`) موفق بودند و Release عمومی id `463567620` (نه draft، نه
+  prerelease) با ۱۷ دارایی شامل `SHA256SUMS` منتشر شد. `docs/release-readiness.md`
+  و README با همین نسخه هم‌سوسازی شدند.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 

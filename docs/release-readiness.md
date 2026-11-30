@@ -25,14 +25,15 @@ independent-review corrections; its evidence is in "v1.4.0 — whole-pool checks
 real delay and an always-available clear (2026-11-28)" below. **v1.5.0** added
 the UDP pilot accepted with limits in R16-J-6; the pilot is on by default
 (`on-block`), so the release changed UDP behaviour and `udp_mode=off` restores
-the previous one. **v1.5.1**, the current public release, is its patch for a
-fallback-flow mode-switch race. **v1.6.0**, the current public release, adds the UDP control surface from the
-CLI, tray and interactive menu. The v1.0.1
+the previous one. **v1.5.1** is its patch for a fallback-flow mode-switch
+race. **v1.6.0** added the UDP control surface from the CLI, tray and
+interactive menu. **v1.7.0**, the current public release, adds suffix rules for
+private Public Suffix List namespaces. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0, v1.2.1, v1.3.0 and v1.4.0 under the standing
+the project owner (v1.2.0, v1.2.1, v1.3.0, v1.4.0 and v1.7.0 under the standing
 authorization recorded in `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -58,6 +59,31 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## v1.7.0 — suffix rules for private PSL namespaces (2026-11-30)
+
+Compatible contract extension from `v1.6.0`: `rules add --kind domain_suffix`
+accepts a domain that is itself a private Public Suffix List entry, so one rule
+covers `githubusercontent.com` and every subdomain under it. ICANN suffixes
+(`com`, `co.uk`) stay rejected; many private entries are shared registries, so
+the rule can also approve independent tenants' hosts. An exact rule still
+matches only its host and now reports the subdomain hint; private-suffix apexes
+are no longer dropped as destinations. D46 records the decision.
+
+- **Local checks (overlay wrapper, user Go 1.27.4, `GOTOOLCHAIN=local`):**
+  `gofmt -l` clean; `go build ./...`; `go vet ./...`; full
+  `go test -count=1 ./...`; `-race` on routing, control and frontend, all green.
+- **Independent review:** `Ready with findings` after the first round (the
+  Important finding corrected the shared-registry breadth claim in D46, README
+  and the notice); the second round had one wording Nit fixed with the
+  reviewer's suggestion, and the final confirmation returned `Ready` with no
+  open findings.
+- **Publication gates:** met. Annotated tag `v1.7.0` (tag object
+  `780e1c5bd4c8c6a2dcd3628b1d8bdd034df42a0c`) sits on `main` commit
+  `04393db2ef7cb884128ddd008e0b8e694f93230c` and is pushed to both remotes; CI
+  on `main` (run `46448456148`), the tag's CI run (`46449544912`) and `Release`
+  (`46449544938`) succeeded, and public Release id `463567620` (not draft, not
+  prerelease) carries 17 assets including `SHA256SUMS`.
 
 ## v1.6.0 — UDP control surface in the CLI, tray and menu (2026-11-30)
 
