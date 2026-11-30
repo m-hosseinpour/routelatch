@@ -2684,7 +2684,7 @@ hysteria2 از `mixed` inbound sidecar، و ماتریس runtime برای VLESS/
 محدودیت‌ها/هشدارهای همین بخش). خروجی‌های UDP در source اکنون VLESS (plain/XUDP و
 Vision با `xtls-rprx-vision-udp443`)، Trojan، SOCKS5 (UDP ASSOCIATE) و hysteria2
 (از `mixed` inbound sidecar) هستند؛ plain Vision/443، HTTP و XHTTP همچنان
-**R16-J-6 (۲۰۲۶-۱۱-۳۰):** ماتریس A18/§۱۱.۹ روی `ca4b174`
+**R16-J-6 (۲۰۲۶-۱۱-۳۰):** ماتریس A18/§۱۱.۹ روی درخت محصول `be630ef` به‌همراه تست‌های همان واحد که بعداً بدون تغییر در `ca4b174` commit شدند
 (تست/شاهد، بدون تغییر کد محصول) اجرا شد؛ هر ۲۰ ردیف PASS (با محدودیت‌های مستند)
 و هیچ ردیف NOT RUN نبود. شاهد: `spike/tun/R16-J-6-A18-ACCEPTANCE.md` و
 `spike/tun/evidence/r16j6-2026-11-30/`. **A18 با محدودیت‌ها پذیرفته شد و R16-J
@@ -3149,11 +3149,12 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   queue ۱۰۲۴/flow و idle ۳۰۰s داشت که `IdleTimeout` آن خوانده نمی‌شد
   (`udp_fullcone.go`، `handler.go`). patch overlay سقف ۱۰۲۴ flow، queue ۶۴ و
   idle ۱۲۰s (با reaper و آزادکردن bufferهای صف) را اعمال می‌کند؛ dropهای
-  cap/queue در `dropped_caps` شمرده می‌شوند. flood و many-source-port در J-6
+  cap/queue در `dropped_caps` شمرده می‌شوند. flood و many-destination (۲۸۸ مقصد زیر یک
+association) در J-6
   آزموده شدند (`TestUDPManySourceFloodIsBoundedAndReleases`: ۲۸۸ مقصد →
   سقف ۲۵۶ flow per association، overflow شمرده و پس از sweep آزاد شد) و درحالیکه
   sampler RSS وجود ندارد، سقف bounded + بازگشت goroutine شاهد leak است.
-- سقف‌ها کراندار و قابل‌آزمون‌اند؛ soak (flood، many-source-port، حافظه،
+- سقف‌ها کراندار و قابل‌آزمون‌اند؛ soak (flood، many-source-port (gated J-3) و many-destination (J-6)، حافظه،
   expiry، mode switch، restart سرویس/engine) در A18/R16-J-6 اجرا شد (R-36).
 - سوئیچ host-wide است؛ per-app/per-UID خارج از دامنه. یک برنامهٔ محلی می‌تواند
   سهم بقیه را مصرف کند؛ این محدودیت در docs/status مستند است. multicast/broadcast
@@ -3188,7 +3189,7 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 | 19 | fallback/engine-down که direct آن را رد کند یا `FRAG != 0` → drop + شمارنده، بدون `ProofConfirmed`/Healthy، بدون تغییر health/ranking/cooldown TCP، بدون entry capability و بدون حلقهٔ retry؛ warning ادعای تحویل نمی‌کند؛ sweep D13 با reason تطبیق می‌دهد |
 | 20 | `on-fallback` engine-down: مسیر TUN به direct سوییچ می‌کند، `engine_down{since,until?,route,count}`/`udp_last` و warning `udp_direct_engine_down` **پس از restart** از lease/فایل status خوانده می‌شوند، و پس از بازگشت engine به proxied برمی‌گردد؛ `on-block` در همان قطعی drop می‌ماند (**«بدون switch» یعنی بدون switch به direct**؛ swap به `rl-block` انجام می‌شود و همان است که drop را قابل‌شمارش می‌کند: `engine_down{route=blocked,count≥1}`، `blocked_engine_down` و `tun_udp_blocked` دیده می‌شوند) و `off` همیشه direct است |
 
-**وضعیت پذیرش (۲۰۲۶-۱۱-۳۰):** R16-J-6 این جدول را روی `ca4b174` (تست/شاهد،
+**وضعیت پذیرش (۲۰۲۶-۱۱-۳۰):** R16-J-6 این جدول را روی درخت محصول `be630ef` + تست‌های همان واحد (بعداً `ca4b174`؛ تست/شاهد،
 بدون تغییر کد محصول) اجرا کرد؛ هر ۲۰ ردیف PASS (چند ردیف با محدودیت مستند) و
 هیچ ردیف NOT RUN نیست، پس **A18 Accepted with limits** است. شاهد:
 `spike/tun/R16-J-6-A18-ACCEPTANCE.md` + `spike/tun/evidence/r16j6-2026-11-30/`.

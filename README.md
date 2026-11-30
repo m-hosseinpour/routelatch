@@ -9,9 +9,11 @@ added a fail-closed status warning, `v1.3.0` added single-click tray controls
 and supervisor stability fixes, and `v1.4.0` is the current release with
 whole-pool checks, measured delay, newest-first rules, an always-available
 desktop Clear and nested paging. Released packages
-remain loopback-only unless you opt in to TUN. An opt-in **UDP pilot**
+remain loopback-only unless you opt in to TUN. A **UDP pilot**
 (`udp_mode`) is accepted with documented limits in this source revision and is
-planned for `v1.5.0`; the published `v1.4.0` assets still block non-DNS UDP.
+planned for `v1.5.0`. It is **on by default** (`on-block`), so upgrading changes
+UDP behaviour: set `udp_mode=off` to restore the previous direct/`0x07`
+behaviour. The published `v1.4.0` assets still block non-DNS UDP.
 
 You import share links (VLESS, Trojan or SOCKS5), approve destinations by
 domain, domain suffix, IP or CIDR, and pick a mode. In the default `targeted`
@@ -585,8 +587,8 @@ other software.
   `routelatch exec`, are not routed. The opt-in TUN helper (D29/R16) is
   available in v1.2.0+ via `sudo routelatch tun setup`; v1.1.0 and earlier
   assets do not contain it.
-- **UDP pilot is opt-in and accepted with limits.** `udp_mode` has three
-  values and defaults to `on-block`: `on-block` serves non-DNS UDP through the
+- **UDP pilot is on by default (`on-block`) and accepted with limits.** `udp_mode`
+  has three values and defaults to `on-block`: `on-block` serves non-DNS UDP through the
   engine and blocks or drops it when the pool, exit, pin or payload limit cannot
   carry it; `on-fallback` serves it the same way but falls back to direct with a
   fixed warning; `off` refuses SOCKS5 `UDP ASSOCIATE` with `0x07` and sends TUN

@@ -7,7 +7,7 @@ WARNING: Error loading config file: open <home>/.docker/config.json: permission 
 === RUN   TestTunIntegration
 --- PASS: TestTunIntegration (1.59s)
 === RUN   TestTunEngineUDPMatrix
-    udp_matrix_integration_test.go:807: fixture default route: was "default via 172.17.0.1 dev eth0", now "default via 198.51.106.2 dev <fixture-veth>"
+    udp_matrix_integration_test.go:807: fixture default route: was "default via <bridge-gw> dev <bridge-if>", now "default via 198.51.106.2 dev <fixture-veth>"
     udp_matrix_integration_test.go:899: route state: ip route get 198.51.100.2 -> 198.51.100.2 dev rl-tun0 src 198.18.0.1 uid 0 
             cache
     udp_matrix_integration_test.go:899: route state: ip route get 198.51.104.2 -> 198.51.104.2 dev rl-tun0 src 198.18.0.1 uid 0 

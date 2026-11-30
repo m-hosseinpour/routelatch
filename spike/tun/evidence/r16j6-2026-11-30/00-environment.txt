@@ -9,10 +9,11 @@ $ go version
 go version go1.27.4 linux/amd64
 $ git rev-parse HEAD
 be630efaf26c0e0bce1f09489ce20b94aa8eb8f0
+# product tree; the J-6 test-only changes were later committed as ca4b174
 
 # disposable privileged container (rl-tun-spike:base, Ubuntu 26.04.1, image sha256:cbf0ea96…)
 $ uname -a
-Linux 79f99d6d49ee 7.0.0-44-generic #44-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov  6 02:38:04 UTC 2026 x86_64 GNU/Linux
+Linux <container> 7.0.0-44-generic #44-Ubuntu SMP PREEMPT_DYNAMIC Fri Nov  6 02:38:04 UTC 2026 x86_64 GNU/Linux
 $ head -2 /etc/os-release
 PRETTY_NAME="Ubuntu 26.04.1 LTS"
 $ ip -V
@@ -22,9 +23,9 @@ CapEff:	000001ffffffffff
 $ ip link show
 1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
     link/loopback <mac> brd <mac>
-2: eth0@if83: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default 
+2: eth0@if83: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default
 $ ip route show
-default via 172.17.0.1 dev eth0 
-172.17.0.0/16 dev eth0 proto kernel scope link src 172.17.0.2 
+default via <bridge-gw> dev <bridge-if>
+<bridge-net>/16 dev <bridge-if> proto kernel scope link src <bridge-ip>
 $ test -e /dev/net/tun
 /dev/net/tun present
