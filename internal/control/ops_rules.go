@@ -295,11 +295,12 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 func ruleAddNotice(input string, rule contract.Rule) string {
 	var exactSuffix string
 	if rule.Kind == contract.RuleDomain && routing.IsPrivateSuffix(rule.Host) {
-		// Many private PSL entries are shared registries, so the subdomains a
-		// suffix rule adds may belong to independent tenants. Say so instead of
-		// implying that only the provider's own endpoints are covered.
+		// Attach the shared-registry risk to the suffix action: some private
+		// suffixes are provider-owned (githubusercontent.com), while others are
+		// shared registries (github.io, cloudfront.net) whose subdomains belong
+		// to independent tenants.
 		exactSuffix = "this rule matches only " + rule.Host +
-			"; use --kind domain_suffix to cover its subdomains, which may be independent tenants of a shared-hosting namespace"
+			"; use --kind domain_suffix to cover its subdomains; many private suffixes are shared registries, so a suffix rule may also cover independent tenants"
 	}
 	return joinNotices(ruleInputNotice(input), exactSuffix)
 }

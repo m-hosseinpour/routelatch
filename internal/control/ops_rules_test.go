@@ -88,8 +88,8 @@ func TestAddRulePrivateSuffixNotice(t *testing.T) {
 	if exact.Rule.Kind != contract.RuleDomain || exact.Rule.Host != "githubusercontent.com" {
 		t.Fatalf("exact rule = %+v", exact.Rule)
 	}
-	if !strings.Contains(exact.Notice, "domain_suffix") || !strings.Contains(exact.Notice, "independent tenants") {
-		t.Fatalf("exact private-suffix notice = %q, want the subdomain and shared-hosting hint", exact.Notice)
+	if !strings.Contains(exact.Notice, "domain_suffix") || !strings.Contains(exact.Notice, "shared registries") || !strings.Contains(exact.Notice, "independent tenants") {
+		t.Fatalf("exact private-suffix notice = %q, want the subdomain and shared-registry hint", exact.Notice)
 	}
 
 	duplicate, err := svc.addRule(ctx, Request{Input: "githubusercontent.com"})
