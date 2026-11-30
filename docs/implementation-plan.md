@@ -208,6 +208,54 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
 R15 (سطح کنترل tray) یک capability پس از v1 است که در بخش
 [کارهای باز](#open-work) تعریف شده و جزو این چهار milestone آینده نیست.
 
+### کار اختیاری (ثبت‌شده ۲۰۲۶-۱۲-۰۱؛ شروع‌نشده؛ بدون milestone) — `Details` برای هر exit در `Pool`
+
+- **وضعیت:** کار اختیاری (optional)، **کار باز v1 نیست** و جزو چهار milestone بالا نیست؛
+  هیچ task در [کارهای باز](#open-work) باز نمی‌کند. شروع آن به **تصمیم/مجوز جدای کاربر**
+  نیاز دارد و درخواست «کارهای باز را شروع کن» به‌خودی‌خود آن را مجوز نمی‌دهد.
+  این فقط ثبت برنامه است، نه پیاده‌سازی و نه تغییر نیازمندی.
+- **چه کاری؟** برای هر exit در زیرمنوی `Pool` منوی tray یک زیرمنوی **`Details`
+  read-only** (مثل `Details` قانون‌ها در `internal/trayui/menu.go`) اضافه شود که
+  دلیل وضعیت و شاهدهای امن را نشان دهد؛ الان فقط برچسب
+  `name · protocol · status · N ms|delay — · reason` و کنش‌های `Select exit`/
+  `Test this exit`/`Remove` دارد.
+- **چرا؟** `Re-rank now` الان **بی‌صدا** است و tray نمی‌گوید کدام exit auto انتخاب
+  شده/چرا؛ `Cooling`/`Unsupported`/`Invalid` هم فقط `reason` کوتاه دارد. `Details`
+  کم‌ریسک‌ترین و کارآمدترین افزودنیِ **جدا** برای پاسخ «چرا این exit انتخاب/کاندید/
+  مستثنا نیست؟» است.
+- **وضعیت فعلی (source-inspected، نه runtime-tested):** `pool.list`
+  (`internal/control/ops_pool.go`, `pool.Pool.List` در `internal/pool/view.go`)
+  `pool.Row{id,status,status_reason,display_name,protocol,server,port,transport,
+  security,sources,health,insecure_tls,order}` و
+  `contract.ExitHealth{status,last_success_at,last_failure_at,consecutive_failures,
+  ewma_latency_ms,samples,transport_latency_ms,transport_success_at,cooldown_until,
+  last_failure_kind}` برمی‌گرداند. اما tray `PoolRow` را کوچک می‌کند
+  (`internal/trayui/types.go poolFromData`): `ID,Status,Reason,DisplayName,Protocol,
+  InsecureTLS,DelayMS,Reachable`. **source kind** در `pool.Row` نیست (فقط `sources`
+  IDها؛ kind در `contract.Source`). `Details` pool وجود ندارد.
+- **محتوای پیشنهادی (تصمیم نهایی با کاربر پیش از شروع):** id کوتاه (`shortID`, نه id
+  کامل)، protocol/transport/security، status + `status_reason`، `order`، pinned،
+  `insecure_tls` (فقط نشان‌دادن flag و وجود pin verification، نه مقدار)، sourceهای
+  sanitized کوتاه، health (`consecutive_failures`, `samples`, `ewma_latency_ms`,
+  `transport_latency_ms`, `last_success_at`, `last_failure_at`, `last_failure_kind`,
+  `cooldown_until`)، reachable، و برای auto (اگر `Re-rank now` دست‌نخورده ماند)
+  `selected_before/after + skipped`.
+- **ایمنی/D21 (الزامی):** **هیچ** credential، share link، token، UUID/password،
+  pinned-cert value، **server hostname/IP/port** یا مقصد در tray label نمایش/log نشود.
+  توجه: `pool.Row.server` الان در `pool.list` هست ولی tray عمداً drop می‌کند («Server,
+  credentials and share links are deliberately not stored»); `Details` هم نباید بدون
+  تصمیم کاربر + بازبینی امنیتی آن را نشان دهد. `SanitizeLabel`, `SanitizeTerminal`,
+  `shortID`, bounding اعمال شود.
+- **contract impact:** read-only؛ **هیچ تغییر رفتاری/routing/pool/state ندارد**.
+  نیاز به **op جدید `pool.*` نیست** چون `pool.list` الان `health`+`order`+... می‌دهد؛
+  ولی نیاز به **افزودن فیلدهای امن به `PoolRow`** و در صورت source kind افزودن آن به
+  `pool.Row`/service. اگر `contract`/`pool.list`/`docs/contracts.md` عوض شود،
+  `docs/contracts.md §7.3` + `README` tray + تست‌ها به‌روز و **بازبینی مستقل** طبق
+  `AGENTS.md` لازم است.
+- **check پیشنهادی برای پیاده‌سازی (الان اجرا نشده):** تست `internal/trayui` برای
+  نمایش فیلدها، **عدم نشت secret/server**، sanitize، `PageSize`، disabled state؛
+  `gofmt`, `go vet`, `go test ./internal/trayui`; طبق checks پروژه.
+
 ## پوشش پذیرش و recovery
 
 | معیار | task و check یکپارچه |
