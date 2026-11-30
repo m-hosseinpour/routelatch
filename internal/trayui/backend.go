@@ -45,14 +45,17 @@ type MenuItem struct {
 
 // Tray is the status-notifier item itself. Icon is a semantic token
 // (TrayIcon); Tun is a separate semantic token for the coverage layer so a
-// backend can show both without parsing either. Tooltip is sanitized and
-// bounded.
+// backend can show both without parsing either. PoolAlert is the persistent
+// zero-usable attention flag; a backend should show it as its own badge and
+// keep the engine artwork (the engine itself is healthy). Tooltip is sanitized
+// and bounded.
 type Tray struct {
-	Title   string
-	Tooltip string
-	Icon    string
-	Engine  EngineState
-	Tun     string
+	Title     string
+	Tooltip   string
+	Icon      string
+	Engine    EngineState
+	Tun       string
+	PoolAlert bool
 }
 
 // TunIcon returns the semantic coverage token for the tray icon:
@@ -358,7 +361,7 @@ func trayFor(view View) Tray {
 	}
 	return Tray{
 		Title: title, Tooltip: tooltip, Icon: TrayIcon(view.Engine),
-		Engine: view.Engine, Tun: TunIcon(view.Tun),
+		Engine: view.Engine, Tun: TunIcon(view.Tun), PoolAlert: view.PoolAlert,
 	}
 }
 

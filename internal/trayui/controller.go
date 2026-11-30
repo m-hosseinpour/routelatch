@@ -89,7 +89,10 @@ type View struct {
 	// Tun is the coverage state for the tray icon and tooltip. The menu nodes
 	// carry the same data; this copy avoids a second traversal and is immutable
 	// like Root.
-	Tun        TunView
+	Tun TunView
+	// PoolAlert is the persistent zero-usable attention flag for the tray
+	// icon. It is already gated on a ready engine and an alerting mode.
+	PoolAlert  bool
 	Job        *Job
 	LastAction string
 	Loaded     bool
@@ -106,6 +109,13 @@ type Controller struct {
 	job        *job
 	lastAction string
 	restarting bool
+
+	// Pool-alert edge state. alertKnown separates "never observed a ready
+	// status" from "observed inactive"; alertActive is the last observed
+	// episode state. Both survive transient status failures (unavailable) so a
+	// single failed read cannot fake a recovery or repeat an alert.
+	alertKnown  bool
+	alertActive bool
 
 	cachedRoot Node
 	cachedFP   string
@@ -179,6 +189,7 @@ func (c *Controller) View() View {
 		Fingerprint: fp,
 		Engine:      engine,
 		Tun:         copyTunView(c.snap.Status.Tun),
+		PoolAlert:   c.poolAlertVisibleLocked(),
 		Job:         copyJob(c.job),
 		LastAction:  c.lastAction,
 		Loaded:      c.snap.Engine != EngineLoading,
@@ -207,6 +218,56 @@ func (c *Controller) engineLocked() EngineState {
 		return EngineRestarting
 	}
 	return c.snap.Engine
+}
+
+// alertingMode reports whether a mode can have a usable-exit alert. All-direct
+// and stopped never alert (the service reports alert.active=false there); the
+// tray repeats that gate so a malformed status cannot claim one.
+func alertingMode(mode contract.Mode) bool {
+	return mode == contract.ModeTargeted || mode == contract.ModeProxyAll
+}
+
+// poolAlertVisibleLocked is the single gate for the persistent tray attention:
+// a ready engine, an alerting mode and the service's alert flag.
+func (c *Controller) poolAlertVisibleLocked() bool {
+	return c.engineLocked() == EngineReady &&
+		alertingMode(c.snap.Status.Mode) &&
+		c.snap.Status.Pool.Alert.Active
+}
+
+// reconcilePoolAlertLocked turns the observed alert state into at most one
+// notification per real transition. A ready status in an alerting mode is the
+// only input that can start or end an episode; an unready engine or a failed
+// status read keeps the last observation, so a transient failure neither
+// repeats the alert nor reports a recovery that did not happen.
+func (c *Controller) reconcilePoolAlertLocked(engine EngineState) []Notification {
+	if engine != EngineReady {
+		return nil
+	}
+	if !alertingMode(c.snap.Status.Mode) {
+		// All-direct/stopped shape the same way as recovery but are not a
+		// recovery; clear the attention and the episode silently.
+		c.alertKnown = true
+		c.alertActive = false
+		return nil
+	}
+	current := c.snap.Status.Pool.Alert.Active
+	previous := c.alertActive
+	known := c.alertKnown
+	c.alertKnown = true
+	c.alertActive = current
+	switch {
+	case current && (!known || !previous):
+		return []Notification{{
+			Title: "RouteLatch", Body: "No usable exit: retrying every 60s", Persistent: true,
+		}}
+	case !current && previous:
+		return []Notification{{
+			Title: "RouteLatch", Body: "Pool recovered: an exit is available again",
+		}}
+	default:
+		return nil
+	}
 }
 
 // needsFreshDesktopStatus reports whether a click must re-read desktop.status
@@ -737,7 +798,9 @@ func (c *Controller) notify(notes []Notification) {
 		return
 	}
 	for _, n := range notes {
-		c.opts.Notifier.Notify(Notification{Title: SanitizeLabel(n.Title), Body: SanitizeHeader(n.Body)})
+		c.opts.Notifier.Notify(Notification{
+			Title: SanitizeLabel(n.Title), Body: SanitizeHeader(n.Body), Persistent: n.Persistent,
+		})
 	}
 }
 

@@ -83,6 +83,10 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	}
 	root := make([]Node, 0, 16)
 	root = append(root, disabledItem("status", statusLabel(c.snap, engine)))
+	if c.poolAlertVisibleLocked() {
+		// Persistent attention until recovery: fixed text, no destination.
+		root = append(root, disabledItem("pool.alert", "No usable exit — checking the pool every 60s"))
+	}
 
 	if c.job != nil {
 		label := "Job: " + c.job.Name + " running"
@@ -144,8 +148,14 @@ func statusLabel(s Snapshot, engine EngineState) string {
 	case EngineReady:
 		switch s.Status.Mode {
 		case contract.ModeTargeted:
+			if s.Status.Pool.Alert.Active {
+				return "Targeted · no usable exit · retrying"
+			}
 			return fmt.Sprintf("Targeted · %d usable · %d open", s.Status.Pool.Usable, s.Status.ConnectionsOpen)
 		case contract.ModeProxyAll:
+			if s.Status.Pool.Alert.Active {
+				return "All proxy · no usable exit · retrying"
+			}
 			return fmt.Sprintf("All proxy · %d usable · %d open", s.Status.Pool.Usable, s.Status.ConnectionsOpen)
 		case contract.ModeDirectAll:
 			return fmt.Sprintf("All direct · %d open", s.Status.ConnectionsOpen)

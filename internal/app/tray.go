@@ -201,12 +201,13 @@ func contains(haystack, needle string) bool {
 
 // Notify sends one destination-free desktop notification.
 func Notify(conn *dbus.Conn, summary, body string) error {
-	return NotifyContext(context.Background(), conn, summary, body)
+	return NotifyContext(context.Background(), conn, summary, body, false)
 }
 
 // NotifyContext is Notify with a caller-chosen bound so the tray's
 // notification worker can never wait indefinitely on a rate-limited host.
-func NotifyContext(ctx context.Context, conn *dbus.Conn, summary, body string) error {
+// persistent asks the host to keep the alert until the user dismisses it.
+func NotifyContext(ctx context.Context, conn *dbus.Conn, summary, body string, persistent bool) error {
 	if conn == nil {
 		return errors.New("no session bus")
 	}
@@ -214,8 +215,20 @@ func NotifyContext(ctx context.Context, conn *dbus.Conn, summary, body string) e
 	return conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(
 		ctx, "org.freedesktop.Notifications.Notify", 0,
 		"RouteLatch", uint32(0), "", summary, body,
-		[]string{}, map[string]dbus.Variant{"desktop-entry": dbus.MakeVariant("routelatch")}, int32(-1),
+		[]string{}, notificationHints(persistent), int32(-1),
 	).Store(&id)
+}
+
+// notificationHints returns the D-Bus hints for one notification. A persistent
+// pool alert is critical and never expires on its own; an ordinary result keeps
+// today's quiet desktop-entry hint and lets the host dismiss it normally.
+func notificationHints(persistent bool) map[string]dbus.Variant {
+	hints := map[string]dbus.Variant{"desktop-entry": dbus.MakeVariant("routelatch")}
+	if persistent {
+		hints["urgency"] = dbus.MakeVariant(byte(2))
+		hints["expire_timeout"] = dbus.MakeVariant(int32(0))
+	}
+	return hints
 }
 
 // TrayRegistered verifies that this app's tray item is still registered with
@@ -316,8 +329,8 @@ func RunTray(opts TrayOptions) error {
 		return unsupportedTray(firstErr(err, errors.New("no StatusNotifierHost")))
 	}
 
-	notifier := newTrayNotifier(func(ctx context.Context, title, body string) error {
-		return NotifyContext(ctx, conn, title, body)
+	notifier := newTrayNotifier(func(ctx context.Context, title, body string, persistent bool) error {
+		return NotifyContext(ctx, conn, title, body, persistent)
 	})
 	defer notifier.Close()
 
@@ -548,8 +561,33 @@ func trayStatusIcon(t trayui.Tray) image.Image {
 			img.Set(14-i, 7+i, white)
 		}
 	}
+	drawPoolAlertBadge(img, t.PoolAlert, white)
 	drawTunBadge(img, t.Tun, white)
 	return img
+}
+
+// drawPoolAlertBadge paints a fixed top-left amber badge while the pool has no
+// usable exit. It is separate in position and colour from the engine fill and
+// the bottom-right TUN badge: the engine may be healthy while only the pool
+// path has no exit, so the engine artwork must not be replaced.
+func drawPoolAlertBadge(img *image.RGBA, active bool, white color.RGBA) {
+	if !active {
+		return
+	}
+	const cx, cy, r = 5, 5, 4
+	fill := color.RGBA{R: 0xc8, G: 0x8a, B: 0x04, A: 0xff}
+	for y := cy - r; y <= cy+r; y++ {
+		for x := cx - r; x <= cx+r; x++ {
+			dx, dy := x-cx, y-cy
+			if dx*dx+dy*dy <= r*r {
+				img.Set(x, y, fill)
+			}
+		}
+	}
+	// A white exclamation mark keeps the badge distinct from the TUN marks.
+	img.Set(cx, cy-2, white)
+	img.Set(cx, cy-1, white)
+	img.Set(cx, cy+1, white)
 }
 
 // drawTunBadge paints the fixed bottom-right coverage badge. "off" is a hollow

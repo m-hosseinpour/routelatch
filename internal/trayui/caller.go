@@ -66,10 +66,13 @@ type LifecycleEvent struct {
 }
 
 // Notification is already sanitized and bounded. Body never contains a
-// destination, URL, credential or raw caller message.
+// destination, URL, credential or raw caller message. Persistent marks the
+// durable pool alert the host keeps until the user dismisses it; every other
+// notification stays an ordinary, dismissible result.
 type Notification struct {
-	Title string
-	Body  string
+	Title      string
+	Body       string
+	Persistent bool
 }
 
 // Notifier receives completed action/job outcomes only. Polling and rejected
@@ -299,14 +302,14 @@ func (c *Controller) loadPool(ctx context.Context) (PoolView, error) {
 	return out, nil
 }
 
-func (c *Controller) storeCore(core coreLoad) {
+func (c *Controller) storeCore(core coreLoad) []Notification {
 	now := c.opts.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.snap.LoadedAt = now
 	if core.engine == EngineUnavailable {
 		c.storeUnavailableLocked(core.detail)
-		return
+		return nil
 	}
 	c.snap.Engine = core.engine
 	c.snap.EngineDetail = core.detail
@@ -315,20 +318,22 @@ func (c *Controller) storeCore(core coreLoad) {
 	c.snap.Pool = core.pool
 	c.snap.Proposals = core.proposals
 	c.snap.ListsKnown = true
+	return c.reconcilePoolAlertLocked(core.engine)
 }
 
-func (c *Controller) storeStatus(st statusLoad) {
+func (c *Controller) storeStatus(st statusLoad) []Notification {
 	now := c.opts.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.snap.LoadedAt = now
 	if st.engine == EngineUnavailable {
 		c.storeUnavailableLocked(st.detail)
-		return
+		return nil
 	}
 	c.snap.Engine = st.engine
 	c.snap.EngineDetail = st.detail
 	c.snap.Status = st.status
+	return c.reconcilePoolAlertLocked(st.engine)
 }
 
 func (c *Controller) storeLists(lists listLoad, err error) {
@@ -437,7 +442,7 @@ func (c *Controller) RefreshAll(ctx context.Context) error {
 	defer c.refreshMu.Unlock()
 
 	core, coreErr := c.loadCore(ctx)
-	c.storeCore(core)
+	c.notify(c.storeCore(core))
 	if desktop, err := c.loadDesktop(ctx); err != nil {
 		c.applyDesktopError()
 	} else {
@@ -466,7 +471,7 @@ func (c *Controller) RefreshCore(ctx context.Context) error {
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
 	core, err := c.loadCore(ctx)
-	c.storeCore(core)
+	c.notify(c.storeCore(core))
 	if err == nil {
 		// The launcher environment follows listener readiness; refresh it with
 		// the action so a resumed engine does not keep the old stopped reason.
@@ -482,7 +487,7 @@ func (c *Controller) RefreshStatus(ctx context.Context) error {
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
 	st, err := c.loadStatus(ctx)
-	c.storeStatus(st)
+	c.notify(c.storeStatus(st))
 	return err
 }
 

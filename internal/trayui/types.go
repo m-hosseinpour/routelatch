@@ -82,7 +82,7 @@ type Status struct {
 	// ResumeRequiresRestart is nil for an older payload without the field. Nil
 	// means unknown and is treated conservatively by the stopped menu.
 	ResumeRequiresRestart *bool
-	Pool                  PoolCounts
+	Pool                  PoolStatus
 	ConnectionsOpen       int
 	DiagnosticsEnabled    bool
 	// UDPMode is the configured UDP proxy preference (the wish), not proof of
@@ -118,6 +118,28 @@ type TunView struct {
 	// TUN action response carries no warning set, so the menu must say
 	// "refreshing" until the next status read instead of claiming zero.
 	WarningsKnown bool
+}
+
+// PoolStatus is the menu view of status.pool. The counters come from the
+// status read, not the paginated pool list; ActiveExit and Alert are additive
+// status fields (active_exit, alert) that an older payload omits.
+type PoolStatus struct {
+	PoolCounts
+	// ActiveExit is the exit the pool path uses now, or empty before the
+	// first automatic choice. It is an opaque ID, never a server or URL.
+	ActiveExit contract.ExitID
+	Alert      PoolAlert
+}
+
+// PoolAlert is the zero-usable guardian state. Active is true only in targeted
+// or all-proxy while no exit is usable; the service never sets it in
+// all-direct or stopped. Since and NextRetryAt are parsed timestamps, so a
+// malformed value becomes the zero time instead of free text.
+type PoolAlert struct {
+	Active      bool
+	Since       time.Time
+	Retrying    bool
+	NextRetryAt time.Time
 }
 
 // PoolCounts mirrors the documented status/list counters.
@@ -287,8 +309,17 @@ func statusFromData(d control.StatusData) Status {
 		PolicyVersion:         d.PolicyVersion,
 		SelectedExit:          d.SelectedExit,
 		ResumeRequiresRestart: d.ResumeRequiresRestart,
-		Pool: PoolCounts{
-			Total: d.Pool.Total, Usable: d.Pool.Usable, Healthy: d.Pool.Healthy, Cooling: d.Pool.Cooling,
+		Pool: PoolStatus{
+			PoolCounts: PoolCounts{
+				Total: d.Pool.Total, Usable: d.Pool.Usable, Healthy: d.Pool.Healthy, Cooling: d.Pool.Cooling,
+			},
+			ActiveExit: contract.ExitID(SanitizeLabel(string(d.Pool.ActiveExit))),
+			Alert: PoolAlert{
+				Active:      d.Pool.Alert.Active,
+				Since:       alertInstant(d.Pool.Alert.Since),
+				Retrying:    d.Pool.Alert.Retrying,
+				NextRetryAt: alertInstant(d.Pool.Alert.NextRetryAt),
+			},
 		},
 		ConnectionsOpen:    d.Connections.Open,
 		DiagnosticsEnabled: d.Diagnostics.Enabled,
@@ -296,6 +327,19 @@ func statusFromData(d control.StatusData) Status {
 		Tun:                tun,
 		Warnings:           warnings,
 	}
+}
+
+// alertInstant parses one documented RFC3339 instant. An absent or malformed
+// value is the zero time: the menu never renders the raw string.
+func alertInstant(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // tunFromStatus copies the wire object into the menu view. The runtime enums

@@ -213,14 +213,17 @@ func (l *trayLifecycle) Close() error {
 }
 
 // trayNotifier adapts the controller's Notifier to the existing
-// destination-free desktop notification call. Notify only replaces the one
-// pending notification, so a rate-limited host can never block a click or grow
-// an unbounded queue; duplicate bodies within five seconds are coalesced.
+// destination-free desktop notification call. Ordinary results keep the
+// bounded newest-only slot so a rate-limited host can never block a click or
+// grow an unbounded queue; duplicate bodies within five seconds are coalesced.
+// The durable pool alert gets its own slot so an unrelated job notification
+// cannot replace it before the host shows it.
 type trayNotifier struct {
-	send func(ctx context.Context, title, body string) error
+	send func(ctx context.Context, title, body string, persistent bool) error
 	now  func() time.Time
 
 	ch        chan trayui.Notification
+	durable   chan trayui.Notification
 	done      chan struct{}
 	closeOnce sync.Once
 	wg        sync.WaitGroup
@@ -230,12 +233,13 @@ type trayNotifier struct {
 	lastAt   time.Time
 }
 
-func newTrayNotifier(send func(ctx context.Context, title, body string) error) *trayNotifier {
+func newTrayNotifier(send func(ctx context.Context, title, body string, persistent bool) error) *trayNotifier {
 	n := &trayNotifier{
-		send: send,
-		now:  time.Now,
-		ch:   make(chan trayui.Notification, 1),
-		done: make(chan struct{}),
+		send:    send,
+		now:     time.Now,
+		ch:      make(chan trayui.Notification, 1),
+		durable: make(chan trayui.Notification, 1),
+		done:    make(chan struct{}),
 	}
 	n.wg.Add(1)
 	go n.loop()
@@ -251,19 +255,23 @@ func (n *trayNotifier) Notify(note trayui.Notification) {
 	if title == "" {
 		title = "RouteLatch"
 	}
-	note = trayui.Notification{Title: title, Body: body}
+	note = trayui.Notification{Title: title, Body: body, Persistent: note.Persistent}
 	select {
 	case <-n.done:
 		return
 	default:
 	}
-	// Keep only the newest pending notification.
+	// Replace only the pending notification of the same durability class.
+	pending := n.ch
+	if note.Persistent {
+		pending = n.durable
+	}
 	select {
-	case <-n.ch:
+	case <-pending:
 	default:
 	}
 	select {
-	case n.ch <- note:
+	case pending <- note:
 	default:
 	}
 }
@@ -271,20 +279,34 @@ func (n *trayNotifier) Notify(note trayui.Notification) {
 func (n *trayNotifier) loop() {
 	defer n.wg.Done()
 	for {
+		// The durable slot is checked before the ordinary one: an ordinary
+		// result must not delay the notification that stays until dismissed.
+		select {
+		case note := <-n.durable:
+			n.deliver(note)
+			continue
+		default:
+		}
 		select {
 		case <-n.done:
 			return
+		case note := <-n.durable:
+			n.deliver(note)
 		case note := <-n.ch:
-			if n.duplicate(note.Body) {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			err := n.send(ctx, note.Title, note.Body)
-			cancel()
-			if err != nil {
-				trayLogf("tray: notification failed")
-			}
+			n.deliver(note)
 		}
+	}
+}
+
+func (n *trayNotifier) deliver(note trayui.Notification) {
+	if n.duplicate(note.Body) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	err := n.send(ctx, note.Title, note.Body, note.Persistent)
+	cancel()
+	if err != nil {
+		trayLogf("tray: notification failed")
 	}
 }
 

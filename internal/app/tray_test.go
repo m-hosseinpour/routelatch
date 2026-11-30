@@ -143,6 +143,27 @@ func TestTrayStatusIconDistinguishesStates(t *testing.T) {
 	}
 }
 
+func TestTrayStatusIconPoolAlertBadgeKeepsEngineArt(t *testing.T) {
+	plain := trayStatusIcon(trayui.Tray{Icon: "ready"})
+	alert := trayStatusIcon(trayui.Tray{Icon: "ready", PoolAlert: true})
+	if string(plain.(*image.RGBA).Pix) == string(alert.(*image.RGBA).Pix) {
+		t.Fatal("pool alert did not change the ready icon")
+	}
+	// The engine fill stays the ready blue; only the top-left badge changes.
+	engineFill := color.RGBA{R: 0x2f, G: 0x81, B: 0xf7, A: 0xff}
+	if got := color.RGBAModel.Convert(alert.At(1, 11)).(color.RGBA); got != engineFill {
+		t.Fatalf("engine fill with pool alert = %v", got)
+	}
+	if got := color.RGBAModel.Convert(alert.At(5, 5)).(color.RGBA); got == engineFill {
+		t.Fatalf("pool alert badge reused the engine fill: %v", got)
+	}
+	// The alert artwork must not collide with the red unavailable icon either.
+	unavailable := trayStatusIcon(trayui.Tray{Icon: "unavailable"})
+	if string(alert.(*image.RGBA).Pix) == string(unavailable.(*image.RGBA).Pix) {
+		t.Fatal("pool alert read as engine unavailable")
+	}
+}
+
 // Every distinct engine artwork/TUN combination must be distinct: the coverage
 // badge cannot collide with an engine mark or another coverage state. loading
 // and starting intentionally share the pre-existing grey artwork, so only one

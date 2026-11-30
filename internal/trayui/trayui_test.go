@@ -520,6 +520,17 @@ func (f *fixtureCaller) setTun(st contract.TunStatus) {
 	f.mu.Unlock()
 }
 
+// setStatusField changes one status key so a test can exercise additive
+// status fields (pool.alert, pool.active_exit) without a second fixture.
+func (f *fixtureCaller) setStatusField(key string, value any) {
+	f.mu.Lock()
+	if f.fx.status == nil {
+		f.fx.status = map[string]any{}
+	}
+	f.fx.status[key] = value
+	f.mu.Unlock()
+}
+
 func (f *fixtureCaller) gateOn(op string) (entered chan struct{}, release func()) {
 	gate := make(chan struct{})
 	entered = make(chan struct{}, 1)

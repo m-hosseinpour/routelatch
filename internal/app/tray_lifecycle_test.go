@@ -183,7 +183,7 @@ func TestTrayNotifierCoalescesAndDeduplicates(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	sent := make(chan string, 8)
-	notifier := newTrayNotifier(func(ctx context.Context, title, body string) error {
+	notifier := newTrayNotifier(func(ctx context.Context, title, body string, persistent bool) error {
 		select {
 		case entered <- struct{}{}:
 		default:
@@ -223,9 +223,80 @@ func TestTrayNotifierCoalescesAndDeduplicates(t *testing.T) {
 	_ = notifier.Close()
 }
 
+func TestTrayNotifierKeepsDurableAlertPastOrdinaryNotifications(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	type sentNote struct {
+		body       string
+		persistent bool
+	}
+	sent := make(chan sentNote, 8)
+	notifier := newTrayNotifier(func(ctx context.Context, title, body string, persistent bool) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		sent <- sentNote{body: body, persistent: persistent}
+		return nil
+	})
+	// The worker is busy with an ordinary result while the durable alert and
+	// then an unrelated job result arrive. Both slots survive independently.
+	notifier.Notify(trayui.Notification{Title: "RouteLatch", Body: "first"})
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("notifier worker did not start")
+	}
+	notifier.Notify(trayui.Notification{Title: "RouteLatch", Body: "alert", Persistent: true})
+	notifier.Notify(trayui.Notification{Title: "RouteLatch", Body: "job"})
+	close(release)
+
+	want := []sentNote{
+		{body: "first", persistent: false},
+		{body: "alert", persistent: true},
+		{body: "job", persistent: false},
+	}
+	for _, expected := range want {
+		select {
+		case got := <-sent:
+			if got != expected {
+				t.Fatalf("notification = %+v, want %+v", got, expected)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("notification %+v was not delivered", expected)
+		}
+	}
+	_ = notifier.Close()
+}
+
+func TestNotificationHintsPersistentVersusNormal(t *testing.T) {
+	normal := notificationHints(false)
+	if _, ok := normal["desktop-entry"]; !ok {
+		t.Fatalf("normal hints = %v, want desktop-entry", normal)
+	}
+	if _, ok := normal["urgency"]; ok {
+		t.Fatalf("normal hints contain urgency: %v", normal)
+	}
+	if _, ok := normal["expire_timeout"]; ok {
+		t.Fatalf("normal hints contain expire_timeout: %v", normal)
+	}
+
+	persistent := notificationHints(true)
+	if _, ok := persistent["desktop-entry"]; !ok {
+		t.Fatalf("persistent hints = %v, want desktop-entry", persistent)
+	}
+	if got := persistent["urgency"].Value(); got != byte(2) {
+		t.Fatalf("persistent urgency = %#v, want byte(2)", got)
+	}
+	if got := persistent["expire_timeout"].Value(); got != int32(0) {
+		t.Fatalf("persistent expire_timeout = %#v, want int32(0)", got)
+	}
+}
+
 func TestTrayNotifierNotifyNeverBlocks(t *testing.T) {
 	release := make(chan struct{})
-	notifier := newTrayNotifier(func(ctx context.Context, title, body string) error {
+	notifier := newTrayNotifier(func(ctx context.Context, title, body string, persistent bool) error {
 		<-release
 		return nil
 	})
@@ -259,7 +330,7 @@ func TestTrayLifecycleAndNotifierCleanShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	notifier := newTrayNotifier(func(ctx context.Context, title, body string) error { return nil })
+	notifier := newTrayNotifier(func(ctx context.Context, title, body string, persistent bool) error { return nil })
 	notifier.Notify(trayui.Notification{Title: "RouteLatch", Body: "close"})
 	if err := notifier.Close(); err != nil {
 		t.Fatal(err)
