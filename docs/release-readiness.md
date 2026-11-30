@@ -57,7 +57,7 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
-## v1.5.1 — fallback UDP flow closed on a conflicting mode switch (pending tag and CI)
+## v1.5.1 — fallback UDP flow closed on a conflicting mode switch (2026-11-30)
 
 Patch release for a race found by CI after `v1.5.0` was published (run
 `46353562176` on the docs-only commit `b2d774e`, job "Build, vet and test":
@@ -74,9 +74,11 @@ request, so the client write could hit EPIPE); the fixture now reads first
 (`2ed6d52`, test-only, product unchanged). Checks: `gofmt` clean, `go build ./...`,
 `go vet ./...`, `go test -count=1 ./...`, `-race` on frontend/conns/control, both
 UDP tests `-count=200`, package `-shuffle=on -count=20`, the old-helper test
-`-count=500`. Gates for `v1.5.1`: green CI on the tagged commit, annotated tag
-with notes, reproducible artifacts with checksums, updated notices (unchanged from
-`v1.5.0`), no secret or new remote.
+`-count=500`. Annotated tag `v1.5.1` (tag object
+`e146494821c8dc793fc0ed0264f3c6f33d5f8f75`) sits on `main` commit `68e07dd` and is
+pushed to both remotes; CI on `main` (run `46380801308`), the tag's CI run
+(`46381539052`) and `Release` (`46381538683`) succeeded, and public Release id
+`463090665` (not draft, not prerelease) carries 17 assets including `SHA256SUMS`.
 
 ## v1.5.0 — UDP pilot, default on-block (2026-11-30)
 
