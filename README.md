@@ -6,14 +6,17 @@ into one static Go binary, so there is no separate Xray install. The normal
 proxy modes need no TUN device and no root. An opt-in **TUN coverage layer**
 (decision D29 / plan R16) shipped in the published v1.2.0 release; `v1.2.1`
 added a fail-closed status warning, `v1.3.0` added single-click tray controls
-and supervisor stability fixes, and `v1.4.0` is the current release with
-whole-pool checks, measured delay, newest-first rules, an always-available
-desktop Clear and nested paging. Released packages
-remain loopback-only unless you opt in to TUN. A **UDP pilot**
-(`udp_mode`) is accepted with documented limits in this source revision and is
-planned for `v1.5.0`. It is **on by default** (`on-block`), so upgrading changes
-UDP behaviour: set `udp_mode=off` to restore the previous direct/`0x07`
-behaviour. The published `v1.4.0` assets still block non-DNS UDP.
+and supervisor stability fixes, `v1.4.0` added whole-pool checks, measured
+delay, newest-first rules, an always-available desktop Clear and nested paging,
+`v1.5.0` added the **UDP pilot** (`udp_mode`) and `v1.5.1` is the current
+release with the fallback-switch race fixed. The pilot is **on by default**
+(`on-block`), so upgrading from `v1.4.0` changes UDP behaviour: set
+`udp_mode=off` to restore the previous direct/`0x07` behaviour. Its limits are
+documented: provider-side filtering may block UDP (the real-pool sample carried
+nothing), XHTTP is unsupported and ECH or incomplete QUIC Initials are
+IP/CIDR-only. This source revision adds the `routelatch udp` command and the
+tray/menu UDP controls, planned for `v1.6.0`; the published `v1.5.1` assets
+contain the pilot but not those controls.
 
 You import share links (VLESS, Trojan or SOCKS5), approve destinations by
 domain, domain suffix, IP or CIDR, and pick a mode. In the default `targeted`
@@ -158,6 +161,47 @@ sudo systemctl start routelatch-tun.socket
 
 A later `tun on` or auto-enable can then use the helper again.
 
+## UDP pilot controls
+
+The UDP pilot has its own status and live-mode surface, available with or
+without TUN coverage:
+
+```sh
+routelatch udp status
+routelatch udp mode on-block      # default: proxy, block/drop pool limits
+routelatch udp mode on-fallback   # proxy, fall back to direct with a warning
+routelatch udp mode off           # no UDP proxy
+```
+
+`udp status` prints the configured mode, the UDP counters and the fixed
+warnings. The applied TUN route view (`udp_desired`, `udp_state`,
+`udp_applied_route`, `udp_last`, `engine_down`) is included only while TUN
+coverage is confirmed on; otherwise the command reports `tun: <state>` instead
+of inventing a route. `udp mode` changes the same live switch as
+`config set udp_mode`: when TUN is on it reconfigures the TUN UDP route first,
+then the relay, and persists the value only after success (with rollback on
+failure); the reply reports the flows and pending connections closed by the
+switch. Re-selecting the current mode is allowed and closes nothing. A missing
+or invalid mode exits `2` and applies/persists nothing.
+
+`udp_mode=off` is the rollback to the pre-pilot behaviour: there is no UDP
+proxy, SOCKS `UDP ASSOCIATE` is refused with `0x07`, and TUN sends non-DNS UDP
+direct. `on-block` (the default) never falls back to direct, while
+`on-fallback` does so with a fixed warning.
+
+The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus
+`· route direct|proxied|blocked` only while TUN is confirmed on) and three
+single-click radios, `Off — no UDP proxy`,
+`On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`.
+The radio follows the configured mode. The choices are disabled while another
+job runs or while the engine is loading, starting, unavailable or restarting,
+and a fixed reason explains when the engine does not report `status.tun` or the
+configured mode is unknown. In `stopped` mode the persisted preference can
+still be changed for the next start. The interactive `routelatch menu` has
+`UDP status` and `UDP mode` entries with the same three choices. Results appear
+as `UDP mode: <mode>` in `Last action` and the notification, with
+`· N flows closed` and/or `· N pending closed` only when non-zero.
+
 ## Install
 
 The current published release, `v1.4.0`, has 17 unsigned assets on the
@@ -277,6 +321,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | --- | --- |
 | Status line | Mode, usable exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. |
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. |
+| UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided` and `Clear decided/expired`. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/first 20, and remove. Imports stay in the Terminal menu. |

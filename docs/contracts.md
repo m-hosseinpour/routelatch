@@ -1259,6 +1259,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `tun on` | همان `tun` | 0، 1، 3، 6، 7 | «TUN coverage» |
 | `tun off` | همان `tun` | 0، 1، 3، 6 | «TUN coverage» |
 | `tun setup\|uninstall` | `unit, socket_unit, config, binary, tmpfiles, changed, managed, removed?, allowed_uid?` | 0، 1، 2، 6، 7، 9 | — |
+| `udp status` | `udp_mode, tun_state, udp_desired, udp_state, udp_applied_route, udp_last{route,since,switches}, engine_down{since,until?,route,count}, udp_counters{...}, warnings`؛ پنج فیلد route-view فقط وقتی `tun_state=on` می‌آیند | 0، 2، 3 | «UDP status» |
+| `udp mode <on-block\|on-fallback\|off>` | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 7 | «UDP mode» |
 | `rules list` | `rules[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست مقصدها» |
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
@@ -1286,6 +1288,26 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 تازه را prepend می‌کند و `rules remove` ترتیب نسبی بقیه را حفظ می‌کند (D38).
 `pool.scan` و `desktop.clear` در این جدول نیستند چون فرمان CLI ندارند؛ opهای
 management برای tray هستند (§۴.۶، §۷.۳).
+
+**`udp status` و `udp mode` (D45).** `udp.status` هیچ فیلد request ندارد و از
+همان snapshot/نمای `status` مقدار می‌دهد: `udp_mode` خواست پیکربندی‌شده،
+`tun_state`، پنج فیلد route-view (`udp_desired`، `udp_state`،
+`udp_applied_route`، `udp_last{route,since,switches}`،
+`engine_down{since,until?,route,count}`) و `udp_counters` (همان مجموعهٔ ادغام‌شدهٔ
+engine/TUN در `status`؛ owner ناموجود `null` است، نه صفر جعلی) و `warnings`. آن پنج
+فیلد فقط وقتی `tun_state=on` است حاضرند (و `engine_down` تنها اگر پنجره‌ای ثبت
+شده باشد) و در off/unavailable/error/transitional حذف می‌شوند تا route
+اعمال‌نشده گزارش نشود. `udp mode` با `OpUDPMode` و فیلد
+`mode` مقدار را **پیش از هر apply/persist** اعتبارسنجی می‌کند: مقدار
+غایب/ناشناخته `usage`/`2` است و هیچ تغییری نمی‌دهد. مقدار معتبر به
+`applyUDPModeSetting` می‌رود؛ همان مسیری که `config set udp_mode` استفاده می‌کند
+(TUN `tun.configure` اول وقتی پوشش فعال است، relay switch، close report، persist
+پس از موفقیت با rollback؛ §۱۱.۲). پاسخ `closed{count,pending}` گزارش همان switch
+است و `notice` متن ثابت `udp_mode is applied to the running UDP relay and, when
+TUN is on, to the TUN UDP route` را دارد. تنظیم mode جاری مجاز و idempotent است:
+`closed` صفر می‌ماند و هیچ flowی بسته نمی‌شود. خطاهای apply/persist همان نگاشت
+موجود را نگه می‌دارند (`unsupported`/`7`، `internal`/`1`)؛ هیچ‌کدام
+مقصد/دامنه/credential چاپ نمی‌کنند.
 
 **`ready` و `listeners_open`.** management socket پیش از `StartNetwork` هم پاسخ
 می‌دهد، بنابراین `status` به‌تنهایی آمادگی نیست. `ready=true` فقط وقتی است که
@@ -1393,6 +1415,12 @@ RouteLatch
       <dns/udp/conflict/all-direct/desktop overlap>  disabled
     Enable system-wide coverage…
     Disable system-wide coverage…
+  UDP ▸
+    UDP: <mode>[ · route <direct|proxied|blocked>]  disabled; route word only while TUN is confirmed on
+    Off — no UDP proxy                             radio
+    On — block pool limits (on-block)              radio
+    On — direct fallback (on-fallback)             radio
+    Unavailable: <fixed reason>                    disabled (only when blocked)
   Proposals (N) ▸
     <pending proposal> ▸
       Accept | Accept as domain suffix | Reject | Recheck
@@ -1461,6 +1489,30 @@ desired=false باشد. آیتم غیرقابل‌اجرا با دلیل کوت�
 می‌شود. آیکن، TUN active/error/desired-off را جدا از حالت‌های engine نشان
 می‌دهد (§۱۰.۲، D29).
 
+**UDP (D45).** زیرمنوی ریشهٔ `UDP` (کلید گره `udp`) سطح کنترل مستقل pilot است و
+فقط نمای `status` و op `udp.mode` را مصرف می‌کند؛ هیچ سیاست، route، شمارنده یا
+state مستقلی در tray نیست. خط وضعیت (کلید `udp.status`) متن
+`UDP: <mode>[ · route <direct|proxied|blocked>]` است: `<mode>` همان
+`status.udp_mode` است (`off|on-block|on-fallback`، و `unknown` اگر payload مقدار
+معتبر نداشته باشد) و واژهٔ route فقط وقتی `status.tun` معلوم و `state=on` است از
+`tun.udp` می‌آید؛ در off/unavailable/transitional حذف می‌شود تا مسیر اعمال‌نشده
+ادعا نشود. سه رادیوی تک‌کلیکی با کلیدهای `udp.mode.off`، `udp.mode.on-block` و
+`udp.mode.on-fallback` و متن‌های `Off — no UDP proxy`،
+`On — block pool limits (on-block)` و `On — direct fallback (on-fallback)` هر
+کدام `ActionUDPMode` را با `Target.UDPMode` (enum، نه پارس label) به op
+`udp.mode` می‌فرستند؛ رادیو روی `status.udp_mode` فعلی است. تا پایان یک job
+(همان `ErrBusy`/R17) و در حالت‌های loading/starting/unavailable/restarting
+آیتم‌ها disabled‌اند. در `stopped` تغییر preference مجاز است، چون برای start بعدی
+persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mode` ناشناخته باشد،
+آیتم‌ها disabled و یک ردیف `udp.mode.reason` با متن ثابت
+`Unavailable: UDP status is unavailable from this engine` یا
+`Unavailable: the configured UDP mode is unknown` نمایش داده می‌شود. وقتی گیت
+بالا فعال نیست، mode جاری هم enable می‌ماند و کلیک آن یک فراخوانی idempotent است
+(بدون close). نتیجه در
+«Last action» و notification به شکل `UDP mode: <mode>` است و فقط اگر شمارنده
+غیرصفر باشد ` · N flows closed` و/یا ` · N pending closed` اضافه می‌شود؛ هیچ
+مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
+
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،
 `All direct · 3 open`، `Stopped · listeners closed` یا
 `Engine unavailable; retrying…`. در all-direct شمار pool در هدر نمایش داده
@@ -1511,6 +1563,7 @@ sanitize‌شده را notification می‌کند. `Start at login` با data-di
 | --- | --- | --- |
 | Mode: targeted/all-proxy/all-direct | `mode` با همان مقدار | نه |
 | Stop listening | `mode=stopped` | نه |
+| UDP mode: off/on-block/on-fallback | `udp.mode` با همان mode | نه |
 | Restart engine | pipe `restart-engine` به supervisor | بله (انتظار readiness) |
 | Proposal Accept (route) | `proposals.accept` | نه |
 | Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` | نه |
@@ -1650,7 +1703,7 @@ label/input. منوی rules/proposals مقصدها را به‌عنوان نما
 
 **خارج از دامنه.** GUI، i18n، مدیریت service/systemd، restore بکاپ دلخواه،
 افزودن/import pool و rule از داخل tray، diagnose با ورودی متن، `exec`،
-تغییر DNS/TUN/UDP و هر actionی که نیازمند credential یا URL است. GNOME بدون
+تغییر DNS-through-pool (R16-I-1) و هر actionی که نیازمند credential یا URL است. GNOME بدون
 extension/SSH همچنان tray ندارد و رفتار D26 تغییر نمی‌کند.
 
 ### ۷.۴ امنیت خروجی
@@ -2825,7 +2878,10 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   در `stopped` هیچ‌کدام؛ warning پوشش جعلی ساخته نمی‌شود.
 - CLI/op: `routelatch config set udp_mode=off|on-block|on-fallback` (و
   `config get`) سوئیچ را عوض می‌کند؛ `status` هم `udp_mode` و هم
-  `tun.udp`/`tun.udp_desired`/`tun.udp_state` را نشان می‌دهد. تغییر زنده است،
+  `tun.udp`/`tun.udp_desired`/`tun.udp_state` را نشان می‌دهد. از D45
+  `routelatch udp status` و `routelatch udp mode <m>` هم وجود دارند
+  (§۷.۱/§۷.۳) و همان `applyUDPModeSetting` را صدا می‌زنند؛ هیچ مسیر سیاست دوم
+  نیست. تغییر زنده است،
   با این ضمانت دقیق **نه «همه‌چیز اتمیک»**:
   1. اگر TUN on است، ابتدا `tun.configure` با enum معتبر به سرویس فرستاده
      می‌شود. سرویس rule ثابت UDP را با **replace-all** (`AddRule(shouldAppend=false)`
@@ -2858,8 +2914,10 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   (`spike/tun/R16-J-3-UDP-TUN.md`).
   اگر `tun.configure` با helper قدیمی ممکن نباشد، `on-fallback`/`off` زنده
   ارائه نمی‌شوند؛ `tun off/on` یک مسیر صریح و کند است، نه جایگزین بی‌صدای
-  apply. pilot اول toggle مستقل tray ندارد؛ tray فقط وضعیت را نشان می‌دهد
-  (D28).
+  apply. pilot پیش از D45 در tray toggle مستقل نداشت؛ **D45 (۲۰۲۶-۱۱-۳۰)
+  این جمله را بازنگری کرد:** یک زیرمنوی مستقل `UDP` با سه رادیو و
+  `routelatch udp status|mode` اضافه شد که همان مسیر apply
+  `config set udp_mode` را صدا می‌زند و سیاست دوم نمی‌سازد (§۷.۱/§۷.۳).
 - `doctor` می‌تواند یک check بدون مقصد برای mode/مسیر UDP اضافه کند؛ نبودش مجوز
   ادعای پوشش نیست.
 

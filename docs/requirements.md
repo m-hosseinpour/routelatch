@@ -57,6 +57,7 @@
 
 | D43 | **Fallback مستقیم UDP (تصمیم ۲۰۲۶-۱۱-۲۹):** با `udp_mode=on-fallback` و وقتی مسیر UDP واقعاً فعال است (engine/helper سالم، mode غیر stopped)، UDP غیرDNS به‌خاطر محدودیت مسیر pool بلاک نمی‌شود؛ اگر مسیر pool برای آن flow ممکن نباشد — pool خالی/مرده، exit بدون UDP، datagram بزرگ‌تر از سقف، یا هر محدودیت مسیر/exit دیگری — همان flow **مستقیم** می‌رود و warning ثابت `udp_direct_fallback` (بدون مقصد) نمایش داده می‌شود. این استثنای صریح D11/A03 فقط برای UDP است: TCP و مقصدهای تأییدشدهٔ TCP همچنان fail-closed می‌مانند؛ قطع کامل engine در `on-block` برای UDP هم مثل TCP fail-closed است؛ در `on-fallback` طبق D44 UDP مستقیم می‌رود (هیچ engine‌ای برای تصمیم نیست، ولی TUN مسیر direct را انتخاب می‌کند). version skew helper/engine، `udp_mode=off` (فقط SOCKS `0x07`)، `stopped` و پیش از پذیرش association همچنان بلاک/`0x07` مجاز است. نبود هویت اثبات‌پذیر همان Class Other است و reason آن `udp_ech_ip_only`/`udp_unapproved_direct` است؛ `udp_direct_fallback` فقط برای flowهایی است که تصمیم **pool** گرفته‌اند و pool/exit/pin/payload آن را نبرد. DNS/53، local/LAN و Self مثل قبل‌اند. `FRAG != 0` یک خطای پروتکلی است (بدون reassembly قابل forward مستقیم نیست) و drop می‌شود؛ اگر خود direct هم payload را نپذیرد، drop. پیامد پذیرفته‌شده: در این حالت‌ها مقصد IP واقعی را می‌بیند؛ fallback بی‌صدا مجاز نیست و باید در status/warning و registry با دلیل ثابت دیده شود. |
 | D44 | **سه‌حالت UDP (تصمیم ۲۰۲۶-۱۱-۲۹):** `udp_mode` جای `udp_enabled` را می‌گیرد: `off` (UDP proxy خاموش؛ TUN همهٔ UDP غیرDNS را مستقیم می‌فرستد و listener SOCKS درخواست UDP را `0x07` می‌دهد)، `on-block` (**پیش‌فرض**؛ proxy روشن، pool-first و هر محدودیت → block/drop؛ fail-closed) و `on-fallback` (proxy روشن، pool-first و هر محدودیت → direct با warning/reason؛ اگر engine کاملاً قطع شود، TUN UDP را مستقیم می‌فرستد). DNS/53 و local/LAN مستقیم؛ TCP و قطع engine برای TCP fail-closed. `off` یک انتخاب صریح است و ادعای «UDP بلاک» A17 را فقط برای همان حالت کنار می‌گذارد؛ warning `udp_direct`. `on-fallback` پیامد دیده‌شدن IP واقعی برای UDP را دارد و با `udp_direct_fallback`/reason دیده می‌شود. این مدل جای bool opt-in D42 را می‌گیرد: UDP همیشه مدیریت می‌شود و mode رفتار را تعیین می‌کند؛ pilot همچنان post-v1 است و وضعیت پیاده‌سازی آن فقط در پلن نگهداری می‌شود. فقط UDP؛ DNS جدا (R16-I-1). |
+| D45 | **سطح کنترل کامل UDP (تصمیم ۲۰۲۶-۱۱-۳۰):** pilot UDP از tray، CLI و منوی تعاملی کنترل کامل می‌گیرد: `routelatch udp status` نمای وضعیت و `routelatch udp mode <on-block\|on-fallback\|off>` سوئیچ زندهٔ `udp_mode` است، و tray یک زیرمنوی ریشهٔ `UDP` با خط وضعیت و سه رادیوی تک‌کلیکی دارد (منوی تعاملی هم «UDP status» و «UDP mode» با همان سه انتخاب). این تصمیم جملهٔ قبلی D28/§۱۱.۲ را که pilot «toggle مستقل tray» ندارد بازنگری می‌کند: toggle اکنون وجود دارد. بازنگری فقط دربارهٔ `udp_mode` است؛ TCP و سایر رفتارهای tray (Mode/Stop، Coverage/TUN و بقیه) بدون تغییر می‌مانند. `udp status` وضعیت پیکربندی، route TUN فقط وقتی پوشش تأییدشده `on` است، شمارنده‌ها و warningهای ثابت و بدون مقصد را می‌دهد؛ `udp mode` همان مسیر apply `config set udp_mode` را صدا می‌زند (TUN configure، relay، close report و persist پس از موفقیت با rollback) و وقتی mode جاری است idempotent است. |
 > در جلسهٔ تعریف D29 (۲۰۲۶-۱۱-۲۶) کاربر انتخاب جزئیات DNS و UDP را با معیار
 > «کاربردی‌تر و کم‌پیچیدگی‌تر» به این طراحی واگذار کرد؛ گزینه‌های انتخاب‌شده
 > (DNS مستقیم، UDP غیرDNS بلاک در فاز اول) در همان ردیف ثبت شده‌اند. سپس در
@@ -90,9 +91,10 @@
 
 **وضعیت A18 (۲۰۲۶-۱۱-۳۰):** pilot UDP در R16-J-6 با ماتریس ۲۰/۲۰ PASS و
 محدودیت‌های مستند **Accepted with limits** است؛ این یک تصمیم جدید نیست و به
-D42/D44 و `contracts.md §۱۱.۹` ارجاع می‌دهد. رفتار منتشرشدهٔ `v1.4.0` همچنان
-UDP غیرDNS را بلاک می‌کند؛ pilot در `v1.5.0` (minor) پس از گیت‌های انتشار
-منتشر می‌شود. DNS-through-pool همچنان R16-I-1 design-only و شروع‌نشده است.
+D42/D44 و `contracts.md §۱۱.۹` ارجاع می‌دهد. رفتار منتشرشدهٔ `v1.4.0` UDP غیرDNS
+را بلاک می‌کرد؛ pilot در `v1.5.0` (minor) و patch `v1.5.1` منتشر شد و سطح
+کنترل D45 در `v1.6.0` (minor) پس از گیت‌های انتشار می‌آید. DNS-through-pool
+همچنان R16-I-1 design-only و شروع‌نشده است.
 
 توقف برنامه یا خرابی خود سرویس با خرابی pool متفاوت است. «همه مستقیم» listener را
 باز نگه می‌دارد؛ «متوقف» آن را می‌بندد. خاموش‌کردن پروکسی قوانین را پاک نمی‌کند.

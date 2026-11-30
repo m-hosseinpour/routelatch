@@ -243,6 +243,11 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**کار جاری تازه (۲۰۲۶-۱۱-۳۰): R20 — سطح کنترل UDP (D45) پیاده شد
+(commit `16139f5`)؛ بازبینی مستقل و انتشار `v1.6.0` (minor) pending است.**
+جزئیات، دامنه و checkها در بخش R20 آمده‌اند؛ تنها کار باز دیگر R16-I-1
+(DNS، design-only) است.
+
 **کار جاری (۲۰۲۶-۱۱-۳۰): R16-J-6 — پذیرش A18 انجام شد؛ A18 با محدودیت‌های
 مستند پذیرفته شد و R16-J کامل است.** روی درخت محصول `be630ef` + تست‌های همان واحد (بعداً `ca4b174`؛ تست/شاهد؛ بدون تغییر کد
 محصول) ماتریس کامل A18/`contracts.md §۱۱.۹` اجرا شد: هر ۲۰ ردیف PASS (چند ردیف
@@ -319,7 +324,7 @@ transport، ۰۴ frontend، ۰۵ control/D21، ۰۶ TUN unit/status، ۰۷ سط�
   `46380801308`) سبز بود؛ تگ annotated `v1.5.1` (شیء `e1464948…`) روی همان commit
   push شد؛ CI تگ (run `46381539052`) و `Release` (run `46381538683`) موفق بودند و
   Release عمومی id `463090665` (نه draft، نه prerelease) با ۱۷ دارایی شامل
-  `SHA256SUMS` منتشر شد. **قدم بعد:** R16-I-1
+  `SHA256SUMS` منتشر شد. **قدم بعد:** بازبینی مستقل R20 (D45) و سپس R16-I-1
   (design/contract DNS، بدون کد) با تصمیم/تأیید جدا؛ هیچ کار باز v1 نمانده است.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43/D44 — مدل سه‌حالتی UDP):** کاربر ابتدا
@@ -342,6 +347,41 @@ Self دست‌نخورده. §۱۱/A18/R-32/R-39 و acceptance بازنویسی 
 مادی نداریم. **قدم بعد:** R16-J-2 (engine/frontend) در ۲۰۲۶-۱۱-۲۹ و R16-J-3
 (TUN/configure/flush) در ۲۰۲۶-۱۱-۳۰ انجام شدند («کار جاری»)؛ سپس J-4
 (transport/exit) در جلسهٔ جدا — که در ۲۰۲۶-۱۱-۳۰ انجام شد.
+
+### R20 — سطح کنترل UDP (D45؛ تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۳۰؛ بازبینی مستقل pending)
+
+**وضعیت واحد: پیاده‌سازی شد (commit `16139f5`، ۲۰۲۶-۱۱-۳۰)؛ بازبینی مستقل و
+انتشار pending.** D45 سطح کنترل کامل pilot را از tray/CLI/منوی تعاملی اضافه
+کرد و جملهٔ قبلی «pilot toggle مستقل tray ندارد» را فقط برای `udp_mode`
+بازنگری کرد؛ TCP و سایر رفتارهای tray تغییر نکردند.
+
+- **CLI/op:** `udp status` (`udp.status` بدون فیلد request) کلیدهای
+  `udp_mode, tun_state, udp_desired, udp_state, udp_applied_route, udp_last,
+  engine_down, udp_counters, warnings` را می‌دهد و پنج فیلد route-view فقط با
+  `tun_state=on` حاضرند. `udp mode <on-block|on-fallback|off>` (`udp.mode`) با
+  اعتبارسنجی پیش از apply، پاسخ `{udp_mode, closed{count,pending}, notice}`
+  می‌دهد و همان `applyUDPModeSetting` مسیر `config set udp_mode` را صدا می‌زند
+  (TUN configure → relay → close report → persist با rollback؛ idempotent).
+  مقدار غایب/نامعتبر `usage`/`2` و بدون apply/persist؛ خطای apply/persist
+  `unsupported`/`7` یا `internal`/`1`.
+- **tray:** زیرمنوی ریشهٔ `UDP` با خط وضعیت disabled
+  `UDP: <mode>[ · route direct|proxied|blocked]` (واژهٔ route فقط با TUN
+  تأییدشده on) و سه رادیوی تک‌کلیکی `udp.mode.off|on-block|on-fallback` با
+  `ActionUDPMode`/`Target.UDPMode`؛ گیت مثل modeها: job → `ErrBusy`،
+  loading/starting/unavailable/restarting غیرفعال، stopped برای تغییر
+  preference مجاز، نبود `status.tun`/mode ناشناخته با ردیف ثابت
+  `udp.mode.reason`. نتیجه `UDP mode: <mode>` به‌همراه closeهای غیرصفر در
+  Last action/notification.
+- **منوی تعاملی:** «UDP status» → `udp status` و «UDP mode» → `udp mode <m>`
+  با همان سه انتخاب.
+- **checkهای اجراشده:** `gofmt -l` تمیز؛ `go build ./...`؛ `go vet ./...`؛
+  `go test -count=1 ./internal/trayui ./cmd/routelatch ./internal/control
+  ./internal/app` و `go test -count=1 ./...` سبز (Go 1.27.4 کاربری،
+  `GOTOOLCHAIN=local`، overlay wrapper).
+- **انتشار:** این batch یک capability user-facing است، پس طبق `AGENTS.md` یک
+  **minor** از `v1.5.1` به `v1.6.0` است؛ تگ/CI/آرتیفکت pending است و بدون
+  بازبینی مستقل تگ نمی‌شود. تنها کار باز دیگر، R16-I-1 (DNS، design-only)
+  است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 

@@ -22,10 +22,12 @@ status warning (2026-11-27)" below. **v1.3.0** added single-click tray controls
 **v1.4.0** added whole-pool checks with measured delay, newest-first rules, an
 always-available desktop Clear and nested page menus, with the R19
 independent-review corrections; its evidence is in "v1.4.0 — whole-pool checks,
-real delay and an always-available clear (2026-11-28)" below. **v1.5.0**, the
-current public release, adds the UDP pilot accepted with limits in R16-J-6; the
-pilot is on by default (`on-block`), so the release changes UDP behaviour and
-`udp_mode=off` restores the previous one. The v1.0.1
+real delay and an always-available clear (2026-11-28)" below. **v1.5.0** added
+the UDP pilot accepted with limits in R16-J-6; the pilot is on by default
+(`on-block`), so the release changed UDP behaviour and `udp_mode=off` restores
+the previous one. **v1.5.1**, the current public release, is its patch for a
+fallback-flow mode-switch race. **v1.6.0** adds the UDP control surface from the
+CLI, tray and interactive menu and is **pending tag/CI**. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -56,6 +58,36 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## v1.6.0 — UDP control surface in the CLI, tray and menu (D45; pending tag/CI)
+
+New user-facing capability: commit `16139f5` adds full control of the UDP pilot
+from the tray, the CLI and the interactive menu. `routelatch udp status` reports
+the configured mode, the TUN UDP route view only while coverage is confirmed on,
+and the owner-scoped counters; `routelatch udp mode <on-block|on-fallback|off>`
+applies the same live switch as `config set udp_mode` (TUN configure, relay
+switch, close report, persist after success with rollback) and is idempotent when
+the mode is current. The tray gains a root `UDP` submenu with a status line and
+three single-click radios, and the interactive menu gains `UDP status` and
+`UDP mode`. Invalid or missing mode values are usage errors (exit `2`) with
+nothing applied or persisted; apply/persist failures keep the existing mapping
+(`unsupported`/`7`, `internal`/`1`). Routing policy, TCP behaviour and the other
+tray surfaces are unchanged; this is a compatible contract extension, so under
+the `AGENTS.md` version semantics it is a **minor** release from `v1.5.1` to
+**v1.6.0**.
+
+- **Local checks (overlay wrapper, user Go 1.27.4, `GOTOOLCHAIN=local`):**
+  `gofmt -l` clean; `go build ./...`; `go vet ./...`;
+  `go test -count=1 ./internal/trayui ./cmd/routelatch ./internal/control
+  ./internal/app`; and `go test -count=1 ./...`, all green.
+- **Independent review:** pending. The behavior, public-contract and persisted
+  preference/rollback changes have not yet had the required read-only review;
+  no tag is created before that review closes.
+- **Publication gates (all pending):** a green CI run on the tagged commit;
+  reproducible 17-asset artifacts with `SHA256SUMS`; updated release notes and
+  notices; a release note carrying this capability (and the `udp_mode=off`
+  rollback); no secrets or private connection data; and no new remote or change
+  of publication destination. **Tag/CI has not been run for v1.6.0 yet.**
 
 ## v1.5.1 — fallback UDP flow closed on a conflicting mode switch (2026-11-30)
 

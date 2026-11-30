@@ -343,8 +343,14 @@ opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` ن�
 v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و
 مسیر TUN برای VLESS (plain/XUDP و Vision `-udp443`)، Trojan، SOCKS5 و hysteria2
 سرو می‌شود، `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP
-همچنان gap است و در `off` مسیر مستقیم است؛ `v1.5.0` (minor) پس از گیت‌های
-CI/آرتیفکت/notices منتشر می‌شود. در R16-C سرویس جداگانهٔ TUN
+همچنان gap است و در `off` مسیر مستقیم است؛ `v1.5.0` (minor) و patch
+`v1.5.1` منتشر شدند. **D45 (۲۰۲۶-۱۱-۳۰):** سطح کنترل کامل UDP هم
+اضافه شد (`routelatch udp status`، `routelatch udp mode <m>`، زیرمنوی `UDP` در
+tray و دو ورودی منوی تعاملی). این سه سطح محدود به همان opهای `udp.status` /
+`udp.mode` هستند و `udp mode` همان `applyUDPModeSetting` را صدا می‌زند که
+`config set udp_mode` استفاده می‌کند؛ پس ترتیب TUN `tun.configure` → relay →
+close report → persist/rollback یک مسیر واحد دارد و tray/CLI سیاست یا route دوم
+نمی‌سازند؛ `v1.6.0` (minor) پس از گیت‌های CI/آرتیفکت/notices می‌آید. در R16-C سرویس جداگانهٔ TUN
 (`internal/tun` و `__tun-service`) با lifecycle، lease، control socket و seam
 interface فیزیکی، در R16-D اتصال engine/bypass، در R16-E سطح CLI
 (`tun status|on|off` و `tun setup|uninstall`)، در R16-F زیرمنوی Coverage و

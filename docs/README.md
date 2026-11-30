@@ -15,7 +15,9 @@ proposals، rules، pool، desktop proxy، diagnostics، backup، autostart، Te
 menu و Quit را پوشش می‌دهد؛ اجرای تک‌کلیکی (D33)، صفحه‌بندی تودرتوی «Page n/m»،
 بررسی کامل pool به‌صورت job، نمایش تأخیر واقعی/گروه Reachable، فهرست rules
 جدیدترین‌اول، خالی‌کردن پروکسی دسکتاپ و حالت stopped/unavailable و sanitize در
-`contracts.md §۷.۳` قرارداد شده‌اند. شاهد
+`contracts.md §۷.۳` قرارداد شده‌اند. از R20 (D45) زیرمنوی «UDP» با خط وضعیت و
+سه آیتم رادیویی `on-block`/`on-fallback`/`off` هم در tray و منوی تعاملی هست و
+همان مسیر apply فرمان `routelatch udp mode` را صدا می‌زند. شاهد
 پذیرش نهایی R15-H (GNU/Linux Plasma 6/X11، data-dir ایزوله) در
 `spike/tray/evidence/r15h-acceptance-2026-11-26.md` است؛ Wayland/GNOME،
 desktop-proxy واقعی و autostart/service واقعی در آن آزمون نشده‌اند.
