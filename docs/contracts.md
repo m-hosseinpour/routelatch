@@ -185,7 +185,7 @@ loopback/LAN در بقیهٔ موارد مجاز است، چون همان رفت
 | `api.example.com..` | invalid | — | نه |
 | `.example.com` / `api..example.com` | invalid | — | نه |
 | `*.example.com` | invalid (suffix صریح انتخاب کن) | — | نه |
-| `com` / `co.uk` | invalid (public suffix) | — | نه |
+| `com` / `co.uk` | invalid (ICANN public suffix) | — | نه |
 | `github.io` / `githubusercontent.com` | همان host (namespace خصوصی PSL) | Other | بله؛ exact فقط همان میزبان، suffix صریح همهٔ زیردامنه‌ها (D46) |
 | `example` | LAN (نام تک‌برچسبی) | LAN | نه |
 | `localhost` / `api.localhost` | Local | Local | نه |

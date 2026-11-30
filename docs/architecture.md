@@ -74,9 +74,9 @@ restart نمی‌کند.
 ## ۳. سیاست مسیر و DNS
 
 - یک مدل مقصد نوع‌دار و یک فهرست مشترک (D10): دامنهٔ دقیق، زیردامنهٔ انتخابی، IP و
-  CIDR؛ بدون wildcard و بدون public suffixهای ICANN؛ namespaceهای private PSL فقط
-  با قانون `domain_suffix` صریح (D46). نرمال‌سازی و جدول ورودی‌های مرزی:
-  `contracts.md §۱`.
+  CIDR؛ بدون wildcard و بدون public suffixهای ICANN؛ پوشش کل namespaceهای
+  private PSL فقط با قانون `domain_suffix` صریح (D46). نرمال‌سازی و جدول
+  ورودی‌های مرزی: `contracts.md §۱`.
 - اولویت کلاس قبل از قانون: Self → Local → LAN → Approved → Other. loopback،
   link-local و LAN همیشه direct هستند (D17) و هیچ قانونی آن‌ها را pool نمی‌کند؛
   Self فقط با پورت‌های listener پیکربندی‌شده (`routing.Config.SelfPorts`) شناخته

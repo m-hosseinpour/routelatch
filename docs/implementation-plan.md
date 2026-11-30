@@ -392,9 +392,9 @@ Self دست‌نخورده. §۱۱/A18/R-32/R-39 و acceptance بازنویسی 
 
 **وضعیت واحد: پیاده‌سازی شد (۲۰۲۶-۱۱-۳۰).** کاربر خواست یک قانون واحد برای کل
 `githubusercontent.com` و موارد مشابه داشته باشد؛ N11 قبلاً هر entry فهرست Public
-Suffix را رد می‌کرد و `--kind=suffix` هم میان‌بری نداشت. تصمیم کاربر در D46 ثبت
-شد: public suffixهای ICANN رد می‌مانند، ولی namespaceهای بخش private PSL — که یک
-ارائه‌دهنده کنترلشان می‌کند — با قانون `domain_suffix` صریح مجازند.
+Suffix را رد می‌کرد و `--kind=suffix` هم کمکی نمی‌کرد چون N11 پیش از اعمال kind
+اجرا می‌شد. تصمیم کاربر در D46 ثبت شد: public suffixهای ICANN رد می‌مانند، ولی
+namespaceهای بخش private PSL با قانون `domain_suffix` صریح مجازند.
 
 - **تغییر کد:** `internal/routing/normalize.go` شرط N11 را به
   `icann && ps == ascii` محدود کرد و `IsPrivateSuffix(host)` اضافه شد؛
@@ -403,9 +403,11 @@ Suffix را رد می‌کرد و `--kind=suffix` هم میان‌بری ندا�
   `--kind domain_suffix` لازم است. رفتار suffix مطابق §۱.۵ بدون تغییر است.
 - **پیامد مستند:** hostهای private PSL به‌عنوان destination هم پذیرفته می‌شوند
   (قبلاً apex مثل `github.io` یا `pages.dev` در frontend رد می‌شد) و
-  `github.io`/`pages.dev`/`cloudfront.net` نیز به‌عنوان suffix صریح قابل تأییدند؛
-  این پوشش گسترده انتخاب صریح کاربر است، نه یک قاعدهٔ خودکار. بازبینی مستقل هنوز
-  انجام نشده است.
+  `github.io`/`pages.dev`/`cloudfront.net` نیز به‌عنوان suffix صریح قابل تأییدند.
+  بسیاری از این entryها رجیستری مشترک‌اند، پس یک suffix می‌تواند میزبان مشتریان
+  مستقل را هم تأیید کند؛ این پوشش گسترده انتخاب صریح کاربر است، نه یک قاعدهٔ
+  خودکار. یک قانون exact روی همان دامنه فقط خود میزبان را match می‌کند و notice
+  این تفاوت را نشان می‌دهد. بازبینی مستقل هنوز انجام نشده است.
 - **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛ `go build ./...` و
   `go vet ./...` با overlay؛ `go test -count=1 ./...` سبز (acceptance ~۱۱۹s)؛
   تست‌های تازه: apexهای private PSL در normalization و rule، رد شدن `co.uk`،

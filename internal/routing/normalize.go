@@ -249,10 +249,11 @@ func normalizeDomain(host string, port uint16) (contract.Destination, error) {
 }
 
 // IsPrivateSuffix reports whether host is exactly a private Public Suffix List
-// entry (a provider-controlled namespace such as githubusercontent.com).
-// An exact domain rule for such a host matches only that host; covering every
-// provider-allocated subdomain needs an explicit domain-suffix rule (D46).
+// entry, such as githubusercontent.com. Some entries are shared registries
+// (github.io, cloudfront.net) whose subdomains belong to independent tenants.
+// Case and one trailing dot are tolerated; host is expected in ASCII form.
 func IsPrivateSuffix(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	ps, icann := publicsuffix.PublicSuffix(host)
 	return !icann && ps == host && strings.Contains(host, ".")
 }

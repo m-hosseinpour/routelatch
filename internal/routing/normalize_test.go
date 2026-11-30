@@ -280,6 +280,8 @@ func TestIsPrivateSuffix(t *testing.T) {
 		want bool
 	}{
 		{"githubusercontent.com", true},
+		{"GitHubUserContent.com", true},
+		{"githubusercontent.com.", true},
 		{"github.io", true},
 		{"raw.githubusercontent.com", false},
 		{"free.github.io", false},

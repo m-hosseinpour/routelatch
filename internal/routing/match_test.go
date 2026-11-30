@@ -44,6 +44,27 @@ func TestMatchDomainPrecedence(t *testing.T) {
 	}
 }
 
+// TestMatchPrivateSuffixExactVersusSuffix pins the D46 contract: an exact rule
+// on githubusercontent.com leaves raw.githubusercontent.com unapproved, while
+// the suffix rule covers it.
+func TestMatchPrivateSuffixExactVersusSuffix(t *testing.T) {
+	exact := contract.Rule{ID: "r-exact", Kind: contract.RuleDomain, Host: "githubusercontent.com", Origin: contract.RuleOriginUser}
+	suffix := contract.Rule{ID: "r-suffix", Kind: contract.RuleDomainSuffix, Host: "githubusercontent.com", Origin: contract.RuleOriginUser}
+	apex := domainDst("githubusercontent.com", 443)
+	raw := domainDst("raw.githubusercontent.com", 443)
+
+	if _, ok := Match([]contract.Rule{exact}, raw); ok {
+		t.Fatal("exact githubusercontent.com rule matched raw.githubusercontent.com")
+	}
+	got, ok := Match([]contract.Rule{suffix}, raw)
+	if !ok || got.ID != "r-suffix" {
+		t.Fatalf("suffix match = %+v/%v, want r-suffix", got, ok)
+	}
+	if _, ok := Match([]contract.Rule{exact}, apex); !ok {
+		t.Fatal("exact githubusercontent.com rule did not match its apex")
+	}
+}
+
 func TestMatchIPPrecedence(t *testing.T) {
 	exact := contract.Rule{ID: "r-exact", Kind: contract.RuleIP, Addr: mustAddr(t, "203.0.113.8"), Origin: contract.RuleOriginUser}
 	wide := contract.Rule{ID: "r-wide", Kind: contract.RuleCIDR, Prefix: mustPrefix(t, "203.0.113.0/24"), Origin: contract.RuleOriginUser}

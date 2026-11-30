@@ -533,8 +533,11 @@ you prefer.
    `rules list` shows the newest rule first, the same order as `state.json` and
    the tray. A suffix rule may name a provider-controlled private Public Suffix
    List namespace such as `githubusercontent.com`, which covers every subdomain
-   that provider allocates; ICANN public suffixes such as `co.uk` remain
-   rejected, so use the concrete service hostname there.
+   of that namespace. Many private PSL entries are shared registries
+   (`github.io` user pages, `cloudfront.net` distributions, `s3.amazonaws.com`
+   buckets), so a suffix rule there also approves independent customers' hosts.
+   ICANN public suffixes such as `co.uk` remain rejected, so use the concrete
+   service hostname there.
 
 4. Select a mode. `targeted` is the default, so this step is only needed after a
    change:

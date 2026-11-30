@@ -254,7 +254,7 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 	before := s.Snapshot()
 	for _, existing := range before.State.Rules {
 		if sameRule(existing, parsed) {
-			return RuleAddData{Rule: ruleView(existing), Normalized: ruleOperand(existing), Notice: "destination is already approved"}, nil
+			return RuleAddData{Rule: ruleView(existing), Normalized: ruleOperand(existing), Notice: joinNotices("destination is already approved", notice)}, nil
 		}
 	}
 	added := false
@@ -277,7 +277,7 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 	if !added {
 		for _, existing := range after.State.Rules {
 			if sameRule(existing, parsed) {
-				return RuleAddData{Rule: ruleView(existing), Normalized: ruleOperand(existing), Notice: "destination is already approved"}, nil
+				return RuleAddData{Rule: ruleView(existing), Normalized: ruleOperand(existing), Notice: joinNotices("destination is already approved", notice)}, nil
 			}
 		}
 	}
@@ -290,17 +290,28 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 }
 
 // ruleAddNotice combines the notices that keep the stored rule's meaning
-// visible: a discarded URL port, and an exact rule on a provider-controlled
-// private suffix where only a suffix rule covers subdomains (D46).
+// visible: a discarded URL port, and an exact rule on a private suffix where a
+// suffix rule covers the whole namespace (D46).
 func ruleAddNotice(input string, rule contract.Rule) string {
-	notices := make([]string, 0, 2)
-	if n := ruleInputNotice(input); n != "" {
-		notices = append(notices, n)
-	}
+	var exactSuffix string
 	if rule.Kind == contract.RuleDomain && routing.IsPrivateSuffix(rule.Host) {
-		notices = append(notices, "this rule matches only "+rule.Host+"; use --kind domain_suffix to cover its subdomains")
+		// Many private PSL entries are shared registries, so the subdomains a
+		// suffix rule adds may belong to independent tenants. Say so instead of
+		// implying that only the provider's own endpoints are covered.
+		exactSuffix = "this rule matches only " + rule.Host +
+			"; use --kind domain_suffix to cover its subdomains, which may be independent tenants of a shared-hosting namespace"
 	}
-	return strings.Join(notices, "; ")
+	return joinNotices(ruleInputNotice(input), exactSuffix)
+}
+
+func joinNotices(notices ...string) string {
+	kept := make([]string, 0, len(notices))
+	for _, notice := range notices {
+		if notice != "" {
+			kept = append(kept, notice)
+		}
+	}
+	return strings.Join(kept, "; ")
 }
 
 // ruleInputNotice tells the user when a URL's port was discarded. A rule is
