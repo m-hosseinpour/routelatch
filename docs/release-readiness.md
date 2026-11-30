@@ -27,14 +27,16 @@ the UDP pilot accepted with limits in R16-J-6; the pilot is on by default
 (`on-block`), so the release changed UDP behaviour and `udp_mode=off` restores
 the previous one. **v1.5.1** is its patch for a fallback-flow mode-switch
 race. **v1.6.0** added the UDP control surface from the CLI, tray and
-interactive menu. **v1.7.0**, the current public release, adds suffix rules for
-private Public Suffix List namespaces. The v1.0.1
+interactive menu. **v1.7.0** added suffix rules for private Public Suffix List
+namespaces. **v1.8.0**, the current public release, adds the pool availability
+guard and durable alerts; its evidence is in "v1.8.0 — pool availability guard
+and durable alerts (2026-11-30)" below. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0, v1.2.1, v1.3.0, v1.4.0 and v1.7.0 under the standing
-authorization recorded in `AGENTS.md` on 2026-11-26).
+the project owner (v1.2.0–v1.8.0 under the standing authorization recorded in
+`AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
 builds all 17 assets and creates the public GitHub Release on an annotated `v*`
@@ -59,6 +61,53 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## v1.8.0 — pool availability guard and durable alerts (2026-11-30)
+
+Minor release from `v1.7.0`: R22–R24 add a pool availability guard and durable
+alerts, honest pool-check reporting, attempt-based rotation and complete CLI
+help. While `targeted` or `all-proxy` has no usable exit, the app sweeps the
+whole probeable pool immediately and then retries at most once every 60 seconds,
+showing an amber tray badge and tooltip, a root menu row and one persistent
+critical desktop notification (`urgency=2`, `expire_timeout=0`) until an exit is
+available. A recovery sends a single notification and clears the attention. The
+guard never runs in `all-direct` or `stopped` and changes no mode, rule,
+`PolicyVersion`, listener, engine or live connection. `status.pool.active_exit`
+and `pool.alert` are additive status fields. Rotation considers the time of the
+last real attempt, so a canceled, unverifiable or unconfirmed probe no longer
+pins a record at the head of the batch; hysteria2 is no longer TCP-probed, and a
+check reports those sidecar exits as `pool.scan.skipped` (unverified, no egress
+target) instead of writing health. `routelatch help <command> [<subcommand>]`
+covers every command, and `proposals clear --all` removes every proposal,
+including pending ones, without touching approved rules. Direct and all-direct
+scan isolation gained acceptance coverage. There is no config, state-schema or
+data-format change.
+
+- **Upgrade limits:** the guard acts only where a pool is required, so
+  `all-direct` and `stopped` are untouched, and an approved destination still
+  fails closed instead of going direct when no exit is usable. The alert is
+  presentation only and needs no restart. Sidecar exits without an egress target
+  stay unverified rather than healthy, so a check can report fewer tested exits
+  than the pool holds.
+- **Local checks (overlay wrapper, user Go 1.27.4, `GOTOOLCHAIN=local`):**
+  `gofmt` clean; `go build ./...`; `go vet ./...`; full
+  `go test -count=1 ./...` green (wall 2:08.86, acceptance 127.2s); `-race` on
+  control, probes, pool, trayui, app, frontend, routing and egress green
+  (1:52.89); `git diff --check` clean.
+- **Independent review:** the first pass returned `Ready with findings` (one
+  Important finding plus nits), fixed in `b54e761`; the second pass returned
+  `Ready with findings` (nits only), fixed in `0dbe35f`; the final verdict was
+  `Ready` with one non-blocking test-fixture inconsistency (`fixturePool(3)`
+  plus `scanSkipped=1` exceeds the pool total; no assertion depends on it).
+- **Publication gates:** met. Annotated tag `v1.8.0` (tag object
+  `b54e56e5316403ff79c6aaffe8b6f09eddf02f6a`) sits on `main` commit
+  `0dbe35fafa492d4bc7173fef175f9362d2aac841`; CI on `main` for that commit (run
+  `46500497264`) and `Release` (run `46501326257`) succeeded, and public Release
+  id `463882232` (not draft, not prerelease) carries 17 assets including
+  `SHA256SUMS`, with notes taken from the annotated tag.
+- **Not runtime-tested:** a real D-Bus host honouring `urgency=2` and
+  `expire_timeout=0`, real panel badge rendering, the real TUN helper, a real
+  sing-box/QUIC hysteria2 exit and real public pool exits.
 
 ## v1.7.0 — suffix rules for private PSL namespaces (2026-11-30)
 

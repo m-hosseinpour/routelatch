@@ -197,7 +197,7 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
    وجود TUN در Xray اثبات تکمیل R16 نیست؛ R16-A دروازه است. سیاست **منتشرشدهٔ**
    v1 همچنان no-UDP/QUIC است (`requirements.md` بخش «امنیت و موارد خارج از
    نسخهٔ اول» و `architecture.md §۳`)؛ pilot در source پذیرفته شده و در `v1.4.0`
-   منتشر نشده بود؛ `v1.5.0` (minor) و patch `v1.5.1` آن را منتشر کردند و `v1.7.0`
+   منتشر نشده بود؛ `v1.5.0` (minor) و patch `v1.5.1` آن را منتشر کردند و `v1.8.0`
    آخرین ریلیز عمومی است.
 3. **Android:** `VpnService`/foreground/per-app/protect/socket، VPN coexistence limits،
    یک Go runtime در artifact، policy مشترک و GUI بومی یا چندسکویی پس از تصمیم.
@@ -243,15 +243,16 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۱-۳۰): batch پس از `v1.7.0` — سه واحد R22 (اصلاح پوشش probe و
-hysteria2)، R23 (نگهبان صفر-usable و هشدار ماندگار tray) و R24 (clear-all پیشنهادها
-و help کامل هر فرمان) پیاده و با checkهای واحد سبز شدند؛ این واحد فقط مستندات را
-همسو می‌کند و بازبینی مستقل، سپس انتشار `v1.8.0` (minor) قدم بعد است.** جزئیات،
-دامنه، فایل‌ها، checkهای اجراشده و محدودیت‌های runtime-آزمون‌نشده در بخش‌های R22–R24
-آمده‌اند. R21 (`v1.7.0`) بسته و منتشرشده است؛ تنها کار باز دیگر R16-I-1 (DNS،
-design-only) است.
+**کار جاری (۲۰۲۶-۱۱-۳۰): `v1.8.0` منتشر شد — batch R22–R24 (پوشش صادق probe و
+hysteria2، نگهبان صفر-usable و هشدار ماندگار tray، clear-all پیشنهادها و help کامل
+هر فرمان).** تگ annotated `v1.8.0` (شیء `b54e56e5…`) روی commit `0dbe35f`؛ CI `main`
+روی همان commit (run `46500497264`) سبز؛ `Release` (run `46501326257`) موفق و Release
+عمومی id `463882232` با ۱۷ دارایی شامل `SHA256SUMS`. جزئیات دامنه، checkها و
+محدودیت‌های runtime-آزمون‌نشده در بخش‌های R22–R24 و بخش v1.8.0 در
+`docs/release-readiness.md` آمده‌اند. **تنها کار باز بعدی R16-I-1 (DNS، design-only و
+شروع‌نشده) است.**
 
-**کار جاری (۲۰۲۶-۱۱-۳۰): R16-J-6 — پذیرش A18 انجام شد؛ A18 با محدودیت‌های
+**R16-J-6 (۲۰۲۶-۱۱-۳۰) — پذیرش A18 انجام شد؛ A18 با محدودیت‌های
 مستند پذیرفته شد و R16-J کامل است.** روی درخت محصول `be630ef` + تست‌های همان واحد (بعداً `ca4b174`؛ تست/شاهد؛ بدون تغییر کد
 محصول) ماتریس کامل A18/`contracts.md §۱۱.۹` اجرا شد: هر ۲۰ ردیف PASS (چند ردیف
 PASS with documented limit) و هیچ ردیف NOT RUN نیست. شاهد:
@@ -436,9 +437,9 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   prerelease) با ۱۷ دارایی شامل `SHA256SUMS` منتشر شد. `docs/release-readiness.md`
   و README با همین نسخه هم‌سوسازی شدند.
 
-### R22 — پوشش صادق probe، rotation بر پایهٔ تلاش و جداسازی direct/scan (۲۰۲۶-۱۱-۳۰)
+### R22 — پوشش صادق probe، rotation بر پایهٔ تلاش و جداسازی direct/scan (۲۰۲۶-۱۱-۳۰؛ منتشرشده با `v1.8.0`)
 
-**وضعیت واحد: پیاده‌سازی و تست شد؛ بازبینی مستقل و انتشار در انتظارند.** این واحد
+**وضعیت واحد: پیاده‌سازی، تست، بازبینی مستقل و انتشار شد؛ منتشرشده با `v1.8.0`.** این واحد
 دو تغییر به‌هم‌پیوسته دارد: (۱) اثبات اینکه `pool.scan` و نگهبان/rotation فقط شاهد
 سلامت‌اند و در نبود exit، direct و fail-closed دست‌نخورده می‌مانند؛ (۲) اصلاح
 پوشش probe برای hysteria2 و رکوردهایی که نتیجهٔ غیرقابل‌انتساب batch را قفل می‌کرد.
@@ -479,9 +480,9 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
 - **runtime-آزمون‌نشده (ادعا نشده):** سرور واقعی sing-box/QUIC، exitهای عمومی
   واقعی و رفتار provider-side؛ فقط fixture و سرور/کنترل محلی اجرا شدند.
 
-### R23 — نگهبان صفر-usable و هشدار ماندگار tray (D48؛ ۲۰۲۶-۱۱-۳۰)
+### R23 — نگهبان صفر-usable و هشدار ماندگار tray (D48؛ ۲۰۲۶-۱۱-۳۰؛ منتشرشده با `v1.8.0`)
 
-**وضعیت واحد: پیاده‌سازی و تست شد؛ بازبینی مستقل و انتشار در انتظارند.**
+**وضعیت واحد: پیاده‌سازی، تست، بازبینی مستقل و انتشار شد؛ منتشرشده با `v1.8.0`.**
 
 - **سرویس (`bf1ab36`):** `internal/control/guardian.go` نگهبان را در همان
   goroutine/حلقهٔ probe اجرا می‌کند (بدون goroutine تازه). در targeted/all-proxy
@@ -526,9 +527,9 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   پایبندی host به `urgency=2`/`expire_timeout=0`، ظاهر badge روی panel واقعی،
   helper واقعی TUN، سرور واقعی sing-box/QUIC و exitهای عمومی واقعی.
 
-### R24 — حذف صریح همهٔ پیشنهادها و help کامل هر فرمان (D47؛ ۲۰۲۶-۱۱-۳۰)
+### R24 — حذف صریح همهٔ پیشنهادها و help کامل هر فرمان (D47؛ ۲۰۲۶-۱۱-۳۰؛ منتشرشده با `v1.8.0`)
 
-**وضعیت واحد: پیاده‌سازی و تست شد؛ بازبینی مستقل و انتشار در انتظارند.**
+**وضعیت واحد: پیاده‌سازی، تست، بازبینی مستقل و انتشار شد؛ منتشرشده با `v1.8.0`.**
 
 - **help (`80c3a67`):** `cmd/routelatch/help.go` یک registry واحد برای usage ریشه و
   صفحهٔ هر فرمان/زیرفرمان است (usage، آرگومان، flag با پیش‌فرض، زیرفرمان‌ها و
@@ -552,10 +553,20 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   `rules_proposals_test.go`، `trayui_test.go`.
 - **checkهای اجراشده:** همان مجموعهٔ batch در R22؛ تست‌های focused برای هر صفحهٔ
   help، پرچم‌های `--all`/usage، ClearAll در registry/control/tray و منوی تعاملی.
-- **قدم بعد (این batch):** بازبینی مستقل کل شش commit؛ سپس طبق معنای نسخه در
-  `AGENTS.md` این batch یک **minor** از `v1.7.0` به **`v1.8.0`** است (capability
-  جدید و contract extension سازگار) و فقط پس از گیت‌های انتشار تگ/منتشر می‌شود.
-  این واحد مستنداتی تگ/ریلیز نمی‌سازد.
+- **انتشار (۲۰۲۶-۱۱-۳۰):** این batch طبق معنای نسخه در `AGENTS.md` یک **minor** از
+  `v1.7.0` به **`v1.8.0`** است (capability جدید و contract extension سازگار؛ بدون
+  تغییر config/state-schema/data-format). checkهای پیش از تگ: `gofmt` تمیز؛
+  `go build ./...`؛ `go vet ./...`؛ `go test -count=1 ./...` سبز (wall 2:08.86،
+  acceptance 127.2s)؛ `-race` روی control/probes/pool/trayui/app/frontend/routing/
+  egress سبز (1:52.89)؛ `git diff --check` تمیز. CI `main` روی commit
+  `0dbe35fafa492d4bc7173fef175f9362d2aac841` (run `46500497264`) سبز بود؛ تگ
+  annotated `v1.8.0` (شیء `b54e56e5316403ff79c6aaffe8b6f09eddf02f6a`) روی همان
+  commit push شد؛ `Release` (run `46501326257`) موفق بود و Release عمومی id
+  `463882232` (نه draft، نه prerelease) با ۱۷ دارایی شامل `SHA256SUMS` و notes از
+  پیام تگ منتشر شد. بازبینی مستقل نهایی `Ready` بود (یک ناسازگاری non-blocking در
+  fixture تست، بدون assertion وابسته). دامنه/limits/checkها در بخش v1.8.0 در
+  `docs/release-readiness.md` است. تنها کار باز بعدی R16-I-1 (DNS، design-only)
+  است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -734,7 +745,7 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch pending; R16-I-1 still design-only and not started; release v1.5.0 pending CI/tag)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 still design-only and not started; releases v1.5.0–v1.8.0 published)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**
@@ -1504,8 +1515,8 @@ capability gap مستند) تفسیر و ثبت شده است.
   direct. **محدودیت‌ها:** real-exit صفر از ۱۰ (پنجرهٔ D42 تازه)، hysteria2/QUIC
   و UDP/443 واقعی، XHTTP gap، نبود RSS sampler (سقف bounded + goroutine)، D21
   tray ساختاری، و per-app/DNS-through-pool/Windows/Android/GUI خارج از دامنه.
-  بازبینی مستقل batch J-6 pending است. **انتشار:** batch user-facing است و
-  `v1.5.0` (minor) طبق `AGENTS.md` واجد شرایط است، ولی هنوز تگ/CI/آرتیفکت ندارد.
+  بازبینی مستقل batch J-6 `Ready with findings` بود. **انتشار:** batch user-facing
+  `v1.5.0` (minor) منتشر شد؛ جزئیات در بخش R16-J-6 بالا آمده است.
   **دروازه:** همهٔ موارد قبل گذشتند؛ کاهش دامنه صریح و مستند است، نه بی‌صدا.
 
 #### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-6 انجام شدند؛ R16-I-1 قدم بعد و تنها کار باز R16 است)
@@ -1571,9 +1582,8 @@ capability gap مستند) تفسیر و ثبت شده است.
   R-28 در `status` دیده می‌شود ولی در `tun status`/tray نه).
 - پیاده‌سازی و پذیرش UDP در R16-J-2..J-6 کامل شد؛ نمونهٔ pool فقط در R16-J-5 و
   دقیقاً در مرز D42 (کوچک/خواندنی/ساختگی/بدون دادهٔ خصوصی) اجرا شد. رفتار
-  منتشرشدهٔ v1.4.0 (DNS مستقیم و UDP غیرDNS بلاک) با این batch تغییر نکرده و
-  pilot هنوز در هیچ ریلیزی منتشر نشده؛ `v1.5.0` (minor) پس از گیت‌های
-  CI/آرتیفکت/notices تگ می‌شود.
+  منتشرشدهٔ v1.4.0 (DNS مستقیم و UDP غیرDNS بلاک) با این batch تغییر کرد؛
+  pilot از `v1.5.0` (minor) منتشر شد و اکنون در `v1.8.0` است.
 
 #### ترتیب، موازی‌کاری و دروازه‌ها
 
@@ -2574,7 +2584,9 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 | انتشار `v1.2.0` | **انجام شد — پوشش TUN opt-in (۲۰۲۶-۱۱-۲۷):** تگ annotated `cda1fe352a2b1144633415f8b3071b2dcf542382` روی `a8ee4d3` (هر دو remote)؛ CI `45984462533` (attempt 2) سبز؛ `Release` `45985695347`؛ Release عمومی id `460485888` با ۱۷ دارایی و body آغازشده با «RouteLatch v1.2.0 — opt-in TUN coverage»؛ بدون draft/prerelease | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 | انتشار `v1.2.1` | **انجام شد — patch هشدار وضعیت R-28 (۲۰۲۶-۱۱-۲۷):** تگ annotated `0361006377656a70af94b4fd40401fadc4c2a7ba` روی `d90e17a` (هر دو remote)؛ CI `46037851906` سبز؛ `Release` `46038540738`؛ Release عمومی id `460876153` با ۱۷ دارایی، بدون draft/prerelease، منتشرشده در ۲۰۲۶-۱۱-۲۷T۱۷:۱۰:۱۱Z و body آغازشده با «RouteLatch v1.2.1 — R-28 status warning»؛ رفع `cd1c848`+`2d4da2a` با شاهد `d36361b`؛ بازبینی مستقل PASS؛ اجرای off-link ۳۶/۰/۰ و H addendum ۱۴/۲ | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 
-**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0`، `v1.2.1`، `v1.3.0` و `v1.4.0` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ R16-J-5 نمونهٔ واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ **R16-J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته شد؛ R16-J کامل است. تنها کار باز R16، R16-I-1 (design/contract DNS، نیازمند تصمیم جدا) است و هیچ کار باز v1 نمانده است.** رفتار منتشرشدهٔ `v1.4.0` همان بلاک UDP است؛ `v1.5.0` (minor)، `v1.5.1` (patch)، `v1.6.0` (سطح کنترل UDP) و `v1.7.0` (suffix خصوصی PSL) منتشر شدند و `v1.7.0` آخرین ریلیز عمومی است؛ batch R22–R24 پس از بازبینی مستقل هدف `v1.8.0` است.
+**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0`، `v1.2.1`، `v1.3.0` و `v1.4.0` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ R16-J-5 نمونهٔ واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ **R16-J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته شد؛ R16-J کامل است. تنها کار باز R16، R16-I-1 (design/contract DNS، نیازمند تصمیم جدا) است و هیچ کار باز v1 نمانده است.** رفتار منتشرشدهٔ `v1.4.0` همان بلاک UDP است؛ `v1.5.0` (minor)، `v1.5.1` (patch)، `v1.6.0` (سطح کنترل UDP)، `v1.7.0` (suffix خصوصی PSL) و `v1.8.0` (نگهبان
+دسترس‌پذیری pool و هشدارهای ماندگار) منتشر شدند و `v1.8.0` آخرین ریلیز عمومی
+است؛ تنها کار باز بعدی R16-I-1 (DNS، design-only) است.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
 کارهای باز v1 و محدودیت‌های محیط/مجوز در بخش «تفکیک محدودیت‌ها» فهرست شده‌اند؛
@@ -2809,12 +2821,13 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
-2. وضعیت مرجع (۲۰۲۶-۱۱-۳۰): **`v1.7.0` آخرین ریلیز عمومی است و R1–R15 و
+2. وضعیت مرجع (۲۰۲۶-۱۱-۳۰): **`v1.8.0` آخرین ریلیز عمومی است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1 تنها کار باز R16 و design-only/شروع‌نشده است؛ هیچ کار باز v1 نمانده
-   است. batch پس از `v1.7.0` (R22–R24) پیاده و تست شده و پس از بازبینی مستقل
-   هدف `v1.8.0` (minor) است؛ R21 با `v1.7.0` منتشر شد.**
+   است. batch پس از `v1.7.0` (R22–R24) پیاده/تست و پس از بازبینی مستقل با
+   `v1.8.0` (minor) منتشر شد؛ R21 با `v1.7.0` منتشر شد. تنها کار باز بعدی
+   R16-I-1 است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
@@ -2837,9 +2850,9 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    runtime-verified کرد (`Ready with findings`)؛ **R16-J-5 در ۲۰۲۶-۱۱-۳۰ نمونهٔ
    واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ R16-J-6 در همان
    تاریخ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته
-   شد، پس R16-J کامل است و بازبینی مستقل batch J-6 pending است**؛ R16-I-1
-   فقط design-only تعریف شده و **شروع نشده و قدم بعد است**؛ `v1.5.0` (minor)
-   در انتظار گیت‌های انتشار است. implementation
+   شد، پس R16-J کامل است و بازبینی مستقل batch J-6 نیز `Ready with findings`
+   شد**؛ R16-I-1 فقط design-only تعریف شده و **شروع نشده و قدم بعد است**؛
+   `v1.5.0` تا `v1.8.0` منتشر شدند. implementation
    هر task قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
    `status.resume_requires_restart` و lifecycle restart سطح process را اضافه کرد:
    تگ annotated `7abe9704f66cbcc78fe6340093e8a365324b9407` روی
@@ -2920,8 +2933,8 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    R16-J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و R16-J-6 ماتریس A18 را ۲۰/۲۰
    PASS با محدودیت‌های مستند پذیرفت؛ **R16-J کامل و A18 Accepted with limits است
    و هیچ کار باز v1 نمانده است؛ تنها کار باز R16، R16-I-1 (design-only، نیازمند
-   تصمیم جدا) است.** `v1.5.0`، `v1.5.1`، `v1.6.0` و `v1.7.0` منتشر شدند؛ batch
-   R22–R24 پس از بازبینی مستقل هدف `v1.8.0` (minor) است.
+   تصمیم جدا) است.** `v1.5.0`، `v1.5.1`، `v1.6.0`، `v1.7.0` و `v1.8.0` منتشر
+   شدند؛ batch R22–R24 با `v1.8.0` (minor) منتشر شد.
    موارد آزمون‌نشده (Wayland/GNOME،
    اسکرین‌شات، desktop set/restore، autostart، proposal accept/recheck/clear،
    pool remove/test، runtime غیر-amd64، Login/autostart و service
