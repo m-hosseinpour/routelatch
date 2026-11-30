@@ -1,0 +1,56 @@
+R16-J-5 — per-exit real-pool sample transcript (sanitized)
+Date: 2026-11-30; sample window 02:45:00Z–02:46:36Z
+Exit selection: the pool snapshot had 176 records / 154 usable. All usable
+records belonged to one source; the second source had no usable exit (its only
+hysteria2 record was cooling, and its other records were unsupported). The ten
+sampled usable exits were chosen with distinct servers, covering the usable
+protocol/transport mix: Trojan+ws+tls (8) and VLESS+ws+tls (2).
+
+Commands (run against the isolated instance; ids and destinations are variables
+and are not reproduced):
+  routelatch --data-dir <work>/data --json mode all-proxy
+  routelatch --data-dir <work>/data --json pool select <exit-index-i>
+  python3 <work>/sample_udp.py --socks 127.0.0.1:18618 \
+      --target <public-stun-1> --target <public-stun-2> --target <public-stun-3> \
+      --timeout 2
+  routelatch --data-dir <work>/data --json status
+
+Result per exit (3 datagrams each, 2 s deadline each):
+
+  exit  protocol  transport  security  datagrams  carried  rtt_ms  classification
+  E01   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E02   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E03   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E04   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E05   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E06   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E07   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E08   trojan    ws         tls       3          no       -       ambiguous timeout / silent loss
+  E09   vless     ws         tls       3          no       -       ambiguous timeout / silent loss
+  E10   vless     ws         tls       3          no       -       ambiguous timeout / silent loss
+
+Aggregates:
+  trojan  8 exits / 24 datagrams / 0 carried / no successful RTT
+  vless   2 exits /  6 datagrams / 0 carried / no successful RTT
+  total  10 exits / 30 datagrams / 0 carried
+
+Classifier evidence:
+  * every flow was accepted without a typed refusal: no blocked_pool,
+    blocked_capability, blocked_direct_rejected or blocked_payload counter and
+    no udp_blocked warning appeared for any sample;
+  * the all-proxy samples reported no udp_unapproved_direct warning, so the
+    router took the pool path rather than a direct path;
+  * the result is silent loss after an accepted flow. Under R-32 that is
+    indistinguishable from normal UDP loss and is not a capability-cache
+    refusal; no capability entry was created.
+
+Control (not an exit, one datagram):
+  targeted + unapproved direct path, carried yes, 96.4 ms,
+  warning udp_unapproved_direct, counters unchanged.
+
+Not sampled: exits 11.. (cap reached); the single hysteria2 record (cooling, so
+pinning is refused by contract); SOCKS5 exits (none in the snapshot); raw
+transports (only unsupported/cooling records); xhttp (documented gap and only
+cooling/unsupported records); IPv6 (all selected exits were used over IPv4, and
+public IPv6 reachability was outside the cap); UDP/443 (attempted as the third
+endpoint on every exit; none carried).

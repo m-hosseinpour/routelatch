@@ -304,9 +304,10 @@ J-2/J-3 و شاهدهایشان در بخش‌های خود باقی‌اند.
 - **به‌تعویق/آزمون‌نشده:** خروجی واقعی عمومی، مسیر واقعی hysteria2/QUIC، bind
   واقعی UDP/443، پوشش XHTTP، 1453/1500 و oversize datagram بعدی روی IPv6، و
   ترکیب `ws`/`grpc` با TLS همگی J-5/J-6 هستند.
-- **انتشار:** برای این batch هنوز ریلیزی ساخته نمی‌شود؛ شاهد J-5 و A18 (J-6)
-  باقی است و pilot پذیرفته نشده. **قدم بعد:** R16-J-5 (نمونهٔ واقعی pool در مرز
-  D42)؛ سپس J-6 آخرین task و پذیرش A18 است.
+- **انتشار:** برای این batch هنوز ریلیزی ساخته نمی‌شود؛ شاهد J-5 (منفی) و A18
+  (J-6) باقی است و pilot پذیرفته نشده. **قدم بعد:** R16-J-6 (پذیرش A18) با ثبت
+  صریح اینکه نمونهٔ real-exit در J-5 عبور UDP را نشان نداد؛ هر کاهش دامنه مستند،
+  نه بی‌صدا.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43/D44 — مدل سه‌حالتی UDP):** کاربر ابتدا
 fallback مستقیم UDP (D43) و سپس مدل سه‌حالتی `udp_mode` (D44) را تأیید کرد:
@@ -506,7 +507,7 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; A18 still unaccepted; implementation J-5..J-6 pending)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); A18 still unaccepted; implementation J-6 pending)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**
@@ -982,9 +983,11 @@ checks، و گزارش passed/failed/not-run. انتشار فقط طبق `AGENTS
   frontend پیاده کرد و بازبینی **Ready** گرفت؛ R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN،
   `tun.configure` و flush را پیاده و runtime-verified کرد (جزئیات/checkها در
   «کار جاری»)؛ R16-J-4 در همان تاریخ transport/exit و ماتریس payload را پیاده و
-  runtime-verified کرد (`Ready with findings`)؛ **قدم بعد R16-J-5 (نمونهٔ واقعی
-  pool) است.** R16-I-1 (design/contract برای DNS) همچنان تعریف‌شده و شروع‌نشده
-  است. نمونهٔ واقعی pool فقط در R16-J-5 مجاز است.
+  runtime-verified کرد (`Ready with findings`)؛ R16-J-5 در ۲۰۲۶-۱۱-۳۰ نمونهٔ
+  واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰؛ شاهد
+  `spike/tun/R16-J-5-REAL-POOL.md`). **قدم بعد R16-J-6 (پذیرش A18) است، با
+  ثبت صریح این شکاف.** R16-I-1 (design/contract برای DNS) همچنان تعریف‌شده و
+  شروع‌نشده است. نمونهٔ واقعی pool فقط در R16-J-5 مجاز بود و اجرا شد.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۷ (R16-H/R-28 post-release — انجام شد؛ v1.2.1 منتشر شد):**
 - **بازبینی پس از انتشار (rev `899b036`):** R-28 off-link از نظر ایمنی PASS بود
@@ -1196,7 +1199,7 @@ loopback، سقف payload ۱۴۷۲/۱۴۵۲، taxonomy خطا پس از پذیر
 «پوشش حداکثری» تأیید کرد؛ این شرط در بند ۱۱.۵ (همهٔ پروتکل‌ها/transportها با
 capability gap مستند) تفسیر و ثبت شده است.
 
-**taskهای پیاده‌سازی UDP (تعریف ۲۰۲۶-۱۱-۲۸؛ R16-J-2 در ۲۰۲۶-۱۱-۲۹ و R16-J-3/J-4 در ۲۰۲۶-۱۱-۳۰ انجام شدند؛ J-5 قدم بعد است):**
+**taskهای پیاده‌سازی UDP (تعریف ۲۰۲۶-۱۱-۲۸؛ R16-J-2 در ۲۰۲۶-۱۱-۲۹ و R16-J-3/J-4/J-5 در ۲۰۲۶-۱۱-۳۰ انجام شدند؛ J-6 قدم بعد است):**
 
 - **R16-J-2 — مسیر دادهٔ engine و frontend UDP (بدون TUN). انجام شد (۲۰۲۶-۱۱-۲۹؛
   بازبینی `Ready`؛ جزئیات و checkها در «کار جاری»).** UDP ASSOCIATE
@@ -1249,18 +1252,26 @@ capability gap مستند) تفسیر و ثبت شده است.
   `on-fallback` direct/capability. **دروازه (گذشت):** J-2؛ fixture محلی برای هر
   transport. **آزمون‌نشده:** XHTTP، UDP/443 واقعی، hysteria2/QUIC واقعی،
   ۱۴۵۳/۱۵۰۰ و oversize بعدی IPv6، و ترکیب ws/grpc با TLS (J-5/J-6).
-- **R16-J-5 — نمونهٔ واقعی pool (مجاز D42).** ≤۱۰ exit، ≤۳ datagram ساختگی،
-  timeout ۲s، هم‌زمانی ۲، data-dir/port اختصاصی، بدون مقصد خصوصی/credential/
-  link در evidence؛ نتیجه per-protocol و ID exit. **دروازه:** J-3 و J-4
-  (مسیر TUN و transportها)؛ توقف در هر نشانهٔ سوءاستفاده/محدودیت.
+- **R16-J-5 — نمونهٔ واقعی pool (مجاز D42). انجام شد (۲۰۲۶-۱۱-۳۰؛ شاهد
+  `spike/tun/R16-J-5-REAL-POOL.md`).** ≤۱۰ exit، ≤۳ datagram ساختگی، timeout 2s،
+  هم‌زمانی ۲، data-dir/port اختصاصی، بدون مقصد خصوصی/credential/link در evidence.
+  **نتیجه:** ۱۰ exit (۸ Trojan و ۲ VLESS، همه `ws+tls`) و ۳۰ datagram STUN در
+  `all-proxy` با pin دستی و `on-block`؛ **۰ carried** (همه timeout مبهم، بدون
+  شمارنده/`udp_blocked`/entry capability). کنترل direct در targeted عبور کرد
+  (۹۶٫۴ms، `udp_unapproved_direct`) و health/ranking/cooldown و proofs بدون تغییر
+  ماند. snapshot فقط یک source قابل‌استفاده داشت؛ hysteria2 cooling، SOCKS5 غایب،
+  raw فقط unsupported/cooling، و IPv6/UDP-443 واقعی نمونه نشد. **دروازه:**
+  J-3/J-4 گذشتند؛ این نمونه شاهد «عبور واقعی از exit» تولید نکرد، پس A18 بدون
+  شاهد real-exit می‌ماند و کاهش دامنه بی‌صدا مجاز نیست.
 - **R16-J-6 — پذیرش A18 و انتشار.** اجرای ماتریس A18/§۱۱.۹، soak/leak/D21،
   docs/README، بازبینی مستقل، سپس گیت‌های انتشار `AGENTS.md`. **دروازه:**
   همهٔ موارد قبل (شامل acceptance 1/7/8/9/10/14/20 برای D43/D44،
   engine-down و in-flight flow)؛ **شاهد flush patch و in-flight-flow test در J-3
-  و transport/exit runtime matrix در J-4 انجام شد؛ بخش per-flow pool و نمونهٔ
-  واقعی همچنان J-5 است**؛ هر کاهش دامنه صریح و مستند، نه بی‌صدا.
+  و transport/exit runtime matrix در J-4 انجام شد؛ نمونهٔ واقعی pool در J-5 اجرا
+  شد ولی عبور UDP را نشان نداد (۰/۱۰) و باید صریح در پذیرش بماند**؛ هر کاهش دامنه
+  صریح و مستند، نه بی‌صدا.
 
-#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-4 انجام شدند، J-5 قدم بعد و J-6 شروع‌نشده)
+#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-5 انجام شدند، J-6 قدم بعد)
 
 - **R16-I-1 — design/contract سوئیچ DNS (بدون کد).** ورودی‌ها:
   `spike/tun/R16-I-DNS-RESEARCH.md`، D30/D31 و `contracts.md §۱۰`. خروجی یک
@@ -1295,11 +1306,12 @@ capability gap مستند) تفسیر و ثبت شده است.
   hysteria2 sidecar، VLESS/Trojan روی raw/tls/ws/grpc برای IPv4/IPv6، سقف
   payload، bypass seam و cancellation پیاده/اثبات شدند؛ XHTTP تنها gap
   transportی و Vision ساده/443 جدا gap است و
-  خروجی‌های واقعی/hysteria2 QUIC/UDP-443 واقعی آزمون‌نشده‌اند. **قدم بعد J-5
-  (نمونهٔ واقعی pool) است؛ J-6 آخرین task و پذیرش A18 است.**
+  خروجی‌های واقعی/hysteria2 QUIC/UDP-443 واقعی آزمون‌نشده‌اند. **J-5 اجرا شد و
+  شاهد real-exit نداد؛ J-6 آخرین task و پذیرش A18 است.**
 - **R16-J-5..J-6 — ادامهٔ پذیرش pilot UDP:** در بخش «taskهای پیاده‌سازی UDP»
-  بالا تعریف شده‌اند. **J-5 (نمونهٔ واقعی pool) قدم بعد است؛** J-6 آخرین task و
-  پذیرش A18 است.
+  بالا تعریف شده‌اند. **J-5 (نمونهٔ واقعی pool) در ۲۰۲۶-۱۱-۳۰ اجرا شد و شاهد
+  مثبتِ real-exit تولید نکرد (۰/۱۰)؛** J-6 آخرین task و پذیرش A18 است و باید این
+  شکاف را صریح نگه دارد یا با نمونهٔ مجاز جدید (exit با UDP فعال) ببندد.
 - **Verification backlog (باز، شروع‌نشده؛ به‌روزشده ۲۰۲۶-۱۱-۲۸):** Wayland/GNOME،
   دیده‌شدن fail-open در status/آیکن (in-gap calls فقط block/timeout می‌شوند)،
   Login/autostart auto-enable، runtime arm64 (تعویق کاربر)، caveat D21 debug؛
@@ -1347,7 +1359,8 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
   engine/frontend را پیاده کرد و بازبینی `Ready` گرفت؛ J-3 مسیر TUN/configure/
   flush را پیاده و runtime-verified کرد (`Ready with findings`)؛ J-4
   transport/exit و ماتریس payload را پیاده و runtime-verified کرد (`Ready with
-  findings`)؛ **J-5 قدم بعد است** و J-3/J-4 پیش‌نیاز آن بودند؛ J-6 آخرین task
+  findings`)؛ **J-5 اجرا شد و شاهد real-exit نداد؛ J-6 قدم بعد است** و J-3/J-4
+  پیش‌نیاز آن بودند؛ J-6 آخرین task
   است. I-1 مستقل و همچنان شروع‌نشده است.
 - هیچ taskی مجوز نصب واقعی systemd، تغییر شبکه، تست با خروجی عمومی یا انتشار
   نیست؛ این‌ها در R16-A/G/H/I/J با مجوز همان جلسه/محیط انجام می‌شوند. نمونهٔ
@@ -2315,7 +2328,7 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 | انتشار `v1.2.0` | **انجام شد — پوشش TUN opt-in (۲۰۲۶-۱۱-۲۷):** تگ annotated `cda1fe352a2b1144633415f8b3071b2dcf542382` روی `a8ee4d3` (هر دو remote)؛ CI `45984462533` (attempt 2) سبز؛ `Release` `45985695347`؛ Release عمومی id `460485888` با ۱۷ دارایی و body آغازشده با «RouteLatch v1.2.0 — opt-in TUN coverage»؛ بدون draft/prerelease | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 | انتشار `v1.2.1` | **انجام شد — patch هشدار وضعیت R-28 (۲۰۲۶-۱۱-۲۷):** تگ annotated `0361006377656a70af94b4fd40401fadc4c2a7ba` روی `d90e17a` (هر دو remote)؛ CI `46037851906` سبز؛ `Release` `46038540738`؛ Release عمومی id `460876153` با ۱۷ دارایی، بدون draft/prerelease، منتشرشده در ۲۰۲۶-۱۱-۲۷T۱۷:۱۰:۱۱Z و body آغازشده با «RouteLatch v1.2.1 — R-28 status warning»؛ رفع `cd1c848`+`2d4da2a` با شاهد `d36361b`؛ بازبینی مستقل PASS؛ اجرای off-link ۳۶/۰/۰ و H addendum ۱۴/۲ | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 
-**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0` و `v1.2.1` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ **قدم بعد R16-J-5 (نمونهٔ واقعی pool) است** و J-6 و R16-I-1 (design-only) باز/شروع‌نشده‌اند.
+**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0` و `v1.2.1` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ R16-J-5 در ۲۰۲۶-۱۱-۳۰ نمونهٔ واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ **قدم بعد R16-J-6 (پذیرش A18) است** و J-6 و R16-I-1 (design-only) باز/شروع‌نشده‌اند.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
 کارهای باز v1 و محدودیت‌های محیط/مجوز در بخش «تفکیک محدودیت‌ها» فهرست شده‌اند؛
@@ -2551,8 +2564,8 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
 2. وضعیت مرجع (۲۰۲۶-۱۱-۳۰): **`v1.4.0` آخرین ریلیز عمومی است و R1–R15 و
-   R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-4 انجام شده‌اند و
-   R16-J-5 (نمونهٔ واقعی pool) قدم بعد است؛ R16-I-1 و J-6 باز/شروع‌نشده‌اند.**
+   R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-5 انجام شده‌اند؛
+   J-5 شاهد real-exit نداد (۰/۱۰) و J-6 (پذیرش A18) قدم بعد است؛ R16-I-1 باز/شروع‌نشده است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
@@ -2572,8 +2585,9 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    بازبینی `Ready` گرفت؛ R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush را
    پیاده و runtime-verified کرد (`Ready with findings`؛ جزئیات در «کار جاری») و
    R16-J-4 در همان تاریخ transport/exit و ماتریس payload را پیاده و
-   runtime-verified کرد (`Ready with findings`)؛ **قدم بعد R16-J-5 (نمونهٔ واقعی
-   pool) است**؛ R16-I-1
+   runtime-verified کرد (`Ready with findings`)؛ **R16-J-5 در ۲۰۲۶-۱۱-۳۰ نمونهٔ
+   واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ قدم بعد R16-J-6
+   (پذیرش A18) است**؛ R16-I-1
    فقط design-only تعریف شده و **شروع نشده است**. implementation
    هر task قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
    `status.resume_requires_restart` و lifecycle restart سطح process را اضافه کرد:
@@ -2652,8 +2666,8 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    R16-J-1 قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2
    همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/
    configure/flush و R16-J-4 transport/exit و ماتریس runtime را پیاده کردند؛
-   هیچ کار منتشرشدهٔ باز نمانده است ولی **R16-J-5..J-6 باز است و قدم بعد J-5
-   (نمونهٔ واقعی pool) است**؛ R16-I-1 (design-only) همچنان شروع‌نشده است.
+   هیچ کار منتشرشدهٔ باز نمانده است ولی **R16-J-5 اجرا شد و شاهد real-exit
+   نداد؛ R16-J-6 (پذیرش A18) باز و قدم بعد است**؛ R16-I-1 (design-only) همچنان شروع‌نشده است.
    موارد آزمون‌نشده (Wayland/GNOME،
    اسکرین‌شات، desktop set/restore، autostart، proposal accept/recheck/clear،
    pool remove/test، runtime غیر-amd64، Login/autostart و service

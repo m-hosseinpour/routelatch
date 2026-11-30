@@ -1,0 +1,40 @@
+R16-J-5 — accounting, warnings and cleanup (sanitized)
+Date: 2026-11-30
+
+Status after the sample (targeted control, udp_mode on-block, all counters
+in-memory):
+  udp_mode: on-block
+  udp_counters:
+    blocked_pool=0  blocked_capability=0  blocked_payload=0
+    blocked_direct_rejected=0  blocked_frag=0  policy_fallbacks=0
+    blocked_engine_down=null  flushed_flows=null  dropped_caps=null
+  udp warnings in the 60 s window: udp_unapproved_direct (from the control only),
+    udp_ech_ip_only (unrelated to this sample)
+  pool: total=176 usable=154 healthy=1 cooling=3 (unchanged by the UDP sample)
+  connections.proofs: accepted=0 confirmed=0
+
+Accounting observations:
+  * The UDP sample produced no Healthy or ProofConfirmed evidence. The health
+    table still has 1 healthy / 153 unknown / 3 cooling rows; proofs stay zero.
+  * The isolated app runs its normal startup TCP probe rotation. That rotation
+    updated 100 health rows at 02:44:04Z, once, before the sample window
+    (02:45:00Z–02:46:36Z). No health row's last_success_at is later than
+    02:44:04Z, and the sampled exits kept samples=0, so the UDP datagrams did
+    not update health, ranking or cooldown.
+  * No capability-cache entry was observed or possible from these samples: all
+    failures were ambiguous timeouts, not explicit refusals. The capability
+    cache is in-memory only; the persisted state has no capability key.
+  * No udp_blocked warning appeared because the product saw no typed pool/exit/
+    pin/payload limitation; the flows were accepted and the loss was silent.
+    This matches the R-32 "no destination proof" rule. The on-fallback branch
+    was therefore not exercised: with no typed limitation, on-fallback would
+    also keep the pool flow (and still see the timeout), not fall back direct.
+
+Cleanup:
+  * The headless instance was stopped with SIGTERM (no live service touched).
+  * The copied config/state, temp scripts, selection mapping, targets, logs and
+    this isolated data-dir were deleted after extracting these aggregates.
+  * Verified afterwards: no routelatch process or 18617/18618 listener from
+    this unit remains; the live service is untouched.
+  * No server address, credential, UUID, link or display name left the
+    workstation; nothing private was written to the repository or chat.

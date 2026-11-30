@@ -1,0 +1,48 @@
+R16-J-5 — real-pool UDP sample: environment, authorization and method
+Date: 2026-11-30
+Repository revision: 41d172d (evidence files added by this unit only)
+Host: Linux 7.0.0-44-generic, linux/amd64, one workstation
+Toolchain: go1.27.4 linux/amd64 (GOTOOLCHAIN=local), pinned Xray core
+  v1.260327.1-0.20261109052709-676eaf66f8f0 (tag v26.11.9) via scripts/xray-overlay.sh,
+  sing-box sidecar 1.14.4 (dist/singbox/sing-box-linux-amd64)
+Product build: dev (unstamped) from the revision above, built with
+  GOFLAGS="-modfile=<repo>/.build/xray-core/overlay.mod -mod=readonly \
+           -overlay=<repo>/.build/xray-core/overlay.json"
+
+AUTHORIZATION (D42 / contracts §11.5, §11.9 row 13)
+  * at most 10 exits, at most 3 synthetic datagrams per exit, 2 s timeout,
+    concurrency 2, dedicated data dir and ports;
+  * no private/internal destinations and no replay of user traffic;
+  * the paid subscription was read only as a snapshot copy.
+
+METHOD
+  1. Read-only copy of the live config/state into <work>/data (mode 0600,
+     directory 0700); the live service, its files, listeners and settings were
+     not modified. The copy changed only http/socks ports (dedicated loopback)
+     and kept tun off and udp_mode at its default on-block.
+  2. A dev binary from this revision ran headless with its own --data-dir and
+     loopback ports 127.0.0.1:18617/18618. The hysteria2 sidecar pointed at the
+     repository's pinned 1.14.4 binary.
+  3. Mode all-proxy, then one exit was pinned at a time (the product's normal
+     pool selection), and datagrams were sent through the product's SOCKS5
+     listener with UDP ASSOCIATE. No private harness bypassed the
+     frontend/engine/router/pool path.
+  4. Each exit received three synthetic STUN binding requests (IPv4 public STUN;
+     three distinct public endpoints, one on UDP/443) with a 2 s deadline each,
+     sent sequentially (concurrency 1, within the cap of 2). A reply carrying
+     the matching transaction ID counted as carried; the reported latency is
+     the request/reply RTT observed at the SOCKS5 relay.
+  5. Exit identities are replaced by indexes E01..E10. The mapping, the pool
+     snapshot, destinations and every temp config/log were kept outside the
+     repository and deleted after the aggregates below were extracted.
+  6. Control (not an exit): after the per-exit samples, targeted mode with no
+     matching rule sent one datagram through the same SOCKS5 listener to the
+     documented direct/unapproved path. It carried at 96.4 ms and reported
+     udp_unapproved_direct, which shows the client, listener and relay were
+     working; it is not counted as an exit sample or as pool coverage.
+
+SANITIZATION
+No server address, hostname, port, credential, UUID, share link, display name,
+source label, artifact path or private destination appears in this evidence or
+in the findings. Only exit index, protocol, transport, security, carried
+yes/no, latency, and counter/warning values are recorded.

@@ -449,8 +449,8 @@ health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capabili
 کران‌دار است. R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN و R16-J-4
 transport/exit را پیاده کردند؛ patch dispatcher تأخیر sniff UDP را حذف کرد و
 patch استک سقف flow/queue/idle و flush را اعمال می‌کند. A17 برای ترافیک غیرUDP
-دست‌نخورده است، ولی A18 (pilot UDP) هنوز پذیرفته نشده و نمونهٔ واقعی pool
-(J-5) و soak/پذیرش نهایی (J-6) باز است.
+دست‌نخورده است، ولی A18 (pilot UDP) هنوز پذیرفته نشده؛ R16-J-5 نمونهٔ واقعی pool
+را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰) و soak/پذیرش نهایی (J-6) باز است.
 
 **UDP transport/exit (R16-J-4).** importer و engine برای VLESS فقط سه flow
 خالی، `xtls-rprx-vision` و `xtls-rprx-vision-udp443` را می‌پذیرند؛ هر flow دیگر
@@ -531,8 +531,9 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 آن، DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به pilot جداگانهٔ
 opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش را نوشت.
 R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4
-transport/exit + ماتریس runtime را پیاده کردند؛ نمونهٔ pool در J-5 و پذیرش A18
-در J-6 باقی است؛ تا آن زمان ادعای پوشش کامل UDP مجاز نیست و رفتار
+transport/exit + ماتریس runtime را پیاده کردند؛ J-5 نمونهٔ واقعی pool را اجرا
+کرد ولی شاهد عبور UDP نداد (۰/۱۰) و پذیرش A18 در J-6 باقی است؛ تا آن زمان ادعای
+پوشش کامل UDP مجاز نیست و رفتار
 **منتشرشده** همان بلاک فاز اول است. D44 `on-block` را پیش‌فرض می‌کند. هیچ‌کدام
 بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز اول تغییر
 نمی‌دهند.

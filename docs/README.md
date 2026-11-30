@@ -63,13 +63,16 @@ matrix runtime VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 و
 oversize در `on-fallback` یک‌بار direct و در `on-block` بدون تلاش drop، و bypass
 seam برای سوکت‌های engine. بازبینی پس از رفع‌ها `Ready with findings` شد. پس UDP از TUN در `on-*`
 proxied و در `off` direct است (نه بلاک سرتاسری)؛ **XHTTP gap، خروجی واقعی
-عمومی/hysteria2 QUIC/UDP-443 واقعی و ۱۴۵۳/۱۵۰۰ IPv6 آزمون‌نشده‌اند** و نمونهٔ
-واقعی pool (J-5) و پذیرش A18 (J-6) باز است؛ **این batch منتشر نشد**.
+عمومی/hysteria2 QUIC/UDP-443 واقعی و ۱۴۵۳/۱۵۰۰ IPv6 آزمون‌نشده‌اند**. **R16-J-5
+(۲۰۲۶-۱۱-۳۰)** نمونهٔ واقعی pool را اجرا کرد: ۱۰ exit و ۳۰ datagram، **۰ carried**
+(همه timeout مبهم، بدون شمارنده/`udp_blocked`)، در حالی که کنترل direct عبور
+کرد؛ hysteria2/SOCKS5/raw/IPv6/UDP-443 واقعی نمونه نشدند و **پذیرش A18 (J-6)
+باز است**؛ **این batch منتشر نشد** (`spike/tun/R16-J-5-REAL-POOL.md`).
 **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
 می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛ محدودیت‌ها block/drop) و
 `on-fallback` (محدودیت‌ها direct؛ قطع engine هم UDP را مستقیم می‌برد). TCP
-همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پذیرش در R16-J-5..J-6 و
-جلسه‌های جدا است. R16-I-1 (DNS) همچنان شروع‌نشده است و DNS مستقیم می‌ماند.
+همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پذیرش در R16-J-6 و
+جلسه‌های جدا است؛ J-5 شاهد عبور real-exit نداد. R16-I-1 (DNS) همچنان شروع‌نشده است و DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و
