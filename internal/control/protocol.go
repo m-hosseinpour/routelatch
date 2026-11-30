@@ -75,6 +75,12 @@ const (
 	OpTunStatus  = "tun.status"
 	OpTunEnable  = "tun.enable"
 	OpTunDisable = "tun.disable"
+	// The UDP pilot is an independent user surface (D45): a status view and a
+	// live mode switch that reuses the config set udp_mode guarantees. The
+	// value is validated before anything is applied or persisted
+	// (docs/contracts.md §11.2).
+	OpUDPStatus = "udp.status"
+	OpUDPMode   = "udp.mode"
 )
 
 // CommandName maps an operation to the command string shown in envelopes.
@@ -122,6 +128,10 @@ func CommandName(op string) string {
 		return "tun on"
 	case OpTunDisable:
 		return "tun off"
+	case OpUDPStatus:
+		return "udp status"
+	case OpUDPMode:
+		return "udp mode"
 	default:
 		return op
 	}

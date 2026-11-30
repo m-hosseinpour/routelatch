@@ -121,6 +121,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 		return c.call(ctx, control.Request{Op: control.OpStatus})
 	case "tun":
 		return c.tunCmd(ctx, rest)
+	case "udp":
+		return c.udpCmd(ctx, rest)
 	case "mode":
 		return c.mode(ctx, rest)
 	case "rules":
@@ -342,6 +344,22 @@ func (c *cli) human(env contract.Envelope) {
 	case "tun status", "tun on", "tun off":
 		if d, ok := env.Data.(map[string]any); ok {
 			c.printTun(d)
+			return
+		}
+	case "udp status":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printUDPStatus(d)
+			return
+		}
+	case "udp mode":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "udp mode: %v\n", d["udp_mode"])
+			if closed, ok := d["closed"].(map[string]any); ok {
+				fmt.Fprintf(c.stdout, "closed: %v live, %v pending\n", closed["count"], closed["pending"])
+			}
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, notice)
+			}
 			return
 		}
 	case "tun setup":
@@ -734,6 +752,42 @@ func counterText(v any) any {
 	return v
 }
 
+// printUDPStatus prints the dedicated `udp status` view. Without confirmed TUN
+// coverage the route fields are absent; the state line explains why instead of
+// inventing a route.
+func (c *cli) printUDPStatus(d map[string]any) {
+	fmt.Fprintf(c.stdout, "udp mode: %v\n", d["udp_mode"])
+	if _, ok := d["udp_desired"]; ok {
+		fmt.Fprintf(c.stdout, "tun udp: desired %v, state %v, route %v\n",
+			d["udp_desired"], d["udp_state"], d["udp_applied_route"])
+		if last, ok := d["udp_last"].(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "udp last: %v since %v (%v switch(es))\n",
+				last["route"], last["since"], last["switches"])
+		}
+		if down, ok := d["engine_down"].(map[string]any); ok {
+			if until, present := down["until"]; present && until != "" {
+				fmt.Fprintf(c.stdout, "engine down: %v since %v until %v (%v episode(s))\n",
+					down["route"], down["since"], until, down["count"])
+			} else {
+				fmt.Fprintf(c.stdout, "engine down: %v since %v (active, %v episode(s))\n",
+					down["route"], down["since"], down["count"])
+			}
+		}
+	} else {
+		fmt.Fprintf(c.stdout, "tun: %v (no UDP route applied)\n", d["tun_state"])
+	}
+	if counters, ok := d["udp_counters"].(map[string]any); ok {
+		fmt.Fprintf(c.stdout, "udp counters: blocked_engine_down=%v flushed_flows=%v dropped_caps=%v\n",
+			counterText(counters["blocked_engine_down"]), counterText(counters["flushed_flows"]),
+			counterText(counters["dropped_caps"]))
+	}
+	if warnings, ok := d["warnings"].([]any); ok {
+		for _, w := range warnings {
+			fmt.Fprintln(c.stderr, "warning:", w)
+		}
+	}
+}
+
 func nested(m map[string]any, keys ...string) any {
 	var cur any = m
 	for _, key := range keys {
@@ -803,6 +857,8 @@ Usage: routelatch [--json] [--data-dir DIR] <command> [args]
   mode <mode>               targeted | all-proxy | all-direct | stopped
   tun status|on|off         system-wide TUN coverage (needs 'sudo routelatch tun setup')
   tun setup|uninstall       install/remove the privileged TUN helper (CLI only, sudo)
+  udp status|mode <mode>    UDP pilot preference, applied TUN UDP route and counters
+                            mode is off | on-block | on-fallback
   rules list|add|remove     manage approved destinations
   pool list|add|remove|refresh|test|select|rerank
   import link|file|subscription|v2rayn <input>

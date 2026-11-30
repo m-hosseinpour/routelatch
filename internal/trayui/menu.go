@@ -94,6 +94,7 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 
 	root = append(root, c.modeMenuLocked(engine))
 	root = append(root, c.coverageMenuLocked())
+	root = append(root, c.udpMenuLocked())
 	root = append(root, c.proposalsMenuLocked(engine))
 	root = append(root, c.rulesMenuLocked(engine))
 	root = append(root, c.poolMenuLocked(engine))
@@ -308,6 +309,63 @@ func tunWarningLabel(w contract.TunWarning) string {
 		return "Conflict: coverage could not be applied or verified"
 	default:
 		return "Warning: coverage warning"
+	}
+}
+
+// udpMenuLocked renders the independent UDP pilot surface (D45): one status
+// line plus the three single-click mode radios. The configured mode is the
+// wish; the route word is the real status.tun path and is shown only while
+// coverage is confirmed on, because that is when the route is known. It never
+// carries a destination (D21, docs/contracts.md §11.2).
+func (c *Controller) udpMenuLocked() Node {
+	children := []Node{disabledItem("udp.status", udpStatusLabel(c.snap.Status))}
+	for _, mode := range contract.UDPModes() {
+		children = append(children, c.udpModeNode(mode))
+	}
+	if reason := c.udpModeBlockedReasonLocked(); reason != "" {
+		children = append(children, disabledItem("udp.mode.reason", "Unavailable: "+reason))
+	}
+	return submenu("udp", "UDP", children...)
+}
+
+func udpStatusLabel(s Status) string {
+	mode := udpModeWord(s.UDPMode)
+	label := "UDP: " + mode
+	if s.Tun.Known && s.Tun.State == contract.TunOn {
+		switch s.Tun.UDP {
+		case contract.TunUDPDirect, contract.TunUDPProxied, contract.TunUDPBlocked:
+			label += " · route " + string(s.Tun.UDP)
+		}
+	}
+	return SanitizeLabel(label)
+}
+
+func udpModeWord(mode contract.UDPMode) string {
+	if mode.Valid() {
+		return string(mode)
+	}
+	return "unknown"
+}
+
+func (c *Controller) udpModeNode(mode contract.UDPMode) Node {
+	n := c.actionItem("udp.mode."+string(mode), udpModeLabel(mode), ActionUDPMode, Target{UDPMode: mode})
+	if c.snap.Status.UDPMode.Valid() && c.snap.Status.UDPMode == mode {
+		n.Checked = true
+		n.Check = CheckRadio
+	}
+	return n
+}
+
+func udpModeLabel(mode contract.UDPMode) string {
+	switch mode {
+	case contract.UDPModeOff:
+		return "Off — no UDP proxy"
+	case contract.UDPModeOnBlock:
+		return "On — block pool limits (on-block)"
+	case contract.UDPModeOnFallback:
+		return "On — direct fallback (on-fallback)"
+	default:
+		return "UDP mode " + string(mode)
 	}
 }
 

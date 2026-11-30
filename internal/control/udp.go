@@ -311,16 +311,40 @@ func (s *Service) applyUDPMode(ctx context.Context, next contract.UDPMode) (cont
 // on, the fixed TUN UDP route have been switched.
 const udpModeNotice = "udp_mode is applied to the running UDP relay and, when TUN is on, to the TUN UDP route"
 
-// setUDPMode validates, applies and persists one udp_mode change. The order is
-// the documented guarantee 3 (docs/contracts.md §11.2): the active TUN route is
-// configured first, then the relay, then the config is persisted. Any failure
-// keeps the previous config value and rolls the live route back; a failed
-// rollback stays visible instead of reporting success.
+// udpModeChange is the shared outcome of one validated udp_mode switch, so the
+// `config set udp_mode` and `udp mode` surfaces report the same evidence from
+// one implementation.
+type udpModeChange struct {
+	Values contract.Config
+	Report contract.CloseReport
+}
+
+// setUDPMode validates, applies and persists one udp_mode change for the
+// `config set udp_mode` path. The shared applyUDPModeSetting does the work.
 func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error) {
 	next, ok := contract.ParseUDPMode(raw)
 	if !ok {
 		// Nothing is applied or persisted for an unknown value.
 		return ConfigData{}, usage("udp_mode must be off, on-block or on-fallback")
+	}
+	applied, err := s.applyUDPModeSetting(ctx, next)
+	if err != nil {
+		return ConfigData{}, err
+	}
+	return ConfigData{
+		Path: SanitizeTerminal(s.paths.Config), Values: applied.Values, Notice: udpModeNotice,
+		Closed: &CloseData{Count: applied.Report.Closed, Pending: applied.Report.PendingCancel},
+	}, nil
+}
+
+// applyUDPModeSetting validates, applies and persists one udp_mode change. The
+// order is the documented guarantee 3 (docs/contracts.md §11.2): the active TUN
+// route is configured first, then the relay, then the config is persisted. Any
+// failure keeps the previous config value and rolls the live route back; a
+// failed rollback stays visible instead of reporting success.
+func (s *Service) applyUDPModeSetting(ctx context.Context, next contract.UDPMode) (udpModeChange, error) {
+	if !next.Valid() {
+		return udpModeChange{}, usage("udp_mode must be off, on-block or on-fallback")
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -329,18 +353,18 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 	if err != nil {
 		// The config value is untouched, so a restarted engine cannot disagree
 		// with a route the helper rejected (R-38).
-		return ConfigData{}, err
+		return udpModeChange{}, err
 	}
 	report, err := s.applyUDPMode(ctx, next)
 	if err != nil {
 		if configured && !s.rollbackTunUDPMode(ctx, prev) {
 			s.udpModeMismatch = true
 		}
-		return ConfigData{}, err
+		return udpModeChange{}, err
 	}
 	s.pubMu.Lock()
 	snap, err := s.store.MutateConfig(ctx, func(cfg *contract.Config) error {
-		return applyConfigValue(cfg, "udp_mode", raw)
+		return applyConfigValue(cfg, "udp_mode", string(next))
 	})
 	if err != nil {
 		s.pubMu.Unlock()
@@ -352,10 +376,10 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 			s.udpModeMismatch = true
 			s.logger.Logf(levelError, "udp.mode.rollback_failed",
 				"the live udp_mode could not be restored after the config write failed")
-			return ConfigData{}, err
+			return udpModeChange{}, err
 		}
 		s.udpModeMismatch = false
-		return ConfigData{}, err
+		return udpModeChange{}, err
 	}
 	s.snap.Store(&snap)
 	s.pubMu.Unlock()
@@ -363,10 +387,7 @@ func (s *Service) setUDPMode(ctx context.Context, raw string) (ConfigData, error
 	// The persisted value is valid and a write drops a pre-release udp_enabled
 	// key, so the load notices those states produced no longer hold (§11.2).
 	s.store.ClearConfigWarnings(contract.UDPWarningModeInvalid, contract.UDPWarningModeMigrated)
-	return ConfigData{
-		Path: SanitizeTerminal(s.paths.Config), Values: snap.Config, Notice: udpModeNotice,
-		Closed: &CloseData{Count: report.Closed, Pending: report.PendingCancel},
-	}, nil
+	return udpModeChange{Values: snap.Config, Report: report}, nil
 }
 
 // configureTunUDPMode sends tun.configure when coverage is positively on. A

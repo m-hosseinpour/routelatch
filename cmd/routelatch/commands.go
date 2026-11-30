@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"routelatch/internal/contract"
@@ -188,6 +189,44 @@ func (c *cli) proposalsList(ctx context.Context) int {
 		return c.localFailure("proposals list", err)
 	}
 	return c.print(env)
+}
+
+// udpCmd is the UDP pilot surface (D45). status is a thin alias for udp.status;
+// mode validates the value through the same control path as config set
+// udp_mode and reports the live switch's closes.
+func (c *cli) udpCmd(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		return c.localFailure("udp", usageErr("udp needs status or mode <on-block|on-fallback|off>"))
+	}
+	switch args[0] {
+	case "status":
+		if len(args) != 1 {
+			return c.localFailure("udp status", usageErr("udp status takes no arguments"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpUDPStatus})
+	case "mode":
+		if len(args) != 2 {
+			return c.localFailure("udp mode", usageErr("udp mode needs on-block, on-fallback or off"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpUDPMode, Mode: args[1]})
+	case "help", "--help", "-h":
+		c.udpUsage()
+		return int(contract.ExitOK)
+	default:
+		return c.localFailure("udp", usageErr("unknown udp subcommand"))
+	}
+}
+
+func (c *cli) udpUsage() {
+	fmt.Fprintln(c.stderr, `Usage: routelatch [--json] udp <command>
+
+  status      show udp_mode, the applied TUN UDP route and UDP counters
+  mode <m>    live-switch udp_mode: off, on-block or on-fallback
+
+'udp mode' applies the same live switch as 'config set udp_mode': when TUN is
+on the route is configured first, then the relay, then the value is persisted.
+The response reports closed live/pending flows. 'config get|set|path' is
+unchanged.`)
 }
 
 func (c *cli) config(ctx context.Context, args []string) int {

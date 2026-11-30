@@ -162,6 +162,8 @@ type fixture struct {
 	// clearResult overrides the desktop.clear response when set, so tests can
 	// cover the service's no-op/user-modified outcomes.
 	clearResult *control.DesktopData
+	// udpClosed is the close report a fixture udp.mode returns.
+	udpClosed control.CloseData
 }
 
 func newFixture() fixture {
@@ -176,6 +178,7 @@ func newFixture() fixture {
 		status: map[string]any{
 			"ready": true, "listeners_open": true, "mode": string(contract.ModeTargeted),
 			"policy_version": 7, "selected_exit": "",
+			"udp_mode":    string(contract.UDPModeOnBlock),
 			"listeners":   map[string]any{"http": "127.0.0.1:18080", "socks": "127.0.0.1:18081"},
 			"pool":        map[string]any{"total": counts.Total, "usable": counts.Usable, "healthy": counts.Healthy, "cooling": counts.Cooling},
 			"connections": map[string]any{"open": 3, "dialing": 0, "proofs": map[string]any{"confirmed": 1, "accepted": 2}},
@@ -386,6 +389,20 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(fx.doctor)
 	case control.OpMode:
 		return ok(control.ModeData{Mode: contract.Mode(req.Mode)})
+	case control.OpUDPMode:
+		mode, valid := contract.ParseUDPMode(req.Mode)
+		if !valid {
+			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
+				Error: &contract.ErrorBody{Kind: contract.InvalidDestination, Message: "udp mode must be off, on-block or on-fallback"}}, nil
+		}
+		f.mu.Lock()
+		if f.fx.status == nil {
+			f.fx.status = map[string]any{}
+		}
+		f.fx.status["udp_mode"] = string(mode)
+		closed := f.fx.udpClosed
+		f.mu.Unlock()
+		return ok(control.UDPModeData{UDPMode: mode, Closed: closed})
 	case control.OpProposalsClear:
 		return ok(control.ProposalStatusData{Cleared: 2})
 	case control.OpRulesRemove:

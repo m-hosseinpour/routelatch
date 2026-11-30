@@ -544,6 +544,16 @@ func (c *Controller) applyTun(v TunView) {
 	c.snap.Status.Tun = v
 }
 
+// applyUDPMode stores the preference returned by udp.mode so the radio and the
+// status line react immediately. The applied route is not in that response, so
+// the route word stays whatever the last status read proved until the post-action
+// refresh; this never turns an unknown route into a claim.
+func (c *Controller) applyUDPMode(mode contract.UDPMode) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap.Status.UDPMode = mode
+}
+
 func (c *Controller) applyDesktopError() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

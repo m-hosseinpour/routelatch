@@ -18,6 +18,7 @@ const (
 	ActionRestartEngine
 	ActionTunEnable
 	ActionTunDisable
+	ActionUDPMode
 	ActionProposalAccept
 	ActionProposalAcceptSuffix
 	ActionProposalReject
@@ -58,6 +59,7 @@ var allActions = []Action{
 	ActionRestartEngine,
 	ActionTunEnable,
 	ActionTunDisable,
+	ActionUDPMode,
 	ActionProposalAccept,
 	ActionProposalAcceptSuffix,
 	ActionProposalReject,
@@ -106,6 +108,8 @@ func (a Action) String() string {
 		return "tun.enable"
 	case ActionTunDisable:
 		return "tun.disable"
+	case ActionUDPMode:
+		return "udp.mode"
 	case ActionProposalAccept:
 		return "proposal.accept"
 	case ActionProposalAcceptSuffix:
@@ -166,6 +170,7 @@ func (a Action) String() string {
 // Target is the data attached to a node. It is never parsed from a label.
 type Target struct {
 	Mode       contract.Mode
+	UDPMode    contract.UDPMode
 	ProposalID contract.ProposalID
 	RuleID     contract.RuleID
 	ExitID     contract.ExitID
@@ -203,7 +208,7 @@ func kindOf(a Action) actionKind {
 		ActionRuleRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
-		ActionTunEnable, ActionTunDisable:
+		ActionTunEnable, ActionTunDisable, ActionUDPMode:
 		return kindRequest
 	case ActionRestartEngine:
 		return kindRestartJob
@@ -238,6 +243,8 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpTunEnable}, true
 	case ActionTunDisable:
 		return control.Request{Op: control.OpTunDisable}, true
+	case ActionUDPMode:
+		return control.Request{Op: control.OpUDPMode, Mode: string(t.UDPMode)}, true
 	case ActionProposalAccept:
 		return control.Request{Op: control.OpProposalsAccept, ID: string(t.ProposalID)}, true
 	case ActionProposalAcceptSuffix:

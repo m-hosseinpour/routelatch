@@ -23,6 +23,8 @@ func menuChoices() []menuChoice {
 		{"status", "Status"},
 		{"mode", "Change mode"},
 		{"tun", "TUN coverage (system-wide)"},
+		{"udp.status", "UDP status"},
+		{"udp.mode", "UDP mode"},
 		{"rules.list", "List approved destinations"},
 		{"rules.add", "Add an approved destination"},
 		{"rules.remove", "Remove an approved destination"},
@@ -75,6 +77,10 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"mode", operand}, true
 	case "tun":
 		return []string{"tun", operand}, true
+	case "udp.status":
+		return []string{"udp", "status"}, true
+	case "udp.mode":
+		return []string{"udp", "mode", operand}, true
 	case "rules.list":
 		return []string{"rules", "list"}, true
 	case "rules.add":
@@ -195,6 +201,16 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, action, "", "")
+	case "udp.mode":
+		var mode string
+		if err := c.selectPrompt(ctx, "UDP proxy mode", []huh.Option[string]{
+			huh.NewOption("Off — no UDP proxy", "off"),
+			huh.NewOption("On — block pool limits (on-block)", "on-block"),
+			huh.NewOption("On — direct fallback (on-fallback)", "on-fallback"),
+		}, &mode); err != nil {
+			return nil, false
+		}
+		return menuCommand(key, mode, "", "")
 	case "rules.add":
 		var host string
 		if err := c.input(ctx, "Hostname, IP or CIDR", &host); err != nil || strings.TrimSpace(host) == "" {

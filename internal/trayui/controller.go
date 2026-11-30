@@ -387,6 +387,13 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if c.tunActionBlockedReasonLocked(action) != "" {
 			return ErrBlocked
 		}
+	case ActionUDPMode:
+		if !target.UDPMode.Valid() {
+			return ErrBlocked
+		}
+		if c.udpModeBlockedReasonLocked() != "" {
+			return ErrBlocked
+		}
 	}
 	return nil
 }
@@ -394,7 +401,8 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 func stoppedActionAllowed(action Action) bool {
 	switch action {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect,
-		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable:
+		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable,
+		ActionUDPMode:
 		return true
 	default:
 		// Pool/probe/rules mutation, proposals and diagnostics do not run while
@@ -517,6 +525,33 @@ func (c *Controller) tunActionBlockedReasonLocked(action Action) string {
 	default:
 		return "the helper state is unknown"
 	}
+}
+
+// udpModeBlockedReasonLocked is the one rule behind both the disabled radio
+// items and a rejected click. The UDP preference is a live switch, so it needs
+// an answer from this engine; while the engine is stopped it is still a
+// preference change that persists for the next start.
+func (c *Controller) udpModeBlockedReasonLocked() string {
+	if c.job != nil {
+		return "another job is running"
+	}
+	switch c.snap.Engine {
+	case EngineLoading:
+		return "UDP status is loading"
+	case EngineStarting:
+		return "the engine is starting"
+	case EngineUnavailable:
+		return "the engine is unavailable"
+	case EngineRestarting:
+		return "the engine is restarting"
+	}
+	if !c.snap.Status.Tun.Known {
+		return "UDP status is unavailable from this engine"
+	}
+	if !c.snap.Status.UDPMode.Valid() {
+		return "the configured UDP mode is unknown"
+	}
+	return ""
 }
 
 func (c *Controller) startJobLocked(action Action, target Target, name string) *job {
@@ -854,6 +889,13 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		message = "Exit pinned"
 	case ActionPoolRerank:
 		message = "Pool re-ranked"
+	case ActionUDPMode:
+		var data control.UDPModeData
+		if err := decodeData(env, &data); err != nil {
+			return c.failSync(action, err)
+		}
+		c.applyUDPMode(data.UDPMode)
+		message = udpModeResultLabel(data.UDPMode, data.Closed)
 	}
 	if message == "" {
 		message = "Done: " + action.String()
@@ -1130,6 +1172,20 @@ func userModifiedSummary(n int) string {
 		return "1 user-modified setting left unchanged"
 	}
 	return fmt.Sprintf("%d user-modified settings left unchanged", n)
+}
+
+// udpModeResultLabel reports the applied preference and the live switch's
+// close evidence, without presenting the absence of closes as a separate
+// outcome. It carries no destination (D21).
+func udpModeResultLabel(mode contract.UDPMode, closed control.CloseData) string {
+	message := "UDP mode: " + udpModeWord(mode)
+	if closed.Count > 0 {
+		message += fmt.Sprintf(" · %d flows closed", closed.Count)
+	}
+	if closed.Pending > 0 {
+		message += fmt.Sprintf(" · %d pending closed", closed.Pending)
+	}
+	return message
 }
 
 // ---------- pool groups ----------

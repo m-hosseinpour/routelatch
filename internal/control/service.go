@@ -786,6 +786,10 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.tunEnable(ctx)
 	case OpTunDisable:
 		return s.tunDisable(ctx)
+	case OpUDPStatus:
+		return s.udpStatusOp(ctx)
+	case OpUDPMode:
+		return s.udpModeOp(ctx, req.Mode)
 	default:
 		return nil, &contract.Failure{Kind: contract.Unsupported, Path: contract.PathLocal, Op: "control.handle", Message: "unknown management operation"}
 	}

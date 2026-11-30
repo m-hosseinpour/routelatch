@@ -85,6 +85,9 @@ type Status struct {
 	Pool                  PoolCounts
 	ConnectionsOpen       int
 	DiagnosticsEnabled    bool
+	// UDPMode is the configured UDP proxy preference (the wish), not proof of
+	// the applied route. Empty means the payload did not carry it.
+	UDPMode contract.UDPMode
 	// Tun is the additive status.tun object. Known=false means the engine did
 	// not send it (an older payload) and must be treated as unknown, not off
 	// (docs/contracts.md §10.2).
@@ -289,6 +292,7 @@ func statusFromData(d control.StatusData) Status {
 		},
 		ConnectionsOpen:    d.Connections.Open,
 		DiagnosticsEnabled: d.Diagnostics.Enabled,
+		UDPMode:            d.UDPMode,
 		Tun:                tun,
 		Warnings:           warnings,
 	}
