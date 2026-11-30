@@ -287,8 +287,26 @@ transport، ۰۴ frontend، ۰۵ control/D21، ۰۶ TUN unit/status، ۰۷ سط�
   `v1.5.0` (شیء `8d6a0754…`) روی همان commit ساخته و push شد؛ CI خود تگ (run
   `46351722189`) و `Release` (run `46351722192`) موفق بودند و Release عمومی id
   `462910089` (نه draft، نه prerelease) با ۱۷ دارایی شامل `SHA256SUMS` منتشر شد.
-  **قدم بعد:** R16-I-1 (design/contract DNS، بدون کد) با تصمیم/تأیید جدا؛ هیچ کار
-  باز v1 نمانده است.
+- **رفع race پس از انتشار (۲۰۲۶-۱۱-۳۰، commit `7dcb4bb`):** CI روی commit
+  مستنداتی `b2d774e` (run `46353562176`) در job «Build, vet and test» با
+  `TestUDPModeFallbackToBlockClosesFallbackFlows` → `switch closed = 0, want 1`
+  قرمز شد. بازتولید محلی نادر بود (۳۰۰× تست و `-race -count=5` سبز)، ولی بررسی
+  ریشه‌ای نشان داد این یک race واقعی محصول است، نه assertion شکننده: sweep
+  `ApplyUDPMode` فقط `isFallback()` را می‌دید که پیش از باز شدن سوکت direct
+  (در admit یا migration) ست می‌شد؛ flowِ در حال مهاجرت از این پنجره عبور می‌کرد،
+  «سازگار» شمرده و نگه داشته می‌شد و بعد مسیر direct را زیر `on-block` منتشر
+  می‌کرد — نقض §۱۱.۴ (D13) و §۱۱.۲ بند ۳. **رفع:** کلاس fallback پیش از dial
+  منتشر می‌شود (`markFallback`) و هر دو commit (admit/migration) به mode جاری
+  گیت شده‌اند تا dialِ دیررس دور ریخته شود؛ لغو dial بازیابی دیگر
+  `blocked_direct_rejected` نمی‌شمارد. **تست:** دو regression با pause-hook
+  (`TestUDPModeFallbackToBlockClosesFallbackFlows` و
+  `TestUDPModeSwitchDuringMigrationClosesFlow`) که پیش از رفع قطعاً شکست
+  می‌خورند و نبودِ تحویل datagram پس از سوئیچ را assert می‌کنند. **checkها:**
+  `gofmt` تمیز؛ `go build ./...`؛ `go vet ./...`؛ `go test -count=1 ./...` سبز؛
+  `-race` روی frontend/conns/control؛ دو تست `-count=200`؛ پکیج
+  `-shuffle=on -count=20`. **انتشار:** چون `v1.5.0` این race را داشت، یک patch
+  `v1.5.1` واجد شرایط است (تغییر رفتار برنامه). **قدم بعد:** R16-I-1
+  (design/contract DNS، بدون کد) با تصمیم/تأیید جدا؛ هیچ کار باز v1 نمانده است.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43/D44 — مدل سه‌حالتی UDP):** کاربر ابتدا
 fallback مستقیم UDP (D43) و سپس مدل سه‌حالتی `udp_mode` (D44) را تأیید کرد:

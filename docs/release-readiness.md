@@ -57,6 +57,23 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
+## v1.5.1 — fallback UDP flow closed on a conflicting mode switch (pending tag and CI)
+
+Patch release for a race found by CI after `v1.5.0` was published (run
+`46353562176` on the docs-only commit `b2d774e`, job "Build, vet and test":
+`TestUDPModeFallbackToBlockClosesFallbackFlows`, `switch closed = 0, want 1`).
+Root cause is product, not the assertion: the `ApplyUDPMode` sweep matched only
+flows that had already published their fallback class, so a flow paused between
+the fallback decision and its commit was kept by the sweep and then published a
+direct route under `on-block`, breaking the §11.4 D13 guarantee. The fix
+(`7dcb4bb`) publishes the fallback class before the direct socket opens and gates
+both commits on the current mode; two pause-hook regressions fail deterministically
+before it. Checks: `gofmt` clean, `go build ./...`, `go vet ./...`,
+`go test -count=1 ./...`, `-race` on frontend/conns/control, both tests
+`-count=200`, package `-shuffle=on -count=20`. Gates for `v1.5.1`: green CI on the
+tagged commit, annotated tag with notes, reproducible artifacts with checksums,
+updated notices (unchanged from `v1.5.0`), no secret or new remote.
+
 ## v1.5.0 — UDP pilot, default on-block (2026-11-30)
 
 This batch is user-facing because it adds the `udp_mode` capability and changes
