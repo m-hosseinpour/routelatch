@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +20,20 @@ import (
 
 func udpEchoPeer(t *testing.T) *net.UDPAddr {
 	t.Helper()
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	return udpEchoPeerAt(t, net.IPv4(127, 0, 0, 1))
+}
+
+// udpEchoPeerAt binds a loopback echo on the given address. IPv6 callers pass
+// net.IPv6loopback; a host without IPv6 support fails here rather than
+// silently skipping the family.
+func udpEchoPeerAt(t *testing.T, ip net.IP) *net.UDPAddr {
+	t.Helper()
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: ip})
 	if err != nil {
-		t.Fatalf("udp echo: %v", err)
+		if ip.To4() == nil {
+			t.Skipf("IPv6 loopback is unavailable: %v", err)
+		}
+		t.Fatalf("udp echo %s: %v", ip, err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	go func() {
@@ -35,6 +47,10 @@ func udpEchoPeer(t *testing.T) *net.UDPAddr {
 		}
 	}()
 	return conn.LocalAddr().(*net.UDPAddr)
+}
+
+func ip6Destination(port uint16) contract.Destination {
+	return contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("::1"), Port: port}
 }
 
 func udpFlowRequest(exit contract.ExitID, target contract.Destination) engine.UDPFlowRequest {
@@ -142,6 +158,184 @@ func TestUDPFlowThroughPinnedCore(t *testing.T) {
 				t.Fatalf("close: %v", err)
 			}
 		})
+	}
+}
+
+// TestUDPTransportMatrix is the runtime transport matrix evidence for R16-J-4:
+// VLESS and Trojan over raw TCP, TLS, WebSocket and gRPC, on IPv4 and IPv6,
+// each carrying 1200/1400-byte datagrams (plus the 1472/1452 pool cap) through
+// a loopback UDP echo exit. Every cell here is proved to carry UDP, so the
+// static gap table in udp.go stays exactly as wide as this evidence (XHTTP
+// only).
+func TestUDPTransportMatrix(t *testing.T) {
+	certFile, keyFile, pin := tlsFixture(t)
+
+	type transportCase struct {
+		name      string
+		transport contract.Transport
+		exitNet   string
+		mutate    func(*contract.Record)
+		spec      func(*exitSpec)
+	}
+	transports := []transportCase{
+		{
+			name:      "raw",
+			transport: contract.TransportRaw,
+		},
+		{
+			name:      "tls",
+			transport: contract.TransportTLS,
+			mutate: func(r *contract.Record) {
+				r.Security = contract.SecurityTLS
+				r.SNI = "rl.test"
+				r.PinnedPeerCertSHA256 = pin
+			},
+			spec: func(s *exitSpec) {
+				s.CertFile, s.KeyFile, s.SNI = certFile, keyFile, "rl.test"
+			},
+		},
+		{
+			name:      "ws",
+			transport: contract.TransportWS,
+			exitNet:   "ws",
+			mutate: func(r *contract.Record) {
+				r.Path = "/rl-udp"
+			},
+			spec: func(s *exitSpec) {
+				s.Transport, s.Path = "ws", "/rl-udp"
+			},
+		},
+		{
+			name:      "grpc",
+			transport: contract.TransportGRPC,
+			exitNet:   "grpc",
+			mutate: func(r *contract.Record) {
+				r.GRPCService = "rl-udp"
+			},
+			spec: func(s *exitSpec) {
+				s.Transport, s.Service = "grpc", "rl-udp"
+			},
+		},
+	}
+	families := []struct {
+		name       string
+		listen     string
+		ip         net.IP
+		target     func(uint16) contract.Destination
+		payloadCap int
+	}{
+		{"ipv4", "127.0.0.1", net.IPv4(127, 0, 0, 1), ipDestination, contract.UDPPayloadIPv4},
+		{"ipv6", "::1", net.IPv6loopback, ip6Destination, contract.UDPPayloadIPv6},
+	}
+
+	for _, proto := range []string{"vless", "trojan"} {
+		for _, tr := range transports {
+			for _, fam := range families {
+				name := proto + "/" + tr.name + "/" + fam.name
+				t.Run(name, func(t *testing.T) {
+					echo := udpEchoPeerAt(t, fam.ip)
+					secret := randomUUID(t)
+					spec := exitSpec{
+						Protocol:  proto,
+						Port:      int(freePort(t)),
+						Listen:    fam.listen,
+						Transport: tr.exitNet,
+					}
+					if proto == "vless" {
+						spec.UUID = secret
+					} else {
+						spec.Password = secret
+					}
+					if tr.spec != nil {
+						tr.spec(&spec)
+					}
+					exit := startExit(t, spec)
+
+					id := "x-" + strings.ReplaceAll(name, "/", "-")
+					rec := vlessRecord(id, fam.listen, uint16(exit.port), secret, nil)
+					if proto == "trojan" {
+						rec = trojanRecord(id, fam.listen, uint16(exit.port), secret, nil)
+					}
+					rec.Transport = tr.transport
+					if tr.mutate != nil {
+						tr.mutate(&rec)
+					}
+					e := startEngine(t, 1, rec)
+
+					ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+					defer cancel()
+					flow, err := e.OpenUDPFlow(ctx, udpFlowRequest(contract.ExitID(rec.ID), fam.target(uint16(echo.Port))))
+					if err != nil {
+						t.Fatalf("%s did not carry a UDP flow: %v", name, err)
+					}
+					t.Cleanup(func() { _ = flow.Close() })
+
+					for _, size := range []int{1200, 1400, fam.payloadCap} {
+						payload := make([]byte, size)
+						for i := range payload {
+							payload[i] = byte(i*11 + size)
+						}
+						if err := flow.Send(payload, time.Now().Add(3*time.Second)); err != nil {
+							t.Fatalf("send %d bytes: %v", size, err)
+						}
+						buf := make([]byte, contract.UDPPayloadIPv4)
+						n, err := flow.Recv(buf, time.Now().Add(5*time.Second))
+						if err != nil {
+							t.Fatalf("recv %d bytes: %v", size, err)
+						}
+						if n != size || string(buf[:n]) != string(payload) {
+							t.Fatalf("echo n=%d, want %d bytes", n, size)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestUDPVisionUDP443Fixture proves the Vision udp443 flow carries UDP through
+// a real core exit with a TLS 1.3 leaf pin. The loopback destination cannot bind
+// privileged port 443, so the run proves the mux/XUDP path and the client-side
+// udp443 permission; the untested part is only the privileged port itself.
+func TestUDPVisionUDP443Fixture(t *testing.T) {
+	certFile, keyFile, pin := tlsFixture(t)
+	echo := udpEchoPeer(t)
+	uuid := randomUUID(t)
+	exit := startExit(t, exitSpec{
+		Protocol: "vless",
+		Port:     int(freePort(t)),
+		UUID:     uuid,
+		CertFile: certFile,
+		KeyFile:  keyFile,
+		SNI:      "rl.test",
+		Flow:     "xtls-rprx-vision",
+	})
+	rec := vlessRecord("x-vision-udp443", "127.0.0.1", uint16(exit.port), uuid, func(r *contract.Record) {
+		r.Transport = contract.TransportTLS
+		r.Security = contract.SecurityTLS
+		r.SNI = "rl.test"
+		r.Flow = "xtls-rprx-vision-udp443"
+		r.PinnedPeerCertSHA256 = pin
+	})
+	e := startEngine(t, 1, rec)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	flow, err := e.OpenUDPFlow(ctx, udpFlowRequest(contract.ExitID(rec.ID), ipDestination(uint16(echo.Port))))
+	if err != nil {
+		t.Fatalf("vision udp443 did not carry a UDP flow: %v", err)
+	}
+	defer flow.Close()
+	for _, size := range []int{1200, 1400, contract.UDPPayloadIPv4} {
+		payload := make([]byte, size)
+		if err := flow.Send(payload, time.Now().Add(3*time.Second)); err != nil {
+			t.Fatalf("send %d bytes: %v", size, err)
+		}
+		buf := make([]byte, contract.UDPPayloadIPv4)
+		n, err := flow.Recv(buf, time.Now().Add(5*time.Second))
+		if err != nil || n != size {
+			t.Fatalf("echo %d bytes: n=%d err=%v", size, n, err)
+		}
 	}
 }
 

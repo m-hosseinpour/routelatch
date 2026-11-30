@@ -313,8 +313,8 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 			return "VLESS vision needs the udp443 flow to carry UDP/443"
 		}
 		// Plain VLESS UDP/443 goes out without XUDP; the core does not refuse
-		// it, so it is not a static gap. R16-J-4 owns the transport matrix and
-		// decides from runtime evidence.
+		// it, so it is not a static gap. R16-J-4 proved raw/tls/ws/grpc carry
+		// UDP for VLESS, so only XHTTP above stays a gap.
 		return ""
 	case contract.ProtocolTrojan:
 		if rec.Transport == contract.TransportXHTTP {

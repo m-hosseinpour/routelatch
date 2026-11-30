@@ -73,43 +73,64 @@ func TestHelperExit(t *testing.T) {
 }
 
 type exitSpec struct {
-	Protocol string `json:"protocol"` // "vless" | "trojan"
-	Port     int    `json:"port"`
-	UUID     string `json:"uuid,omitempty"`
-	Password string `json:"password,omitempty"`
-	CertFile string `json:"cert_file,omitempty"`
-	KeyFile  string `json:"key_file,omitempty"`
-	SNI      string `json:"sni,omitempty"`
+	Protocol  string `json:"protocol"` // "vless" | "trojan"
+	Port      int    `json:"port"`
+	UUID      string `json:"uuid,omitempty"`
+	Password  string `json:"password,omitempty"`
+	CertFile  string `json:"cert_file,omitempty"`
+	KeyFile   string `json:"key_file,omitempty"`
+	SNI       string `json:"sni,omitempty"`
+	Transport string `json:"transport,omitempty"` // "", "ws" or "grpc"; "" means TCP
+	Path      string `json:"path,omitempty"`
+	Service   string `json:"service,omitempty"`
+	Listen    string `json:"listen,omitempty"` // defaults to 127.0.0.1
+	Flow      string `json:"flow,omitempty"`   // VLESS server account flow
 }
 
 func (s exitSpec) config() []byte {
+	listen := s.Listen
+	if listen == "" {
+		listen = "127.0.0.1"
+	}
 	network := "tcp"
-	var stream map[string]any
+	switch s.Transport {
+	case "", "tcp":
+	case "ws", "grpc":
+		network = s.Transport
+	default:
+		panic("exitSpec: unknown transport " + s.Transport)
+	}
+	stream := map[string]any{"network": network}
+	switch s.Transport {
+	case "ws":
+		stream["wsSettings"] = map[string]any{"path": s.Path}
+	case "grpc":
+		stream["grpcSettings"] = map[string]any{"serviceName": s.Service}
+	}
 	if s.CertFile != "" {
-		stream = map[string]any{
-			"network":  network,
-			"security": "tls",
-			"tlsSettings": map[string]any{
-				"serverName": s.SNI,
-				"certificates": []any{
-					map[string]any{"certificateFile": s.CertFile, "keyFile": s.KeyFile},
-				},
+		stream["security"] = "tls"
+		stream["tlsSettings"] = map[string]any{
+			"serverName": s.SNI,
+			"certificates": []any{
+				map[string]any{"certificateFile": s.CertFile, "keyFile": s.KeyFile},
 			},
 		}
-	} else {
-		stream = map[string]any{"network": network}
 	}
 
 	var inbound map[string]any
 	switch s.Protocol {
 	case "vless":
+		client := map[string]any{"id": s.UUID}
+		if s.Flow != "" {
+			client["flow"] = s.Flow
+		}
 		inbound = map[string]any{
 			"tag":      "in",
-			"listen":   "127.0.0.1",
+			"listen":   listen,
 			"port":     s.Port,
 			"protocol": "vless",
 			"settings": map[string]any{
-				"clients":    []any{map[string]any{"id": s.UUID}},
+				"clients":    []any{client},
 				"decryption": "none",
 			},
 			"streamSettings": stream,
@@ -117,7 +138,7 @@ func (s exitSpec) config() []byte {
 	case "trojan":
 		inbound = map[string]any{
 			"tag":            "in",
-			"listen":         "127.0.0.1",
+			"listen":         listen,
 			"port":           s.Port,
 			"protocol":       "trojan",
 			"settings":       map[string]any{"clients": []any{map[string]any{"password": s.Password}}},
@@ -134,12 +155,13 @@ func (s exitSpec) config() []byte {
 			"protocol": "freedom",
 			"tag":      "direct",
 			// The pinned core blocks private destinations in freedom by
-			// default; this loopback fixture explicitly allows 127/8 for TCP and
-			// UDP. It is a test-exit exception, not RouteLatch behaviour (T1 §0).
+			// default; this loopback fixture explicitly allows 127/8 and ::1
+			// for TCP and UDP. It is a test-exit exception, not RouteLatch
+			// behaviour (T1 §0).
 			"settings": map[string]any{
 				"finalRules": []any{
-					map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8"}},
-					map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8"}},
+					map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8", "::1/128"}},
+					map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8", "::1/128"}},
 				},
 			},
 		}},

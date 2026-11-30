@@ -156,12 +156,13 @@ func (s exitSpec) config() []byte {
 			// Resolve the target at the exit through the configured DNS hosts.
 			"targetStrategy": "useip",
 			// The pinned core blocks private destinations in freedom by
-			// default; this test exit explicitly allows 127/8 (a fixture
-			// exception, not RouteLatch behaviour; T1 §0).
+			// default; this test exit explicitly allows 127/8 and ::1 for TCP
+			// and UDP (a fixture exception, not RouteLatch behaviour; T1 §0).
 			"settings": map[string]any{
-				"finalRules": []any{map[string]any{
-					"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8"},
-				}},
+				"finalRules": []any{
+					map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8", "::1/128"}},
+					map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8", "::1/128"}},
+				},
 			},
 		}},
 	}
