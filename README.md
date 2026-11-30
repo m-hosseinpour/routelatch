@@ -11,7 +11,10 @@ delay, newest-first rules, an always-available desktop Clear and nested paging,
 `v1.5.0` added the **UDP pilot** (`udp_mode`), `v1.5.1` fixed its
 fallback-switch race, `v1.6.0` added full UDP controls in the CLI, tray and
 menu, and `v1.7.0` is the current release with suffix rules for private Public
-Suffix List namespaces. The pilot is **on by default**
+Suffix List namespaces. The source revision after `v1.7.0` adds complete
+per-command help, `proposals clear --all`, honest "unverified" reporting in a
+pool check, and a durable alert that retries the pool every 60 seconds when no
+exit is usable; those changes target the next minor release. The pilot is **on by default**
 (`on-block`), so upgrading from `v1.4.0` changes UDP behaviour: set
 `udp_mode=off` to restore the previous direct/`0x07` behaviour. Its limits are
 documented: provider-side filtering may block UDP (the real-pool sample carried
@@ -40,12 +43,21 @@ RouteLatch never silently falls back to direct for approved traffic.
 - Health keeps three separate signals: a measured endpoint delay, a "reachable"
   view for an exit whose TCP/TLS endpoint answers, and `healthy` only after an
   egress proof. The automatic cycle covers unseen and least-recently checked
-  exits first, and the tray can check the whole usable pool with a cursor.
+  exits first, including records whose last probe produced no usable result, and
+  never TCP-probes a hysteria2 exit whose real endpoint is QUIC/UDP through the
+  sidecar. When no exit is usable, the app keeps sweeping the probeable pool and
+  retries at most once every 60 seconds instead of leaving the pool dead.
+- A durable tray alert while `targeted` or `all-proxy` has no usable exit: an
+  amber icon badge, a root menu row, and one persistent desktop notification,
+  followed by a single recovery notification when an exit is available again.
+  The alert never changes mode, rules, listeners or live connections, and
+  `all-direct`/`stopped` never raise it.
 - Share-link, link-file, subscription-URL and v2rayN import. Records that fail
   validation stay quarantined with a reason and are never dialed.
 - Diagnostics that write **proposals** only; adding or removing a route needs
   your confirmation, and a failed request is never replayed. Diagnosis and
-  proposals run only in `targeted` mode.
+  proposals run only in `targeted` mode. `proposals clear --all` discards every
+  proposal, including pending ones, without touching approved rules or routing.
 - Opt-in GNOME/KDE desktop-proxy integration with an ownership-aware restore,
   plus a Clear action that disables the system proxy without losing the restore
   point.
@@ -326,10 +338,11 @@ routing/pool policy of its own. The menu is in English in this release.
 
 | Menu | What it does |
 | --- | --- |
-| Status line | Mode, usable exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. |
+| Status line | Mode, usable exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. With no usable exit in `targeted`/`all-proxy` it shows `… · no usable exit · retrying`. |
+| Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s`, plus one desktop notification that stays until dismissed. When an exit is usable again, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
-| Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided` and `Clear decided/expired`. |
+| Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/first 20, and remove. Imports stay in the Terminal menu. |
 | Desktop proxy | Status and refresh, plus Set/Re-apply, Restore and Clear (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
@@ -369,14 +382,29 @@ and paths, never destination hostnames, share URLs or credentials.
 cursor, shows progress in the job name, and keeps other mutating actions disabled
 until it finishes, so a large pool can take several minutes. The scan order is
 the stored pool order; best-first applies only to the displayed Healthy and
-Reachable groups. If a page tests no exit or every row is canceled, the job
-reports a failure instead of claiming a completed check. An exit label shows the
-last measured TCP/TLS round trip (`· N ms`) or `· delay —`; the `Reachable`
-group means its endpoint answered but egress is not proven. Nesting one `Page
-n/m` menu per page keeps navigation inside the open menu but makes the menu
-deeper as a list grows; the practical limit and the untested real D-Bus host
+Reachable groups. A hysteria2 exit is reached over QUIC/UDP through the sidecar
+and has no honest TCP endpoint to test, so without a configured egress target it
+is reported as unverified rather than checked or cooled. The job result reads
+`Pool checked (T of N exits; K unverified: no egress target)`; if no exit could
+be verified it reports a failure instead of claiming a completed check. An exit
+label shows the last measured TCP/TLS round trip (`· N ms`) or `· delay —`; the
+`Reachable` group means its endpoint answered but egress is not proven. Nesting
+one `Page n/m` menu per page keeps navigation inside the open menu but makes the
+menu deeper as a list grows; the practical limit and the untested real D-Bus host
 behaviour are recorded in [docs/contracts.md](docs/contracts.md) §7.3/R-31.
 These pool, clear and nested-paging controls shipped in `v1.4.0`.
+
+When `targeted` or `all-proxy` loses every usable exit, the app records the
+moment, immediately starts a sweep over the whole probeable pool, and then
+retries at most once every 60 seconds (cooling exits first, a rotating start, a
+30-second attempt, and a per-probe timeout of at most 5 seconds). It stops as
+soon as one exit is usable again and refreshes the automatic choice through the
+existing hysteresis. It never changes the mode, rules, policy version, listeners
+or running engine, never closes live connections, and never runs in `all-direct`
+or `stopped`. The status reports this as additive `pool.active_exit` and
+`pool.alert` fields. The durable notification asks the desktop to keep it until
+dismissed; ordinary job results use a separate slot and cannot replace it.
+Choosing `stopped` or `all-direct` clears the alert without a recovery message.
 
 ### Upgrading from the old packaged unit
 
@@ -579,9 +607,16 @@ you prefer.
    CLI verb.
 
 Check health and configuration with `routelatch status`, `routelatch doctor`,
-`routelatch pool list` and `routelatch config get`. The full command list is in
-`routelatch help`; the JSON envelope and exit codes are specified in
+`routelatch pool list` and `routelatch config get`. `routelatch help` prints the
+full command list, and `routelatch help <command> [<subcommand>]` (or
+`<command> --help`) prints that command's arguments, flags, defaults and
+behaviour. The JSON envelope and exit codes are specified in
 [docs/contracts.md](docs/contracts.md) §7.
+
+Proposals stay in service memory and are never written to disk. `routelatch
+proposals clear` removes only decided/expired entries after retention;
+`routelatch proposals clear --all` removes every proposal, including pending
+ones, and leaves approved rules and routing untouched.
 
 ## Modes and the fail-closed rule
 

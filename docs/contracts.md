@@ -361,6 +361,16 @@ refused» تبدیل شود؛ فقط شواهد مثبت (بایت برگشتی)
 usable = وضعیت `healthy` یا `unknown` و cooldown منقضی. رکورد cooling تا پایان cooldown
 قابل انتخاب نیست، مگر انتخاب دستی صریح.
 
+**نگهبان صفر-usable (D48).** در `targeted`/`all-proxy` وقتی usable به صفر می‌رسد،
+سرویس یک `since` فقط-حافظه ثبت می‌کند و کل رکوردهای probeable را با batch cooling-first
+(شروع چرخشی بین تلاش‌ها) فوراً و سپس حداکثر هر ۶۰s probe می‌کند؛ بودجهٔ هر تلاش ۳۰s،
+timeout هر probe `min(config, 5s)`، هم‌زمانی از همان healthSem و توقف بین chunkها
+به‌محض usable>0. در `all-direct`/`stopped` هیچ probe، انتخاب یا هشداری اجرا نمی‌شود.
+این حالت mode، قوانین، `PolicyVersion`، listener، engine و اتصال‌های زنده را تغییر
+نمی‌دهد؛ روی recovery فقط alert پاک و انتخاب خودکار با همان hysteresis تازه می‌شود
+(`active_exit` پیش از dial بعدی آماده است). رکورد sidecar بدون target در sweep
+TCP-probe نمی‌شود و اگر هیچ رکوردی probeable نباشد alert بدون retry می‌ماند.
+
 ### ۲.۵ ماتریس تصمیم
 
 ستون «کاربر چه می‌بیند» همان چیزی است که `status`، لاگ و JSON نشان می‌دهند؛ هیچ سلولی
@@ -396,6 +406,13 @@ usable = وضعیت `healthy` یا `unknown` و cooldown منقضی. رکورد 
 اتصالی را نمی‌بندد. پین دستی در `status` به شکل `selected_exit` گزارش می‌شود؛ رشتهٔ
 خالی یعنی انتخاب خودکار، پس پین دیگر یک حالت پنهان در فایل state نیست. در CONNECT، pin
 پنجرهٔ failover پیش از بایت اول را هم خاموش می‌کند (§۲.۲).
+
+`status.pool.active_exit` خروجی‌ای است که مسیر pool همین حالا استفاده می‌کند: پین دستی
+اگر `selected_exit` مجموعه باشد، وگرنه انتخاب خودکار فعلی؛ پیش از اولین انتخاب خودکار
+خالی است. نگهبان D48 فقط انتخاب خودکار را با همان hysteresis تازه می‌کند و پین دستی را
+عوض نمی‌کند. هیچ‌کدام از این فیلدها/به‌روزرسانی‌ها به direct fallback یا عبور از
+fail-closed اجازه نمی‌دهد؛ ردیف‌های ۵ و ۱۱ جدول بالا در نبود exit قابل استفاده همان
+خطای `pool_unavailable` را می‌دهند.
 
 ### ۲.۶ تغییر حالت و قانون: چه چیزی بسته می‌شود
 
@@ -1013,7 +1030,12 @@ hysteria2 را با رمز خالی obfs با خطای «missing obfs password»
 رمز پیش از این دروازه در state ذخیره شده باشد، نمای pool آن را
 `unsupported`/`missing_obfs_password` مشتق می‌کند (بخش ۵.۳)، probe و dial نمی‌شود،
 از کانفیگ sidecar کنار گذاشته می‌شود و exitهای سالم hysteria2 کار خود را ادامه
-می‌دهند؛ state بازنویسی نمی‌شود.
+می‌دهند؛ state بازنویسی نمی‌شود. hysteria2 از طریق sidecar روی QUIC/UDP dial می‌شود
+و پورت TCP آن endpoint انتقال نیست؛ پس transport probe مبتنی بر TCP برای این
+پروتکل شاهد معتبر نیست و اجرا نمی‌شود (نه در rotation/measureTransport و نه در
+`pool.scan`). شاهد صادق آن فقط egress از pool با target است؛ بدون target رکورد
+sidecar «unverified» می‌ماند و هرگز به‌عنوان checked یا cooling شمرده نمی‌شود (§۶.۱،
+§۶.۴).
 
 ### ۵.۵ TLS ناامن (D18) و pin
 
@@ -1082,8 +1104,8 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
 
 | نوع | چه می‌سنجد | triggerهای مجاز |
 | --- | --- | --- |
-| `transport` | فقط endpoint خروجی: TCP و در صورت نیاز TLS/pin | startup، rotation، rerank، manual، after-failure |
-| `egress` | dial از exit به هدف پیکربندی‌شده + اولین بایت (یا برای `tls://` یک handshake کامل) | manual (scan هم user-initiated است و از همین trigger استفاده می‌کند)، rerank، rotation (اگر هدف تعریف شده) |
+| `transport` | فقط endpoint خروجی: TCP و در صورت نیاز TLS/pin؛ برای پروتکل sidecar (hysteria2) اجرا نمی‌شود چون endpoint آن QUIC/UDP است | startup، rotation، rerank، manual، after-failure |
+| `egress` | dial از exit به هدف پیکربندی‌شده + اولین بایت (یا برای `tls://` یک handshake کامل)؛ شاهد صادق sidecar | manual (scan هم user-initiated است و از همین trigger استفاده می‌کند)، rerank، rotation (اگر هدف تعریف شده) |
 | `direct_tcp` | اتصال مستقیم به مقصد، بدون بایت برنامه | failure (تشخیص)، manual |
 | `direct_tls` | TLS مستقیم با SNI و verification کامل | failure (تشخیص)، manual |
 
@@ -1110,6 +1132,15 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 هیچ مقصد کاربر یا دادهٔ درخواست فرستاده نمی‌شود. این تصمیم invariant قبلی «اپ
 هرگز مقصد ثالث اختراع نمی‌کند» را آگاهانه به «مقصد پیش‌فرض مستند، قابل‌مشاهده،
 فقط handshake و قابل‌حذف» تغییر می‌دهد.
+
+**ترتیب پوشش rotation (۲۰۲۶-۱۱-۳۰).** ترتیب batch علاوه بر شاهد اعمال‌شده، زمان
+آخرین تلاش واقعی probe را هم می‌بیند؛ این زمان فقط در حافظه نگه داشته می‌شود و با
+رکوردهای حذف‌شده هرس می‌شود. یک probe که شروع شده ولی نتیجهٔ آن canceled،
+غیرقابل‌انتساب یا unconfirmed است هیچ healthی نمی‌نویسد، ولی همچنان رکورد را از سر
+batch عقب می‌برد؛ بنابراین یک رکورد نمی‌تواند batch را برای همیشه اشغال کند. در
+انتخاب transport، رکورد `RequiresSidecar` (hysteria2) کنار گذاشته می‌شود و تنها
+اگر target تعریف شده باشد با egress پوشش می‌یابد. این ترتیب یک property زمان‌بندی
+است، نه شاهد سلامت یا مجوز cooling.
 
 ### ۶.۲ انتساب شواهد
 
@@ -1144,10 +1175,10 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 
 | حالت | probe خودکار | دستی |
 | --- | --- | --- |
-| هدفمند | transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure)؛ egress فقط با trigger صریح/rerank | `diagnose`/`recheck` و `pool test` مجاز؛ `pool.scan` با trigger manual اجرا می‌شود |
-| همه از پروکسی | transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure)؛ egress فقط با trigger صریح/rerank | `pool test` و `pool.scan` (manual) مجاز؛ `diagnose`/`recheck` با `policy_denied` رد می‌شوند و پیشنهادی ساخته نمی‌شود |
-| همه مستقیم | هیچ probe خودکار (نه pool، نه تشخیص)؛ health با تاریخ کهنه نمایش داده می‌شود | `pool test` و `pool.scan` با trigger دستی در همین حالت هم اجرا می‌شوند و هیچ سطح هشدار قابل‌نمایشی برای «ترافیک از pool می‌رود» وجود ندارد؛ تشخیص دستی و پیشنهاد ممنوع (`policy_denied`) |
-| متوقف | probe و worker وجود ندارد؛ listenerها بسته‌اند | management socket پاسخ می‌دهد: `status`/`rules list`/`pool list` exit `0` با `mode=stopped`؛ `env`/`exec` و `pool test` → exit `3`؛ خروج از stopped فقط با process جدید |
+| هدفمند | transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure)؛ در usable=0 نگهبان D48 فوراً و سپس هر ۶۰s sweep می‌کند و تا recovery، rotation عادی اجرا نمی‌شود؛ egress فقط با trigger صریح/rerank | `diagnose`/`recheck` و `pool test` مجاز؛ `pool.scan` با trigger manual اجرا می‌شود و رکورد sidecar بدون target را `skipped` می‌شمارد |
+| همه از پروکسی | transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure)؛ همان نگهبان D48 در usable=0؛ egress فقط با trigger صریح/rerank | `pool test` و `pool.scan` (manual) مجاز؛ `diagnose`/`recheck` با `policy_denied` رد می‌شوند و پیشنهادی ساخته نمی‌شود |
+| همه مستقیم | هیچ probe خودکار (نه pool، نه تشخیص، نه نگهبان D48)؛ health با تاریخ کهنه نمایش داده می‌شود | `pool test` و `pool.scan` با trigger دستی در همین حالت هم اجرا می‌شوند و هیچ سطح هشدار قابل‌نمایشی برای «ترافیک از pool می‌رود» وجود ندارد؛ تشخیص دستی و پیشنهاد ممنوع (`policy_denied`) |
+| متوقف | probe و worker و نگهبان وجود ندارد؛ listenerها بسته‌اند | management socket پاسخ می‌دهد: `status`/`rules list`/`pool list` exit `0` با `mode=stopped`؛ `env`/`exec` و `pool test` → exit `3`؛ خروج از stopped فقط با process جدید |
 
 گیت تشخیص برای مسیر خودکار هم همین است: `evaluate` در all-proxy و all-direct و
 stopped پیش از هر probe رد می‌کند، پس هیچ پیشنهاد یا مقایسهٔ پنهان مستقیم/پروکسی
@@ -1161,6 +1192,17 @@ listenerها و چرخهٔ عمر engine را تغییر نمی‌دهند. پس
 direct می‌ماند، all-direct هیچ اثری از pool نمی‌گیرد، و مقصد تأییدشدهٔ TCP همچنان
 `pool_unavailable` و fail-closed است. یک اتصال direct زندهٔ موجود هم در scan بسته
 نمی‌شود.
+
+**ردیف‌های `skipped` در scan.** `pool.scan` هر exit دیده‌شده را یا probe می‌کند یا —
+اگر probe صادقانه ممکن نباشد (رکورد sidecar بدون target، یا رکوردی که دیگر در pool
+نیست) — در `skipped` می‌شمارد، بدون نوشتن health و بدون cooling. `tested` فقط exitهای
+واقعاً probe‌شده را می‌شمارد و cursor با هر دو جلو می‌رود، پس scan در batch بعد گیر
+نمی‌کند. `skipped` یک فیلد additive است و وقتی صفر است از payload حذف می‌شود
+(`omitempty`)؛ نبودنش یعنی صفر، نه «نامعلوم». job «Check all exits» این دو را تفکیک می‌کند: نتیجه `Pool checked (T of N
+exits; K unverified: no egress target)` است و اگر `T=0` باشد job شکست می‌گوید، نه
+«Pool checked». `pool test` بدون target هم رکوردهای sidecar را رد می‌کند و برای
+`--exit` صریحِ sidecar بدون target یک خطای usage روشن می‌دهد که
+`pool test --exit <id> <host:port>` را می‌خواهد.
 
 خاموش‌کردن `diagnostics.enabled` صف را لغو می‌کند (`CancelQueued`)، پیشنهاد جدید نمی‌سازد،
 probe مقصد جدید را متوقف می‌کند؛ health pool و فرمان دستی مستقل می‌مانند (D09).
@@ -1178,10 +1220,13 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | حد اقامت | ۵ دقیقه | بین دو سوییچ |
 | deadline probe | ۲۰s کل، ۸s انتظار اولین بایت/handshake | dial ≤۱۰s + first byte ≤۸s |
 | سقف `pool test` | ۲۰ exit در هر فراخوانی | deadline سوکت متناسب با تعداد؛ partial مجاز |
-| batch چرخهٔ خودکار | ۱۰۰ exit | unseen-first و سپس قدیمی‌ترین شاهد |
+| batch چرخهٔ خودکار | ۱۰۰ exit | unseen-first، سپس قدیمی‌ترین شاهد و آخرین تلاش واقعی |
 | بودجهٔ چرخهٔ خودکار | ۵ دقیقه | فقط شروع probe تازه را می‌بندد؛ باقی‌مانده دست‌نخورده برای چرخهٔ بعد |
 | هم‌زمانی چرخه | ۲ (همان healthSem) | استخر کارگر محدود؛ چرخه بعدی روی قبلی سوار نمی‌شود |
-| `pool.scan` | batch ۱۰۰ exit، بودجهٔ ۸ دقیقه در هر فراخوانی | cursor تا `next=-1`؛ deadline مدیریتی ۱۰ دقیقه |
+| نگهبان usable=0 (D48) | sweep فوری، سپس حداکثر هر ۶۰s | فقط targeted/all-proxy؛ توقف بین chunk دوتایی به‌محض usable>0؛ تا recovery rotation عادی skip |
+| بودجهٔ تلاش نگهبان | ۳۰s | sweep کامل probeable، cooling-first با شروع چرخشی؛ باقی‌مانده در تلاش بعد |
+| timeout probe نگهبان | min(config, ۵s) | پاسخ سریع برای recovery؛ همان healthSem |
+| `pool.scan` | batch ۱۰۰ exit، بودجهٔ ۸ دقیقه در هر فراخوانی | cursor تا `next=-1`؛ deadline مدیریتی ۱۰ دقیقه؛ `skipped` برای رکورد غیرقابل‌تأیید |
 | سهم egress در batch | حداکثر نیمی، یک slot برای هر target | در cutoff با transport درهم می‌آید |
 | فاصلهٔ transport probe خودکار | ۱۰ دقیقه | فقط در targeted/all-proxy؛ بدون ترافیک مقصد |
 | هم‌زمانی probe | health ۲، diagnostic ۱، صف ۳۲ | سقف منابع |
@@ -1235,7 +1280,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 { "mode": "targeted", "ready": true, "listeners_open": true,
   "resume_requires_restart": false, "policy_version": 7, "selected_exit": "",
   "listeners": { "http": "127.0.0.1:8317", "socks": "127.0.0.1:8318" },
-  "pool": { "total": 12, "usable": 9, "healthy": 6, "cooling": 2 },
+  "pool": { "total": 12, "usable": 9, "healthy": 6, "cooling": 2,
+            "active_exit": "x-3f9a", "alert": { "active": false, "retrying": false } },
   "connections": { "open": 3, "dialing": 1, "proofs": { "confirmed": 0, "accepted": 2 } },
   "diagnostics": { "enabled": true, "queued": 0 },
   "udp_mode": "on-block",
@@ -1265,7 +1311,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `autostart enable\|disable\|status` | `path, enabled, managed, tray_available, pidfd_available, conflict?` | 0، 1، 2، 6، 7 | — |
 | `service install\|uninstall\|status` | `unit, enabled, active, linger, managed, conflict?` | 0، 1، 2، 6، 7، 8، 9، 10، 12 | — |
 | `version` | `version, commit, build_date` | 0 | — |
-| `status` | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,cooling}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
+| `help [command [subcommand]]` | — (صفحهٔ help روی stderr؛ `--json` آن را عوض نمی‌کند) | 0، 2 (هدف ناشناخته) | — |
+| `status` | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,cooling,active_exit,alert{active,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
 | `mode <mode>` | `mode, policy_version, closed{count,pending}, kept` | 0، 3، 6، 7 | «تغییر حالت» |
 | `tun status` | `{tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings, udp_counters}`؛ counters بیرون از `tun` | 0، 1، 3 | «TUN coverage» |
 | `tun on` | همان `tun` | 0، 1، 3، 6، 7 | «TUN coverage» |
@@ -1280,12 +1327,12 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |
-| `pool test [--exit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}]` | 0، 3، 8، 11 | «آزمون pool» |
+| `pool test [--exit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}]`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
 | `diagnose <host:port> [--direct\|--pool]` | `destination, kind, attempts[{outcome,duration_ms}], eligible, proposal_id?` | 0، 2، 3، 8، 11 | «تشخیص» |
-| `proposals list\|accept\|reject\|recheck\|clear` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared` | 0، 3، 5، 6 | «پیشنهادها» |
+| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared`؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` / `exec -- <cmd>` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY` / child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
@@ -1300,6 +1347,24 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 تازه را prepend می‌کند و `rules remove` ترتیب نسبی بقیه را حفظ می‌کند (D38).
 `pool.scan` و `desktop.clear` در این جدول نیستند چون فرمان CLI ندارند؛ opهای
 management برای tray هستند (§۴.۶، §۷.۳).
+
+**`help` و کمک هر فرمان (۲۰۲۶-۱۱-۳۰).** `routelatch help` صفحهٔ ریشه و
+`routelatch help <command> [<subcommand>]` صفحهٔ همان فرمان را از یک registry واحد
+چاپ می‌کند؛ هر فرمان همچنین `--help`/`-h` یا کلمهٔ پایانی `help` را می‌پذیرد
+(`exec -- <cmd>` استثناست و `help` بعد از `--` به فرزند می‌رسد). صفحه شامل usage،
+آرگومان‌ها/flagها با پیش‌فرض، زیرفرمان‌ها و یادداشت‌های رفتاری است و روی stderr
+چاپ می‌شود؛ `--json` شکل آن را عوض نمی‌کند. entrypointهای داخلی supervisor/tray/
+TUN-service در registry و usage ریشه ظاهر نمی‌شوند. این خروجی با جدول بالا از یک
+منبع ساخته می‌شود تا usage و معنای فرمان از هم جدا نشوند.
+
+**فیلدهای additive وضعیت pool (D48).** `pool.active_exit` همیشه حاضر است: پین دستی
+اگر `selected_exit` مجموعه باشد، وگرنه انتخاب خودکار فعلی؛ پیش از اولین انتخاب
+خودکار رشتهٔ خالی. `pool.alert` همیشه یک شیء است با `active` و `retrying`؛ `since`
+فقط وقتی alert فعال است و `next_retry_at` فقط وقتی یک تلاش زمان‌بندی شده باشد
+می‌آید (pool بدون رکورد probeable می‌تواند `retrying=false` و بدون retry باشد).
+`alert.active` فقط در targeted/all-proxy با usable=0 مقدار true دارد و در
+all-direct/stopped همیشه false است؛ payload قدیمی این دو کلید را ندارد و مصرف‌کننده
+آن را «نامعلوم» می‌بیند، نه «سالم». `schema_version` تغییر نمی‌کند.
 
 **`udp status` و `udp mode` (D45).** `udp.status` هیچ فیلد request ندارد و از
 همان snapshot/نمای `status` مقدار می‌دهد: `udp_mode` خواست پیکربندی‌شده،
@@ -1416,6 +1481,7 @@ sanitize شده است. اگر host رادیو/checkmark را رندر نکند 
 ```text
 RouteLatch
   <status line>                                  disabled
+  No usable exit — checking the pool every 60s    disabled (only while D48 alert is active)
   Mode ▸
     Targeted | All proxy | All direct            radio
     Stop listening
@@ -1440,6 +1506,7 @@ RouteLatch
       Accept | Accept as domain suffix | Reject | Recheck
     Show decided (N) ▸
     Clear decided/expired
+    Clear all proposals (including pending)
   Approved rules (N) ▸
     <rule> ▸                                     (newest first)
       Remove
@@ -1457,7 +1524,7 @@ RouteLatch
     Check all exits                             job
     Refresh all sources                          job
     Re-rank now
-    Test selected exit | Test first 20 usable    job
+    Test selected exit | Test first 20 usable    job (a sidecar exit needs a target)
     Add/import… (Terminal menu)
   Desktop proxy ▸
     <status>                                     disabled
@@ -1529,6 +1596,7 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
 
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،
+`Targeted · no usable exit · retrying` (یا `All proxy · …` در D48)،
 `All direct · 3 open`، `Stopped · listeners closed` یا
 `Engine unavailable; retrying…`. در all-direct شمار pool در هدر نمایش داده
 نمی‌شود چون انتخاب خروجی موضوعیت ندارد؛ در stopped/unavailable actionهای
@@ -1549,8 +1617,31 @@ Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر 
 cursor به ترتیب پایدار pool (همان order کاربر از `pool.Build`، نه بهترین‌تأخیر)
 پوشش می‌دهد. مرتب‌سازی best-first فقط در گروه‌های نمایشی Healthy/Reachable است.
 بررسی کامل، اتصال‌های کاربر را قطع نمی‌کند و mode/selected exit را تغییر نمی‌دهد.
-اگر یک صفحه هیچ exitی را تست نکند یا همهٔ ردیف‌ها canceled باشند، job با شکست
-گزارش می‌دهد و «Pool checked» نمی‌گوید.
+رکورد sidecar بدون target قابل تأیید نیست؛ scan آن را `skipped` می‌شمارد، health
+نمی‌نویسد و job نتیجه را `Pool checked (T of N exits; K unverified: no egress target)`
+می‌گوید. اگر یک صفحه هیچ exitی را تست نکند (همه skipped یا همه canceled) job موفقیت
+اعلام نمی‌کند و «Pool checked» نمی‌گوید.
+
+**هشدار ماندگار صفر-usable (D48).** فقط با engine آماده (Ready) و mode
+targeted/all-proxy که `status.pool.alert.active=true` باشد، یک ردیف disabled در ریشه
+`No usable exit — checking the pool every 60s`، متن هدر
+`… · no usable exit · retrying` و badge کهربایی پایدار روی آیکن نمایش داده می‌شود.
+badge artwork موتور را جایگزین نمی‌کند (موتور ممکن است سالم باشد) و جای TUN badge
+را نمی‌گیرد. روی گذار به این حالت یک notification ماندگار با متن ثابت
+`No usable exit: retrying every 60s` و hintهای `urgency=2` و
+`expire_timeout=0` (تا dismiss کاربر بماند) فرستاده می‌شود؛ روی recovery یک
+notification عادی `Pool recovered: an exit is available again` و پاک‌شدن badge/ردیف.
+notification ماندگار و نتیجهٔ jobها دو slot کران‌دار جدا دارند تا نتیجهٔ job هشدار را
+جایگزین نکند؛ متن‌ها ثابت و بدون مقصدند (D21). loading/starting/restarting/unavailable
+و all-direct/stopped هرگز هشدار نمی‌دهند و یک status ناموفق گذار جعلی نمی‌سازد.
+`since`/`next_retry_at` فقط در status دیده می‌شوند و در منو نمایش داده نمی‌شوند.
+
+**حذف همهٔ پیشنهادها (D47).** «Clear decided/expired» همان `proposals.clear` است و
+فقط decided/expired پس از retention را پاک می‌کند. «Clear all proposals (including
+pending)» جداگانه، تک‌کلیکی و مستقل است و `proposals.clear_all` را صدا می‌زند: همهٔ
+رکوردهای پیشنهاد از جمله pending حذف می‌شوند، retention دور زده می‌شود و قوانین
+تأییدشده/مسیریابی دست‌نخورده می‌مانند. نتیجه در Last action/notification به شکل
+`Cleared N proposals` گزارش می‌شود و در jobها/حالت loading/unavailable/stopped غیرفعال است.
 `N` در «Proposals (N)» تعداد pending است؛ decided/expired زیر
 «Show decided» و در صورت زیادبودن با همان صفحه‌بندی ۲۰آیتمی تودرتو می‌آیند. اگر
 `status.diagnostics.enabled=false` باشد، Accept/Reject/Recheck غیرفعال‌اند
@@ -1586,6 +1677,7 @@ sanitize‌شده را notification می‌کند. `Start at login` با data-di
 | Proposal Reject | `proposals.reject` | نه |
 | Proposal Recheck | `proposals.recheck` | بله |
 | Clear decided/expired | `proposals.clear` | نه |
+| Clear all proposals (including pending) | `proposals.clear_all` | نه |
 | Rule Remove | `rules.remove` | نه |
 | Pool Auto/Pin | `pool.select` با `auto` یا id | نه |
 | Pool Remove | `pool.remove` | نه |
@@ -1647,7 +1739,9 @@ deadline پاسخ ندهد، منو «Engine unavailable; retrying…» نشان
 اگر job به‌خاطر از دست رفتن engine قطع شود، پیام روشن «interrupted» نمایش داده
 می‌شود؛ tray ادعا نمی‌کند عملیات در سمت سرویس متوقف شده است. notification فقط
 برای نتیجهٔ action/job (نه polling) و با coalescing محدود ارسال می‌شود تا
-rate limit مشاهده‌شده در Plasma تکرار نشود.
+rate limit مشاهده‌شده در Plasma تکرار نشود. هشدار ماندگار D48 یک کلاس جدا با
+slot مستقل و coalescing مستقل است تا نتیجهٔ job یا rate limit آن را حذف/جایگزین
+نکند؛ هر کلاس فقط آخرین notification در انتظار خود را نگه می‌دارد (بدون صف نامحدود).
 
 **حالت stopped.** `status` در stopped معتبر است (`ready=true`،
 `listeners_open=false`). tray هدر «Stopped · listeners closed» نشان می‌دهد و
