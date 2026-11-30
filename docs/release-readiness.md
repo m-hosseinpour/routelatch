@@ -19,14 +19,13 @@ adds the R-28 fail-closed status warning; its evidence is in "v1.2.1 — R-28
 status warning (2026-11-27)" below. **v1.3.0** added single-click tray controls
 (D33/A16) and the R18 supervisor signal/tray-quit fixes; its evidence is in
 "v1.3.0 — single-click tray controls and CI stability (2026-11-28)" below.
-**v1.4.0**, the current public release, adds whole-pool checks with measured
-delay, newest-first rules, an always-available desktop Clear and nested page
-menus, with the R19 independent-review corrections; its evidence is in
-"v1.4.0 — whole-pool checks, real delay and an always-available clear
-(2026-11-28)" below. A planned **v1.5.0** (minor) adds the UDP pilot
-accepted with limits in R16-J-6. The pilot is on by default (`on-block`), so the
-release changes UDP behaviour and `udp_mode=off` restores the previous one; it is
-not tagged or published yet. The v1.0.1
+**v1.4.0** added whole-pool checks with measured delay, newest-first rules, an
+always-available desktop Clear and nested page menus, with the R19
+independent-review corrections; its evidence is in "v1.4.0 — whole-pool checks,
+real delay and an always-available clear (2026-11-28)" below. **v1.5.0**, the
+current public release, adds the UDP pilot accepted with limits in R16-J-6; the
+pilot is on by default (`on-block`), so the release changes UDP behaviour and
+`udp_mode=off` restores the previous one. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -58,12 +57,17 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
-## v1.5.0 — UDP pilot, default on-block (pending tag and CI)
+## v1.5.0 — UDP pilot, default on-block (2026-11-30)
 
 This batch is user-facing because it adds the `udp_mode` capability and changes
 UDP behaviour by default, so
 under the `AGENTS.md` version semantics it is a **minor** release from `v1.4.0`
-to **v1.5.0**. Nothing is tagged, built for publication or published yet.
+to **v1.5.0**. Annotated tag `v1.5.0` (tag object
+`8d6a0754bb5208c045b7189a37c541119aa0f37d`) sits on `main` commit `77e7c9d` and is
+pushed to both remotes. CI on `main` at that commit (run `46351226769`) was green;
+the tag's own CI run (`46351722189`) and `Release` run (`46351722192`) succeeded,
+and the public Release id `462910089` (not draft, not prerelease) carries 17
+assets including `SHA256SUMS`.
 
 - **Scope and acceptance:** R16-J-6 ran the 20-row A18 matrix on product tree
   `be630ef` plus its own test-only changes, which were later committed unchanged as
@@ -71,7 +75,8 @@ to **v1.5.0**. Nothing is tagged, built for publication or published yet.
   limits, so A18 is **Accepted with limits**; R16-J is complete. Evidence:
   `spike/tun/R16-J-6-A18-ACCEPTANCE.md` and
   `spike/tun/evidence/r16j6-2026-11-30/`. The independent review of this
-  documentation/release batch is still pending.
+  documentation/release batch ended `Ready with findings` with only precision nits,
+  corrected before the tag.
 - **Local checks (overlay wrapper, user Go 1.27.4, `GOTOOLCHAIN=local`):**
   `gofmt -l internal cmd` clean; `go build ./...`; `go vet ./...`;
   `go test -count=1 ./...` (acceptance 118.459 s); and
@@ -90,8 +95,9 @@ to **v1.5.0**. Nothing is tagged, built for publication or published yet.
   with checksums, updated notes/notices, no secrets or private connection data,
   and no new remote or destination change. The patched MPL-2.0 Xray files are
   already covered by `THIRD-PARTY-NOTICES.md` and the written source offer
-  (R16-J-3). Tag/push and the `Release` workflow remain to be done; this section
-  records the pending state, not a release.
+  (R16-J-3). All gates were met at tag time: the annotated tag carries the notes,
+  CI on the tagged commit was green, the workflow produced reproducible assets
+  with checksums, and no secret or new remote was added.
 
 ## v1.4.0 — whole-pool checks, real delay and an always-available clear (2026-11-28)
 
