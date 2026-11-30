@@ -96,7 +96,7 @@ hostname را دستکاری کند.
 | N8 | whitespace/کنترل داخل ورودی → invalid (فقط trim دو سر در N1)؛ `/ @ ? # *` → invalid؛ حداکثر یک نقطهٔ انتهایی حذف؛ `..` یا برچسب خالی → invalid |
 | N9 | lowercase؛ `idna.Lookup.ToASCII`؛ خطای IDNA → invalid؛ هر برچسب ۱–۶۳، کل ≤ ۲۵۳ اکتت، فقط `[a-z0-9-]`، بدون `-` در دو سر |
 | N10 | `localhost`/`*.localhost` → `ClassLocal` (پیش از PSL)؛ اگر آخرین برچسب تماماً رقم است **و میزبان IP نبود** → invalid (شکل عددی قدیمی) |
-| N11 | اگر ≥۲ برچسب دارد و `publicsuffix.PublicSuffix(host)` برابر host است → invalid (public/private suffix مثل `co.uk`، `github.io`) |
+| N11 | اگر ≥۲ برچسب دارد و `publicsuffix.PublicSuffix(host)` برابر host است **و `icann=true`** → invalid (public suffix مثل `co.uk`). اگر برابر host است ولی `icann=false` (namespace خصوصی PSL مثل `github.io`، `githubusercontent.com`) → مجاز؛ پوشش زیردامنه‌ها فقط با قانون `domain_suffix` صریح است (D46) |
 | N12 | نام تک‌برچسبی: اگر TLD واقعی باشد (`PublicSuffix` با `icann=true` و برابر host، مثل `com`) → invalid؛ وگرنه (`intranet`) → `ClassLAN` |
 | N13 | پورت صریح `0` یا خارج از `1..65535` → invalid |
 
@@ -115,7 +115,10 @@ loopback یا آدرس دیگری تبدیل نمی‌شوند، تا ورودی
 پشتیبانی‌شدهٔ ساخت قانون با نوع صریح (از جمله `RuleDomainSuffix`) تابع
 `routing.NormalizeRuleAs(kind, raw)` است؛ همان خط لولهٔ یکسان‌سازی را اجرا می‌کند و
 ناسازگاری kind با operand یا وجود پورت را رد می‌کند. `*.example.com` همچنان invalid
-است و کاربر باید suffix را صریح انتخاب کند.
+است و کاربر باید suffix را صریح انتخاب کند. دامنه‌ای که خودش یک entry خصوصی PSL است
+(مثل `githubusercontent.com`) operand معتبر قانون exact و suffix است؛ exact فقط همان
+میزبان را match می‌کند و فقط `domain_suffix` تمام namespace ارائه‌دهنده را می‌گیرد
+(D46).
 
 ### ۱.۳ URL → hostname
 
@@ -183,6 +186,7 @@ loopback/LAN در بقیهٔ موارد مجاز است، چون همان رفت
 | `.example.com` / `api..example.com` | invalid | — | نه |
 | `*.example.com` | invalid (suffix صریح انتخاب کن) | — | نه |
 | `com` / `co.uk` | invalid (public suffix) | — | نه |
+| `github.io` / `githubusercontent.com` | همان host (namespace خصوصی PSL) | Other | بله؛ exact فقط همان میزبان، suffix صریح همهٔ زیردامنه‌ها (D46) |
 | `example` | LAN (نام تک‌برچسبی) | LAN | نه |
 | `localhost` / `api.localhost` | Local | Local | نه |
 | `[::1]` / `[::1]:443` | `::1` / `::1` با پورت ۴۴۳ | Local | نه |

@@ -27,7 +27,7 @@ the UDP pilot accepted with limits in R16-J-6; the pilot is on by default
 (`on-block`), so the release changed UDP behaviour and `udp_mode=off` restores
 the previous one. **v1.5.1**, the current public release, is its patch for a
 fallback-flow mode-switch race. **v1.6.0**, the current public release, adds the UDP control surface from the
-CLI, tray and interactive menu and is **pending tag/CI**. The v1.0.1
+CLI, tray and interactive menu. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -80,14 +80,11 @@ the `AGENTS.md` version semantics it is a **minor** release from `v1.5.1` to
   `gofmt -l` clean; `go build ./...`; `go vet ./...`;
   `go test -count=1 ./internal/trayui ./cmd/routelatch ./internal/control
   ./internal/app`; and `go test -count=1 ./...`, all green.
-- **Independent review:** pending. The behavior, public-contract and persisted
-  preference/rollback changes have not yet had the required read-only review;
-  no tag is created before that review closes.
-- **Publication gates (all pending):** a green CI run on the tagged commit;
-  reproducible 17-asset artifacts with `SHA256SUMS`; updated release notes and
-  notices; a release note carrying this capability (and the `udp_mode=off`
-  rollback); no secrets or private connection data; and no new remote or change
-  of publication destination. Annotated tag `v1.6.0` (tag object
+- **Independent review:** `Ready with findings`; the findings (slow-management
+  budget for `udp.mode`/`config set udp_mode`, the complete exit set, README
+  current-release sync, and agreement/tray-refresh/grammar tests) were fixed and
+  the confirmation round returned `Ready` with no material findings.
+- **Publication gates:** met. Annotated tag `v1.6.0` (tag object
   `593e4906d8ede4715797939e81ca828136a636e4`) sits on `main` commit `96e0b9e` and is
   pushed to both remotes; CI on `main` (run `46416667716`), the tag's CI run
   (`46417522152`) and `Release` (`46417522301`) succeeded, and public Release id

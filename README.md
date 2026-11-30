@@ -524,13 +524,17 @@ you prefer.
    routelatch rules add api.example.com
    routelatch rules add 203.0.113.8
    routelatch rules add --kind domain_suffix example.com
+   routelatch rules add --kind domain_suffix githubusercontent.com
    routelatch rules list
    ```
 
    A rule has no port and covers all ports. An executable that resolves a name
    itself and connects to the IP is matched by IP, not by the domain rule.
    `rules list` shows the newest rule first, the same order as `state.json` and
-   the tray.
+   the tray. A suffix rule may name a provider-controlled private Public Suffix
+   List namespace such as `githubusercontent.com`, which covers every subdomain
+   that provider allocates; ICANN public suffixes such as `co.uk` remain
+   rejected, so use the concrete service hostname there.
 
 4. Select a mode. `targeted` is the default, so this step is only needed after a
    change:
