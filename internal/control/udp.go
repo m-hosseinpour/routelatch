@@ -288,6 +288,12 @@ func (s *Service) udpStatusWarnings(snap contract.Snapshot, tun *contract.TunSta
 	return out
 }
 
+// isUDPModeRequest reports the two management surfaces that share
+// applyUDPModeSetting: both can run a 30s TUN configure before persisting.
+func isUDPModeRequest(req Request) bool {
+	return req.Op == OpUDPMode || (req.Op == OpConfigSet && req.Key == "udp_mode")
+}
+
 // applyUDPMode applies one live udp_mode switch to the accepted relay. U4 calls
 // it from config set after the value is persisted (and, from J-3, after the TUN
 // route swap/flush); it closes associations on off and closes on-fallback

@@ -232,7 +232,7 @@ func TestPoolScanAndDesktopClearAreRegisteredOps(t *testing.T) {
 		if got := CommandName(tc.op); got != tc.command {
 			t.Errorf("CommandName(%s) = %q, want %q", tc.op, got, tc.command)
 		}
-		if got := requestTimeout(tc.op); got != tc.timeout {
+		if got := requestTimeout(Request{Op: tc.op}); got != tc.timeout {
 			t.Errorf("requestTimeout(%s) = %v, want %v", tc.op, got, tc.timeout)
 		}
 	}

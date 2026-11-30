@@ -1180,12 +1180,19 @@ func userModifiedSummary(n int) string {
 func udpModeResultLabel(mode contract.UDPMode, closed control.CloseData) string {
 	message := "UDP mode: " + udpModeWord(mode)
 	if closed.Count > 0 {
-		message += fmt.Sprintf(" · %d flows closed", closed.Count)
+		message += " · " + closedFlowLabel(closed.Count)
 	}
 	if closed.Pending > 0 {
 		message += fmt.Sprintf(" · %d pending closed", closed.Pending)
 	}
 	return message
+}
+
+func closedFlowLabel(n int) string {
+	if n == 1 {
+		return "1 flow closed"
+	}
+	return fmt.Sprintf("%d flows closed", n)
 }
 
 // ---------- pool groups ----------

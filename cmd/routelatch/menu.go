@@ -203,11 +203,7 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		return menuCommand(key, action, "", "")
 	case "udp.mode":
 		var mode string
-		if err := c.selectPrompt(ctx, "UDP proxy mode", []huh.Option[string]{
-			huh.NewOption("Off — no UDP proxy", "off"),
-			huh.NewOption("On — block pool limits (on-block)", "on-block"),
-			huh.NewOption("On — direct fallback (on-fallback)", "on-fallback"),
-		}, &mode); err != nil {
+		if err := c.selectPrompt(ctx, "UDP proxy mode", udpModeMenuOptions(), &mode); err != nil {
 			return nil, false
 		}
 		return menuCommand(key, mode, "", "")
@@ -326,6 +322,17 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		return menuCommand(key, path, "", "")
 	}
 	return menuCommand(key, "", "", "")
+}
+
+// udpModeMenuOptions is the interactive prompt's three-option list. It mirrors
+// the tray labels and the CLI values, so the prompt and the command mapping
+// cannot drift.
+func udpModeMenuOptions() []huh.Option[string] {
+	return []huh.Option[string]{
+		huh.NewOption("Off — no UDP proxy", "off"),
+		huh.NewOption("On — block pool limits (on-block)", "on-block"),
+		huh.NewOption("On — direct fallback (on-fallback)", "on-fallback"),
+	}
 }
 
 func (c *cli) input(ctx context.Context, title string, value *string) error {

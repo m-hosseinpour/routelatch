@@ -168,6 +168,49 @@ func TestUDPMenuRadioDispatchesThroughManagement(t *testing.T) {
 	}
 }
 
+func TestUDPMenuStatusLineRefreshesAfterModeChange(t *testing.T) {
+	fx := newFixture()
+	fx.status["udp_mode"] = string(contract.UDPModeOnBlock)
+	fx.tun = contract.TunStatus{
+		Desired: true, State: contract.TunOn, DNS: contract.TunDNSDirect,
+		UDP: contract.TunUDPProxied, Helper: contract.TunHelperInstalled,
+	}
+	s := newSetup(t, fx, nil)
+	ctx := context.Background()
+
+	if _, err := s.ctl.Trigger(ctx, ActionUDPMode, Target{UDPMode: contract.UDPModeOff}); err != nil {
+		t.Fatal(err)
+	}
+	// The switch carries the preference but no applied route, so the last
+	// proven route word stays until the status refresh.
+	if got := udpMenuItem(t, s.ctl.View().Root, "udp.status").Label; got != "UDP: off · route proxied" {
+		t.Fatalf("status after the switch = %q, want the previous proven route", got)
+	}
+
+	s.caller.setTun(contract.TunStatus{
+		Desired: true, State: contract.TunOn, DNS: contract.TunDNSDirect,
+		UDP: contract.TunUDPDirect, Helper: contract.TunHelperInstalled,
+	})
+	if err := s.ctl.RefreshStatus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	view := s.ctl.View()
+	if got := udpMenuItem(t, view.Root, "udp.status").Label; got != "UDP: off · route direct" {
+		t.Fatalf("status after refresh = %q, want the refreshed route word", got)
+	}
+	if n := udpMenuItem(t, view.Root, "udp.mode.off"); !n.Checked || n.Check != CheckRadio {
+		t.Fatalf("off radio after refresh = %+v", n)
+	}
+}
+
+func TestUDPModeResultLabelUsesSingularFlow(t *testing.T) {
+	got := udpModeResultLabel(contract.UDPModeOff, control.CloseData{Count: 1, Pending: 1})
+	const want = "UDP mode: off · 1 flow closed · 1 pending closed"
+	if got != want {
+		t.Fatalf("result label = %q, want %q", got, want)
+	}
+}
+
 func TestUDPMenuGating(t *testing.T) {
 	ctx := context.Background()
 

@@ -233,7 +233,7 @@ func (s *Server) handle(base context.Context, conn *net.UnixConn) {
 		_ = writeEnvelope(conn, env)
 		return
 	}
-	timeout := requestTimeout(req.Op)
+	timeout := requestTimeout(req)
 	ctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	_ = conn.SetDeadline(time.Now().Add(timeout + 2*time.Second))
@@ -275,8 +275,13 @@ func writeEnvelope(w net.Conn, env contract.Envelope) error {
 	return err
 }
 
-func requestTimeout(op string) time.Duration {
-	switch op {
+func requestTimeout(req Request) time.Duration {
+	// OpUDPMode and `config set udp_mode` share applyUDPModeSetting, whose TUN
+	// configure is bounded by the same 30s service budget as tun on/off/mode.
+	if isUDPModeRequest(req) {
+		return 60 * time.Second
+	}
+	switch req.Op {
 	case OpPoolTest, OpPoolScan:
 		return 10 * time.Minute
 	case OpDiagnose, OpProposalsRecheck:

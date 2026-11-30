@@ -1260,7 +1260,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `tun off` | همان `tun` | 0، 1، 3، 6 | «TUN coverage» |
 | `tun setup\|uninstall` | `unit, socket_unit, config, binary, tmpfiles, changed, managed, removed?, allowed_uid?` | 0، 1، 2، 6، 7، 9 | — |
 | `udp status` | `udp_mode, tun_state, udp_desired, udp_state, udp_applied_route, udp_last{route,since,switches}, engine_down{since,until?,route,count}, udp_counters{...}, warnings`؛ پنج فیلد route-view فقط وقتی `tun_state=on` می‌آیند | 0، 2، 3 | «UDP status» |
-| `udp mode <on-block\|on-fallback\|off>` | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 7 | «UDP mode» |
+| `udp mode <on-block\|on-fallback\|off>` | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
 | `rules list` | `rules[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست مقصدها» |
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
@@ -1274,7 +1274,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
 | `diagnose <host:port> [--direct\|--pool]` | `destination, kind, attempts[{outcome,duration_ms}], eligible, proposal_id?` | 0، 2، 3، 8، 11 | «تشخیص» |
 | `proposals list\|accept\|reject\|recheck\|clear` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared` | 0، 3، 5، 6 | «پیشنهادها» |
-| `config get\|set\|path` | `path, values` | 0، 2، 3، 6، 7 | «تنظیمات» |
+| `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` / `exec -- <cmd>` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY` / child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
 | `desktop proxy status\|set\|restore` | `environment, supported, applied, cleared, previous_set, conflict` | 0، 1، 3، 6، 7، 8، 10، 12 | «پروکسی دسکتاپ» |
@@ -1306,8 +1306,10 @@ engine/TUN در `status`؛ owner ناموجود `null` است، نه صفر جع
 است و `notice` متن ثابت `udp_mode is applied to the running UDP relay and, when
 TUN is on, to the TUN UDP route` را دارد. تنظیم mode جاری مجاز و idempotent است:
 `closed` صفر می‌ماند و هیچ flowی بسته نمی‌شود. خطاهای apply/persist همان نگاشت
-موجود را نگه می‌دارند (`unsupported`/`7`، `internal`/`1`)؛ هیچ‌کدام
-مقصد/دامنه/credential چاپ نمی‌کنند.
+موجود را نگه می‌دارند (`unsupported`/`7`، `internal`/`1`)؛ چون این مسیر با
+`config set udp_mode` مشترک است، قفل state هم `state_locked`/`6` و گذشتن از
+بودجهٔ عملیات کند (۶۰ثانیهٔ سمت سرور، هم‌تراز `tun on/off/mode`) `timeout`/`8`
+می‌دهد. هیچ‌کدام مقصد/دامنه/credential چاپ نمی‌کنند.
 
 **`ready` و `listeners_open`.** management socket پیش از `StartNetwork` هم پاسخ
 می‌دهد، بنابراین `status` به‌تنهایی آمادگی نیست. `ready=true` فقط وقتی است که
@@ -1510,7 +1512,8 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 بالا فعال نیست، mode جاری هم enable می‌ماند و کلیک آن یک فراخوانی idempotent است
 (بدون close). نتیجه در
 «Last action» و notification به شکل `UDP mode: <mode>` است و فقط اگر شمارنده
-غیرصفر باشد ` · N flows closed` و/یا ` · N pending closed` اضافه می‌شود؛ هیچ
+غیرصفر باشد ` · 1 flow closed` / ` · N flows closed` (برای N>1) و/یا
+` · N pending closed` اضافه می‌شود؛ هیچ
 مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
 
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،

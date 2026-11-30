@@ -247,6 +247,31 @@ func TestStaleSocketIsReplacedOnlyByItsOwner(t *testing.T) {
 	}
 }
 
+// TestUDPModeBudgetsCoverTheTunConfigure pins the slow budget for the dedicated
+// UDP switch and the `config set udp_mode` path that shares applyUDPModeSetting.
+// Both can run a 30s TUN configure; the 5s default cut a successful switch into
+// a timeout and then ran the registry/persist/rollback steps on a dead context.
+func TestUDPModeBudgetsCoverTheTunConfigure(t *testing.T) {
+	for _, req := range []Request{
+		{Op: OpUDPMode},
+		{Op: OpConfigSet, Key: "udp_mode"},
+	} {
+		if got := requestTimeout(req); got != 60*time.Second {
+			t.Errorf("server budget for %+v = %v, want the 60s TUN budget", req, got)
+		}
+		if got := requestClientTimeout(req); got != 65*time.Second {
+			t.Errorf("client budget for %+v = %v, want it to outlive the 60s server bound", req, got)
+		}
+	}
+	// The slow budget is scoped to the shared UDP path, not every config set.
+	if got := requestTimeout(Request{Op: OpConfigSet, Key: "log_level"}); got != 5*time.Second {
+		t.Errorf("server budget for a plain config set = %v, want the 5s default", got)
+	}
+	if got := requestClientTimeout(Request{Op: OpConfigSet, Key: "log_level"}); got != 5*time.Second {
+		t.Errorf("client budget for a plain config set = %v, want the 5s default", got)
+	}
+}
+
 // TestTunAndModeBudgetsCoverTheFullOperation pins the request budget for the
 // operations that can disable TUN: the former 5s default cut a slow but
 // successful enable/disable (30s service budget plus sidecar re-sync) into a

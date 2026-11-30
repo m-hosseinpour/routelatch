@@ -46,25 +46,7 @@ func (c *Client) Call(ctx context.Context, req Request) (contract.Envelope, erro
 	}
 	timeout := c.Timeout
 	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	// pool test and diagnose can legitimately exceed the default request
-	// deadline; the server enforces the per-operation bound as well.
-	switch req.Op {
-	case OpPoolTest, OpPoolScan:
-		timeout = 10 * time.Minute
-	case OpDiagnose, OpProposalsRecheck:
-		timeout = 90 * time.Second
-	case OpPoolRefresh:
-		timeout = 95 * time.Second
-	case OpImport, OpPoolAdd:
-		timeout = 65 * time.Second
-	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore:
-		timeout = 30 * time.Second
-	case OpTunEnable, OpTunDisable, OpMode:
-		// Must outlive the server's TUN/mode budget so a slow but successful
-		// enable/disable is not reported as a client timeout (§10.3).
-		timeout = 65 * time.Second
+		timeout = requestClientTimeout(req)
 	}
 	d := net.Dialer{Timeout: timeout}
 	conn, err := d.DialContext(ctx, "unix", c.Path)
@@ -110,6 +92,35 @@ func (c *Client) Call(ctx context.Context, req Request) (contract.Envelope, erro
 		}
 	}
 	return env, nil
+}
+
+// requestClientTimeout is the per-operation client budget. pool test and
+// diagnose can legitimately exceed the default request deadline; the server
+// enforces the per-operation bound as well.
+func requestClientTimeout(req Request) time.Duration {
+	// OpUDPMode and `config set udp_mode` share applyUDPModeSetting, which can
+	// run a 30s TUN configure. Outlive the server's 60s bound so a slow but
+	// successful switch is not reported as a client timeout (§10.3, §11.2).
+	if isUDPModeRequest(req) {
+		return 65 * time.Second
+	}
+	switch req.Op {
+	case OpPoolTest, OpPoolScan:
+		return 10 * time.Minute
+	case OpDiagnose, OpProposalsRecheck:
+		return 90 * time.Second
+	case OpPoolRefresh:
+		return 95 * time.Second
+	case OpImport, OpPoolAdd:
+		return 65 * time.Second
+	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore:
+		return 30 * time.Second
+	case OpTunEnable, OpTunDisable, OpMode:
+		// Must outlive the server's TUN/mode budget so a slow but successful
+		// enable/disable is not reported as a client timeout (§10.3).
+		return 65 * time.Second
+	}
+	return 5 * time.Second
 }
 
 // timeoutOr turns our own wait deadline into the documented timeout failure so

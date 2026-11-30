@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +117,69 @@ func TestUDPStatusOpReportsAppliedView(t *testing.T) {
 	if !strings.Contains(string(raw), `"udp_desired":"proxied"`) ||
 		!strings.Contains(string(raw), `"udp_applied_route":"proxied"`) {
 		t.Fatalf("JSON route view is wrong: %s", raw)
+	}
+}
+
+// TestUDPStatusOpAgreesWithStatus pins that the dedicated view is a projection
+// of the same status snapshot: mode, TUN state, route-view fields, counters and
+// the UDP warning suffix must match `status` (docs/contracts.md §7.1, §11.2).
+func TestUDPStatusOpAgreesWithStatus(t *testing.T) {
+	ctx := context.Background()
+	down := &contract.TunEngineDown{
+		Since: udpOpTestTime, Route: contract.TunUDPRouteDirect, Count: 1,
+	}
+	rt := &fakeTun{status: contract.TunStatus{
+		State: contract.TunOn, Helper: contract.TunHelperInstalled,
+		UDPView: &contract.TunUDPView{
+			Mode: contract.UDPModeOnFallback, Route: contract.TunUDPRouteDirect,
+			State:      contract.TunUDPStateApplied,
+			Last:       contract.TunUDPLast{Route: contract.TunUDPRouteDirect, Since: udpOpTestTime, Switches: 2},
+			EngineDown: down,
+		},
+	}}
+	svc, _, _, _ := newTunService(t, rt)
+	if _, err := svc.setTunDesiredLocked(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	udp, err := svc.udpStatusOp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Tun == nil {
+		t.Fatal("status has no tun object")
+	}
+	if udp.UDPMode != st.UDPMode || udp.TunState != st.Tun.State {
+		t.Fatalf("udp status mode/tun = %q/%q, status = %q/%q", udp.UDPMode, udp.TunState, st.UDPMode, st.Tun.State)
+	}
+	if udp.UDPDesired == nil || *udp.UDPDesired != st.Tun.UDPDesired ||
+		udp.UDPState == nil || *udp.UDPState != st.Tun.UDPState ||
+		udp.UDPAppliedRoute == nil || *udp.UDPAppliedRoute != st.Tun.UDPAppliedRoute {
+		t.Fatalf("udp route view = %+v, status tun = %+v", udp, st.Tun)
+	}
+	if udp.UDPLast == nil || *udp.UDPLast != st.Tun.UDPLast {
+		t.Fatalf("udp_last = %+v, status = %+v", udp.UDPLast, st.Tun.UDPLast)
+	}
+	if udp.EngineDown == nil || st.Tun.EngineDown == nil || *udp.EngineDown != *st.Tun.EngineDown {
+		t.Fatalf("engine_down = %+v, status = %+v", udp.EngineDown, st.Tun.EngineDown)
+	}
+	for id, want := range st.UDPCounters {
+		got, ok := udp.UDPCounters[id]
+		if !ok || (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Fatalf("counter %s = %v, status = %v", id, got, want)
+		}
+	}
+	if len(udp.Warnings) > len(st.Warnings) {
+		t.Fatalf("udp warnings %v are not a suffix of status warnings %v", udp.Warnings, st.Warnings)
+	}
+	tail := st.Warnings[len(st.Warnings)-len(udp.Warnings):]
+	for i := range udp.Warnings {
+		if udp.Warnings[i] != tail[i] {
+			t.Fatalf("udp warnings %v, want the status suffix %v", udp.Warnings, tail)
+		}
 	}
 }
 
@@ -315,11 +377,15 @@ func TestUDPModeOpRollsBackOnPersistFailure(t *testing.T) {
 	}
 	defer controlConn.Close()
 
-	configDir := filepath.Dir(paths.Config)
-	if err := os.Chmod(configDir, 0o500); err != nil {
+	// A directory at the config path fails the write deterministically, including
+	// for root; a non-writable parent directory does not deny root. The service
+	// still has the config it loaded before this replacement.
+	if err := os.Remove(paths.Config); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(configDir, 0o700) })
+	if err := os.Mkdir(paths.Config, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := svc.udpModeOp(ctx, "off"); err == nil {
 		t.Fatal("udp mode succeeded although the config write must fail")
