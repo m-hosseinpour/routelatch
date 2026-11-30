@@ -402,7 +402,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	records := dialableRecords(snap.State)
 	eng, err := engine.Start(engine.Options{
 		Exits: records, PolicyVersion: snap.State.PolicyVersion, LogLevel: snap.Config.LogLevel,
-		Sidecar: s.sidecar,
+		Sidecar: s.sidecar, Bypass: s.bypass,
 	})
 	if err != nil {
 		s.clearTunBypass()

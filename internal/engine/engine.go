@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/xtls/xray-core/core"
@@ -19,7 +20,23 @@ import (
 	_ "github.com/xtls/xray-core/main/distro/all"
 
 	"routelatch/internal/contract"
+	"routelatch/internal/egress"
 )
+
+// egressControl is the TUN bypass seam for sockets the engine opens itself
+// (the SOCKS5 UDP relay socket and its TCP control connection). An active
+// controller binds a socket to the physical interface; an inactive one is a
+// no-op (docs/contracts.md §10.6, §11.4).
+type egressControl func(network, address string, c syscall.RawConn) error
+
+// bypassControl adapts the shared egress controller; a nil controller leaves
+// every socket untouched so a test or a no-TUN start needs no special case.
+func bypassControl(c *egress.Controller) egressControl {
+	if c == nil {
+		return nil
+	}
+	return c.Control
+}
 
 // Options configures one engine start. Exits are the records the pool considers
 // usable; the engine validates their shape but never their health or status,
@@ -35,6 +52,11 @@ type Options struct {
 	// exits are excluded and a dial naming one fails closed. It never affects
 	// the pinned Xray path.
 	Sidecar contract.SidecarRuntime
+	// Bypass keeps the engine's own sockets outside an active TUN. The pinned
+	// core uses its registered dialer controller; the SOCKS5 UDP adapter owns
+	// its relay and control sockets and takes the same controller here
+	// (docs/contracts.md §10.6, §11.4).
+	Bypass *egress.Controller
 }
 
 // Exit is the engine's per-record dialing handle. Tag is empty only for SOCKS5
@@ -126,6 +148,9 @@ type Engine struct {
 	// udpOpen substitutes the core UDP opener in tests so a specific stream
 	// failure can be injected without a real exit; nil uses the pinned core.
 	udpOpen udpSessionOpener
+	// bypass is the TUN bypass control applied to sockets the engine opens
+	// itself. It is nil when no controller was supplied (tests, no TUN).
+	bypass egressControl
 }
 
 type exitSpec struct {
@@ -188,6 +213,7 @@ func Start(opts Options) (_ *Engine, err error) {
 		retired:  make(map[contract.ExitID]string),
 		version:  opts.PolicyVersion,
 		sidecar:  opts.Sidecar,
+		bypass:   bypassControl(opts.Bypass),
 	}
 
 	accepted := make([]*exitSpec, 0, len(opts.Exits))

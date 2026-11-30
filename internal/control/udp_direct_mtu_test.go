@@ -2,12 +2,9 @@ package control
 
 import (
 	"context"
-	"errors"
 	"net"
 	"strconv"
-	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -17,10 +14,9 @@ import (
 	"routelatch/internal/frontend"
 )
 
-// These tests pin the direct-path payload bound added for §11.8: an oversize
-// datagram must be refused deterministically (EMSGSIZE) rather than accepted by
-// a loopback or jumbo-MTU socket, so the on-fallback/on-block counters are
-// honest.
+// These tests pin the §11.8 payload bound: the direct dialer itself stays
+// uncapped (large LAN/DNS datagrams are deliverable), while the on-fallback
+// oversize attempt is bounded and dropped once by the frontend.
 
 func echoUDPAddr(t *testing.T, ip net.IP) *net.UDPAddr {
 	t.Helper()
@@ -45,15 +41,20 @@ func echoUDPAddr(t *testing.T, ip net.IP) *net.UDPAddr {
 	return conn.LocalAddr().(*net.UDPAddr)
 }
 
-func TestDirectUDPDialerPayloadBound(t *testing.T) {
+// TestDirectUDPDialerDeliversLargeDatagrams pins §11.8's scope: the direct
+// dialer itself has no undocumented payload cap, so a jumbo LAN path and a
+// large EDNS0-sized DNS datagram stay deliverable. Only the on-fallback
+// oversize attempt is bounded by the frontend.
+func TestDirectUDPDialerDeliversLargeDatagrams(t *testing.T) {
 	cases := []struct {
 		name string
 		ip   net.IP
 		host string
-		cap  int
+		size int
 	}{
-		{"ipv4", net.IPv4(127, 0, 0, 1), "127.0.0.1", contract.UDPPayloadIPv4},
-		{"ipv6", net.IPv6loopback, "::1", contract.UDPPayloadIPv6},
+		{"ipv4-lan", net.IPv4(127, 0, 0, 1), "127.0.0.1", 8000},
+		{"ipv6-lan", net.IPv6loopback, "::1", 8000},
+		{"ipv4-dns", net.IPv4(127, 0, 0, 1), "127.0.0.1", 4000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,35 +68,15 @@ func TestDirectUDPDialerPayloadBound(t *testing.T) {
 			}
 			defer conn.Close()
 
-			if _, err := conn.Write(udpPayload(tc.cap)); err != nil {
-				t.Fatalf("write at the cap (%d): %v", tc.cap, err)
+			payload := udpPayload(tc.size)
+			if _, err := conn.Write(payload); err != nil {
+				t.Fatalf("write %d bytes: %v", tc.size, err)
 			}
-			buf := make([]byte, tc.cap)
+			buf := make([]byte, tc.size)
 			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 			n, err := conn.Read(buf)
-			if err != nil || n != tc.cap {
-				t.Fatalf("echo at the cap: n=%d err=%v", n, err)
-			}
-
-			_, err = conn.Write(udpPayload(tc.cap + 1))
-			if err == nil {
-				t.Fatalf("an over-cap datagram (%d) reached the direct socket", tc.cap+1)
-			}
-			if !errors.Is(err, syscall.EMSGSIZE) {
-				t.Fatalf("over-cap error %v does not wrap EMSGSIZE", err)
-			}
-			if strings.Contains(err.Error(), strconv.Itoa(echo.Port)) {
-				t.Fatalf("over-cap error leaked the destination: %q", err)
-			}
-
-			// The socket itself is untouched: a datagram inside the bound still
-			// crosses the same direct connection.
-			if _, err := conn.Write(udpPayload(1200)); err != nil {
-				t.Fatalf("write after a refused datagram: %v", err)
-			}
-			n, err = conn.Read(buf)
-			if err != nil || n != 1200 {
-				t.Fatalf("echo after a refused datagram: n=%d err=%v", n, err)
+			if err != nil || n != tc.size {
+				t.Fatalf("echo %d bytes: n=%d err=%v", tc.size, n, err)
 			}
 		})
 	}

@@ -316,16 +316,17 @@ func (s *testStack) warnings() []contract.UDPWarning {
 
 func newStack(t *testing.T, mutate func(*testStack)) *testStack {
 	t.Helper()
+	counters := &testUDPCounters{values: map[contract.UDPCounter]uint64{}}
 	s := &testStack{
 		router:      &testRouter{version: 1},
 		direct:      &testDirect{},
 		pool:        &testPool{},
 		registry:    &testRegistry{},
 		udpMode:     contract.UDPModeOff,
-		udpEngine:   &testUDPEngine{},
+		udpEngine:   &testUDPEngine{counters: counters},
 		udpSelector: &testUDPSelector{exit: "x-udp"},
 		udpDirect:   &testUDPDirect{},
-		udpCounters: &testUDPCounters{values: map[contract.UDPCounter]uint64{}},
+		udpCounters: counters,
 		selfPorts:   NewSelfPorts(nil),
 	}
 	if mutate != nil {

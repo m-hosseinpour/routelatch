@@ -40,6 +40,29 @@ func (r *socksUDPAssociateRefusal) Error() string {
 	return "the exit refused the SOCKS5 UDP association"
 }
 
+// SOCKS5 reply codes that explicitly refuse the capability, as opposed to a
+// transient network failure. Only these may create a cache entry (§11.4):
+//
+//	0x02 connection not allowed by ruleset (an explicit policy denial)
+//	0x07 command not supported (the exit has no UDP ASSOCIATE)
+//	0x08 address type not supported (the exit cannot accept the request ATYP)
+//
+// 0x01/0x03/0x04/0x05/0x06 are ambiguous or transient and stay per-datagram
+// failures.
+const (
+	socksUDPRepNotAllowed       byte = 0x02
+	socksUDPRepCmdNotSupported  byte = 0x07
+	socksUDPRepATYPNotSupported byte = 0x08
+)
+
+func (r *socksUDPAssociateRefusal) capability() bool {
+	switch r.code {
+	case socksUDPRepNotAllowed, socksUDPRepCmdNotSupported, socksUDPRepATYPNotSupported:
+		return true
+	}
+	return false
+}
+
 // openSOCKS5UDPFlow opens one UDP association through a SOCKS5 exit. The
 // control socket is tracked before the handshake so Stop can close a silent
 // exit instead of waiting for the pool dial bound, exactly like the CONNECT
@@ -71,9 +94,19 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 	deadline, _ := dialCtx.Deadline()
 
 	var dialer net.Dialer
+	if e.bypass != nil {
+		dialer.Control = e.bypass
+	}
 	conn, err := dialer.DialContext(dialCtx, "tcp", address)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctxFailure(ctx, spec.exit.ID, target)
+		}
 		if sidecar {
+			if dialCtx.Err() != nil {
+				return nil, adapterFailure(dialCtx, spec.exit.ID, target,
+					"the sing-box sidecar UDP control connection could not be established", err)
+			}
 			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
 				"the sing-box sidecar is unavailable")
 		}
@@ -121,8 +154,12 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 	if err != nil {
 		closedByUs := flow.wasClosed()
 		_ = flow.Close()
-		if closedByUs {
+		if closedByUs || ctx.Err() != nil {
 			return nil, flow.canceled(nil)
+		}
+		if dialCtx.Err() != nil {
+			return nil, adapterFailure(dialCtx, spec.exit.ID, target,
+				"the exit SOCKS5 UDP association timed out", err)
 		}
 		var refusal *socksUDPAssociateRefusal
 		if errors.As(err, &refusal) {
@@ -130,9 +167,13 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 				return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
 					"the sing-box sidecar refused to carry UDP")
 			}
-			e.udpCapabilityCache().markIncapable(spec.exit.ID, target.Port)
-			return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
-				"the exit refused to carry UDP for this port")
+			if refusal.capability() {
+				e.udpCapabilityCache().markIncapable(spec.exit.ID, target.Port)
+				return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
+					"the exit refused to carry UDP for this port")
+			}
+			return nil, adapterFailure(dialCtx, spec.exit.ID, target,
+				"the exit failed the SOCKS5 UDP association", err)
 		}
 		var failure *contract.Failure
 		if errors.As(err, &failure) {
@@ -148,11 +189,17 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 	relay, err := socksRelayAddress(dialCtx, bound, conn)
 	if err != nil {
 		_ = flow.Close()
+		if ctx.Err() != nil {
+			return nil, flow.canceled(nil)
+		}
 		return nil, handshakeRejected("the exit returned an unusable UDP relay address", spec.exit.ID, target, err)
 	}
-	udp, err := listenSocksRelay(relay)
+	udp, err := listenSocksRelay(dialCtx, relay, e.bypass)
 	if err != nil {
 		_ = flow.Close()
+		if ctx.Err() != nil {
+			return nil, flow.canceled(nil)
+		}
 		return nil, &contract.Failure{
 			Kind:        contract.Internal,
 			Path:        contract.PathLocal,
@@ -239,12 +286,32 @@ func socksRelayAddress(ctx context.Context, bound socksBound, control net.Conn) 
 	return &net.UDPAddr{IP: ip, Port: int(bound.port)}, nil
 }
 
-// listenSocksRelay creates the datagram socket in the relay address family.
-func listenSocksRelay(relay *net.UDPAddr) (*net.UDPConn, error) {
+// listenSocksRelay creates the datagram socket in the relay address family. A
+// non-loopback relay is engine UDP egress, so an active TUN bypass binds the
+// socket to the physical interface; a loopback relay (the sing-box sidecar's
+// mixed inbound) is deliberately left unbound so it can reach loopback
+// (docs/contracts.md §10.6, §11.4).
+func listenSocksRelay(ctx context.Context, relay *net.UDPAddr, bypass egressControl) (*net.UDPConn, error) {
+	network := "udp6"
+	bind := &net.UDPAddr{IP: net.IPv6unspecified}
 	if relay.IP.To4() != nil {
-		return net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+		network = "udp4"
+		bind = &net.UDPAddr{IP: net.IPv4zero}
 	}
-	return net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6unspecified})
+	if bypass == nil || relay.IP.IsLoopback() {
+		return net.ListenUDP(network, bind)
+	}
+	lc := net.ListenConfig{Control: bypass}
+	packet, err := lc.ListenPacket(ctx, network, bind.String())
+	if err != nil {
+		return nil, err
+	}
+	udp, ok := packet.(*net.UDPConn)
+	if !ok {
+		_ = packet.Close()
+		return nil, errors.New("the UDP relay socket is not a UDP connection")
+	}
+	return udp, nil
 }
 
 // socksUDPDatagram frames one payload for the relay: RSV=0, FRAG=0, the
@@ -324,6 +391,11 @@ type socksUDPFlow struct {
 
 	closeOnce sync.Once
 }
+
+// socksUDPHeaderMax is the largest relay framing header: RSV(2)+FRAG(1)+
+// ATYP(1)+domain length(1)+255+port(2). The read buffer only needs one payload
+// cap plus this overhead instead of 64 KiB per flow (§11.8).
+const socksUDPHeaderMax = 2 + 1 + 1 + 1 + 255 + 2
 
 func (f *socksUDPFlow) wasClosed() bool {
 	f.mu.Lock()
@@ -449,7 +521,7 @@ func (f *socksUDPFlow) Recv(buf []byte, deadline time.Time) (int, error) {
 	f.readMu.Lock()
 	defer f.readMu.Unlock()
 	if f.readBuf == nil {
-		f.readBuf = make([]byte, 64<<10)
+		f.readBuf = make([]byte, f.cap+socksUDPHeaderMax)
 	}
 	for {
 		n, from, err := udp.ReadFromUDP(f.readBuf)

@@ -3,9 +3,12 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -276,5 +279,203 @@ func TestSocks5UDPExitDeadlinesAndRedaction(t *testing.T) {
 	}
 	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
 		t.Fatalf("blocked_capability = %d, want 0", got)
+	}
+}
+
+// TestSocks5UDPBypassReachesControlAndRelay pins §11.4: the engine's own SOCKS5
+// UDP sockets are engine egress too, so the TUN bypass control must reach both
+// the TCP control dial and the relay datagram socket. The relay BND is a
+// non-loopback address so the relay socket is treated as egress (a loopback
+// sidecar relay is deliberately exempt).
+func TestSocks5UDPBypassReachesControlAndRelay(t *testing.T) {
+	p := newSocksPeer(t, socksPeerConfig{udpReplyIP: net.IPv4(203, 0, 113, 7)})
+	e := startEngine(t, 1, socksRecord("x-udp-bypass", "127.0.0.1", p.port(), "", ""))
+
+	var mu sync.Mutex
+	var calls []string
+	e.SetBypassForTest(func(network, address string, c syscall.RawConn) error {
+		mu.Lock()
+		calls = append(calls, network+" "+address)
+		mu.Unlock()
+		return nil
+	})
+
+	flow := openSocksUDPFlow(t, e, "x-udp-bypass", domainDestination("bypass.example", 9999))
+	_ = flow
+
+	mu.Lock()
+	got := append([]string(nil), calls...)
+	mu.Unlock()
+	var control, relay bool
+	for _, call := range got {
+		if strings.HasPrefix(call, "tcp4 127.0.0.1:") {
+			control = true
+		}
+		if call == "udp4 0.0.0.0:0" {
+			relay = true
+		}
+	}
+	if !control {
+		t.Fatalf("bypass did not reach the TCP control dial: %v", got)
+	}
+	if !relay {
+		t.Fatalf("bypass did not reach the UDP relay socket: %v", got)
+	}
+}
+
+// TestSocks5UDPLoopbackRelaySkipsBypass documents the loopback exemption: the
+// sing-box sidecar's mixed inbound is loopback, so binding its relay socket to
+// the physical interface would break it. The TCP control dial still receives
+// the control callback; the controller itself leaves loopback alone.
+func TestSocks5UDPLoopbackRelaySkipsBypass(t *testing.T) {
+	p := newSocksPeer(t, socksPeerConfig{})
+	e := startEngine(t, 1, socksRecord("x-udp-loop", "127.0.0.1", p.port(), "", ""))
+
+	var mu sync.Mutex
+	var udpCalls int
+	e.SetBypassForTest(func(network, address string, c syscall.RawConn) error {
+		if network == "udp4" || network == "udp6" {
+			mu.Lock()
+			udpCalls++
+			mu.Unlock()
+		}
+		return nil
+	})
+
+	flow := openSocksUDPFlow(t, e, "x-udp-loop", domainDestination("loop.example", 9999))
+	_ = flow
+	mu.Lock()
+	got := udpCalls
+	mu.Unlock()
+	if got != 0 {
+		t.Fatalf("a loopback relay socket was bound to the physical interface (%d calls)", got)
+	}
+}
+
+// TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals pins §11.4: only an
+// explicit unsupported/denied reply may create a capability entry. 0x02, 0x07
+// and 0x08 refuse the capability; 0x01/0x03/0x04/0x05/0x06 are ambiguous or
+// transient and must stay per-datagram failures.
+func TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		code  byte
+		cache bool
+	}{
+		{0x01, false},
+		{0x02, true},
+		{0x03, false},
+		{0x04, false},
+		{0x05, false},
+		{0x06, false},
+		{0x07, true},
+		{0x08, true},
+	} {
+		t.Run(fmt.Sprintf("0x%02x", tc.code), func(t *testing.T) {
+			p := newSocksPeer(t, socksPeerConfig{replyCode: tc.code})
+			id := contract.ExitID(fmt.Sprintf("x-udp-refuse-%02x", tc.code))
+			e := startEngine(t, 1, socksRecord(string(id), "127.0.0.1", p.port(), "", ""))
+			target := domainDestination("canary-refusal.example", 9999)
+			req := engine.UDPFlowRequest{Exit: id, Target: contract.DialTarget{Destination: target}, PolicyVersion: 1}
+
+			_, err := e.OpenUDPFlow(context.Background(), req)
+			var flowErr *engine.UDPFlowError
+			if tc.cache {
+				if !errors.As(err, &flowErr) {
+					t.Fatalf("refusal error %v is not a *UDPFlowError", err)
+				}
+				if !flowErr.Capability {
+					t.Fatalf("0x%02x refusal did not report capability", tc.code)
+				}
+			} else {
+				if errors.As(err, &flowErr) && flowErr.Capability {
+					t.Fatalf("0x%02x transient refusal created a capability claim", tc.code)
+				}
+				if kind := failureKind(t, err); kind != contract.ExitUnreachable {
+					t.Fatalf("0x%02x kind = %q, want exit_unreachable", tc.code, kind)
+				}
+			}
+			if got := e.UDPIncapableForTest(id, 9999); got != tc.cache {
+				t.Fatalf("0x%02x capability entry = %v, want %v", tc.code, got, tc.cache)
+			}
+			wantCounter := uint64(0)
+			if tc.cache {
+				wantCounter = 1
+			}
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != wantCounter {
+				t.Fatalf("0x%02x blocked_capability = %d, want %d", tc.code, got, wantCounter)
+			}
+
+			// A cached refusal is never dialed again; a transient one is a
+			// fresh per-datagram attempt.
+			conns := p.conns.Load()
+			_, _ = e.OpenUDPFlow(context.Background(), req)
+			if tc.cache && p.conns.Load() != conns {
+				t.Fatalf("0x%02x: a cached incapable exit was dialed again", tc.code)
+			}
+			if !tc.cache && p.conns.Load() == conns {
+				t.Fatalf("0x%02x: a transient refusal did not allow the next attempt", tc.code)
+			}
+		})
+	}
+}
+
+// TestHysteria2UDPCancellationMapsToCanceled pins the cancellation rule: a
+// caller-context cancellation during the sidecar handshake is a mode-switch or
+// stop, not proof that the exit cannot carry UDP. It must be canceled with no
+// capability entry or counter, so no spurious udp_blocked warning is produced.
+func TestHysteria2UDPCancellationMapsToCanceled(t *testing.T) {
+	p := newSocksPeer(t, socksPeerConfig{silent: true})
+	sidecar := &staticSidecar{
+		handoff: handoffAt(net.JoinHostPort("127.0.0.1", fmt.Sprint(p.port()))),
+		ok:      true,
+	}
+	e := startEngineWithSidecar(t, sidecar, hysteria2Record("x-hy-cancel"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.OpenUDPFlow(ctx, engine.UDPFlowRequest{
+			Exit: "x-hy-cancel", Target: contract.DialTarget{Destination: domainDestination("cancel.example", 9999)},
+			PolicyVersion: 1,
+		})
+		done <- err
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for p.open.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if p.open.Load() == 0 {
+		t.Fatalf("the sidecar peer never accepted the control connection")
+	}
+	cancel()
+
+	select {
+	case err := <-done:
+		if kind := failureKind(t, err); kind != contract.Canceled {
+			t.Fatalf("canceled sidecar open kind = %q, want canceled", kind)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("canceled sidecar open did not return")
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for a canceled open", got)
+	}
+	if e.UDPIncapableForTest("x-hy-cancel", 9999) {
+		t.Fatalf("a canceled open created a capability entry")
+	}
+}
+
+// TestSocks5UDPReadBufferBound pins the per-flow memory bound: the relay read
+// buffer is one payload cap plus framing overhead, not 64 KiB.
+func TestSocks5UDPReadBufferBound(t *testing.T) {
+	p := newSocksPeer(t, socksPeerConfig{})
+	e := startEngine(t, 1, socksRecord("x-udp-buf", "127.0.0.1", p.port(), "", ""))
+	target := contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("127.0.0.1"), Port: 9999}
+	flow := openSocksUDPFlow(t, e, "x-udp-buf", target)
+	exchangeUDP(t, flow, []byte("buffer"))
+	if got := engine.SOCKS5UDPReadBufferLenForTest(flow); got != contract.UDPPayloadIPv4+engine.SOCKS5UDPHeaderMaxForTest() {
+		t.Fatalf("relay read buffer = %d, want %d", got, contract.UDPPayloadIPv4+engine.SOCKS5UDPHeaderMaxForTest())
 	}
 }

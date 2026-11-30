@@ -1,6 +1,10 @@
 package engine
 
-import "routelatch/internal/contract"
+import (
+	"syscall"
+
+	"routelatch/internal/contract"
+)
 
 // ConfigForTest exposes the generated core document to the external test
 // package without widening the production API.
@@ -11,3 +15,24 @@ func (e *Engine) ConfigForTest() []byte { return e.rawConfig }
 func (e *Engine) UDPIncapableForTest(exit contract.ExitID, port uint16) bool {
 	return e.udpCapabilityCache().incapable(exit, port)
 }
+
+// SetBypassForTest installs a fake TUN bypass control so the external test
+// package can prove the engine's own sockets carry it without privileges.
+func (e *Engine) SetBypassForTest(fn func(network, address string, c syscall.RawConn) error) {
+	e.bypass = fn
+}
+
+// SOCKS5UDPReadBufferLenForTest reports the lazily allocated relay read buffer
+// length so a test can pin the per-flow memory bound.
+func SOCKS5UDPReadBufferLenForTest(flow UDPFlow) int {
+	f, ok := flow.(*socksUDPFlow)
+	if !ok {
+		return -1
+	}
+	f.readMu.Lock()
+	defer f.readMu.Unlock()
+	return len(f.readBuf)
+}
+
+// SOCKS5UDPHeaderMaxForTest exposes the framing overhead used above.
+func SOCKS5UDPHeaderMaxForTest() int { return socksUDPHeaderMax }

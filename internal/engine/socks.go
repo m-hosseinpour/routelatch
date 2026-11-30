@@ -72,7 +72,15 @@ func (e *Engine) dialSocksEndpoint(ctx context.Context, spec *exitSpec, dst cont
 	}
 	deadline, _ := dialCtx.Deadline()
 
+	// The exit dial is engine egress: under TUN coverage it must leave through
+	// the physical interface instead of looping back into the tunnel. A
+	// loopback endpoint (the sing-box sidecar's mixed inbound) stays reachable
+	// unbound; hostnames are left to the controller, which sees the resolved
+	// address (docs/contracts.md §10.6, §11.4).
 	var dialer net.Dialer
+	if e.bypass != nil && !socksLoopbackTarget(address) {
+		dialer.Control = e.bypass
+	}
 	conn, err := dialer.DialContext(dialCtx, "tcp", address)
 	if err != nil {
 		return DialResult{}, adapterFailure(dialCtx, spec.exit.ID, dst, "the exit address could not be reached", err)
@@ -151,6 +159,18 @@ func (e *Engine) dialSocksEndpoint(ctx context.Context, spec *exitSpec, dst cont
 		Proof:      contract.ProofConfirmed,
 		AcceptedAt: accepted,
 	}, nil
+}
+
+// socksLoopbackTarget reports whether a literal exit address is loopback. Only
+// the sidecar handoff is expected to be; a hostname returns false so the TUN
+// bypass controller decides after resolution.
+func socksLoopbackTarget(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // socksHandshake runs greeting, optional authentication and one CONNECT. It

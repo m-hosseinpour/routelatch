@@ -16,6 +16,7 @@ import (
 	"github.com/things-go/go-socks5/statute"
 
 	"routelatch/internal/contract"
+	"routelatch/internal/engine"
 	"routelatch/internal/routing"
 )
 
@@ -833,6 +834,11 @@ func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool, bool) {
 // the flow. No route other than the selected one is ever attempted, and there
 // is no second-exit failover.
 func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIPOnly bool) bool {
+	if fl.ctx.Err() != nil {
+		// A mode switch, a sweep or Stop canceled the flow while it was being
+		// admitted; this is not a policy refusal and must not warn or count.
+		return false
+	}
 	mode := fl.f.udpModeValue()
 	if mode == contract.UDPModeOff {
 		return false
@@ -869,6 +875,12 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 				continue
 			}
 			kept = append(kept, datagram)
+		}
+		if oversized > 0 && fl.ctx.Err() != nil {
+			// A mode switch, a sweep or Stop canceled the flow after admit
+			// started; the oversize drop is not a policy refusal and must not
+			// warn or count.
+			return false
 		}
 		if oversized > 0 && mode == contract.UDPModeOnFallback {
 			// The direct path is bounded by its own MTU; try the same
@@ -921,6 +933,9 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 			}
 		}
 		if route != udpRoutePool {
+			if fl.ctx.Err() != nil {
+				return false
+			}
 			if mode == contract.UDPModeOnFallback {
 				dec.Route = contract.RouteDirect
 				dec.Reason = UDPDirectFallbackReason
@@ -941,7 +956,9 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 	case contract.RouteDirect:
 		conn, err := fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
 		if err != nil {
-			fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
+			if fl.ctx.Err() == nil {
+				fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
+			}
 			return false
 		}
 		eb, route = conn, udpRouteDirect
@@ -1001,6 +1018,13 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 // route handles are cleared together with route under mu, so such a datagram is
 // dropped here instead of dereferencing a nil flow/socket.
 func (fl *udpFlow) send(datagram []byte) bool {
+	return fl.sendWith(datagram, false)
+}
+
+// sendWith carries one datagram; counted reports that the pool attempt already
+// counted this datagram (the engine counted a typed refusal) before migrating
+// direct, so the fallback attempt must not count the same datagram again.
+func (fl *udpFlow) sendWith(datagram []byte, counted bool) bool {
 	fl.mu.Lock()
 	closed, route := fl.closed, fl.route
 	engineFlow, conn := fl.engineFlow, fl.eb
@@ -1024,27 +1048,38 @@ func (fl *udpFlow) send(datagram []byte) bool {
 			return false
 		}
 		if fl.f.udpModeValue() == contract.UDPModeOnFallback {
+			already := counted
+			var flowErr *engine.UDPFlowError
+			if errors.As(err, &flowErr) && flowErr.Counter != "" {
+				// A typed refusal was counted by the engine for this datagram;
+				// the fallback attempt is the same datagram.
+				already = true
+			}
 			if migrateErr := fl.migrateDirect(); migrateErr != nil {
 				return false
 			}
-			return fl.send(datagram)
+			return fl.sendWith(datagram, already)
 		}
 		fl.f.countPoolRefusal(err, 1)
 		fl.f.warn(contract.UDPWarningBlocked)
 		return !poolFlowFatal(err)
 	case udpRouteDirect:
+		if fallback && len(datagram) > pooledPayloadCap(fl.head) {
+			// §11.8 bounds the on-fallback oversize attempt by the direct
+			// path's MTU. It is dropped here (the socket would reject it on a
+			// 1500-byte path); the pool attempt already counted it when it
+			// came from that route.
+			if !counted && fl.ctx.Err() == nil {
+				fl.f.count(contract.UDPCounterBlockedPayload, 1)
+			}
+			return false
+		}
 		if err := conn.SetWriteDeadline(time.Now().Add(contractDirectSendDeadline)); err != nil {
 			return false
 		}
 		if _, err := conn.Write(datagram); err != nil {
-			if fl.ctx.Err() == nil {
-				if fallback && len(datagram) > pooledPayloadCap(fl.head) {
-					// The flow already fell back because of the pooled payload
-					// cap and direct rejected the same datagram (§11.8).
-					fl.f.count(contract.UDPCounterBlockedPayload, 1)
-				} else {
-					fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
-				}
+			if fl.ctx.Err() == nil && !counted {
+				fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
 			}
 			return false
 		}

@@ -477,7 +477,7 @@ func TestUDPPayloadLimitBlockAndFallback(t *testing.T) {
 		wantWarning   contract.UDPWarning
 	}{
 		{contract.UDPModeOnBlock, 0, 1, 0, contract.UDPWarningBlocked},
-		{contract.UDPModeOnFallback, 1, 0, 1, contract.UDPWarningDirectFallback},
+		{contract.UDPModeOnFallback, 1, 1, 1, contract.UDPWarningDirectFallback},
 	} {
 		t.Run(string(tt.mode), func(t *testing.T) {
 			echo := startUDPEcho(t)
@@ -492,12 +492,13 @@ func TestUDPPayloadLimitBlockAndFallback(t *testing.T) {
 			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
 			payload := make([]byte, contract.UDPPayloadIPv4+1)
 			sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.17:9999"), payload)
-			if tt.mode == contract.UDPModeOnFallback {
-				// The direct attempt delivers the same oversized datagram, so it
-				// is a visible policy fallback, not a blocked payload.
-				if _, got := readUDPReply(t, client, 3*time.Second); len(got) != len(payload) {
-					t.Fatalf("fallback reply length = %d, want %d", len(got), len(payload))
-				}
+			// The on-fallback attempt is bounded by the direct path MTU, so an
+			// over-cap datagram is still dropped once rather than delivered over
+			// a path that cannot promise it (§11.8).
+			_ = client.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+			buf := make([]byte, 2048)
+			if n, _, err := client.ReadFromUDP(buf); err == nil {
+				t.Fatalf("oversize datagram was delivered back (%d bytes)", n)
 			}
 			waitFor(t, time.Second, func() bool {
 				return s.udpCounters.get(contract.UDPCounterPolicyFallbacks) == tt.wantFallbacks &&
@@ -516,15 +517,15 @@ func TestUDPPayloadLimitBlockAndFallback(t *testing.T) {
 	}
 }
 
-// TestUDPOnFallbackPayloadDirectRejected pins §11.8: when the direct attempt
-// rejects an over-cap datagram, the drop is blocked_payload (not a silent
-// fallback and not blocked_direct_rejected).
-func TestUDPOnFallbackPayloadDirectRejected(t *testing.T) {
+// TestUDPOnFallbackOversizeDropsOnce pins §11.8: the on-fallback attempt is
+// bounded by the direct path's MTU, so an over-cap datagram is dropped once as
+// blocked_payload even when the direct socket could accept it, and it is never
+// counted as blocked_direct_rejected.
+func TestUDPOnFallbackOversizeDropsOnce(t *testing.T) {
 	echo := startUDPEcho(t)
 	s := newStack(t, func(s *testStack) {
 		s.udpMode = contract.UDPModeOnFallback
 		s.udpDirect.server = echo
-		s.udpDirect.writeErr = errors.New("message too long")
 		s.router.fn = func(contract.Destination) (contract.Decision, error) {
 			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
 		}
@@ -535,14 +536,226 @@ func TestUDPOnFallbackPayloadDirectRejected(t *testing.T) {
 		make([]byte, contract.UDPPayloadIPv4+1))
 	waitFor(t, time.Second, func() bool {
 		return s.udpCounters.get(contract.UDPCounterBlockedPayload) == 1
-	}, "blocked_payload after direct rejection")
+	}, "blocked_payload after the bounded fallback")
 	if got := s.udpCounters.get(contract.UDPCounterBlockedDirectRejected); got != 0 {
 		t.Fatalf("blocked_direct_rejected = %d, want 0 for an over-cap direct rejection", got)
 	}
 	if got := s.udpCounters.get(contract.UDPCounterPolicyFallbacks); got != 1 {
 		t.Fatalf("policy_fallbacks = %d, want 1", got)
 	}
+	if got := s.udpDirect.count(); got != 1 {
+		t.Fatalf("direct attempts = %d, want 1", got)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	buf := make([]byte, 2048)
+	if n, _, err := client.ReadFromUDP(buf); err == nil {
+		t.Fatalf("oversize fallback datagram was delivered back (%d bytes)", n)
+	}
 	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "rejected flow closes")
+}
+
+// TestUDPOnFallbackLaterOversizeCountsOnce pins the §11.2 counter unit on the
+// path that used to double count: a flow is already pooled when a later
+// datagram exceeds the cap. The engine counts it when it refuses the pool
+// attempt, the flow migrates direct, and the bounded fallback attempt must not
+// count the same datagram a second time.
+func TestUDPOnFallbackLaterOversizeCountsOnce(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnFallback
+		s.udpDirect.server = echo
+		s.udpDirect.writeErr = errors.New("message too long")
+		s.udpEngine.payload = contract.UDPPayloadIPv4
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	dst := mustDestination(t, "203.0.113.28:9999")
+
+	sendUDPDatagram(t, client, relay, dst, []byte("small"))
+	waitFor(t, time.Second, func() bool { return len(s.udpEngine.sent()) == 1 }, "pool datagram")
+	sendUDPDatagram(t, client, relay, dst, make([]byte, contract.UDPPayloadIPv4+1))
+	waitFor(t, time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterBlockedPayload) == 1 &&
+			s.udpCounters.get(contract.UDPCounterPolicyFallbacks) == 1
+	}, "one blocked_payload after the later oversize")
+	// Give a duplicate count a chance to appear before the final assertion.
+	time.Sleep(50 * time.Millisecond)
+	if got := s.udpCounters.get(contract.UDPCounterBlockedPayload); got != 1 {
+		t.Fatalf("blocked_payload = %d, want exactly 1", got)
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedDirectRejected); got != 0 {
+		t.Fatalf("blocked_direct_rejected = %d, want 0", got)
+	}
+	if got := s.udpDirect.count(); got != 1 {
+		t.Fatalf("direct attempts = %d, want 1", got)
+	}
+}
+
+// TestUDPFailedOpenCountsEveryQueuedDatagram pins §11.2 for a refused open
+// after the sniffer buffered several datagrams: each dropped datagram counts
+// once, not just the first.
+func TestUDPFailedOpenCountsEveryQueuedDatagram(t *testing.T) {
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpSniff = func() UDPSniffer {
+			return &testSniffer{domain: "udp-queued.example", deferDone: 2, deadline: 2 * time.Second}
+		}
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			// Mirror the production engine: one refused open counts one event,
+			// and the frontend adds the remaining queued datagrams.
+			s.udpCounters.Add(contract.UDPCounterBlockedCapability, 1)
+			return nil, &engine.UDPFlowError{
+				Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "no udp"},
+				Counter: contract.UDPCounterBlockedCapability,
+			}
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	dst := mustDestination(t, "203.0.113.29:443")
+	for i := 0; i < 3; i++ {
+		sendUDPDatagram(t, client, relay, dst, []byte{byte(i)})
+	}
+	waitFor(t, 2*time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterBlockedCapability) == 3
+	}, "every queued datagram counted")
+	if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != 3 {
+		t.Fatalf("blocked_capability = %d, want 3", got)
+	}
+	if got := s.udpDirect.count(); got != 0 {
+		t.Fatalf("direct attempts = %d, want 0 in on-block", got)
+	}
+}
+
+// TestUDPCanceledAdmitCountsNothing pins the cancellation rule on the frontend
+// side: a mode switch or Stop cancels the flow context, and a flow that was
+// being admitted must not count a drop or emit udp_blocked for it.
+func TestUDPCanceledAdmitCountsNothing(t *testing.T) {
+	s := newStack(t, func(s *testStack) { s.udpMode = contract.UDPModeOnBlock })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	head := mustDestination(t, "203.0.113.55:9999")
+	fl := &udpFlow{f: s.f, ctx: ctx, head: head}
+	if fl.admit(head, [][]byte{[]byte("x")}, false) {
+		t.Fatal("a canceled flow was admitted")
+	}
+	if len(s.warnings()) != 0 {
+		t.Fatalf("a canceled admit emitted warnings: %v", s.warnings())
+	}
+	for _, counter := range []contract.UDPCounter{
+		contract.UDPCounterBlockedPool,
+		contract.UDPCounterBlockedCapability,
+		contract.UDPCounterBlockedPayload,
+		contract.UDPCounterBlockedDirectRejected,
+	} {
+		if got := s.udpCounters.get(counter); got != 0 {
+			t.Fatalf("%s = %d, want 0 for a canceled admit", counter, got)
+		}
+	}
+}
+
+// TestUDPCanceledRunningFlowCountsNothing pins the same cancellation rule for a
+// flow that already started: an oversize pre-drop after admit began, and a
+// queued datagram that wins the select against a canceled context, must not
+// count blocked_payload/policy_fallbacks or emit udp_blocked.
+func TestUDPCanceledRunningFlowCountsNothing(t *testing.T) {
+	assertNoDrops := func(t *testing.T, s *testStack) {
+		t.Helper()
+		if got := s.warnings(); len(got) != 0 {
+			t.Fatalf("a canceled running flow emitted warnings: %v", got)
+		}
+		for _, counter := range []contract.UDPCounter{
+			contract.UDPCounterBlockedPayload,
+			contract.UDPCounterPolicyFallbacks,
+		} {
+			if got := s.udpCounters.get(counter); got != 0 {
+				t.Fatalf("%s = %d, want 0 for a canceled running flow", counter, got)
+			}
+		}
+	}
+
+	t.Run("oversize admit after cancel", func(t *testing.T) {
+		s := newStack(t, func(s *testStack) { s.udpMode = contract.UDPModeOnBlock })
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		head := mustDestination(t, "203.0.113.56:9999")
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			// Cancel after admit's entry check but before its oversize drop.
+			cancel()
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
+		}
+		fl := &udpFlow{f: s.f, ctx: ctx, head: head}
+		if fl.admit(head, [][]byte{make([]byte, contract.UDPPayloadIPv4+1)}, false) {
+			t.Fatal("a canceled flow was admitted")
+		}
+		assertNoDrops(t, s)
+	})
+
+	t.Run("fallback oversize after cancel", func(t *testing.T) {
+		s := newStack(t, nil)
+		echo := startUDPEcho(t)
+		conn, err := net.Dial("udp", echo.LocalAddr().String())
+		if err != nil {
+			t.Fatalf("dial test udp: %v", err)
+		}
+		defer conn.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		head := mustDestination(t, "203.0.113.57:9999")
+		fl := &udpFlow{
+			f: s.f, ctx: ctx, head: head,
+			route: udpRouteDirect, eb: conn, fallback: true,
+		}
+		if fl.sendWith(make([]byte, contract.UDPPayloadIPv4+1), false) {
+			t.Fatal("a canceled flow sent an oversize fallback datagram")
+		}
+		assertNoDrops(t, s)
+	})
+}
+
+// TestUDPDirectLargeDatagramsDeliverable pins §11.8's scope: the MTU bound is
+// only for the on-fallback oversize attempt. A large LAN-style datagram and a
+// large DNS query on the ordinary direct route must stay deliverable.
+func TestUDPDirectLargeDatagramsDeliverable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dst  string
+		size int
+	}{
+		{"lan", "203.0.113.41:9999", 8000},
+		{"dns", "198.51.100.7:53", 4000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			echo := startUDPEcho(t)
+			s := newStack(t, func(s *testStack) {
+				s.udpMode = contract.UDPModeOnBlock
+				s.udpDirect.server = echo
+				s.router.fn = func(contract.Destination) (contract.Decision, error) {
+					return contract.Decision{Route: contract.RouteDirect, PolicyVersion: 1}, nil
+				}
+			})
+			client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+			payload := make([]byte, tc.size)
+			for i := range payload {
+				payload[i] = byte(i)
+			}
+			sendUDPDatagram(t, client, relay, mustDestination(t, tc.dst), payload)
+			_, got := readUDPReply(t, client, 3*time.Second)
+			if len(got) != len(payload) {
+				t.Fatalf("reply length = %d, want %d", len(got), len(payload))
+			}
+			if got := s.udpCounters.get(contract.UDPCounterBlockedPayload); got != 0 {
+				t.Fatalf("blocked_payload = %d, want 0 for a deliverable direct datagram", got)
+			}
+		})
+	}
 }
 
 func TestUDPDNS53AlwaysDirect(t *testing.T) {

@@ -13,11 +13,12 @@ import (
 
 // testUDPEngine records OpenUDPFlow requests and returns a configurable flow.
 type testUDPEngine struct {
-	mu      sync.Mutex
-	opens   []engineUDPFlowRequest
-	flows   []*testUDPFlow
-	fn      func(engineUDPFlowRequest) (engineUDPFlow, error)
-	payload int
+	mu       sync.Mutex
+	opens    []engineUDPFlowRequest
+	flows    []*testUDPFlow
+	fn       func(engineUDPFlowRequest) (engineUDPFlow, error)
+	payload  int
+	counters UDPCounterSink
 }
 
 func (e *testUDPEngine) OpenUDPFlow(_ context.Context, req engineUDPFlowRequest) (engineUDPFlow, error) {
@@ -25,11 +26,13 @@ func (e *testUDPEngine) OpenUDPFlow(_ context.Context, req engineUDPFlowRequest)
 	e.opens = append(e.opens, req)
 	fn := e.fn
 	hub := e.payload
+	counters := e.counters
 	e.mu.Unlock()
 	if fn != nil {
 		return fn(req)
 	}
 	fl := newTestUDPFlow(hub)
+	fl.counters = counters
 	e.mu.Lock()
 	e.flows = append(e.flows, fl)
 	e.mu.Unlock()
@@ -59,11 +62,12 @@ func (e *testUDPEngine) sent() [][]byte {
 }
 
 type testUDPFlow struct {
-	mu      sync.Mutex
-	sent    [][]byte
-	payload int
-	closed  chan struct{}
-	once    sync.Once
+	mu       sync.Mutex
+	sent     [][]byte
+	payload  int
+	counters UDPCounterSink
+	closed   chan struct{}
+	once     sync.Once
 }
 
 func newTestUDPFlow(payload int) *testUDPFlow {
@@ -72,6 +76,11 @@ func newTestUDPFlow(payload int) *testUDPFlow {
 
 func (f *testUDPFlow) Send(datagram []byte, _ time.Time) error {
 	if f.payload > 0 && len(datagram) > f.payload {
+		// Mirror the production engine: an over-cap pool datagram is counted
+		// once when the engine refuses it.
+		if f.counters != nil {
+			f.counters.Add(contract.UDPCounterBlockedPayload, 1)
+		}
 		return &engine.UDPFlowError{
 			Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "payload"},
 			Counter: contract.UDPCounterBlockedPayload,
@@ -201,6 +210,7 @@ func (c *testUDPCounters) get(counter contract.UDPCounter) uint64 {
 type testSniffer struct {
 	domain    string
 	deferDone int
+	deadline  time.Duration
 	offers    int
 }
 
@@ -212,7 +222,13 @@ func (s *testSniffer) Offer([]byte) UDPSniffResult {
 	return UDPSniffResult{}
 }
 
-func (s *testSniffer) Deadline() time.Time { return time.Now().Add(10 * time.Millisecond) }
+func (s *testSniffer) Deadline() time.Time {
+	wait := s.deadline
+	if wait == 0 {
+		wait = 10 * time.Millisecond
+	}
+	return time.Now().Add(wait)
+}
 
 func (s *testSniffer) Finish() UDPSniffResult {
 	return UDPSniffResult{Domain: s.domain, Done: true}

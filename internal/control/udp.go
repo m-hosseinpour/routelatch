@@ -60,39 +60,10 @@ func (d *directUDPDialer) DialUDP(ctx context.Context, dst contract.Destination)
 			Destination: dst, Message: "direct UDP dial returned no connection",
 		}
 	}
-	return &directUDPConn{Conn: conn, dst: dst, max: directUDPPayloadCap(conn.RemoteAddr())}, nil
-}
-
-// directUDPPayloadCap is the documented direct-path payload bound: a 1500-byte
-// path MTU minus the IP/UDP headers, the same 1472/1452 limit as the pool path
-// (docs/contracts.md §11.8). A loopback or jumbo-MTU socket would happily accept
-// a larger datagram, so enforcing the bound here makes the on-fallback oversize
-// policy deterministic: the direct attempt fails and the caller counts
-// blocked_payload instead of claiming delivery over a path it cannot promise.
-func directUDPPayloadCap(addr net.Addr) int {
-	if udp, ok := addr.(*net.UDPAddr); ok && udp.IP.To4() != nil {
-		return contract.UDPPayloadIPv4
-	}
-	return contract.UDPPayloadIPv6
-}
-
-// directUDPConn refuses a datagram above the direct-path payload bound before
-// it reaches the socket.
-type directUDPConn struct {
-	net.Conn
-	dst contract.Destination
-	max int
-}
-
-func (c *directUDPConn) Write(p []byte) (int, error) {
-	if len(p) > c.max {
-		return 0, &contract.Failure{
-			Kind: contract.Unsupported, Path: contract.PathDirect, Op: "direct.udp",
-			Destination: c.dst, Message: "the datagram exceeds the direct-path payload limit",
-			Err: syscall.EMSGSIZE,
-		}
-	}
-	return c.Conn.Write(p)
+	// The direct path itself has no undocumented payload cap: a LAN/jumbo path
+	// or a large EDNS0 query must stay deliverable. The §11.8 MTU bound applies
+	// only to the on-fallback oversize attempt, which the frontend enforces.
+	return conn, nil
 }
 
 // ---- service hooks for R16-J-4 (config/status) ----

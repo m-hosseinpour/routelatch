@@ -79,16 +79,21 @@ func (f *Frontend) warn(warning contract.UDPWarning) {
 	}
 }
 
-// countPoolRefusal counts a dropped pool-path datagram. The engine already
-// counted a typed counter (capability/payload) it owns; an untyped selection or
-// transport failure is blocked_pool.
+// countPoolRefusal counts the datagrams dropped by one refused pool attempt.
+// The engine already counted the first datagram of a typed refusal (a failed
+// open or a failed Send), so only the remaining queued datagrams are added
+// here; an untyped selection/transport failure was not counted by the engine,
+// so all of them are blocked_pool (§11.2).
 func (f *Frontend) countPoolRefusal(err error, datagrams int) {
+	if datagrams < 1 {
+		datagrams = 1
+	}
 	var flowErr *engine.UDPFlowError
 	if errors.As(err, &flowErr) && flowErr.Counter != "" {
+		if datagrams > 1 {
+			f.count(flowErr.Counter, uint64(datagrams-1))
+		}
 		return
-	}
-	if datagrams < 0 {
-		datagrams = 1
 	}
 	f.count(contract.UDPCounterBlockedPool, uint64(datagrams))
 }

@@ -28,9 +28,10 @@ type socksPeerConfig struct {
 	silent      bool // accept the greeting and never answer
 
 	// UDP ASSOCIATE fixture controls.
-	udpWildcard  bool // reply BND as 0.0.0.0/:: instead of the relay address
-	udpFragFirst bool // send a FRAG!=0 datagram before the echo
-	udpRoguePeer bool // send a datagram from a non-relay socket before the echo
+	udpWildcard  bool   // reply BND as 0.0.0.0/:: instead of the relay address
+	udpReplyIP   net.IP // reply BND with this IP instead of the relay address
+	udpFragFirst bool   // send a FRAG!=0 datagram before the echo
+	udpRoguePeer bool   // send a datagram from a non-relay socket before the echo
 }
 
 type socksPeer struct {
@@ -290,6 +291,13 @@ func (p *socksPeer) handleUDPAssociate(c net.Conn, br *bufio.Reader) {
 			addr = net.IPv4zero.To4()
 		} else {
 			addr = net.IPv6unspecified.To16()
+		}
+	}
+	if p.cfg.udpReplyIP != nil {
+		if v4 := p.cfg.udpReplyIP.To4(); v4 != nil {
+			atyp, addr = 0x01, v4
+		} else {
+			atyp, addr = 0x04, p.cfg.udpReplyIP.To16()
 		}
 	}
 	reply := []byte{0x05, 0x00, 0x00, atyp}
