@@ -657,6 +657,28 @@ func TestPoolScanJobFailsWhenNoExitCouldBeVerified(t *testing.T) {
 	}
 }
 
+// TestPoolScanJobNamesCanceledProbes keeps the zero-tested failure honest when
+// the reason was canceled probes, not a missing egress target.
+func TestPoolScanJobNamesCanceledProbes(t *testing.T) {
+	fx := newFixture()
+	fx.pool, fx.counts = fixturePool(2)
+	zero := 0
+	fx.scanTested = &zero
+	fx.scanSkipped = 2
+	canceled := contract.OutcomeCanceled
+	fx.scanOutcome = &canceled
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+		t.Fatalf("scan trigger: %v", err)
+	}
+	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
+	got := s.ctl.View().LastAction
+	if !strings.Contains(strings.ToLower(got), "canceled") {
+		t.Fatalf("last action = %q, want it to name the canceled probes", got)
+	}
+}
+
 func TestPoolScanJobDoesNotClaimSuccessOnZeroProgress(t *testing.T) {
 	fx := newFixture()
 	fx.pool, fx.counts = fixturePool(2)

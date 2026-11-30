@@ -843,6 +843,37 @@ func TestRotationPolicy(t *testing.T) {
 	}
 }
 
+// TestRotationPrunesAttemptsWhenRotationIsSkipped covers manual pool test/scan
+// churn in all-direct/stopped: those modes never rotate, but a long-lived
+// process must not keep an attempt id for a record that left the pool.
+func TestRotationPrunesAttemptsWhenRotationIsSkipped(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	records := []contract.Record{rec("x-a", contract.TransportRaw, contract.SecurityNone)}
+	for _, mode := range []contract.Mode{contract.ModeDirectAll, contract.ModeStopped} {
+		t.Run(string(mode), func(t *testing.T) {
+			mode := mode
+			opts := baseOptions(records, nil)
+			opts.Mode = func() contract.Mode { return mode }
+			opts.Clock = func() time.Time { return now }
+			e := NewEngine(opts)
+			defer e.Close()
+
+			for i := 0; i < 100; i++ {
+				e.recordAttempt(contract.ExitID("x-gone-" + strconv.Itoa(i)))
+				if batch := e.Rotate(now); batch != nil {
+					t.Fatalf("rotation in %s = %+v, want none", mode, batch)
+				}
+			}
+			e.mu.Lock()
+			kept := len(e.attempts)
+			e.mu.Unlock()
+			if kept > len(records) {
+				t.Fatalf("attempts map kept %d ids for %d records", kept, len(records))
+			}
+		})
+	}
+}
+
 func TestProbeCooldownAndInflight(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	release := make(chan struct{})

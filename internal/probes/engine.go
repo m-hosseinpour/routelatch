@@ -429,13 +429,24 @@ func (e *Engine) CancelQueued(ctx context.Context) (int, error) {
 // is checked within one or two cycles and a large pool is covered round-robin
 // without a cursor that can skip records after a health change. It returns
 // nothing outside targeted/all-proxy modes, so all-direct and stopped never
-// generate background activity.
+// generate background activity; it still prunes stale attempt ids there.
 func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
+	// Prune before the mode gate: manual pool test/scan also records attempts,
+	// so all-direct/stopped must not accumulate ids for records that left the
+	// pool even though rotation itself never runs there.
+	var (
+		records  []contract.Record
+		attempts map[contract.ExitID]time.Time
+	)
+	if e.opts.AllRecords != nil {
+		records = e.opts.AllRecords()
+		attempts = e.attemptTimes(records)
+	}
 	mode := e.mode()
 	if mode != contract.ModeTargeted && mode != contract.ModeProxyAll {
 		return nil
 	}
-	if e.opts.AllRecords == nil {
+	if e.opts.AllRecords == nil || len(records) == 0 {
 		return nil
 	}
 	e.mu.Lock()
@@ -447,12 +458,6 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 	e.rotations++
 	rotation := e.rotations
 	e.mu.Unlock()
-
-	records := e.opts.AllRecords()
-	if len(records) == 0 {
-		return nil
-	}
-	attempts := e.attemptTimes(records)
 	type candidate struct {
 		rec  contract.Record
 		last time.Time

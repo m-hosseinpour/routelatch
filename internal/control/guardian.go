@@ -102,9 +102,11 @@ type guardianStepResult struct {
 //     bounded recovery batch over every probeable pool record, cooling first.
 //     It stops between chunks once a record is usable. A pool with nothing
 //     probeable keeps the alert without probing.
-//   - usable > 0: clear the alert and refresh the automatic selection once, so
-//     an active exit exists before the next dial. Neither step changes mode,
-//     rules, policy version, listeners, engine lifecycle or live connections.
+//   - usable > 0: clear the alert and refresh the automatic selection only on
+//     a recovery transition, when there is no automatic exit yet (bootstrap),
+//     or when the automatic exit is no longer usable. A stable periodic tick
+//     leaves the selection untouched. Neither step changes mode, rules, policy
+//     version, listeners, engine lifecycle or live connections.
 func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	snap := s.Snapshot()
 	res := guardianStepResult{Mode: snap.State.Mode}
@@ -118,13 +120,16 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	now := s.now().UTC()
 	p := pool.Build(snap.State, now)
 	res.Usable = p.Counts().Usable
+	a := s.guardianState()
 	if res.Usable > 0 {
+		recovered := a.active()
 		s.clearGuardianAlert()
-		res.Reranked = s.guardianRerank(now)
+		if s.guardianSelectionNeedsRefresh(recovered, snap, p) {
+			res.Reranked = s.guardianRerank(now)
+		}
 		return res
 	}
 
-	a := s.guardianState()
 	if !a.active() {
 		a.since = now
 	}
@@ -252,6 +257,26 @@ func (s *Service) guardianRerank(now time.Time) bool {
 		return false
 	}
 	return true
+}
+
+// guardianSelectionNeedsRefresh is the narrow gate for touching the automatic
+// selection while the pool is usable. Reranking on every 30s tick would re-run
+// the D16 hysteresis and replace the active exit without new evidence
+// (docs/contracts.md §2.4, §6.4). The manual pin is never a refresh target:
+// Rerank reports it unchanged, and active_exit already follows the pin.
+func (s *Service) guardianSelectionNeedsRefresh(recovered bool, snap contract.Snapshot, p *pool.Pool) bool {
+	if recovered {
+		return true
+	}
+	if snap.State.SelectedExit != "" {
+		return false
+	}
+	reranker := s.reranker
+	if reranker == nil {
+		return false
+	}
+	current := reranker.Current()
+	return current == "" || !p.Usable(current)
 }
 
 func (s *Service) guardianLog(level logLevel, event, format string, args ...any) {

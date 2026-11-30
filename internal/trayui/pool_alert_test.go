@@ -11,8 +11,14 @@ import (
 )
 
 const (
-	poolAlertBody     = "No usable exit: retrying every 60s"
-	poolRecoveredBody = "Pool recovered: an exit is available again"
+	poolAlertBody        = "No usable exit: retrying every 60s."
+	poolAlertNothingBody = "No usable exit: the pool has nothing to check; add or import an exit."
+	poolRecoveredBody    = "Pool recovered: an exit is available again"
+)
+
+const (
+	poolAlertRow     = "No usable exit — checking the pool every 60s"
+	poolAlertNoRetry = "No usable exit — the pool has nothing to check; add or import an exit"
 )
 
 // poolStatusData builds one status.pool object. active adds the complete alert
@@ -26,6 +32,16 @@ func poolStatusData(active bool) map[string]any {
 		}
 	} else {
 		pool["alert"] = map[string]any{"active": false, "retrying": false}
+	}
+	return pool
+}
+
+// poolStatusActiveNoRetry is an active alert whose pool has nothing
+// probeable (empty or only unprobeable records): retrying is false.
+func poolStatusActiveNoRetry() map[string]any {
+	pool := map[string]any{"total": 0, "usable": 0, "healthy": 0, "cooling": 0, "active_exit": ""}
+	pool["alert"] = map[string]any{
+		"active": true, "since": "2026-11-30T12:00:00Z", "retrying": false,
 	}
 	return pool
 }
@@ -220,7 +236,7 @@ func TestPoolAlertMenuAttentionAndTooltip(t *testing.T) {
 		t.Fatalf("root keys = %v, want pool.alert right after status", keys)
 	}
 	row, ok := findNode(view.Root, "pool.alert")
-	if !ok || row.Enabled || row.Label != "No usable exit — checking the pool every 60s" {
+	if !ok || row.Enabled || row.Label != poolAlertRow {
 		t.Fatalf("pool alert row = %+v, found=%v", row, ok)
 	}
 	status, _ := findNode(view.Root, "status")
@@ -263,5 +279,30 @@ func TestPoolAlertMenuAttentionAndTooltip(t *testing.T) {
 	status, _ = findNode(view.Root, "status")
 	if status.Label == "All proxy · no usable exit · retrying" || !strings.Contains(status.Label, "usable") {
 		t.Fatalf("recovered status label = %q", status.Label)
+	}
+}
+
+// A pool with nothing probeable must not promise a retry that cannot happen:
+// the notification, root row and tooltip say there is nothing to check.
+func TestPoolAlertNothingProbeableUsesNoRetryText(t *testing.T) {
+	fx := newFixture()
+	fx.status["pool"] = poolStatusActiveNoRetry()
+	s := newSetup(t, fx, nil)
+
+	notes := s.notifier.all()
+	if len(notes) != 1 || notes[0] != (Notification{Title: "RouteLatch", Body: poolAlertNothingBody, Persistent: true}) {
+		t.Fatalf("no-retry alert notification = %+v", notes)
+	}
+	view := s.ctl.View()
+	row, ok := findNode(view.Root, "pool.alert")
+	if !ok || row.Label != poolAlertNoRetry {
+		t.Fatalf("pool alert row = %+v, found=%v", row, ok)
+	}
+	status, _ := findNode(view.Root, "status")
+	if status.Label != "Targeted · no usable exit · nothing to check" {
+		t.Fatalf("status label = %q", status.Label)
+	}
+	if tooltip := trayFor(view).Tooltip; !strings.Contains(tooltip, "nothing to check") || strings.Contains(tooltip, "retrying") {
+		t.Fatalf("tooltip = %q", tooltip)
 	}
 }

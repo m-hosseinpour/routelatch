@@ -446,6 +446,58 @@ func TestGuardianActiveExitFollowsSelection(t *testing.T) {
 	}
 }
 
+// TestGuardianReranksOnlyOnRecoveryBootstrapOrStale keeps the periodic tick
+// from re-running selection: it refreshes on the first automatic choice and
+// when the automatic exit stops being usable, but not on a stable pool.
+func TestGuardianReranksOnlyOnRecoveryBootstrapOrStale(t *testing.T) {
+	base := time.Date(2026, 11, 30, 16, 30, 0, 0, time.UTC)
+	clock := newGuardianClock(base)
+	health := []contract.ExitHealth{
+		{Exit: "x-a", Status: contract.HealthHealthy, Samples: 2, EWMALatencyMS: 10},
+		{Exit: "x-b", Status: contract.HealthHealthy, Samples: 2, EWMALatencyMS: 20},
+	}
+	svc := newGuardianService(t, clock, contract.ModeTargeted,
+		[]contract.Record{guardianRecord("x-a", 0), guardianRecord("x-b", 1)}, health, nil)
+	reranker := attachGuardianReranker(svc, clock)
+	attachGuardianProber(t, svc, clock, nil, dialClosedPipe, nil)
+	ctx := context.Background()
+
+	bootstrap := svc.guardianStep(ctx)
+	if !bootstrap.Reranked || bootstrap.Alert || bootstrap.Usable != 2 {
+		t.Fatalf("bootstrap step = %+v, want a rerank without an alert", bootstrap)
+	}
+	if got := reranker.Current(); got != "x-a" {
+		t.Fatalf("bootstrap exit = %q, want x-a", got)
+	}
+
+	stable := svc.guardianStep(ctx)
+	if stable.Reranked || stable.Alert {
+		t.Fatalf("stable step = %+v, want no rerank and no alert", stable)
+	}
+
+	// The automatic current exit becomes cooling while another stays usable;
+	// active_exit must not keep pointing at it.
+	if _, _, err := svc.mutateAndCommit(ctx, func(st *contract.State) error {
+		st.Health = []contract.ExitHealth{
+			guardianCooling("x-a", 1, base.Add(15*time.Minute)),
+			{Exit: "x-b", Status: contract.HealthHealthy, Samples: 2, EWMALatencyMS: 20},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale := svc.guardianStep(ctx)
+	if !stale.Reranked || stale.Alert || stale.Usable != 1 {
+		t.Fatalf("stale-current step = %+v, want a rerank to the usable exit", stale)
+	}
+	if got := reranker.Current(); got != "x-b" {
+		t.Fatalf("stale-current exit = %q, want x-b", got)
+	}
+	if again := svc.guardianStep(ctx); again.Reranked {
+		t.Fatalf("stable step after refresh = %+v, want no rerank", again)
+	}
+}
+
 // fakeEgressPool returns one downlink byte so an egress probe is a real
 // success. It never dials the network.
 type fakeEgressPool struct {

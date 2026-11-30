@@ -460,7 +460,9 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   نمی‌نویسد و آن را در فیلد additive `skipped` (`json:"skipped,omitempty"`)
   گزارش می‌کند؛ `tested` فقط exitهای واقعاً probe‌شده است و cursor پیش می‌رود.
   `pool test` بدون target رکورد sidecar را رد می‌کند و `--exit` صریح sidecar بدون
-  target خطای usage با راهنمای `pool test --exit <id> <host:port>` می‌دهد.
+  target خطای usage با راهنمای `pool test --exit <id> <host:port>` می‌دهد؛ اگر تنها
+  exitهای usable از نوع sidecar باشند، پیام صریح به egress target راهنمایی می‌کند
+  و «no usable exit» فقط برای مجموعهٔ واقعاً خالی می‌آید.
   `internal/trayui/controller.go` پیشرفت job را `tested+skipped` می‌شمارد، نتیجه را
   `Pool checked (T of N exits; K unverified: no egress target)` می‌گوید و اگر
   `T=0` باشد job را شکست‌خورده اعلام می‌کند.
@@ -488,9 +490,10 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   بودجهٔ ۳۰s، `min(config.probes.timeout_ms, 5s)`، chunk دوتایی روی همان healthSem،
   توقف بین chunkها به‌محض usable>0. تا فعال‌بودن alert، rotation عادی skip می‌شود.
   در all-direct/stopped هیچ probe/alert/انتخابی نیست و mode، قوانین،
-  `PolicyVersion`، listener، engine و اتصال‌های زنده تغییر نمی‌کنند. روی recovery
-  alert پاک و انتخاب خودکار با `Rerank` موجود (hysteresis و احترام به pin) تازه
-  می‌شود. `internal/control/ops_status.go` فیلدهای additive
+  `PolicyVersion`، listener، engine و اتصال‌های زنده تغییر نمی‌کنند. `Rerank`
+  موجود (hysteresis و احترام به pin) فقط در گذار recovery، وقتی انتخاب خودکار فعلی
+  خالی است (bootstrap)، یا وقتی exit خودکار فعلی دیگر usable نیست اجرا می‌شود؛
+  تیک عادی و پایدار انتخاب را دست نمی‌زند. `internal/control/ops_status.go` فیلدهای additive
   `pool.active_exit` و `pool.alert{active,since?,retrying,next_retry_at?}` را
   می‌دهد (`since` فقط فعال، `next_retry_at` فقط با retry زمان‌بندی‌شده).
   `internal/pool/dialer.go` فقط `Current()` خواندنی اضافه می‌کند و
@@ -499,9 +502,10 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
 - **tray (`79c9099`):** `internal/trayui/controller.go` گذارهای alert را با
   `alertKnown`/`alertActive` مدیریت می‌کند تا status ناموفق alert/recovery جعلی
   نسازد؛ فقط engine آماده + mode targeted/all-proxy + `alert.active` باعث attention
-  می‌شود. `internal/trayui/menu.go` ردیف ریشهٔ disabled
-  «No usable exit — checking the pool every 60s» و هدر `… · no usable exit · retrying`
-  را اضافه می‌کند و `backend.go`/`types.go` پرچم `PoolAlert` و parse امن
+  می‌شود. `internal/trayui/menu.go` ردیف ریشهٔ disabled را با متن وابسته به
+  `retrying` («No usable exit — checking the pool every 60s» یا «… the pool has
+  nothing to check …») و هدر `… · no usable exit · retrying`/`… · nothing to check`
+  اضافه می‌کند و `backend.go`/`types.go` پرچم `PoolAlert` و parse امن
   `since`/`next_retry_at` را می‌دهند. `internal/app/tray.go` badge کهربایی مستقل
   (artwork موتور و TUN badge دست‌نخورده) و hintهای `urgency=2`/`expire_timeout=0`
   را برای notification ماندگار می‌فرستد؛ `tray_lifecycle.go` یک slot کران‌دار جدا

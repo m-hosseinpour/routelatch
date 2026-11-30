@@ -84,8 +84,9 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	root := make([]Node, 0, 16)
 	root = append(root, disabledItem("status", statusLabel(c.snap, engine)))
 	if c.poolAlertVisibleLocked() {
-		// Persistent attention until recovery: fixed text, no destination.
-		root = append(root, disabledItem("pool.alert", "No usable exit — checking the pool every 60s"))
+		// Persistent attention until recovery: fixed text, no destination. A
+		// pool with nothing probeable must not claim a retry is coming.
+		root = append(root, disabledItem("pool.alert", poolAlertRowLabel(c.snap.Status.Pool.Alert.Retrying)))
 	}
 
 	if c.job != nil {
@@ -126,6 +127,23 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	return submenu("root", "RouteLatch", root...)
 }
 
+// poolAlertRowLabel and poolAlertStatusLabel are the fixed menu/tooltip text.
+// Retrying selects between a recoverable pool and one with nothing probeable;
+// neither variant carries a destination (D21).
+func poolAlertRowLabel(retrying bool) string {
+	if retrying {
+		return "No usable exit — checking the pool every 60s"
+	}
+	return "No usable exit — the pool has nothing to check; add or import an exit"
+}
+
+func poolAlertStatusLabel(mode string, retrying bool) string {
+	if retrying {
+		return mode + " · no usable exit · retrying"
+	}
+	return mode + " · no usable exit · nothing to check"
+}
+
 func statusLabel(s Snapshot, engine EngineState) string {
 	switch engine {
 	case EngineLoading:
@@ -149,12 +167,12 @@ func statusLabel(s Snapshot, engine EngineState) string {
 		switch s.Status.Mode {
 		case contract.ModeTargeted:
 			if s.Status.Pool.Alert.Active {
-				return "Targeted · no usable exit · retrying"
+				return poolAlertStatusLabel("Targeted", s.Status.Pool.Alert.Retrying)
 			}
 			return fmt.Sprintf("Targeted · %d usable · %d open", s.Status.Pool.Usable, s.Status.ConnectionsOpen)
 		case contract.ModeProxyAll:
 			if s.Status.Pool.Alert.Active {
-				return "All proxy · no usable exit · retrying"
+				return poolAlertStatusLabel("All proxy", s.Status.Pool.Alert.Retrying)
 			}
 			return fmt.Sprintf("All proxy · %d usable · %d open", s.Status.Pool.Usable, s.Status.ConnectionsOpen)
 		case contract.ModeDirectAll:

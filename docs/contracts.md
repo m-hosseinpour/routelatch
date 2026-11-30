@@ -367,8 +367,10 @@ usable = وضعیت `healthy` یا `unknown` و cooldown منقضی. رکورد 
 timeout هر probe `min(config, 5s)`، هم‌زمانی از همان healthSem و توقف بین chunkها
 به‌محض usable>0. در `all-direct`/`stopped` هیچ probe، انتخاب یا هشداری اجرا نمی‌شود.
 این حالت mode، قوانین، `PolicyVersion`، listener، engine و اتصال‌های زنده را تغییر
-نمی‌دهد؛ روی recovery فقط alert پاک و انتخاب خودکار با همان hysteresis تازه می‌شود
-(`active_exit` پیش از dial بعدی آماده است). رکورد sidecar بدون target در sweep
+نمی‌دهد. انتخاب خودکار فقط با همان hysteresis و با احترام به پین دستی در سه حالت
+تازه می‌شود (`active_exit` پیش از dial بعدی آماده است): گذار recovery، خالی‌بودن
+انتخاب خودکار فعلی (bootstrap)، یا نامعتبر/غیرقابل‌استفاده‌شدن exit خودکار فعلی؛
+تیک عادی و پایدار انتخاب را تغییر نمی‌دهد. رکورد sidecar بدون target در sweep
 TCP-probe نمی‌شود و اگر هیچ رکوردی probeable نباشد alert بدون retry می‌ماند.
 
 ### ۲.۵ ماتریس تصمیم
@@ -409,8 +411,9 @@ TCP-probe نمی‌شود و اگر هیچ رکوردی probeable نباشد ale
 
 `status.pool.active_exit` خروجی‌ای است که مسیر pool همین حالا استفاده می‌کند: پین دستی
 اگر `selected_exit` مجموعه باشد، وگرنه انتخاب خودکار فعلی؛ پیش از اولین انتخاب خودکار
-خالی است. نگهبان D48 فقط انتخاب خودکار را با همان hysteresis تازه می‌کند و پین دستی را
-عوض نمی‌کند. هیچ‌کدام از این فیلدها/به‌روزرسانی‌ها به direct fallback یا عبور از
+خالی است. نگهبان D48 انتخاب خودکار را فقط در گذار recovery، bootstrap (انتخاب خودکار
+خالی) یا وقتی exit خودکار فعلی دیگر usable نیست با همان hysteresis تازه می‌کند و پین
+دستی را عوض نمی‌کند؛ تیک عادی انتخاب را دست نمی‌زند. هیچ‌کدام از این فیلدها/به‌روزرسانی‌ها به direct fallback یا عبور از
 fail-closed اجازه نمی‌دهد؛ ردیف‌های ۵ و ۱۱ جدول بالا در نبود exit قابل استفاده همان
 خطای `pool_unavailable` را می‌دهند.
 
@@ -1202,7 +1205,10 @@ direct می‌ماند، all-direct هیچ اثری از pool نمی‌گیرد�
 exits; K unverified: no egress target)` است و اگر `T=0` باشد job شکست می‌گوید، نه
 «Pool checked». `pool test` بدون target هم رکوردهای sidecar را رد می‌کند و برای
 `--exit` صریحِ sidecar بدون target یک خطای usage روشن می‌دهد که
-`pool test --exit <id> <host:port>` را می‌خواهد.
+`pool test --exit <id> <host:port>` را می‌خواهد. اگر تنها exitهای usable از نوع
+hysteria2 باشند و targetی داده نشده باشد، پیام صریح می‌گوید pool قابل استفاده است ولی
+endpoint TCP ندارد و باید با egress target تست شود (`pool test <host:port>`)؛ پیام
+«no usable exit» فقط وقتی می‌آید که مجموعهٔ usable واقعاً خالی باشد.
 
 خاموش‌کردن `diagnostics.enabled` صف را لغو می‌کند (`CancelQueued`)، پیشنهاد جدید نمی‌سازد،
 probe مقصد جدید را متوقف می‌کند؛ health pool و فرمان دستی مستقل می‌مانند (D09).
@@ -1223,7 +1229,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | batch چرخهٔ خودکار | ۱۰۰ exit | unseen-first، سپس قدیمی‌ترین شاهد و آخرین تلاش واقعی |
 | بودجهٔ چرخهٔ خودکار | ۵ دقیقه | فقط شروع probe تازه را می‌بندد؛ باقی‌مانده دست‌نخورده برای چرخهٔ بعد |
 | هم‌زمانی چرخه | ۲ (همان healthSem) | استخر کارگر محدود؛ چرخه بعدی روی قبلی سوار نمی‌شود |
-| نگهبان usable=0 (D48) | sweep فوری، سپس حداکثر هر ۶۰s | فقط targeted/all-proxy؛ توقف بین chunk دوتایی به‌محض usable>0؛ تا recovery rotation عادی skip |
+| نگهبان usable=0 (D48) | sweep فوری، سپس حداکثر هر ۶۰s | فقط targeted/all-proxy؛ توقف بین chunk دوتایی به‌محض usable>0؛ تا recovery rotation عادی skip؛ انتخاب خودکار فقط روی recovery/bootstrap/exit فعلیِ نامعتبر تازه می‌شود، نه هر تیک |
 | بودجهٔ تلاش نگهبان | ۳۰s | sweep کامل probeable، cooling-first با شروع چرخشی؛ باقی‌مانده در تلاش بعد |
 | timeout probe نگهبان | min(config, ۵s) | پاسخ سریع برای recovery؛ همان healthSem |
 | `pool.scan` | batch ۱۰۰ exit، بودجهٔ ۸ دقیقه در هر فراخوانی | cursor تا `next=-1`؛ deadline مدیریتی ۱۰ دقیقه؛ `skipped` برای رکورد غیرقابل‌تأیید |
@@ -1363,8 +1369,9 @@ TUN-service در registry و usage ریشه ظاهر نمی‌شوند. این �
 فقط وقتی alert فعال است و `next_retry_at` فقط وقتی یک تلاش زمان‌بندی شده باشد
 می‌آید (pool بدون رکورد probeable می‌تواند `retrying=false` و بدون retry باشد).
 `alert.active` فقط در targeted/all-proxy با usable=0 مقدار true دارد و در
-all-direct/stopped همیشه false است؛ payload قدیمی این دو کلید را ندارد و مصرف‌کننده
-آن را «نامعلوم» می‌بیند، نه «سالم». `schema_version` تغییر نمی‌کند.
+all-direct/stopped همیشه false است؛ payload قدیمی این دو کلید را ندارد و tray نبود
+`pool.alert` را «بدون هشدار» می‌خواند (`active=false`، چون engine قدیمی نگهبان ندارد)
+و `pool.active_exit` در آن خالی می‌ماند، نه «نامعلوم». `schema_version` تغییر نمی‌کند.
 
 **`udp status` و `udp mode` (D45).** `udp.status` هیچ فیلد request ندارد و از
 همان snapshot/نمای `status` مقدار می‌دهد: `udp_mode` خواست پیکربندی‌شده،
@@ -1481,7 +1488,8 @@ sanitize شده است. اگر host رادیو/checkmark را رندر نکند 
 ```text
 RouteLatch
   <status line>                                  disabled
-  No usable exit — checking the pool every 60s    disabled (only while D48 alert is active)
+  No usable exit — checking the pool every 60s    disabled (D48 alert, retrying)
+  No usable exit — nothing to check; add/import   disabled (D48 alert, retrying=false)
   Mode ▸
     Targeted | All proxy | All direct            radio
     Stop listening
@@ -1596,7 +1604,8 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
 
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،
-`Targeted · no usable exit · retrying` (یا `All proxy · …` در D48)،
+`Targeted · no usable exit · retrying` (یا `All proxy · …` در D48؛ وقتی
+`retrying=false` است `… · no usable exit · nothing to check`)،
 `All direct · 3 open`، `Stopped · listeners closed` یا
 `Engine unavailable; retrying…`. در all-direct شمار pool در هدر نمایش داده
 نمی‌شود چون انتخاب خروجی موضوعیت ندارد؛ در stopped/unavailable actionهای
@@ -1624,12 +1633,15 @@ cursor به ترتیب پایدار pool (همان order کاربر از `pool.B
 
 **هشدار ماندگار صفر-usable (D48).** فقط با engine آماده (Ready) و mode
 targeted/all-proxy که `status.pool.alert.active=true` باشد، یک ردیف disabled در ریشه
-`No usable exit — checking the pool every 60s`، متن هدر
-`… · no usable exit · retrying` و badge کهربایی پایدار روی آیکن نمایش داده می‌شود.
+(`No usable exit — checking the pool every 60s` وقتی `retrying=true`، وگرنه
+`No usable exit — the pool has nothing to check; add or import an exit`)، متن هدر
+(`… · no usable exit · retrying` یا `… · no usable exit · nothing to check`) و badge
+کهربایی پایدار روی آیکن نمایش داده می‌شود.
 badge artwork موتور را جایگزین نمی‌کند (موتور ممکن است سالم باشد) و جای TUN badge
 را نمی‌گیرد. روی گذار به این حالت یک notification ماندگار با متن ثابت
-`No usable exit: retrying every 60s` و hintهای `urgency=2` و
-`expire_timeout=0` (تا dismiss کاربر بماند) فرستاده می‌شود؛ روی recovery یک
+`No usable exit: retrying every 60s.` (یا بدون retry:
+`No usable exit: the pool has nothing to check; add or import an exit.`) و hintهای
+`urgency=2` و `expire_timeout=0` (تا dismiss کاربر بماند) فرستاده می‌شود؛ روی recovery یک
 notification عادی `Pool recovered: an exit is available again` و پاک‌شدن badge/ردیف.
 notification ماندگار و نتیجهٔ jobها دو slot کران‌دار جدا دارند تا نتیجهٔ job هشدار را
 جایگزین نکند؛ متن‌ها ثابت و بدون مقصدند (D21). loading/starting/restarting/unavailable

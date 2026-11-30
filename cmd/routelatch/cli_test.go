@@ -186,6 +186,26 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	}
 }
 
+// TestMenuClearAllProposalsIncludesPending covers the interactive clear-all
+// item: its label and confirmation warn that pending proposals go too, and it
+// maps to the documented --all command (D47).
+func TestMenuClearAllProposalsIncludesPending(t *testing.T) {
+	labels := map[string]string{}
+	for _, choice := range menuChoices() {
+		labels[choice.Key] = choice.Label
+	}
+	if labels["proposals.clear_all"] == "" {
+		t.Fatal("menu has no proposals.clear_all item")
+	}
+	if !strings.Contains(strings.ToLower(clearAllConfirm), "including pending") {
+		t.Fatalf("clear-all confirmation = %q, want it to mention pending", clearAllConfirm)
+	}
+	args, ok := menuCommand("proposals.clear_all", "", "", "")
+	if !ok || strings.Join(args, " ") != "proposals clear --all" {
+		t.Fatalf("proposals.clear_all mapping = %v, %v, want proposals clear --all", args, ok)
+	}
+}
+
 func TestNoSecretInCLIOutput(t *testing.T) {
 	dir := startInProcess(t)
 	secret := "FIXTURE-TOKEN-9f21c"

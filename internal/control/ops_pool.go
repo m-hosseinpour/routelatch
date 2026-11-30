@@ -561,7 +561,14 @@ func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, erro
 		}
 	}
 	if len(exits) == 0 {
-		return PoolTestData{}, &contract.Failure{Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test", Message: "no usable exit to test"}
+		if p.Counts().Usable == 0 {
+			return PoolTestData{}, &contract.Failure{Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test", Message: "no usable exit to test"}
+		}
+		// Usable exits exist, but every one of them is hysteria2: it is reached
+		// over QUIC/UDP through the sidecar and has no TCP endpoint, so a
+		// transport probe cannot speak for it. Say that instead of claiming the
+		// pool has no exit, and point at the target that would make it testable.
+		return PoolTestData{}, usage("the usable exits are hysteria2 only and have no TCP endpoint; test them with an egress target: pool test <host:port>")
 	}
 	if len(exits) > contract.MaxPoolTestExits {
 		exits = exits[:contract.MaxPoolTestExits]

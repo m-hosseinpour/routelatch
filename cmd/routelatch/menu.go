@@ -9,6 +9,10 @@ import (
 	"routelatch/internal/control"
 )
 
+// clearAllConfirm is the interactive confirmation for `proposals clear --all`.
+// It must state that pending proposals are included (D47).
+const clearAllConfirm = "Clear ALL proposals, including pending ones? Approved rules are not removed."
+
 // menuChoice is one line of the simple menu. It only names a command; the menu
 // has no routing, pool or state logic of its own (docs/contracts.md §7.3).
 type menuChoice struct {
@@ -288,7 +292,7 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, "", "", "")
 	case "proposals.clear_all":
-		if !c.confirm(ctx, "Clear ALL proposals, including pending ones? Approved rules are not removed.") {
+		if !c.confirm(ctx, clearAllConfirm) {
 			return nil, false
 		}
 		return menuCommand(key, "", "", "")
