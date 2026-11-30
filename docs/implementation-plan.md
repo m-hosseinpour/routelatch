@@ -304,7 +304,16 @@ transport، ۰۴ frontend، ۰۵ control/D21، ۰۶ TUN unit/status، ۰۷ سط�
   می‌خورند و نبودِ تحویل datagram پس از سوئیچ را assert می‌کنند. **checkها:**
   `gofmt` تمیز؛ `go build ./...`؛ `go vet ./...`؛ `go test -count=1 ./...` سبز؛
   `-race` روی frontend/conns/control؛ دو تست `-count=200`؛ پکیج
-  `-shuffle=on -count=20`. **انتشار:** چون `v1.5.0` این race را داشت، یک patch
+  `-shuffle=on -count=20`.
+- **فلیک دوم CI (۲۰۲۶-۱۱-۳۰، commit `2ed6d52`، test-only):** CI روی `afed0bd`
+  (run `46378429946`) در `internal/tun`
+  `TestClientConfigureOldHelperIsUnsupported/unknown_command` با `error=` قرمز شد.
+  علت، fixture خود تست بود: helper جعلی بدون خواندن درخواست پاسخ می‌نوشت و اتصال
+  را می‌بست، پس روی runner سریع/پربار نوشتن client به `EPIPE` می‌خورد و به‌جای
+  نگاشت `unsupported/helper_unavailable` خطای `Internal` می‌داد؛ محصول درست
+  fail-closed بود. **رفع:** fixture اول درخواست را می‌خواند؛ `-count=500` و
+  `GOMAXPROCS=2 go test -count=1 ./...` سبز. CI روی `2ed6d52` (run
+  `46379917397`) سبز شد. **انتشار:** چون `v1.5.0` آن race را داشت، یک patch
   `v1.5.1` واجد شرایط است (تغییر رفتار برنامه). **قدم بعد:** R16-I-1
   (design/contract DNS، بدون کد) با تصمیم/تأیید جدا؛ هیچ کار باز v1 نمانده است.
 

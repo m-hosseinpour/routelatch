@@ -68,11 +68,15 @@ the fallback decision and its commit was kept by the sweep and then published a
 direct route under `on-block`, breaking the §11.4 D13 guarantee. The fix
 (`7dcb4bb`) publishes the fallback class before the direct socket opens and gates
 both commits on the current mode; two pause-hook regressions fail deterministically
-before it. Checks: `gofmt` clean, `go build ./...`, `go vet ./...`,
-`go test -count=1 ./...`, `-race` on frontend/conns/control, both tests
-`-count=200`, package `-shuffle=on -count=20`. Gates for `v1.5.1`: green CI on the
-tagged commit, annotated tag with notes, reproducible artifacts with checksums,
-updated notices (unchanged from `v1.5.0`), no secret or new remote.
+before it. A second CI failure on `afed0bd` (run `46378429946`) was a test-fixture
+race in `internal/tun` (an old-helper fake replied and closed without reading the
+request, so the client write could hit EPIPE); the fixture now reads first
+(`2ed6d52`, test-only, product unchanged). Checks: `gofmt` clean, `go build ./...`,
+`go vet ./...`, `go test -count=1 ./...`, `-race` on frontend/conns/control, both
+UDP tests `-count=200`, package `-shuffle=on -count=20`, the old-helper test
+`-count=500`. Gates for `v1.5.1`: green CI on the tagged commit, annotated tag
+with notes, reproducible artifacts with checksums, updated notices (unchanged from
+`v1.5.0`), no secret or new remote.
 
 ## v1.5.0 — UDP pilot, default on-block (2026-11-30)
 
