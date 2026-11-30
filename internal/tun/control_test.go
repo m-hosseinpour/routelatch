@@ -467,6 +467,14 @@ func TestClientConfigureOldHelperIsUnsupported(t *testing.T) {
 					return
 				}
 				defer conn.Close()
+				// Read the request before answering: a helper that replies and
+				// closes first can race the client's write into EPIPE, which
+				// looks like an internal failure instead of the old-helper skew
+				// this test pins.
+				var req controlRequest
+				if err := json.NewDecoder(conn).Decode(&req); err != nil {
+					return
+				}
 				_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: code, Status: contract.TunStatus{State: contract.TunOn}})
 			}()
 			client := &Client{Path: path, Timeout: 2 * time.Second}
