@@ -102,6 +102,25 @@ func readUDPReply(t *testing.T, client *net.UDPConn, timeout time.Duration) (con
 	return dst, append([]byte(nil), payload...)
 }
 
+// readUDPReplyWithin reports whether one relayed datagram arrives before d.
+func readUDPReplyWithin(t *testing.T, client *net.UDPConn, d time.Duration) ([]byte, bool) {
+	t.Helper()
+	_ = client.SetReadDeadline(time.Now().Add(d))
+	buf := make([]byte, 64<<10)
+	n, _, err := client.ReadFromUDP(buf)
+	if err != nil {
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			return nil, false
+		}
+		t.Fatalf("read udp reply: %v", err)
+	}
+	_, payload, _, ok := parseSOCKS5UDPDatagram(buf[:n])
+	if !ok {
+		t.Fatalf("parse udp reply: %v", buf[:n])
+	}
+	return append([]byte(nil), payload...), true
+}
+
 func mustDestination(t *testing.T, raw string) contract.Destination {
 	t.Helper()
 	dst, err := routing.NormalizeDestination(raw)
@@ -871,9 +890,13 @@ func TestUDPModeSwitchOffClosesAndRefuses(t *testing.T) {
 
 func TestUDPModeFallbackToBlockClosesFallbackFlows(t *testing.T) {
 	echo := startUDPEcho(t)
+	entered := make(chan struct{}, 1)
+	hold := make(chan struct{})
 	s := newStack(t, func(s *testStack) {
 		s.udpMode = contract.UDPModeOnFallback
 		s.udpDirect.server = echo
+		s.udpDirect.entered = entered
+		s.udpDirect.hold = hold
 		s.router.fn = func(contract.Destination) (contract.Decision, error) {
 			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
 		}
@@ -883,14 +906,70 @@ func TestUDPModeFallbackToBlockClosesFallbackFlows(t *testing.T) {
 	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
 	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.21:9999"), []byte("a"))
 	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 1 }, "fallback flow")
+	// Stop the fallback direct dial inside the admit window so the switch
+	// cannot win a timing race: the flow is admitted but its route is not yet
+	// committed (§11.4 D13).
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("fallback direct dial did not start")
+	}
 	report, err := s.f.ApplyUDPMode(context.Background(), contract.UDPModeOnBlock)
 	if err != nil {
 		t.Fatalf("switch block: %v", err)
 	}
+	close(hold)
 	if report.Closed != 1 {
-		t.Fatalf("switch closed = %d, want 1", report.Closed)
+		t.Errorf("switch closed = %d, want 1", report.Closed)
+	}
+	// The in-flight dial must not resurrect the direct route after the switch.
+	if payload, ok := readUDPReplyWithin(t, client, 300*time.Millisecond); ok {
+		t.Fatalf("datagram delivered direct after the switch: %q", payload)
 	}
 	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "fallback flow closed")
+}
+
+// TestUDPModeSwitchDuringMigrationClosesFlow pins the second §11.4/D13 window:
+// a flow already on the pool starts its on-fallback migration; a switch to
+// on-block while the direct dial is in flight must close that flow instead of
+// letting the migration commit the direct route afterwards.
+func TestUDPModeSwitchDuringMigrationClosesFlow(t *testing.T) {
+	echo := startUDPEcho(t)
+	entered := make(chan struct{}, 1)
+	hold := make(chan struct{})
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnFallback
+		s.udpDirect.server = echo
+		s.udpDirect.entered = entered
+		s.udpDirect.hold = hold
+		s.udpEngine.payload = 3 // the pooled flow rejects anything larger
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	dst := mustDestination(t, "203.0.113.30:9999")
+	sendUDPDatagram(t, client, relay, dst, []byte("abc"))
+	waitFor(t, time.Second, func() bool { return len(s.udpEngine.sent()) == 1 }, "pool datagram")
+	sendUDPDatagram(t, client, relay, dst, []byte("overflow"))
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("migration direct dial did not start")
+	}
+	report, err := s.f.ApplyUDPMode(context.Background(), contract.UDPModeOnBlock)
+	if err != nil {
+		t.Fatalf("switch block: %v", err)
+	}
+	close(hold)
+	if report.Closed != 1 {
+		t.Errorf("switch closed = %d, want 1", report.Closed)
+	}
+	if payload, ok := readUDPReplyWithin(t, client, 300*time.Millisecond); ok {
+		t.Fatalf("migration delivered %q direct after the switch", payload)
+	}
+	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "flow closed")
 }
 
 func TestUDPGlobalFlowCapDrops(t *testing.T) {

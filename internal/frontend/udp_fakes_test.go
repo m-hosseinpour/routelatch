@@ -141,13 +141,28 @@ type testUDPDirect struct {
 	err      error
 	writeErr error
 	conns    []net.Conn
+	// entered receives once per DialUDP call when non-nil, then the call waits
+	// for hold to close. A test uses the pair to stop a route setup inside the
+	// window between a flow's route decision and its route commit.
+	entered chan<- struct{}
+	hold    <-chan struct{}
 }
 
 func (d *testUDPDirect) DialUDP(ctx context.Context, dst contract.Destination) (net.Conn, error) {
 	d.mu.Lock()
 	d.calls = append(d.calls, dst)
 	server, err, writeErr := d.server, d.err, d.writeErr
+	entered, hold := d.entered, d.hold
 	d.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if hold != nil {
+		<-hold
+	}
 	if err != nil {
 		return nil, err
 	}

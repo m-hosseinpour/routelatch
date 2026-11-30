@@ -722,6 +722,30 @@ func (fl *udpFlow) isFallback() bool {
 	return fl.fallback
 }
 
+// markFallback publishes the direct-fallback class before the direct socket is
+// opened. A mode sweep matches flows by that class (isFallback), so marking it
+// first lets on-fallback -> on-block close a flow while its route setup is
+// still in flight instead of missing it and letting the route commit afterwards
+// (docs/contracts.md §11.4, D13).
+func (fl *udpFlow) markFallback() {
+	fl.mu.Lock()
+	fl.fallback = true
+	fl.mu.Unlock()
+}
+
+// udpRoutePermitted reports whether mode still allows a committed route. A
+// direct route that exists only because of an on-fallback pool failure is not
+// permitted once the mode changes; off permits nothing.
+func udpRoutePermitted(mode contract.UDPMode, route udpRoute, fallback bool) bool {
+	switch mode {
+	case contract.UDPModeOnFallback:
+		return route == udpRoutePool || route == udpRouteDirect
+	case contract.UDPModeOnBlock:
+		return route == udpRoutePool || (route == udpRouteDirect && !fallback)
+	}
+	return false
+}
+
 func (fl *udpFlow) run() {
 	defer fl.close()
 	policyDst, pending, ipOnly, ok := fl.sniff()
@@ -887,6 +911,7 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 			// datagrams there instead of dropping them.
 			dec.Route = contract.RouteDirect
 			dec.Reason = UDPDirectFallbackReason
+			fl.markFallback()
 			fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
 			fl.f.warn(contract.UDPWarningDirectFallback)
 		} else if oversized > 0 {
@@ -939,9 +964,15 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 			if mode == contract.UDPModeOnFallback {
 				dec.Route = contract.RouteDirect
 				dec.Reason = UDPDirectFallbackReason
+				// The fallback class must be visible before the dial so a
+				// concurrent sweep closes this flow mid-admit instead of
+				// keeping a route the new mode forbids.
+				fl.markFallback()
 				eb, err = fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
 				if err != nil {
-					fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
+					if fl.ctx.Err() == nil {
+						fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
+					}
 					return false
 				}
 				route = udpRouteDirect
@@ -981,10 +1012,11 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 	}
 
 	fl.mu.Lock()
-	if fl.closed {
-		// An external close won the race while the route was being opened.
-		// close() already ran its once; release what this admit opened instead
-		// of attaching it to a flow that can never use it.
+	if fl.closed || !udpRoutePermitted(fl.f.udpModeValue(), route, dec.Reason == UDPDirectFallbackReason) {
+		// An external close or a conflicting udp_mode change won the race
+		// while the route was being opened. close() already ran its once (or
+		// the caller's deferred close will); release what this admit opened
+		// instead of attaching a route the current mode forbids.
 		fl.mu.Unlock()
 		if engineFlow != nil {
 			_ = engineFlow.Close()
@@ -1113,6 +1145,10 @@ func (fl *udpFlow) migrateDirect() error {
 	}
 	oldFlow := fl.engineFlow
 	stopWatch := fl.stopWatch
+	// Publish the fallback class before the direct dial: a concurrent
+	// on-fallback -> on-block sweep must close this flow mid-migration rather
+	// than skip it because the handle still names the pool route.
+	fl.fallback = true
 	fl.mu.Unlock()
 
 	if stopWatch != nil {
@@ -1127,13 +1163,13 @@ func (fl *udpFlow) migrateDirect() error {
 	}
 
 	fl.mu.Lock()
-	if fl.closed || fl.ctx.Err() != nil {
-		// An external close won the race while the direct socket was dialed.
-		// Do not resurrect the flow: close the new socket and let the close
-		// report stand.
+	if fl.closed || fl.ctx.Err() != nil || !udpRoutePermitted(fl.f.udpModeValue(), udpRouteDirect, true) {
+		// An external close or a mode switch won the race while the direct
+		// socket was dialed. Do not resurrect the flow on a route the current
+		// mode forbids: close the new socket and let the close stand.
 		fl.mu.Unlock()
 		_ = conn.Close()
-		return errors.New("udp flow closed during fallback")
+		return errors.New("udp flow closed or switched during fallback")
 	}
 	dec := fl.decision
 	dec.Route = contract.RouteDirect
