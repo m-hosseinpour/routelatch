@@ -49,7 +49,7 @@ const autostartDataDirMessage = "autostart is default-instance-only; use 'routel
 
 func (c *cli) autostart(ctx context.Context, args []string) int {
 	if len(args) != 1 {
-		return c.localFailure("autostart", usageErr("autostart needs enable, disable or status"))
+		return c.localFailure("autostart", usageErr("autostart needs enable, disable or status; run 'routelatch help autostart'"))
 	}
 	verb := args[0]
 	command := "autostart " + verb
@@ -84,7 +84,7 @@ func (c *cli) autostart(ctx context.Context, args []string) int {
 	case "disable":
 		status, err = manager.Disable(ctx)
 	default:
-		return c.localFailure("autostart", usageErr("autostart needs enable, disable or status"))
+		return c.localFailure("autostart", usageErr("autostart needs enable, disable or status; run 'routelatch help autostart'"))
 	}
 	if err != nil {
 		return c.autostartFailure(command, err)

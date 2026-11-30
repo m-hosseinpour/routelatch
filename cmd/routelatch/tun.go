@@ -63,7 +63,7 @@ func (c *cli) tunCmd(ctx context.Context, args []string) int {
 	switch verb {
 	case "status", "on", "off":
 		if hasHelp(args[1:]) {
-			c.tunUsage()
+			c.printHelp("tun " + verb)
 			return int(contract.ExitOK)
 		}
 		if len(args) != 1 {
@@ -82,10 +82,10 @@ func (c *cli) tunCmd(ctx context.Context, args []string) int {
 		// may still reach them here. They never use the management socket.
 		return c.tunPrivileged(ctx, args)
 	case "help", "--help", "-h":
-		c.tunUsage()
+		c.printHelp("tun")
 		return int(contract.ExitOK)
 	default:
-		return c.localFailure("tun", usageErr("unknown tun command: "+verb))
+		return c.localFailure("tun", usageErr("unknown tun command: "+verb+"; run 'routelatch help tun'"))
 	}
 }
 
@@ -114,7 +114,7 @@ func (c *cli) tunPrivileged(ctx context.Context, args []string) int {
 	switch verb {
 	case "setup":
 		if hasHelp(args[1:]) {
-			c.tunSetupUsage()
+			c.printHelp("tun setup")
 			return int(contract.ExitOK)
 		}
 		fs := c.newFlags(command)
@@ -133,7 +133,7 @@ func (c *cli) tunPrivileged(ctx context.Context, args []string) int {
 		return c.print(control.EnvelopeFor(command, tunSetupData(status), nil))
 	case "uninstall":
 		if hasHelp(args[1:]) {
-			c.tunSetupUsage()
+			c.printHelp("tun uninstall")
 			return int(contract.ExitOK)
 		}
 		if len(args) != 1 {
@@ -145,7 +145,7 @@ func (c *cli) tunPrivileged(ctx context.Context, args []string) int {
 		}
 		return c.print(control.EnvelopeFor(command, tunSetupData(status), nil))
 	default:
-		return c.localFailure("tun", usageErr("unknown tun command: "+verb))
+		return c.localFailure("tun", usageErr("unknown tun command: "+verb+"; run 'routelatch help tun'"))
 	}
 }
 
@@ -194,42 +194,4 @@ func (c *cli) tunFailure(command string, err error) int {
 		}
 	}
 	return int(control.ExitCodeForEnvelope(env))
-}
-
-func (c *cli) tunUsage() {
-	fmt.Fprintln(c.stderr, `Usage: routelatch [--json] tun <command>
-
-  status      show system-wide TUN coverage and its safe reason
-  on          enable coverage (only while mode is not stopped)
-  off         disable coverage and clear the saved preference
-  setup       install the privileged helper (sudo; CLI only)
-  uninstall   remove only the helper installed by setup (sudo; CLI only)
-
-TUN is an overlay on targeted|all-proxy|all-direct. Plain DNS stays direct and
-non-DNS UDP follows udp_mode (off|on-block|on-fallback). The helper is installed
-once with:
-  sudo routelatch tun setup
-Run 'routelatch tun help' for this text.`)
-}
-
-func (c *cli) tunSetupUsage() {
-	fmt.Fprintln(c.stderr, `Usage: sudo routelatch tun setup [--socks HOST:PORT] [--force]
-       sudo routelatch tun uninstall
-
-setup writes root-owned /etc/systemd/system/routelatch-tun.{service,socket},
-/etc/routelatch/tun.json, /etc/tmpfiles.d/routelatch-tun.conf and a root-owned
-helper binary under /usr/libexec/routelatch/. The tmpfiles entry recreates
-/run/routelatch-tun after boot so the non-root engine can reach the 0600
-control socket. It records the invoking user's uid from SUDO_UID and refuses to
-install for root. --socks must be a loopback IP literal (default 127.0.0.1:8318);
-pass it when the engine listens elsewhere. A unit/config/tmpfiles entry that
-RouteLatch does not own is only replaced with --force, and a foreign unit only
-while it is inactive. A failed install restores the previous files.
-
-uninstall stops and disables the socket before the service, then removes only
-files carrying the RouteLatch marker, the proven root-owned binary/config, and
-the known runtime lease/socket. It never removes user state or unrelated
-settings. If the engine is gone, this command and
-'systemctl stop routelatch-tun.socket routelatch-tun.service' are the
-independent recovery path.`)
 }

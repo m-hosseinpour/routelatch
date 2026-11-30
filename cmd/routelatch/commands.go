@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"routelatch/internal/contract"
@@ -19,7 +18,7 @@ func (c *cli) mode(ctx context.Context, args []string) int {
 
 func (c *cli) rules(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("rules", usageErr("rules needs list, add or remove"))
+		return c.localFailure("rules", usageErr("rules needs list, add or remove; run 'routelatch help rules'"))
 	}
 	switch args[0] {
 	case "list":
@@ -41,13 +40,13 @@ func (c *cli) rules(ctx context.Context, args []string) int {
 		}
 		return c.call(ctx, control.Request{Op: control.OpRulesRemove, ID: args[1]})
 	default:
-		return c.localFailure("rules", usageErr("unknown rules subcommand"))
+		return c.localFailure("rules", usageErr(helpUnknownMessage("rules", args[0])))
 	}
 }
 
 func (c *cli) pool(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("pool", usageErr("pool needs list, add, remove, refresh, test or select"))
+		return c.localFailure("pool", usageErr("pool needs list, add, remove, refresh, test, select or rerank; run 'routelatch help pool'"))
 	}
 	switch args[0] {
 	case "list":
@@ -114,7 +113,7 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 		}
 		return c.call(ctx, control.Request{Op: control.OpPoolRerank})
 	default:
-		return c.localFailure("pool", usageErr("unknown pool subcommand"))
+		return c.localFailure("pool", usageErr(helpUnknownMessage("pool", args[0])))
 	}
 }
 
@@ -144,7 +143,7 @@ func (c *cli) diagnose(ctx context.Context, args []string) int {
 
 func (c *cli) proposals(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("proposals", usageErr("proposals needs list, accept, reject, recheck or clear"))
+		return c.localFailure("proposals", usageErr("proposals needs list, accept, reject, recheck or clear; run 'routelatch help proposals'"))
 	}
 	switch args[0] {
 	case "list":
@@ -169,7 +168,7 @@ func (c *cli) proposals(ctx context.Context, args []string) int {
 	case "clear":
 		return c.call(ctx, control.Request{Op: control.OpProposalsClear})
 	default:
-		return c.localFailure("proposals", usageErr("unknown proposals subcommand"))
+		return c.localFailure("proposals", usageErr(helpUnknownMessage("proposals", args[0])))
 	}
 }
 
@@ -196,7 +195,7 @@ func (c *cli) proposalsList(ctx context.Context) int {
 // udp_mode and reports the live switch's closes.
 func (c *cli) udpCmd(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("udp", usageErr("udp needs status or mode <on-block|on-fallback|off>"))
+		return c.localFailure("udp", usageErr("udp needs status or mode <off|on-block|on-fallback>; run 'routelatch help udp'"))
 	}
 	switch args[0] {
 	case "status":
@@ -210,28 +209,16 @@ func (c *cli) udpCmd(ctx context.Context, args []string) int {
 		}
 		return c.call(ctx, control.Request{Op: control.OpUDPMode, Mode: args[1]})
 	case "help", "--help", "-h":
-		c.udpUsage()
+		c.printHelp("udp")
 		return int(contract.ExitOK)
 	default:
-		return c.localFailure("udp", usageErr("unknown udp subcommand"))
+		return c.localFailure("udp", usageErr(helpUnknownMessage("udp", args[0])))
 	}
-}
-
-func (c *cli) udpUsage() {
-	fmt.Fprintln(c.stderr, `Usage: routelatch [--json] udp <command>
-
-  status      show udp_mode, the applied TUN UDP route and UDP counters
-  mode <m>    live-switch udp_mode: off, on-block or on-fallback
-
-'udp mode' applies the same live switch as 'config set udp_mode': when TUN is
-on the route is configured first, then the relay, then the value is persisted.
-The response reports closed live/pending flows. 'config get|set|path' is
-unchanged.`)
 }
 
 func (c *cli) config(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("config", usageErr("config needs get, set or path"))
+		return c.localFailure("config", usageErr("config needs get, set or path; run 'routelatch help config'"))
 	}
 	switch args[0] {
 	case "get":
@@ -245,13 +232,13 @@ func (c *cli) config(ctx context.Context, args []string) int {
 		value := strings.Join(args[2:], " ")
 		return c.call(ctx, control.Request{Op: control.OpConfigSet, Key: args[1], Value: value})
 	default:
-		return c.localFailure("config", usageErr("unknown config subcommand"))
+		return c.localFailure("config", usageErr(helpUnknownMessage("config", args[0])))
 	}
 }
 
 func (c *cli) desktop(ctx context.Context, args []string) int {
 	if len(args) < 2 || args[0] != "proxy" {
-		return c.localFailure("desktop proxy", usageErr("desktop needs 'proxy status|set|restore'"))
+		return c.localFailure("desktop proxy", usageErr("desktop needs 'proxy status|set|restore'; run 'routelatch help desktop'"))
 	}
 	switch args[1] {
 	case "status":
@@ -270,6 +257,6 @@ func (c *cli) desktop(ctx context.Context, args []string) int {
 		}
 		return c.localFailure("desktop proxy restore", err)
 	default:
-		return c.localFailure("desktop proxy", usageErr("unknown desktop proxy subcommand"))
+		return c.localFailure("desktop proxy", usageErr(helpUnknownMessage("desktop proxy", args[1])))
 	}
 }

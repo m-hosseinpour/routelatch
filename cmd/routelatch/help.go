@@ -1,0 +1,752 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// helpField is one documented argument or flag: spec is the form printed on
+// the page (for example "<host:port>" or "--socks HOST:PORT") and desc says
+// what it means, including any default and whether the form is required.
+type helpField struct {
+	spec string
+	desc string
+}
+
+// helpEntry is one help page. path is the command words without the program
+// name ("pool add", "tun setup", "desktop proxy set"). Entries whose path
+// contains a space are listed under their parent by splitting on the last
+// word. global, when set, supplies the exact lines the root usage prints for a
+// top-level command; otherwise the root usage derives one line from path and
+// summary. Hidden commands have no entry at all.
+type helpEntry struct {
+	path    string
+	summary string
+	usage   []string
+	args    []helpField
+	flags   []helpField
+	notes   []string
+	global  []string
+}
+
+var helpEntries = []helpEntry{
+	{
+		path:    "run",
+		summary: "start the detached app and tray (returns after readiness)",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] run [--headless]"},
+		global: []string{
+			"run                       start the detached app and tray (returns after readiness)",
+			"run --headless            start the engine in the foreground (terminal, SSH, service)",
+		},
+		flags: []helpField{
+			{"--headless", "run the engine in the foreground without the app or tray (default: off)"},
+		},
+		notes: []string{
+			"Without --headless, run starts the detached supervisor and tray and returns once the management socket reports ready. Ctrl-C while it is still starting tears the new process down.",
+			"--headless is the foreground engine used by a terminal, SSH session or the systemd user service. The supervisor and tray entrypoints are internal and are not user commands.",
+		},
+	},
+	{
+		path:    "version",
+		summary: "show build version, commit and date",
+		usage:   []string{"routelatch [--json] version"},
+		notes: []string{
+			"Takes no arguments or flags. Works without a service, socket or data directory; an unstamped build reports 'dev (unstamped build)'.",
+		},
+	},
+	{
+		path:    "status",
+		summary: "show mode, listeners, pool and connections",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] status"},
+		notes: []string{
+			"Takes no arguments or flags. Prints mode, selected exit, readiness, listeners, pool counts and connection counts. Exits 3 when RouteLatch is not running.",
+		},
+	},
+	{
+		path:    "mode",
+		summary: "switch routing mode: targeted, all-proxy, all-direct or stopped",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] mode <mode>"},
+		args: []helpField{
+			{"<mode>", "required: targeted, all-proxy, all-direct or stopped"},
+		},
+		notes: []string{
+			"targeted sends only approved destinations through the pool and everything else direct; all-proxy sends everything except the documented local-network exception through the pool; all-direct is an explicit no-pool choice and keeps the listener available.",
+			"stopped closes the listeners and live connections; leaving stopped mode requires a restart. A mode change closes conflicting live and pending connections, including idle pooled and hijacked CONNECT channels.",
+		},
+	},
+	{
+		path:    "tun",
+		summary: "system-wide TUN coverage",
+		usage: []string{
+			"routelatch [--json] [--data-dir DIR] tun <command>",
+			"sudo routelatch tun setup [--socks HOST:PORT] [--force]",
+			"sudo routelatch tun uninstall",
+		},
+		global: []string{
+			"tun status|on|off         system-wide TUN coverage (needs 'sudo routelatch tun setup')",
+			"tun setup|uninstall       install/remove the privileged TUN helper (CLI only, sudo)",
+		},
+		notes: []string{
+			"TUN is an overlay on targeted, all-proxy or all-direct. Plain DNS stays direct and non-DNS UDP follows udp_mode (off, on-block or on-fallback).",
+			"The privileged helper is installed once with 'sudo routelatch tun setup'; status, on and off talk to the running service.",
+			"Run 'routelatch tun help' for this text.",
+		},
+	},
+	{
+		path:    "tun status",
+		summary: "show system-wide TUN coverage and its safe reason",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] tun status"},
+		notes: []string{
+			"Takes no arguments or flags. Reports the helper state, interface, DNS/UDP details and the last safe reason.",
+		},
+	},
+	{
+		path:    "tun on",
+		summary: "enable system-wide TUN coverage",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] tun on"},
+		notes: []string{
+			"Takes no arguments or flags. Only valid while mode is not stopped; the installed helper is required.",
+		},
+	},
+	{
+		path:    "tun off",
+		summary: "disable coverage and clear the saved preference",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] tun off"},
+		notes: []string{
+			"Takes no arguments or flags.",
+		},
+	},
+	{
+		path:    "tun setup",
+		summary: "install the privileged TUN helper (sudo; CLI only)",
+		usage:   []string{"sudo routelatch tun setup [--socks HOST:PORT] [--force]"},
+		flags: []helpField{
+			{"--socks HOST:PORT", "engine loopback SOCKS listener (default: 127.0.0.1:8318)"},
+			{"--force", "replace a unit/config/tmpfiles entry RouteLatch does not own, after stopping it (default: off)"},
+		},
+		notes: []string{
+			"setup writes root-owned /etc/systemd/system/routelatch-tun.{service,socket}, /etc/routelatch/tun.json, /etc/tmpfiles.d/routelatch-tun.conf and a root-owned helper binary under /usr/libexec/routelatch/. The tmpfiles entry recreates /run/routelatch-tun after boot so the non-root engine can reach the 0600 control socket.",
+			"It records the invoking user's uid from SUDO_UID and refuses to install for root. --socks must be a loopback IP literal. A foreign unit is only replaced with --force and only while it is inactive. A failed install restores the previous files.",
+			"Run 'sudo routelatch tun uninstall' to remove only the files installed by setup.",
+		},
+	},
+	{
+		path:    "tun uninstall",
+		summary: "remove only the helper installed by setup (sudo; CLI only)",
+		usage:   []string{"sudo routelatch tun uninstall"},
+		notes: []string{
+			"Takes no arguments or flags. Stops and disables the socket before the service, then removes only files carrying the RouteLatch marker, the proven root-owned binary/config and the known runtime lease/socket. It never removes user state or unrelated settings.",
+		},
+	},
+	{
+		path:    "udp",
+		summary: "UDP pilot preference and applied TUN UDP route",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] udp <command>"},
+		global: []string{
+			"udp status|mode <mode>    UDP pilot preference, applied TUN UDP route and counters",
+		},
+		notes: []string{
+			"'udp mode' applies the same live switch as 'config set udp_mode': when TUN is on the route is configured first, then the relay, then the value is persisted. The response reports closed live/pending flows.",
+		},
+	},
+	{
+		path:    "udp status",
+		summary: "show udp_mode, the applied TUN UDP route and counters",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] udp status"},
+		notes: []string{
+			"Takes no arguments or flags. Without confirmed TUN coverage the route fields are absent and a state line explains why.",
+		},
+	},
+	{
+		path:    "udp mode",
+		summary: "live-switch udp_mode",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] udp mode <mode>"},
+		args: []helpField{
+			{"<mode>", "required: off, on-block or on-fallback"},
+		},
+		notes: []string{
+			"off disables UDP proxying; on-block proxies UDP while the pool allows it and blocks otherwise; on-fallback proxies UDP and falls back to direct when the pool cannot carry it.",
+		},
+	},
+	{
+		path:    "rules",
+		summary: "manage approved destinations",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules <command>"},
+		global:  []string{"rules list|add|remove     manage approved destinations"},
+		notes: []string{
+			"Adding or removing an approved route is an explicit user action. Diagnostics only propose rules; they never change this list.",
+		},
+	},
+	{
+		path:    "rules list",
+		summary: "list approved destinations",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules list"},
+		notes: []string{
+			"Takes no arguments or flags.",
+		},
+	},
+	{
+		path:    "rules add",
+		summary: "approve one destination",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules add [--kind KIND] [--note NOTE] <hostname|ip|cidr>"},
+		args: []helpField{
+			{"<hostname|ip|cidr>", "required: the destination to approve"},
+		},
+		flags: []helpField{
+			{"--kind KIND", "domain, domain_suffix, ip or cidr (default: auto-detect from the input)"},
+			{"--note NOTE", "display note stored with the rule (default: empty)"},
+		},
+		notes: []string{
+			"domain matches one exact hostname; domain_suffix also matches subdomains. Adding a rule never weakens destination TLS or replays a request.",
+		},
+	},
+	{
+		path:    "rules remove",
+		summary: "remove one approved destination",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules remove <rule-id>"},
+		args: []helpField{
+			{"<rule-id>", "required: the id shown by 'rules list'"},
+		},
+	},
+	{
+		path:    "pool",
+		summary: "manage the exit pool",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool <command>"},
+		global: []string{
+			"pool list|add|remove|refresh|test|select|rerank",
+			"                          manage the exit pool and its sources",
+		},
+	},
+	{
+		path:    "pool list",
+		summary: "list pool records and counts",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool list [--limit N] [--offset N]"},
+		flags: []helpField{
+			{"--limit N", "page size (default: 100)"},
+			{"--offset N", "page offset (default: 0)"},
+		},
+	},
+	{
+		path:    "pool add",
+		summary: "add one exit from a share link or local file",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool add [--file] <link-or-path>"},
+		args: []helpField{
+			{"<link-or-path>", "required: one share link, or a file path with --file"},
+		},
+		flags: []helpField{
+			{"--file", "treat the positional input as a local file (default: off)"},
+		},
+	},
+	{
+		path:    "pool remove",
+		summary: "remove one pool record and close its connections",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool remove <record-id>"},
+		args: []helpField{
+			{"<record-id>", "required: the id shown by 'pool list'"},
+		},
+	},
+	{
+		path:    "pool refresh",
+		summary: "refresh subscription sources",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool refresh [--source ID] [--all] [--allow-empty]"},
+		flags: []helpField{
+			{"--source ID", "refresh only this source (default: every source)"},
+			{"--all", "refresh every source (default: off; the same selection as omitting --source)"},
+			{"--allow-empty", "accept a source that returns zero records (default: off)"},
+		},
+	},
+	{
+		path:    "pool test",
+		summary: "probe pool exits or one egress target",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool test [--exit ID] [--target HOST:PORT] [HOST:PORT]"},
+		args: []helpField{
+			{"[HOST:PORT]", "optional egress target; same as --target (at most one positional)"},
+		},
+		flags: []helpField{
+			{"--exit ID", "test only this exit (default: every usable exit)"},
+			{"--target HOST:PORT", "egress target host:port, tcp://host:port or tls://host:port (default: the built-in probe transport)"},
+		},
+	},
+	{
+		path:    "pool select",
+		summary: "pin one exit or return to automatic ranking",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool select <exit-id|auto>"},
+		args: []helpField{
+			{"<exit-id|auto>", "required: an exit id from 'pool list', or auto to clear the pin"},
+		},
+	},
+	{
+		path:    "pool rerank",
+		summary: "re-rank exits now",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool rerank"},
+		notes: []string{
+			"Takes no arguments or flags. A manual pin is reported as skipped and stays unchanged.",
+		},
+	},
+	{
+		path:    "import",
+		summary: "import a share link, file, subscription or v2rayN export",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] import <kind> <input>"},
+		args: []helpField{
+			{"<kind>", "required: link, file, subscription or v2rayn"},
+			{"<input>", "required: the link, file path or subscription URL"},
+		},
+		notes: []string{
+			"Imported nodes join the pool only. They cannot change rules, modes, DNS, environment, management or system settings.",
+		},
+	},
+	{
+		path:    "diagnose",
+		summary: "bounded direct diagnosis of one host:port",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] diagnose [--direct] [--pool] <host:port>"},
+		args: []helpField{
+			{"<host:port>", "required: the destination to diagnose"},
+		},
+		flags: []helpField{
+			{"--direct", "direct probes only (default: off)"},
+			{"--pool", "pool-path diagnosis (outside v1; default: off)"},
+		},
+		notes: []string{
+			"Diagnosis produces proposals, not active rules, and never replays the user's request. --pool is ignored when --direct is also given.",
+		},
+	},
+	{
+		path:    "proposals",
+		summary: "inspect and decide diagnostic proposals",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals <command>"},
+		global:  []string{"proposals list|accept|reject|recheck|clear"},
+		notes: []string{
+			"Proposals live in the running service's memory and are lost on restart; no proposal history is stored.",
+		},
+	},
+	{
+		path:    "proposals list",
+		summary: "list pending and decided proposals",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals list"},
+	},
+	{
+		path:    "proposals accept",
+		summary: "accept one proposal as an approved rule",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals accept <proposal-id>"},
+		args: []helpField{
+			{"<proposal-id>", "required: the proposal id shown by 'proposals list'"},
+		},
+	},
+	{
+		path:    "proposals reject",
+		summary: "reject one proposal",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals reject [--note NOTE] <proposal-id>"},
+		args: []helpField{
+			{"<proposal-id>", "required: the proposal id shown by 'proposals list'"},
+		},
+		flags: []helpField{
+			{"--note NOTE", "decision note (default: empty)"},
+		},
+	},
+	{
+		path:    "proposals recheck",
+		summary: "recheck one proposal",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals recheck <proposal-id>"},
+		args: []helpField{
+			{"<proposal-id>", "required: the proposal id shown by 'proposals list'"},
+		},
+	},
+	{
+		path:    "proposals clear",
+		summary: "clear decided and expired proposals",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals clear"},
+	},
+	{
+		path:    "config",
+		summary: "get, set or locate configuration",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] config <command>"},
+		global:  []string{"config get|set|path"},
+	},
+	{
+		path:    "config get",
+		summary: "show the current configuration",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] config get"},
+		notes: []string{
+			"Takes no arguments or flags.",
+		},
+	},
+	{
+		path:    "config set",
+		summary: "change one configuration value",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] config set <key> <value...>"},
+		args: []helpField{
+			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, diagnostics.* or probes.*"},
+			{"<value...>", "required: the value; remaining words are joined with spaces"},
+		},
+		notes: []string{
+			"http_listen and socks_listen must be literal loopback host:port values (defaults 127.0.0.1:8317 and 127.0.0.1:8318). log_level is debug, info, warning, error or none (default info). udp_mode is off, on-block or on-fallback (default on-block).",
+			"diagnostics keys: enabled, queue_limit, max_concurrent, retention_days. probes keys: targets, timeout_ms, cooldown_base, cooldown_max. Some values persist but keep their startup value until a restart; the response says so.",
+		},
+	},
+	{
+		path:    "config path",
+		summary: "show config, state and socket paths",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] config path"},
+	},
+	{
+		path:    "doctor",
+		summary: "permissions, listeners, pool and state checks",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] doctor"},
+		notes: []string{
+			"Takes no arguments or flags. Falls back to an offline check when the service is not running and never touches the network there. Corrupt state exits 10.",
+		},
+	},
+	{
+		path:    "autostart",
+		summary: "start the app at desktop login (XDG autostart)",
+		usage:   []string{"routelatch [--json] autostart <command>"},
+		global: []string{
+			"autostart enable|disable|status",
+			"                          start the app at desktop login (XDG autostart)",
+		},
+		notes: []string{
+			"Autostart manages the default desktop instance only; --data-dir is rejected so a custom instance is never silently replaced by the default one.",
+		},
+	},
+	{
+		path:    "autostart enable",
+		summary: "write and enable the XDG login entry",
+		usage:   []string{"routelatch [--json] autostart enable"},
+	},
+	{
+		path:    "autostart disable",
+		summary: "disable and remove the XDG login entry",
+		usage:   []string{"routelatch [--json] autostart disable"},
+	},
+	{
+		path:    "autostart status",
+		summary: "show the XDG login entry state",
+		usage:   []string{"routelatch [--json] autostart status"},
+	},
+	{
+		path:    "service",
+		summary: "opt-in systemd user service (run --headless)",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] service <command>"},
+		global: []string{
+			"service install|uninstall|status",
+			"                          opt-in systemd user service (run --headless)",
+		},
+	},
+	{
+		path:    "service install",
+		summary: "install and enable the systemd user unit",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] service install [--force]"},
+		flags: []helpField{
+			{"--force", "replace an existing unit after the previous one is inactive (default: off)"},
+		},
+	},
+	{
+		path:    "service uninstall",
+		summary: "stop and remove the systemd user unit",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] service uninstall"},
+	},
+	{
+		path:    "service status",
+		summary: "show the systemd user unit state",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] service status"},
+	},
+	{
+		path:    "env",
+		summary: "print the launcher proxy environment",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env"},
+		notes: []string{
+			"Takes no arguments or flags. Prints HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY; exits 3 when RouteLatch is not running.",
+		},
+	},
+	{
+		path:    "exec",
+		summary: "run a command through the proxy",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] exec -- <command> [args...]"},
+		args: []helpField{
+			{"<command> [args...]", "required: the child command and its arguments"},
+		},
+		notes: []string{
+			"A leading -- is accepted and stripped. The child inherits the launcher proxy environment while other proxy variables are replaced. With --json, stdout carries only the envelope and the child's output stays on stderr. Exits with the child's exit code.",
+		},
+	},
+	{
+		path:    "desktop",
+		summary: "desktop proxy status, set or restore",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop proxy <command>"},
+		global:  []string{"desktop proxy status|set|restore"},
+	},
+	{
+		path:    "desktop proxy",
+		summary: "manage the desktop proxy setting",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop proxy <command>"},
+	},
+	{
+		path:    "desktop proxy status",
+		summary: "show the desktop proxy setting and conflicts",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop proxy status"},
+	},
+	{
+		path:    "desktop proxy set",
+		summary: "point the desktop proxy at RouteLatch",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop proxy set"},
+	},
+	{
+		path:    "desktop proxy restore",
+		summary: "restore the previous desktop proxy values",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop proxy restore"},
+		notes: []string{
+			"Works against the running service, or offline under the single-writer lock when no service is running.",
+		},
+	},
+	{
+		path:    "backup",
+		summary: "write a state backup",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] backup"},
+		notes: []string{
+			"Takes no arguments or flags. Uses the running service, or takes the offline single-writer lock when it is not running.",
+		},
+	},
+	{
+		path:    "restore",
+		summary: "restore a state backup",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] restore <backup-path>"},
+		args: []helpField{
+			{"<backup-path>", "required: the path printed by 'backup'"},
+		},
+		notes: []string{
+			"Restores through the running service, or offline when it is not running.",
+		},
+	},
+	{
+		path:    "menu",
+		summary: "interactive command shell",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] menu"},
+		notes: []string{
+			"Takes no arguments or flags. Every menu action maps to the same CLI command; destructive actions ask for an explicit yes.",
+		},
+	},
+	{
+		path:    "help",
+		summary: "show global or per-command help",
+		usage:   []string{"routelatch help [command [subcommand]]"},
+		args: []helpField{
+			{"[command [subcommand]]", "optional: print the page for this command; with no argument print the global usage"},
+		},
+		notes: []string{
+			"Every command also accepts --help, -h or a trailing 'help'. Explicit help prints to stderr and exits 0.",
+		},
+	},
+}
+
+// lookupHelp returns the entry for an exact command path.
+func lookupHelp(path string) (helpEntry, bool) {
+	for _, entry := range helpEntries {
+		if entry.path == path {
+			return entry, true
+		}
+	}
+	return helpEntry{}, false
+}
+
+// parentHelpPath drops the last word of a command path.
+func parentHelpPath(path string) string {
+	if i := strings.LastIndexByte(path, ' '); i >= 0 {
+		return path[:i]
+	}
+	return ""
+}
+
+// isTopLevelHelp reports whether an entry is listed in the root usage.
+func isTopLevelHelp(entry helpEntry) bool {
+	return !strings.Contains(entry.path, " ")
+}
+
+// helpRequest recognizes an explicit help request without executing the
+// command. It returns path "" for the global page. A help word only counts at a
+// command-position boundary, so a flag value or operand named "help" is left
+// to the command's own parser.
+func helpRequest(args []string) (path string, ok bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	switch args[0] {
+	case "help":
+		words := args[1:]
+		if len(words) == 0 {
+			return "", true
+		}
+		joined := strings.Join(words, " ")
+		if _, found := lookupHelp(joined); found {
+			return joined, true
+		}
+		if _, isToken := helpToken(words[0]); isToken {
+			return "", true
+		}
+		return "", false
+	case "--help", "-h":
+		return "", true
+	}
+	// exec passes everything after -- to the child, so only an explicit help
+	// token immediately after the command may request the page.
+	if args[0] == "exec" {
+		if len(args) > 1 {
+			if args[1] == "--" {
+				return "", false
+			}
+			if _, isToken := helpToken(args[1]); isToken {
+				return "exec", true
+			}
+		}
+		return "", false
+	}
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--help" || args[i] == "-h" {
+			if prefix, found := longestHelpPrefix(args[:i]); found {
+				return prefix, true
+			}
+			continue
+		}
+		if args[i] == "help" {
+			if prefix, found := exactHelpPrefix(args[:i]); found {
+				return prefix, true
+			}
+		}
+	}
+	return "", false
+}
+
+func helpToken(word string) (string, bool) {
+	switch word {
+	case "help", "--help", "-h":
+		return word, true
+	}
+	return "", false
+}
+
+// longestHelpPrefix returns the longest registered command path that is a
+// prefix of words, so flags and operands may appear before --help.
+func longestHelpPrefix(words []string) (string, bool) {
+	best := ""
+	for _, entry := range helpEntries {
+		if !pathPrefix(entry.path, words) {
+			continue
+		}
+		if len(entry.path) > len(best) {
+			best = entry.path
+		}
+	}
+	return best, best != ""
+}
+
+// exactHelpPrefix requires the words to name a registered page exactly.
+func exactHelpPrefix(words []string) (string, bool) {
+	path := strings.Join(words, " ")
+	_, found := lookupHelp(path)
+	return path, found
+}
+
+func pathPrefix(path string, words []string) bool {
+	parts := strings.Split(path, " ")
+	if len(parts) > len(words) {
+		return false
+	}
+	for i, part := range parts {
+		if words[i] != part {
+			return false
+		}
+	}
+	return true
+}
+
+// usage prints the root command list. It is derived from helpEntries so a new
+// top-level command and the root usage cannot drift.
+func (c *cli) usage() {
+	var b strings.Builder
+	b.WriteString("RouteLatch — local proxy with an explicit approved-destination list\n\n")
+	b.WriteString("Usage: routelatch [--json] [--data-dir DIR] <command> [args]\n\n")
+	for _, entry := range helpEntries {
+		if !isTopLevelHelp(entry) {
+			continue
+		}
+		if len(entry.global) > 0 {
+			for _, line := range entry.global {
+				fmt.Fprintf(&b, "  %s\n", line)
+			}
+			continue
+		}
+		fmt.Fprintf(&b, "  %-25s %s\n", entry.path, entry.summary)
+	}
+	b.WriteString("\nGlobal flags: --json (or -json) prints one Envelope; --data-dir DIR selects an instance.\n")
+	b.WriteString("Every command accepts --json and prints one Envelope with schema_version 1.\n")
+	b.WriteString("Run 'routelatch help <command>' or 'routelatch <command> --help' for details.\n")
+	fmt.Fprint(c.stderr, b.String())
+}
+
+// printHelp prints one command page to stderr in plain English. path "" prints
+// the root usage.
+func (c *cli) printHelp(path string) {
+	if path == "" {
+		c.usage()
+		return
+	}
+	entry, ok := lookupHelp(path)
+	if !ok {
+		c.usage()
+		return
+	}
+	var b strings.Builder
+	if len(entry.usage) > 0 {
+		fmt.Fprintf(&b, "Usage: %s\n", entry.usage[0])
+		for _, line := range entry.usage[1:] {
+			fmt.Fprintf(&b, "       %s\n", line)
+		}
+	}
+	fmt.Fprintf(&b, "\n%s\n", entry.summary)
+	if parent := parentHelpPath(entry.path); parent != "" {
+		fmt.Fprintf(&b, "\nInvoked as 'routelatch %s <command>' (see 'routelatch help %s').\n", parent, parent)
+	}
+	if len(entry.args) > 0 {
+		b.WriteString("\nArguments:\n")
+		writeHelpFields(&b, entry.args)
+	}
+	if len(entry.flags) > 0 {
+		b.WriteString("\nFlags:\n")
+		writeHelpFields(&b, entry.flags)
+	}
+	children := helpChildren(entry.path)
+	if len(children) > 0 {
+		b.WriteString("\nCommands:\n")
+		for _, child := range children {
+			name := strings.TrimPrefix(child.path, entry.path+" ")
+			fmt.Fprintf(&b, "  %-14s %s\n", name, child.summary)
+		}
+	}
+	for _, note := range entry.notes {
+		fmt.Fprintf(&b, "\n%s\n", note)
+	}
+	b.WriteString("\nGlobal flags: --json/-json and --data-dir DIR are accepted before a literal '--'.\n")
+	fmt.Fprint(c.stderr, b.String())
+}
+
+func writeHelpFields(b *strings.Builder, fields []helpField) {
+	for _, field := range fields {
+		fmt.Fprintf(b, "  %-26s %s\n", field.spec, field.desc)
+	}
+}
+
+// helpChildren returns the direct child pages of path in registry order.
+func helpChildren(path string) []helpEntry {
+	var children []helpEntry
+	for _, entry := range helpEntries {
+		if parentHelpPath(entry.path) == path {
+			children = append(children, entry)
+		}
+	}
+	return children
+}
+
+// helpUnknownMessage names the first unrecognized word and points at the help
+// command, so a typo is actionable instead of a bare parse failure.
+func helpUnknownMessage(command string, word string) string {
+	return "unknown " + command + " subcommand: " + word + "; run 'routelatch help " + command + "'"
+}

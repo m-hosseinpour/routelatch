@@ -33,7 +33,7 @@ var (
 
 func (c *cli) serviceCmd(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("service", usageErr("service needs install, uninstall or status"))
+		return c.localFailure("service", usageErr("service needs install, uninstall or status; run 'routelatch help service'"))
 	}
 	verb := args[0]
 	command := "service " + verb
@@ -50,7 +50,7 @@ func (c *cli) serviceCmd(ctx context.Context, args []string) int {
 			return c.localFailure(command, usageErr("service "+verb+" takes no arguments"))
 		}
 	default:
-		return c.localFailure("service", usageErr("service needs install, uninstall or status"))
+		return c.localFailure("service", usageErr("service needs install, uninstall or status; run 'routelatch help service'"))
 	}
 	home, _ := serviceHomeDir()
 	manager := &service.Manager{

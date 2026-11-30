@@ -46,6 +46,15 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		c.usage()
 		return int(contract.ExitUsage)
 	}
+	// Explicit help must not need a service, socket or data directory, and
+	// --help must never reach a command parser as an invalid flag.
+	if path, ok := helpRequest(rest); ok {
+		c.printHelp(path)
+		return int(contract.ExitOK)
+	}
+	if rest[0] == "help" {
+		return c.localFailure("help", usageErr("unknown command: "+strings.Join(rest[1:], " ")+"; run 'routelatch help' for the command list"))
+	}
 	// Version reporting must work without a service, socket or data directory.
 	if rest[0] == "version" {
 		if len(rest) != 1 {
@@ -107,7 +116,7 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 	rest := args[1:]
 	switch cmd {
 	case "help", "--help", "-h":
-		c.usage()
+		c.printHelp("")
 		return 0
 	case "run":
 		return c.run(ctx, rest)
@@ -157,7 +166,7 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 		}
 		return c.restore(ctx, rest[0])
 	default:
-		return c.localFailure(cmd, usageErr("unknown command: "+cmd))
+		return c.localFailure(cmd, usageErr("unknown command: "+cmd+"; run 'routelatch help' for the command list"))
 	}
 }
 
@@ -843,39 +852,6 @@ func (c *cli) localFailure(command string, err error) int {
 	// A second instance is documented as exit 4 for `run`, while the kind table
 	// maps StateLocked to conflict (6); the run command overrides that below.
 	return int(code)
-}
-
-func (c *cli) usage() {
-	fmt.Fprintln(c.stderr, `RouteLatch — local proxy with an explicit approved-destination list
-
-Usage: routelatch [--json] [--data-dir DIR] <command> [args]
-
-  run                       start the detached app and tray (returns after readiness)
-  run --headless            start the engine in the foreground (terminal, SSH, service)
-  version                   show build version, commit and date
-  status                    show mode, listeners, pool and connections
-  mode <mode>               targeted | all-proxy | all-direct | stopped
-  tun status|on|off         system-wide TUN coverage (needs 'sudo routelatch tun setup')
-  tun setup|uninstall       install/remove the privileged TUN helper (CLI only, sudo)
-  udp status|mode <mode>    UDP pilot preference, applied TUN UDP route and counters
-                            mode is off | on-block | on-fallback
-  rules list|add|remove     manage approved destinations
-  pool list|add|remove|refresh|test|select|rerank
-  import link|file|subscription|v2rayn <input>
-  diagnose <host:port>      bounded direct diagnosis
-  proposals list|accept|reject|recheck|clear
-  config get|set|path
-  doctor                    permissions, listeners, pool and state checks
-  autostart enable|disable|status
-                            start the app at desktop login (XDG autostart)
-  service install|uninstall|status
-                            opt-in systemd user service (run --headless)
-  env | exec -- <cmd>       launcher environment
-  desktop proxy status|set|restore
-  backup | restore <ref>
-  menu                      interactive command shell
-
-Every command accepts --json and prints one Envelope with schema_version 1.`)
 }
 
 func usageErr(message string) error {
