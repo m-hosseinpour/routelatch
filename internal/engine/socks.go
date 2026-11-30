@@ -33,10 +33,11 @@ import (
 //     block (unlike the core path).
 
 const (
-	socksVersion5   byte = 0x05
-	socksAuthNone   byte = 0x00
-	socksAuthPass   byte = 0x02
-	socksCmdConnect byte = 0x01
+	socksVersion5        byte = 0x05
+	socksAuthNone        byte = 0x00
+	socksAuthPass        byte = 0x02
+	socksCmdConnect      byte = 0x01
+	socksCmdUDPAssociate byte = 0x03
 
 	socksRepSucceeded    byte = 0x00
 	socksRepRefused      byte = 0x05
@@ -156,6 +157,46 @@ func (e *Engine) dialSocksEndpoint(ctx context.Context, spec *exitSpec, dst cont
 // returns a *contract.Failure for every protocol-level answer and a plain error
 // only for transport problems the caller should classify.
 func socksHandshake(conn net.Conn, exit contract.ExitID, user, password string, dst contract.Destination) error {
+	if err := socksNegotiate(conn, exit, dst, user, password); err != nil {
+		return err
+	}
+
+	request, err := socksConnectRequest(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.Write(request); err != nil {
+		return err
+	}
+
+	reply, err := socksReadReply(conn)
+	if err != nil {
+		if errors.Is(err, errInvalidSocksVersion) {
+			return handshakeRejected("the exit answered with an invalid SOCKS5 reply", exit, dst, nil)
+		}
+		if errors.Is(err, errUnknownSocksATYP) {
+			return handshakeRejected("the exit replied with an unknown address type", exit, dst, nil)
+		}
+		return err
+	}
+
+	switch reply.code {
+	case socksRepSucceeded:
+		return nil
+	case socksRepRefused:
+		// The exit reported the destination connection as refused. This is a
+		// destination outcome backed by the exit's own reply, not a rejection
+		// of our request, and the proof class stays Confirmed.
+		return destinationRefused("the exit reported the destination as refused", exit, dst, fmt.Errorf("socks5 reply %#x", reply.code))
+	default:
+		return handshakeRejected("the exit rejected the SOCKS5 request", exit, dst, fmt.Errorf("socks5 reply %#x", reply.code))
+	}
+}
+
+// socksNegotiate performs the greeting and, when the exit selects it, the
+// username/password exchange. Both the CONNECT tunnel and the UDP association
+// use it, so the offered method set stays identical on both paths.
+func socksNegotiate(conn net.Conn, exit contract.ExitID, dst contract.Destination, user, password string) error {
 	methods := []byte{socksAuthNone}
 	if user != "" {
 		methods = append(methods, socksAuthPass)
@@ -173,55 +214,16 @@ func socksHandshake(conn net.Conn, exit contract.ExitID, user, password string, 
 	}
 	switch reply[1] {
 	case socksAuthNone:
+		return nil
 	case socksAuthPass:
 		if user == "" {
 			return handshakeRejected("the exit requires SOCKS5 authentication", exit, dst, nil)
 		}
-		if err := socksAuthenticate(conn, exit, dst, user, password); err != nil {
-			return err
-		}
+		return socksAuthenticate(conn, exit, dst, user, password)
 	case socksRepNoAcceptable:
 		return handshakeRejected("the exit rejected every SOCKS5 authentication method", exit, dst, nil)
 	default:
 		return handshakeRejected("the exit selected an unsupported authentication method", exit, dst, fmt.Errorf("method %#x", reply[1]))
-	}
-
-	request, err := socksConnectRequest(dst)
-	if err != nil {
-		return err
-	}
-	if _, err := conn.Write(request); err != nil {
-		return err
-	}
-
-	var head [4]byte
-	if _, err := io.ReadFull(conn, head[:]); err != nil {
-		return err
-	}
-	if head[0] != socksVersion5 {
-		return handshakeRejected("the exit answered with an invalid SOCKS5 reply", exit, dst, nil)
-	}
-	if err := discardSocksAddress(conn, head[3]); err != nil {
-		if errors.Is(err, errUnknownSocksATYP) {
-			return handshakeRejected("the exit replied with an unknown address type", exit, dst, nil)
-		}
-		return err
-	}
-	var port [2]byte
-	if _, err := io.ReadFull(conn, port[:]); err != nil {
-		return err
-	}
-
-	switch head[1] {
-	case socksRepSucceeded:
-		return nil
-	case socksRepRefused:
-		// The exit reported the destination connection as refused. This is a
-		// destination outcome backed by the exit's own reply, not a rejection
-		// of our request, and the proof class stays Confirmed.
-		return destinationRefused("the exit reported the destination as refused", exit, dst, fmt.Errorf("socks5 reply %#x", head[1]))
-	default:
-		return handshakeRejected("the exit rejected the SOCKS5 request", exit, dst, fmt.Errorf("socks5 reply %#x", head[1]))
 	}
 }
 
@@ -257,10 +259,23 @@ func socksAuthenticate(conn net.Conn, exit contract.ExitID, dst contract.Destina
 	return nil
 }
 
-// socksConnectRequest encodes the destination. A hostname is never resolved
+// socksConnectRequest encodes one CONNECT request. A hostname is never resolved
 // here: it goes out as a domain address (ATYP 0x03) and the exit resolves it.
 func socksConnectRequest(dst contract.Destination) ([]byte, error) {
 	buf := []byte{socksVersion5, socksCmdConnect, 0x00}
+	addr, err := socksAddress(dst)
+	if err != nil {
+		return nil, err
+	}
+	buf = append(buf, addr...)
+	var port [2]byte
+	binary.BigEndian.PutUint16(port[:], dst.Port)
+	return append(buf, port[:]...), nil
+}
+
+// socksAddress encodes one ATYP address (without the port). A hostname stays a
+// domain so only the exit resolves it (D15, docs/contracts.md §1.7).
+func socksAddress(dst contract.Destination) ([]byte, error) {
 	switch dst.Kind {
 	case contract.DestDomain:
 		if len(dst.Host) == 0 || len(dst.Host) > 255 {
@@ -272,18 +287,16 @@ func socksConnectRequest(dst contract.Destination) ([]byte, error) {
 				Message:     "destination host is not usable",
 			}
 		}
+		buf := make([]byte, 0, 2+len(dst.Host))
 		buf = append(buf, 0x03, byte(len(dst.Host)))
-		buf = append(buf, dst.Host...)
+		return append(buf, dst.Host...), nil
 	case contract.DestIP:
 		if dst.Addr.Is4() {
-			buf = append(buf, 0x01)
 			addr := dst.Addr.As4()
-			buf = append(buf, addr[:]...)
-		} else {
-			buf = append(buf, 0x04)
-			addr := dst.Addr.As16()
-			buf = append(buf, addr[:]...)
+			return append([]byte{0x01}, addr[:]...), nil
 		}
+		addr := dst.Addr.As16()
+		return append([]byte{0x04}, addr[:]...), nil
 	default:
 		return nil, &contract.Failure{
 			Kind:        contract.InvalidDestination,
@@ -293,31 +306,70 @@ func socksConnectRequest(dst contract.Destination) ([]byte, error) {
 			Message:     "destination kind is not dialable",
 		}
 	}
-	var port [2]byte
-	binary.BigEndian.PutUint16(port[:], dst.Port)
-	return append(buf, port[:]...), nil
 }
 
-var errUnknownSocksATYP = errors.New("unknown SOCKS5 address type")
+var (
+	errUnknownSocksATYP    = errors.New("unknown SOCKS5 address type")
+	errInvalidSocksVersion = errors.New("invalid SOCKS5 version")
+)
 
-func discardSocksAddress(conn net.Conn, atyp byte) error {
-	switch atyp {
+// socksBound is the BND.ADDR/BND.PORT of a SOCKS5 reply.
+type socksBound struct {
+	atyp byte
+	ip   net.IP // ATYP 0x01/0x04
+	host string // ATYP 0x03
+	port uint16
+}
+
+// socksReply is a parsed SOCKS5 reply header.
+type socksReply struct {
+	code  byte
+	bound socksBound
+}
+
+// socksReadReply reads one SOCKS5 reply including its bound address. Both
+// adapters parse the reply themselves; the CONNECT path only keeps the code.
+func socksReadReply(conn net.Conn) (socksReply, error) {
+	var head [4]byte
+	if _, err := io.ReadFull(conn, head[:]); err != nil {
+		return socksReply{}, err
+	}
+	if head[0] != socksVersion5 {
+		return socksReply{}, errInvalidSocksVersion
+	}
+	bound := socksBound{atyp: head[3]}
+	switch head[3] {
 	case 0x01: // IPv4
-		_, err := io.CopyN(io.Discard, conn, 4)
-		return err
+		var addr [4]byte
+		if _, err := io.ReadFull(conn, addr[:]); err != nil {
+			return socksReply{}, err
+		}
+		bound.ip = append(net.IP(nil), addr[:]...)
 	case 0x04: // IPv6
-		_, err := io.CopyN(io.Discard, conn, 16)
-		return err
+		var addr [16]byte
+		if _, err := io.ReadFull(conn, addr[:]); err != nil {
+			return socksReply{}, err
+		}
+		bound.ip = append(net.IP(nil), addr[:]...)
 	case 0x03: // domain
 		var length [1]byte
 		if _, err := io.ReadFull(conn, length[:]); err != nil {
-			return err
+			return socksReply{}, err
 		}
-		_, err := io.CopyN(io.Discard, conn, int64(length[0]))
-		return err
+		name := make([]byte, length[0])
+		if _, err := io.ReadFull(conn, name); err != nil {
+			return socksReply{}, err
+		}
+		bound.host = string(name)
 	default:
-		return fmt.Errorf("%w %#x", errUnknownSocksATYP, atyp)
+		return socksReply{}, fmt.Errorf("%w %#x", errUnknownSocksATYP, head[3])
 	}
+	var port [2]byte
+	if _, err := io.ReadFull(conn, port[:]); err != nil {
+		return socksReply{}, err
+	}
+	bound.port = binary.BigEndian.Uint16(port[:])
+	return socksReply{code: head[1], bound: bound}, nil
 }
 
 // adapterFailure names why the adapter could not reach or complete a handshake

@@ -170,14 +170,16 @@ type udpSession struct {
 
 // OpenUDPFlow opens one UDP flow to req.Target through req.Exit.
 //
-// Only VLESS and Trojan through the pinned core carry UDP at this stage, and
-// only over transports whose stream framing preserves datagrams. Every other
-// combination is an explicit, documented capability gap handled as
-// blocked_capability (docs/contracts.md §11.5): SOCKS5 and hysteria2 need their
-// own UDP ASSOCIATE client (R16-J-4), HTTP has no UDP, and XHTTP is outside the
-// UDP pilot (D24/D42). A gap is never a silent direct path; the caller decides
-// drop (on-block) or direct fallback (on-fallback). The caller must not send
-// DNS/53 here: port policy belongs to the router (§11.7).
+// VLESS and Trojan go through the pinned core over transports whose stream
+// framing preserves datagrams. SOCKS5 uses the adapter's own UDP ASSOCIATE
+// client so this package can parse the exit's reply and keep the control
+// connection for the flow's lifetime (§11.5). Every other combination is an
+// explicit, documented capability gap handled as blocked_capability
+// (docs/contracts.md §11.5): hysteria2 needs its own sidecar UDP path, HTTP has
+// no UDP, and XHTTP is outside the UDP pilot (D24/D42). A gap is never a silent
+// direct path; the caller decides drop (on-block) or direct fallback
+// (on-fallback). The caller must not send DNS/53 here: port policy belongs to
+// the router (§11.7).
 func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, error) {
 	target := req.Target.Destination
 	if err := validateDialDestination(target); err != nil {
@@ -229,6 +231,12 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 			"the exit is known to refuse UDP for this port")
 	}
 
+	// A SOCKS5 exit is dialed and framed by this package, not the pinned core.
+	// The test seam (udpOpen) still takes precedence so unit tests can supply a
+	// core-shaped session without a real exit.
+	if open == nil && spec.record.Protocol == contract.ProtocolSOCKS5 {
+		return e.openSOCKS5UDPFlow(ctx, spec, target)
+	}
 	if open == nil {
 		open = func(ctx context.Context, spec *exitSpec, target contract.Destination) (*udpSession, error) {
 			return e.dialCoreUDP(ctx, inst, spec, target)
@@ -296,7 +304,9 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 		}
 		return ""
 	case contract.ProtocolSOCKS5:
-		return "the SOCKS5 exit needs its own UDP ASSOCIATE client"
+		// The adapter opens its own UDP ASSOCIATE, so the exit is not a static
+		// gap; a runtime refusal is classified from its reply (§11.5).
+		return ""
 	case contract.ProtocolHysteria2:
 		return "the hysteria2 sidecar UDP path is not implemented"
 	case contract.ProtocolHTTP:

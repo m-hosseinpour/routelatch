@@ -22,10 +22,15 @@ type socksPeerConfig struct {
 	requireAuth bool
 	user, pass  string
 	greetMethod byte // default 0x00; 0xff means "no acceptable method"
-	replyCode   byte // 0 is success
+	replyCode   byte // 0 is success (CONNECT and UDP ASSOCIATE)
 	replyATYP   byte // default 0x01; 0x03/0x04 exercise the reply parser
 	replyAddr   []byte
 	silent      bool // accept the greeting and never answer
+
+	// UDP ASSOCIATE fixture controls.
+	udpWildcard  bool // reply BND as 0.0.0.0/:: instead of the relay address
+	udpFragFirst bool // send a FRAG!=0 datagram before the echo
+	udpRoguePeer bool // send a datagram from a non-relay socket before the echo
 }
 
 type socksPeer struct {
@@ -33,13 +38,17 @@ type socksPeer struct {
 	cfg     socksPeerConfig
 	conns   atomic.Int64
 	open    atomic.Int64 // accepted connections still owned by the peer
+	udpRecv atomic.Int64
 	mu      sync.Mutex
 	got     socksRequest
 	methods []byte
 	seen    chan struct{}
+	udpLast socksRequest
+	relay   *net.UDPAddr
 }
 
 type socksRequest struct {
+	cmd      byte
 	atyp     byte
 	host     string
 	port     uint16
@@ -50,8 +59,21 @@ type socksRequest struct {
 
 func newSocksPeer(t *testing.T, cfg socksPeerConfig) *socksPeer {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	return newSocksPeerAt(t, "tcp4", "127.0.0.1:0", cfg, false)
+}
+
+func newSocksPeer6(t *testing.T, cfg socksPeerConfig) *socksPeer {
+	t.Helper()
+	return newSocksPeerAt(t, "tcp6", "[::1]:0", cfg, true)
+}
+
+func newSocksPeerAt(t *testing.T, network, address string, cfg socksPeerConfig, optional bool) *socksPeer {
+	t.Helper()
+	ln, err := net.Listen(network, address)
 	if err != nil {
+		if optional {
+			t.Skipf("socks peer %s listen unavailable: %v", network, err)
+		}
 		t.Fatalf("socks peer listen: %v", err)
 	}
 	p := &socksPeer{ln: ln, cfg: cfg, seen: make(chan struct{}, 1)}
@@ -157,6 +179,7 @@ func (p *socksPeer) handle(c net.Conn) {
 	if _, err := io.ReadFull(br, reqHead[:]); err != nil {
 		return
 	}
+	req.cmd = reqHead[1]
 	req.atyp = reqHead[3]
 	switch req.atyp {
 	case 0x01:
@@ -198,6 +221,11 @@ func (p *socksPeer) handle(c net.Conn) {
 	default:
 	}
 
+	if req.cmd == 0x03 {
+		p.handleUDPAssociate(c, br)
+		return
+	}
+
 	reply := p.cfg.replyCode
 	atyp := p.cfg.replyATYP
 	if atyp == 0 {
@@ -215,6 +243,164 @@ func (p *socksPeer) handle(c net.Conn) {
 	if reply == 0x00 {
 		_, _ = io.Copy(c, br)
 	}
+}
+
+// handleUDPAssociate answers one UDP ASSOCIATE with a real loopback relay
+// socket and echoes framed datagrams until the control connection ends. The
+// echo repeats the request header (RSV/FRAG/ATYP/destination), so a test sees
+// exactly what the engine put on the wire in both directions.
+func (p *socksPeer) handleUDPAssociate(c net.Conn, br *bufio.Reader) {
+	code := p.cfg.replyCode
+	tcpAddr := p.ln.Addr().(*net.TCPAddr)
+	network := "udp4"
+	bindIP := net.IPv4(127, 0, 0, 1)
+	if tcpAddr.IP.To4() == nil {
+		network = "udp6"
+		bindIP = net.IPv6loopback
+	}
+	if code != 0 {
+		_, _ = c.Write([]byte{0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	if p.cfg.replyATYP != 0 && p.cfg.replyATYP != 0x01 && p.cfg.replyATYP != 0x04 {
+		// A malformed reply: the adapter must reject it without a capability
+		// entry because it is not an explicit UDP refusal.
+		_, _ = c.Write([]byte{0x05, 0x00, 0x00, p.cfg.replyATYP})
+		return
+	}
+	relay, err := net.ListenUDP(network, &net.UDPAddr{IP: bindIP})
+	if err != nil {
+		_, _ = c.Write([]byte{0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	defer relay.Close()
+	relayAddr := relay.LocalAddr().(*net.UDPAddr)
+	p.mu.Lock()
+	p.relay = &net.UDPAddr{IP: append(net.IP(nil), relayAddr.IP...), Port: relayAddr.Port}
+	p.mu.Unlock()
+
+	atyp := byte(0x01)
+	addr := relayAddr.IP.To4()
+	if addr == nil {
+		atyp = 0x04
+		addr = relayAddr.IP.To16()
+	}
+	if p.cfg.udpWildcard {
+		if atyp == 0x01 {
+			addr = net.IPv4zero.To4()
+		} else {
+			addr = net.IPv6unspecified.To16()
+		}
+	}
+	reply := []byte{0x05, 0x00, 0x00, atyp}
+	reply = append(reply, addr...)
+	reply = binary.BigEndian.AppendUint16(reply, uint16(relayAddr.Port))
+	if _, err := c.Write(reply); err != nil {
+		return
+	}
+
+	// The association ends when its TCP control connection closes.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(io.Discard, br)
+	}()
+	go func() {
+		<-done
+		_ = relay.Close()
+	}()
+
+	var rogue *net.UDPConn
+	if p.cfg.udpRoguePeer {
+		rogue, _ = net.ListenUDP(network, &net.UDPAddr{IP: bindIP})
+		if rogue != nil {
+			defer rogue.Close()
+		}
+	}
+
+	frame := make([]byte, 64<<10)
+	for {
+		n, from, err := relay.ReadFromUDP(frame)
+		if err != nil {
+			return
+		}
+		req, payload, ok := parseUDPTestFrame(frame[:n])
+		if !ok {
+			continue
+		}
+		p.udpRecv.Add(1)
+		p.mu.Lock()
+		p.udpLast = req
+		p.mu.Unlock()
+
+		headerLen := len(frame[:n]) - len(payload)
+		header := append([]byte(nil), frame[:headerLen]...)
+		if p.cfg.udpFragFirst {
+			frag := append([]byte(nil), header...)
+			frag[2] = 0x01
+			frag = append(frag, []byte("frag-dropped")...)
+			_, _ = relay.WriteToUDP(frag, from)
+		}
+		if rogue != nil {
+			bogus := append([]byte(nil), header...)
+			bogus = append(bogus, []byte("rogue-canary")...)
+			_, _ = rogue.WriteToUDP(bogus, from)
+		}
+		_, _ = relay.WriteToUDP(append(header, payload...), from)
+	}
+}
+
+func parseUDPTestFrame(frame []byte) (socksRequest, []byte, bool) {
+	if len(frame) < 4 || frame[0] != 0 || frame[1] != 0 {
+		return socksRequest{}, nil, false
+	}
+	req := socksRequest{cmd: 0x03, atyp: frame[3]}
+	pos := 4
+	switch frame[3] {
+	case 0x01:
+		if len(frame) < pos+4+2 {
+			return socksRequest{}, nil, false
+		}
+		req.host = net.IP(frame[pos : pos+4]).String()
+		pos += 4
+	case 0x04:
+		if len(frame) < pos+16+2 {
+			return socksRequest{}, nil, false
+		}
+		req.host = net.IP(frame[pos : pos+16]).String()
+		pos += 16
+	case 0x03:
+		if len(frame) < pos+1 {
+			return socksRequest{}, nil, false
+		}
+		length := int(frame[pos])
+		pos++
+		if length == 0 || len(frame) < pos+length+2 {
+			return socksRequest{}, nil, false
+		}
+		req.host = string(frame[pos : pos+length])
+		pos += length
+	default:
+		return socksRequest{}, nil, false
+	}
+	req.port = binary.BigEndian.Uint16(frame[pos : pos+2])
+	pos += 2
+	return req, frame[pos:], true
+}
+
+func (p *socksPeer) udpTarget() (socksRequest, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.udpLast, p.udpLast.atyp != 0
+}
+
+func (p *socksPeer) relayAddr() *net.UDPAddr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.relay == nil {
+		return nil
+	}
+	return &net.UDPAddr{IP: append(net.IP(nil), p.relay.IP...), Port: p.relay.Port}
 }
 
 func TestSocks5AdapterSendsDomainUnresolvedAndConfirms(t *testing.T) {

@@ -219,7 +219,7 @@ func TestUDPStaticGapMatrix(t *testing.T) {
 		{"vless vision udp443 8443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision-udp443", 8443, false},
 		{"trojan tls", contract.ProtocolTrojan, contract.TransportTLS, "", 443, false},
 		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, true},
-		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, true},
+		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, false},
 		{"hysteria2", contract.ProtocolHysteria2, contract.TransportRaw, "", 443, true},
 		{"http", contract.ProtocolHTTP, contract.TransportRaw, "", 443, true},
 	}
