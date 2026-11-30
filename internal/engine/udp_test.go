@@ -216,6 +216,7 @@ func TestUDPStaticGapMatrix(t *testing.T) {
 		{"vless vision 443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision", 443, true},
 		{"vless vision 8443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision", 8443, false},
 		{"vless vision udp443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision-udp443", 443, false},
+		{"vless vision udp443 8443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision-udp443", 8443, false},
 		{"trojan tls", contract.ProtocolTrojan, contract.TransportTLS, "", 443, false},
 		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, true},
 		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, true},
@@ -233,6 +234,34 @@ func TestUDPStaticGapMatrix(t *testing.T) {
 				t.Fatalf("reason carries an address: %q", reason)
 			}
 		})
+	}
+}
+
+// TestUDPVisionUDP443ReachesTheCorePath proves the static classifier does not
+// pre-block UDP/443 for the udp443 variant: the core open path is attempted and
+// no blocked_capability counter moves. A plain Vision flow on 443 is the
+// opposite case and stays a static gap (TestUDPStaticGapMatrix). The destination
+// side of a real UDP/443 exchange cannot be expressed by the loopback fixture
+// without binding the privileged port 443, so this covers classification and
+// the core-open path rather than a runtime datagram claim.
+func TestUDPVisionUDP443ReachesTheCorePath(t *testing.T) {
+	opened := 0
+	e, id := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportTLS,
+		"xtls-rprx-vision-udp443",
+		func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+			opened++
+			return nil, errors.New("stop after the open attempt")
+		})
+	_, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(id, domainTarget("canary-udp-443.example", 443), 1))
+	if opened != 1 {
+		t.Fatalf("the core path was not attempted: opened=%d err=%v", opened, err)
+	}
+	var flowErr *UDPFlowError
+	if errors.As(err, &flowErr) && flowErr.Capability {
+		t.Fatalf("the udp443 flow was pre-classified as a capability gap: %v", err)
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0", got)
 	}
 }
 

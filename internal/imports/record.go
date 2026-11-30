@@ -217,7 +217,8 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 			return contract.RecordInvalid, ReasonInvalidALPN
 		}
 	}
-	if n.flow != "" && n.protocol == contract.ProtocolVLESS && n.flow != "xtls-rprx-vision" {
+	if n.flow != "" && n.protocol == contract.ProtocolVLESS &&
+		n.flow != "xtls-rprx-vision" && n.flow != "xtls-rprx-vision-udp443" {
 		return contract.RecordInvalid, ReasonInvalidFlow
 	}
 	if n.sni != "" && (len(n.sni) > 255 || !safeHostField(n.sni)) {

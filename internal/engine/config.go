@@ -303,9 +303,11 @@ func validateRecord(rec contract.Record) error {
 	switch rec.Protocol {
 	case contract.ProtocolVLESS:
 		// The pinned core removed flow support everywhere except VLESS
-		// vision; a Trojan record with a flow is a removed feature, not a
-		// software defect.
-		if rec.Flow != "" && rec.Flow != "xtls-rprx-vision" {
+		// vision, including the udp443 variant that lets Vision carry
+		// UDP/443 (docs/contracts.md §11.5). A Trojan record with a flow is a
+		// removed feature, not a software defect.
+		if rec.Flow != "" && rec.Flow != "xtls-rprx-vision" &&
+			rec.Flow != "xtls-rprx-vision-udp443" {
 			return invalidRecord("flow is not supported by the pinned core")
 		}
 	case contract.ProtocolTrojan:
