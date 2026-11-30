@@ -128,6 +128,16 @@ func transportProbeable(rec contract.Record) bool {
 	return probeable(rec) && !rec.Protocol.RequiresSidecar()
 }
 
+// Probeable reports whether any probe kind can gain health for rec. Callers
+// that spend a bounded recovery budget use it to skip records that can never
+// become usable again without new data (docs/contracts.md §6.2).
+func Probeable(rec contract.Record) bool { return probeable(rec) }
+
+// TransportProbeable reports whether a TCP transport probe is honest evidence
+// for rec. A sidecar protocol (hysteria2) is reached over QUIC/UDP and has no
+// TCP endpoint, so it is only probeable through an egress target.
+func TransportProbeable(rec contract.Record) bool { return transportProbeable(rec) }
+
 func (e *Engine) measureEgress(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {
 	m := Measurement{Result: contract.ProbeResult{
 		Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,

@@ -1,0 +1,315 @@
+package control
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"routelatch/internal/contract"
+	"routelatch/internal/pool"
+	"routelatch/internal/probes"
+)
+
+const (
+	// guardianRetryInterval is the recovery cadence after a failed attempt. It
+	// matches the base pool cooldown, so a record that a successful transport
+	// probe could clear is retried before its own cooldown would expire.
+	guardianRetryInterval = 60 * time.Second
+	// guardianRecoveryBudget bounds one whole recovery attempt, including all
+	// probe chunks. The probe loop is shared with rotation, so a wedged pool
+	// must not hold it for a rotation interval.
+	guardianRecoveryBudget = 30 * time.Second
+	// guardianProbeTimeoutCap keeps one recovery probe short. The configured
+	// probe timeout can be larger; recovery values a quick answer over a full
+	// egress budget.
+	guardianProbeTimeoutCap = 5 * time.Second
+	// guardianProbeChunk is the number of probes started before the guardian
+	// re-reads usable count. It matches the health probe concurrency, so the
+	// attempt uses the shared semaphore but can still stop before starting
+	// another chunk once a record is usable again.
+	guardianProbeChunk = 2
+)
+
+// guardianAlert is the memory-only zero-usable state. It is never persisted,
+// never changes policy and never closes a connection (docs/contracts.md §2.4,
+// §6.4). A zero Since means no alert.
+type guardianAlert struct {
+	since       time.Time
+	retrying    bool
+	lastAttempt time.Time
+	nextRetry   time.Time
+	// offset advances the sweep start between attempts. Without it a pool
+	// larger than one attempt's budget would re-probe the same cooling records
+	// every 60s and never reach the rest of the probeable list.
+	offset int
+}
+
+func (a guardianAlert) active() bool { return !a.since.IsZero() }
+
+// guardianMode reports the only modes where the pool can carry traffic. The
+// guardian must not probe, re-select or alert in all-direct or stopped
+// (docs/contracts.md §6.3).
+func guardianMode(mode contract.Mode) bool {
+	return mode == contract.ModeTargeted || mode == contract.ModeProxyAll
+}
+
+func (s *Service) guardianState() guardianAlert {
+	s.guardianMu.Lock()
+	defer s.guardianMu.Unlock()
+	return s.guardian
+}
+
+func (s *Service) setGuardianAlert(a guardianAlert) {
+	s.guardianMu.Lock()
+	defer s.guardianMu.Unlock()
+	s.guardian = a
+}
+
+func (s *Service) clearGuardianAlert() {
+	s.setGuardianAlert(guardianAlert{})
+}
+
+// guardianStatus is the read-only view for status. It reports an alert only in
+// targeted/all-proxy while no exit is usable; a stale in-memory alert after a
+// mode change is never presented (docs/contracts.md §2.4).
+func (s *Service) guardianStatus(mode contract.Mode, usable int) (active bool, since, nextRetry time.Time, retrying bool) {
+	if !guardianMode(mode) || usable != 0 {
+		return false, time.Time{}, time.Time{}, false
+	}
+	a := s.guardianState()
+	if !a.active() {
+		return false, time.Time{}, time.Time{}, false
+	}
+	return true, a.since, a.nextRetry, a.retrying
+}
+
+// guardianStepResult is returned for the probe loop's log line and for tests;
+// production ignores everything but Attempted/Alert.
+type guardianStepResult struct {
+	Mode      contract.Mode
+	Usable    int
+	Alert     bool
+	Attempted bool
+	Probed    int
+	Reranked  bool
+}
+
+// guardianStep is the zero-usable guardian. It runs once per probe tick in the
+// existing loop goroutine: no new goroutine is created and every probe still
+// goes through the prober's health semaphore.
+//
+//   - usable == 0: keep an in-memory empty-since and at most once per 60s run a
+//     bounded recovery batch over every probeable pool record, cooling first.
+//     It stops between chunks once a record is usable. A pool with nothing
+//     probeable keeps the alert without probing.
+//   - usable > 0: clear the alert and refresh the automatic selection once, so
+//     an active exit exists before the next dial. Neither step changes mode,
+//     rules, policy version, listeners, engine lifecycle or live connections.
+func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
+	snap := s.Snapshot()
+	res := guardianStepResult{Mode: snap.State.Mode}
+	if ctx.Err() != nil {
+		return res
+	}
+	if !guardianMode(res.Mode) {
+		s.clearGuardianAlert()
+		return res
+	}
+	now := s.now().UTC()
+	p := pool.Build(snap.State, now)
+	res.Usable = p.Counts().Usable
+	if res.Usable > 0 {
+		s.clearGuardianAlert()
+		res.Reranked = s.guardianRerank(now)
+		return res
+	}
+
+	a := s.guardianState()
+	if !a.active() {
+		a.since = now
+	}
+	batch := guardianRecoveryBatch(p, snap)
+	if len(batch) == 0 || s.prober == nil {
+		// An empty pool or one with only invalid/unsupported records has
+		// nothing honest to probe, but the user still needs the alert.
+		a.retrying = false
+		a.nextRetry = time.Time{}
+		a.offset = 0
+		s.setGuardianAlert(a)
+		res.Alert = true
+		return res
+	}
+	if !a.lastAttempt.IsZero() && now.Before(a.nextRetry) {
+		a.retrying = true
+		s.setGuardianAlert(a)
+		res.Alert = true
+		return res
+	}
+
+	// Publish the next scheduled attempt before probing: the cadence is one
+	// attempt per 60 seconds measured from its start, and a successful attempt
+	// clears the whole state below. Keeping the retry time visible during the
+	// attempt makes status honest instead of briefly reporting "no retry".
+	a.retrying = true
+	a.lastAttempt = now
+	a.nextRetry = now.Add(guardianRetryInterval)
+	s.setGuardianAlert(a)
+	res.Attempted = true
+	total := len(batch)
+	batch = guardianRotate(batch, a.offset)
+	res.Probed = s.guardianRecover(ctx, snap, batch)
+	if total > 0 {
+		a.offset = (a.offset + res.Probed) % total
+	}
+
+	after := s.Snapshot()
+	if !guardianMode(after.State.Mode) {
+		// A mode change during the attempt wins: no more probing, selection or
+		// alert state is allowed.
+		s.clearGuardianAlert()
+		return res
+	}
+	afterNow := s.now().UTC()
+	afterPool := pool.Build(after.State, afterNow)
+	res.Usable = afterPool.Counts().Usable
+	if res.Usable > 0 {
+		s.clearGuardianAlert()
+		res.Reranked = s.guardianRerank(afterNow)
+		s.guardianLog(levelInfo, "guardian.recovered", "usable=%d probed=%d", res.Usable, res.Probed)
+		return res
+	}
+
+	a.lastAttempt = afterNow
+	if len(guardianRecoveryBatch(afterPool, after)) > 0 && s.prober != nil {
+		a.retrying = true
+		if !a.nextRetry.After(afterNow) {
+			// The attempt overran its own cadence; allow the next tick to retry.
+			a.nextRetry = afterNow
+		}
+	} else {
+		a.retrying = false
+		a.nextRetry = time.Time{}
+	}
+	s.setGuardianAlert(a)
+	res.Alert = true
+	s.guardianLog(levelWarning, "guardian.empty", "usable=0 probed=%d retrying=%t", res.Probed, a.retrying)
+	return res
+}
+
+// guardianRecover runs the recovery batch in small chunks and stops as soon as
+// a chunk makes any record usable. The per-probe timeout and the whole-attempt
+// budget are both bounded so the shared loop stays responsive.
+func (s *Service) guardianRecover(ctx context.Context, snap contract.Snapshot, batch []contract.ProbeRequest) int {
+	timeout := time.Duration(snap.Config.Probes.TimeoutMS) * time.Millisecond
+	if timeout <= 0 || timeout > guardianProbeTimeoutCap {
+		timeout = guardianProbeTimeoutCap
+	}
+	budgetCtx, cancel := context.WithTimeout(ctx, guardianRecoveryBudget)
+	defer cancel()
+	probed := 0
+	for len(batch) > 0 && budgetCtx.Err() == nil {
+		if !guardianMode(s.Snapshot().State.Mode) {
+			break
+		}
+		n := guardianProbeChunk
+		if n > len(batch) {
+			n = len(batch)
+		}
+		result := s.prober.RunBatchBounded(budgetCtx, batch[:n], guardianRecoveryBudget, timeout)
+		batch = batch[n:]
+		probed += result.Started
+		s.applyMeasurements(ctx, result.Measurements)
+		if result.Started == 0 {
+			// The budget closed the cycle or admission rejected every request;
+			// another chunk cannot make progress.
+			break
+		}
+		if s.guardianUsable() > 0 {
+			break
+		}
+	}
+	return probed
+}
+
+func (s *Service) guardianUsable() int {
+	snap := s.Snapshot()
+	return pool.Build(snap.State, s.now().UTC()).Counts().Usable
+}
+
+// guardianRerank refreshes the existing automatic selection. It honours the
+// D16 hysteresis and a manual pin, and never touches routing, mode, the engine
+// or the policy version. The management command uses the same call path.
+//
+// The reranker is installed before the probe loop starts and never replaced
+// while it runs, so reading the field directly is safe; taking opMu here would
+// let a restore that holds opMu and waits for this loop deadlock it.
+func (s *Service) guardianRerank(now time.Time) bool {
+	reranker := s.reranker
+	if reranker == nil {
+		return false
+	}
+	if _, err := reranker.Rerank(now); err != nil {
+		return false
+	}
+	return true
+}
+
+func (s *Service) guardianLog(level logLevel, event, format string, args ...any) {
+	if s.logger != nil {
+		s.logger.Logf(level, event, format, args...)
+	}
+}
+
+// guardianRotate starts an attempt at offset so repeated 60s attempts walk the
+// whole probeable list instead of re-probing the same head.
+func guardianRotate(batch []contract.ProbeRequest, offset int) []contract.ProbeRequest {
+	if len(batch) < 2 || offset <= 0 {
+		return batch
+	}
+	offset %= len(batch)
+	out := make([]contract.ProbeRequest, 0, len(batch))
+	out = append(out, batch[offset:]...)
+	out = append(out, batch[:offset]...)
+	return out
+}
+
+// guardianRecoveryBatch builds one honest probe list for the whole probeable
+// pool. Cooling records come first because a successful transport probe clears
+// their cooldown. A sidecar protocol (hysteria2) is never TCP-probed: it is only
+// probed through a configured egress target, and with no target it is left
+// unprobed instead of being falsely cooled (docs/contracts.md §6.1, §6.2).
+func guardianRecoveryBatch(p *pool.Pool, snap contract.Snapshot) []contract.ProbeRequest {
+	var targets []contract.Destination
+	for _, raw := range snap.Config.Probes.Targets {
+		if dst, ok := probes.ParseTarget(raw); ok {
+			targets = append(targets, dst)
+		}
+	}
+	records := append([]contract.Record(nil), p.Records()...)
+	sort.SliceStable(records, func(i, j int) bool {
+		iCooling := records[i].Status == contract.RecordCooling
+		jCooling := records[j].Status == contract.RecordCooling
+		return iCooling && !jCooling
+	})
+	batch := make([]contract.ProbeRequest, 0, len(records))
+	for _, rec := range records {
+		if probes.TransportProbeable(rec) {
+			batch = append(batch, contract.ProbeRequest{
+				Kind: contract.ProbeTransport, Exit: contract.ExitID(rec.ID),
+				Trigger: contract.TriggerRotate,
+			})
+			continue
+		}
+		if !probes.Probeable(rec) || !rec.Protocol.RequiresSidecar() || len(targets) == 0 {
+			continue
+		}
+		for _, dst := range targets {
+			batch = append(batch, contract.ProbeRequest{
+				Kind: contract.ProbeEgress, Exit: contract.ExitID(rec.ID),
+				Destination: dst, Trigger: contract.TriggerRotate,
+				PolicyVersion: snap.State.PolicyVersion,
+			})
+		}
+	}
+	return batch
+}

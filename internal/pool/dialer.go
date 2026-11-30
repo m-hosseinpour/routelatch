@@ -52,6 +52,17 @@ func (d *Dialer) Rerank(now time.Time) (RerankResult, error) {
 	return d.selector.Rerank(snap.State, now)
 }
 
+// Current reports the automatic selector's last exit. It is empty before the
+// first automatic choice and is never the manual pin: a pin lives in
+// state.SelectedExit and Rerank leaves the automatic choice untouched. It is
+// read-only and never changes selection.
+func (d *Dialer) Current() contract.ExitID {
+	if d == nil || d.selector == nil {
+		return ""
+	}
+	return d.selector.Current()
+}
+
 // DialPool implements contract.PoolDialer.
 func (d *Dialer) DialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
 	if d.snapshot == nil || d.dial == nil {

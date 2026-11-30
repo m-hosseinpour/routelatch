@@ -566,6 +566,30 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 // cutoff reduces both. Results are aggregated and reported by the caller in one
 // step; per-cycle state is owned by its single writer.
 func (e *Engine) RunBatch(ctx context.Context, reqs []contract.ProbeRequest) BatchResult {
+	return e.runBatch(ctx, reqs, e.opts.RotationBudget, e.batchTimeout())
+}
+
+// RunBatchBounded is RunBatch with a caller-supplied cycle budget and per-probe
+// timeout. The zero-usable recovery guardian uses it to keep one attempt short
+// instead of the five-minute rotation window; concurrency still comes from the
+// shared health semaphore.
+func (e *Engine) RunBatchBounded(ctx context.Context, reqs []contract.ProbeRequest, budget, timeout time.Duration) BatchResult {
+	if budget <= 0 {
+		budget = e.opts.RotationBudget
+	}
+	if timeout <= 0 {
+		timeout = e.batchTimeout()
+	}
+	return e.runBatch(ctx, reqs, budget, timeout)
+}
+
+// runBatch is the shared body of RunBatch and RunBatchBounded. The cycle budget
+// bounds how long new probes are started: work that cannot fit leaves its record
+// untouched for the next rotation instead of stacking a second cycle. Egress and
+// transport slots are interleaved so a cutoff reduces both. Results are
+// aggregated and reported by the caller in one step; per-cycle state is owned by
+// its single writer.
+func (e *Engine) runBatch(ctx context.Context, reqs []contract.ProbeRequest, budget, timeout time.Duration) BatchResult {
 	if len(reqs) == 0 {
 		return BatchResult{}
 	}
@@ -577,10 +601,9 @@ func (e *Engine) RunBatch(ctx context.Context, reqs []contract.ProbeRequest) Bat
 	if workers > len(order) {
 		workers = len(order)
 	}
-	cycleCtx, cancelCycle := context.WithTimeout(ctx, e.opts.RotationBudget)
+	cycleCtx, cancelCycle := context.WithTimeout(ctx, budget)
 	defer cancelCycle()
-	deadline := e.opts.Clock().Add(e.opts.RotationBudget)
-	timeout := e.batchTimeout()
+	deadline := e.opts.Clock().Add(budget)
 
 	results := make([]Measurement, len(reqs))
 	done := make([]bool, len(reqs))

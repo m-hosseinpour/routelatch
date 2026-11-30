@@ -207,6 +207,14 @@ type Service struct {
 	probeDone   chan struct{}
 	probeCancel context.CancelFunc
 	probeOnce   sync.Once
+	// probeTicks is an optional test seam replacing the 30s ticker. Production
+	// leaves it nil and uses the real ticker.
+	probeTicks <-chan time.Time
+
+	// guardianMu guards the memory-only zero-usable alert. It is never
+	// persisted and never changes policy (docs/contracts.md §2.4).
+	guardianMu sync.Mutex
+	guardian   guardianAlert
 }
 
 // NewService loads the snapshot, builds the initial policy and creates an
@@ -639,13 +647,29 @@ func (s *Service) startProbeLoop() {
 	s.probeStop = make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
+		// One guardian step before the first tick: a process that starts with
+		// zero usable exits must alert and attempt recovery at t0, not 30s later.
+		s.guardianStep(ctx)
+		ticks := s.probeTicks
+		if ticks == nil {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			ticks = ticker.C
+		}
 		for {
 			select {
 			case <-s.probeStop:
 				return
-			case <-ticker.C:
+			case <-ticks:
+				// The guardian runs first: a zero-usable pool must get its
+				// bounded recovery attempt before rotation can occupy the loop.
+				// A long rotation batch must not starve the 60s retry, so normal
+				// rotation is skipped while the guardian alert is active; the
+				// guardian owns probing in that state.
+				step := s.guardianStep(ctx)
+				if step.Alert {
+					continue
+				}
 				reqs := s.prober.Rotate(s.now())
 				if len(reqs) == 0 {
 					continue

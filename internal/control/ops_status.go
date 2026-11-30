@@ -22,11 +22,31 @@ type listenersData struct {
 	SOCKS string `json:"socks"`
 }
 
+type poolAlertData struct {
+	Active bool `json:"active"`
+	// Since is the RFC3339 instant the usable count first reached zero in this
+	// alert episode. It is omitted while the alert is inactive.
+	Since string `json:"since,omitempty"`
+	// Retrying reports that the zero-usable pool still has at least one honest
+	// probe, so a recovery attempt is scheduled or in progress.
+	Retrying bool `json:"retrying"`
+	// NextRetryAt is the next scheduled recovery attempt. It is omitted when no
+	// retry is scheduled, for example when the pool has no probeable record.
+	NextRetryAt string `json:"next_retry_at,omitempty"`
+}
+
 type poolStatusData struct {
 	Total   int `json:"total"`
 	Usable  int `json:"usable"`
 	Healthy int `json:"healthy"`
 	Cooling int `json:"cooling"`
+	// ActiveExit is the exit the pool path uses now: the manual pin when
+	// selected_exit is set, otherwise the automatic selector's current exit.
+	// It is empty before the first automatic choice (docs/contracts.md §2.5).
+	ActiveExit contract.ExitID `json:"active_exit"`
+	// Alert is the zero-usable guardian state. It is active only in
+	// targeted/all-proxy while no exit is usable (docs/contracts.md §2.4).
+	Alert poolAlertData `json:"alert"`
 }
 
 type proofStatusData struct {
@@ -91,6 +111,18 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	p := pool.Build(snap.State, now)
 	counts := p.Counts()
 	resumeRequiresRestart := s.stopped && s.stoppedByThisProcess
+	activeExit := snap.State.SelectedExit
+	if activeExit == "" && s.reranker != nil {
+		activeExit = s.reranker.Current()
+	}
+	alertActive, alertSince, alertNext, alertRetrying := s.guardianStatus(snap.State.Mode, counts.Usable)
+	alert := poolAlertData{Active: alertActive, Retrying: alertRetrying}
+	if alertActive {
+		alert.Since = alertSince.UTC().Format(time.RFC3339)
+		if !alertNext.IsZero() {
+			alert.NextRetryAt = alertNext.UTC().Format(time.RFC3339)
+		}
+	}
 	out := StatusData{
 		Ready:         s.stopped || s.listenersOpen,
 		ListenersOpen: s.listenersOpen,
@@ -98,9 +130,12 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		SelectedExit:          snap.State.SelectedExit,
 		ResumeRequiresRestart: &resumeRequiresRestart,
 		Listeners:             listenersData{HTTP: s.httpAddr, SOCKS: s.socksAddr},
-		Pool:                  poolStatusData{Total: counts.Total, Usable: counts.Usable, Healthy: counts.Healthy, Cooling: counts.Cooling},
-		Diagnostics:           diagnosticsData{Enabled: snap.Config.Diagnostics.Enabled},
-		UDPMode:               effectiveUDPMode(snap.Config.UDPMode),
+		Pool: poolStatusData{
+			Total: counts.Total, Usable: counts.Usable, Healthy: counts.Healthy, Cooling: counts.Cooling,
+			ActiveExit: activeExit, Alert: alert,
+		},
+		Diagnostics: diagnosticsData{Enabled: snap.Config.Diagnostics.Enabled},
+		UDPMode:     effectiveUDPMode(snap.Config.UDPMode),
 	}
 	if s.diag != nil {
 		st := s.diag.Stats()
