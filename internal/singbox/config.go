@@ -85,9 +85,10 @@ type RouteConfig struct {
 	Rules []RouteRule `json:"rules"`
 	Final string      `json:"final"`
 	// DefaultInterface binds every sidecar dial to the physical interface while
-	// TUN coverage is active (docs/contracts.md §10.6). It is RouteLatch's own
-	// value from GenerateOptions, never an imported field; a generated document
-	// without TUN mode omits it.
+	// TUN coverage is active (docs/contracts.md §10.6, §11.5). It applies to the
+	// hysteria2 QUIC/UDP socket as well as TCP, so UDP needs no extra field. It
+	// is RouteLatch's own value from GenerateOptions, never an imported field; a
+	// generated document without TUN mode omits it.
 	DefaultInterface string `json:"default_interface,omitempty"`
 }
 

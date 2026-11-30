@@ -173,11 +173,11 @@ type udpSession struct {
 // VLESS and Trojan go through the pinned core over transports whose stream
 // framing preserves datagrams. SOCKS5 uses the adapter's own UDP ASSOCIATE
 // client so this package can parse the exit's reply and keep the control
-// connection for the flow's lifetime (§11.5). Every other combination is an
-// explicit, documented capability gap handled as blocked_capability
-// (docs/contracts.md §11.5): hysteria2 needs its own sidecar UDP path, HTTP has
-// no UDP, and XHTTP is outside the UDP pilot (D24/D42). A gap is never a silent
-// direct path; the caller decides drop (on-block) or direct fallback
+// connection for the flow's lifetime; hysteria2 reuses that client against the
+// sing-box sidecar's loopback mixed inbound (§11.5). Every other combination is
+// an explicit, documented capability gap handled as blocked_capability:
+// HTTP has no UDP, and XHTTP is outside the UDP pilot (D24/D42). A gap is never
+// a silent direct path; the caller decides drop (on-block) or direct fallback
 // (on-fallback). The caller must not send DNS/53 here: port policy belongs to
 // the router (§11.7).
 func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, error) {
@@ -198,6 +198,7 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 	version := e.version
 	spec, ok := e.exits[req.Exit]
 	open := e.udpOpen
+	sidecar := e.sidecar
 	e.mu.RUnlock()
 
 	if stopped || inst == nil {
@@ -229,6 +230,23 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 	if e.udpCapabilityCache().incapable(spec.exit.ID, target.Port) {
 		return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
 			"the exit is known to refuse UDP for this port")
+	}
+
+	// A hysteria2 exit is carried by the sidecar's loopback mixed inbound. The
+	// TCP path is unchanged; only the datagram path reuses the SOCKS5 UDP
+	// adapter. A missing runtime or tag is not permission to dial direct or to
+	// try another exit (docs/contracts.md §11.5).
+	if spec.sidecar {
+		if sidecar == nil {
+			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+				"the sing-box sidecar is unavailable")
+		}
+		handoff, ok := sidecar.Handoff(spec.exit.Tag)
+		if !ok {
+			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+				"the sing-box sidecar has no handoff for this exit")
+		}
+		return e.openSidecarUDPFlow(ctx, spec, target, handoff)
 	}
 
 	// A SOCKS5 exit is dialed and framed by this package, not the pinned core.
@@ -308,7 +326,10 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 		// gap; a runtime refusal is classified from its reply (§11.5).
 		return ""
 	case contract.ProtocolHysteria2:
-		return "the hysteria2 sidecar UDP path is not implemented"
+		// The sidecar's mixed inbound answers UDP ASSOCIATE and relays the
+		// datagram (proved against the pinned sing-box 1.14.4 binary); the
+		// runtime refuses a flow when that sidecar is absent (§11.5).
+		return ""
 	case contract.ProtocolHTTP:
 		return "HTTP CONNECT has no UDP"
 	default:
@@ -333,6 +354,27 @@ func (e *Engine) udpCapabilityBlocked(exit contract.ExitID, target contract.Dest
 		},
 		Counter:    contract.UDPCounterBlockedCapability,
 		Capability: true,
+	}
+}
+
+// udpCapabilityUnavailable maps a transient local failure (the sidecar process
+// is not running or its inbound refused the association) onto the same
+// blocked_capability counter without claiming the exit itself is incapable: no
+// capability-cache entry is created, so a restarted sidecar is usable again
+// immediately (§11.4). The caller's mode still decides drop (on-block) or
+// direct fallback (on-fallback); this function never routes anywhere.
+func (e *Engine) udpCapabilityUnavailable(exit contract.ExitID, target contract.Destination, message string) error {
+	e.UDPCounters().Add(contract.UDPCounterBlockedCapability, 1)
+	return &UDPFlowError{
+		Failure: &contract.Failure{
+			Kind:        contract.Unsupported,
+			Path:        contract.PathPool,
+			Op:          "engine.udp",
+			Exit:        exit,
+			Destination: target,
+			Message:     message,
+		},
+		Counter: contract.UDPCounterBlockedCapability,
 	}
 }
 

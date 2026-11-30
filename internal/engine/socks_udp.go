@@ -46,8 +46,22 @@ func (r *socksUDPAssociateRefusal) Error() string {
 // adapter.
 func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination) (UDPFlow, error) {
 	rec := spec.record
-	address := net.JoinHostPort(rec.Server, strconv.Itoa(int(rec.Port)))
+	return e.dialSocksUDPFlow(ctx, spec, target,
+		net.JoinHostPort(rec.Server, strconv.Itoa(int(rec.Port))),
+		rec.Credentials.UserID, rec.Credentials.Password, false)
+}
 
+// openSidecarUDPFlow reuses the same UDP ASSOCIATE client for the loopback
+// mixed inbound the sing-box sidecar publishes for one hysteria2 exit
+// (docs/contracts.md §11.5). The sidecar is RouteLatch's own process, so its
+// absence or refusal is not proof that the hysteria2 exit cannot carry UDP:
+// both map to blocked_capability without a capability-cache entry, and a
+// restarted sidecar is usable again immediately.
+func (e *Engine) openSidecarUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, handoff contract.SidecarHandoff) (UDPFlow, error) {
+	return e.dialSocksUDPFlow(ctx, spec, target, handoff.Address, handoff.Username, handoff.Password, true)
+}
+
+func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, address, user, password string, sidecar bool) (UDPFlow, error) {
 	dialCtx := ctx
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -59,6 +73,10 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(dialCtx, "tcp", address)
 	if err != nil {
+		if sidecar {
+			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+				"the sing-box sidecar is unavailable")
+		}
 		return nil, adapterFailure(dialCtx, spec.exit.ID, target, "the exit address could not be reached", err)
 	}
 
@@ -99,7 +117,7 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 		_ = conn.SetDeadline(deadline)
 	}
 
-	bound, err := socksUDPAssociate(conn, spec.exit.ID, rec.Credentials.UserID, rec.Credentials.Password, target)
+	bound, err := socksUDPAssociate(conn, spec.exit.ID, user, password, target)
 	if err != nil {
 		closedByUs := flow.wasClosed()
 		_ = flow.Close()
@@ -108,6 +126,10 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 		}
 		var refusal *socksUDPAssociateRefusal
 		if errors.As(err, &refusal) {
+			if sidecar {
+				return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+					"the sing-box sidecar refused to carry UDP")
+			}
 			e.udpCapabilityCache().markIncapable(spec.exit.ID, target.Port)
 			return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
 				"the exit refused to carry UDP for this port")
@@ -115,6 +137,10 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 		var failure *contract.Failure
 		if errors.As(err, &failure) {
 			return nil, failure
+		}
+		if sidecar {
+			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+				"the sing-box sidecar UDP association failed")
 		}
 		return nil, adapterFailure(dialCtx, spec.exit.ID, target, "the exit SOCKS5 UDP association failed", err)
 	}

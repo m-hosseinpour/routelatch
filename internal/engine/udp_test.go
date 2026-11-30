@@ -36,7 +36,8 @@ func udpTestEngine(t *testing.T, protocol contract.Protocol, transport contract.
 			Port:      443,
 			Status:    contract.RecordUnknown,
 		},
-		exit: Exit{ID: id, Tag: "rl-x-udp"},
+		exit:    Exit{ID: id, Tag: "rl-x-udp"},
+		sidecar: protocol.RequiresSidecar(),
 	}
 	e := &Engine{
 		exits:   map[contract.ExitID]*exitSpec{id: spec},
@@ -220,7 +221,7 @@ func TestUDPStaticGapMatrix(t *testing.T) {
 		{"trojan tls", contract.ProtocolTrojan, contract.TransportTLS, "", 443, false},
 		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, true},
 		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, false},
-		{"hysteria2", contract.ProtocolHysteria2, contract.TransportRaw, "", 443, true},
+		{"hysteria2", contract.ProtocolHysteria2, contract.TransportRaw, "", 443, false},
 		{"http", contract.ProtocolHTTP, contract.TransportRaw, "", 443, true},
 	}
 	for _, tc := range cases {
@@ -262,6 +263,32 @@ func TestUDPVisionUDP443ReachesTheCorePath(t *testing.T) {
 	}
 	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
 		t.Fatalf("blocked_capability = %d, want 0", got)
+	}
+}
+
+func TestUDPHysteria2WithoutSidecarIsBlockedCapability(t *testing.T) {
+	e, id := udpTestEngine(t, contract.ProtocolHysteria2, contract.TransportRaw, "", nil)
+	target := domainTarget("canary-hy2.example", 443)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := e.OpenUDPFlow(ctx, udpFlowRequest(id, target, 1))
+	flowErr := asUDPError(t, err)
+	if flowErr.Failure.Kind != contract.Unsupported || flowErr.Failure.Path != contract.PathPool {
+		t.Fatalf("kind/path = %q/%q", flowErr.Failure.Kind, flowErr.Failure.Path)
+	}
+	if flowErr.Counter != contract.UDPCounterBlockedCapability || flowErr.Capability {
+		t.Fatalf("refusal = %+v, want a transient blocked_capability without a cache claim", flowErr)
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
+		t.Fatalf("blocked_capability = %d, want 1", got)
+	}
+	// A missing sidecar is not proof that the exit cannot carry UDP, so no
+	// capability entry may be created (a restarted sidecar must work again).
+	if e.udpCapabilityCache().entryCount() != 0 {
+		t.Fatalf("a missing sidecar created a capability entry")
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "canary") {
+		t.Fatalf("error leaked the destination: %q", err.Error())
 	}
 }
 
