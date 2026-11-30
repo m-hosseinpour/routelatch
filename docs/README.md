@@ -55,13 +55,20 @@ verdict هر دو `Ready for decision` بود؛ D31 مسیر DNS را «design/c
 `AddRule(shouldAppend=false)`، flush زیر ۵۰۰ms، probe liveness و engine-down
 switch، سقف queue/flow/idle سمت TUN، status/lease، و patch overlay هستهٔ
 pin‌شده (دلیل: محدودیت Go 1.27 برای overlay زیر `GOMODCACHE`)؛ در کانتینر
-ایزوله runtime-verified و بازبینی `Ready with findings` شد. پس UDP از TUN در
-`on-*` proxied و در `off` direct است (نه بلاک سرتاسری)؛ transportها (J-4)،
-نمونهٔ واقعی pool (J-5) و پذیرش A18 (J-6) باز است و **این batch منتشر نشد**.
+ایزوله runtime-verified و بازبینی `Ready with findings` شد. **R16-J-4
+(همان تاریخ)** پوشش transport/exit را اضافه کرد: flow `xtls-rprx-vision-udp443`،
+مسیر UDP ASSOCIATE خروجی SOCKS5، UDP hysteria2 از `mixed` inbound sidecar، و
+matrix runtime VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 و
+۱۲۰۰/۱۴۰۰/۱۴۷۲ (v4) و ۱۴۵۲ (v6)؛ ۱۴۷۳ (runtime) و ۱۴۵۳ (source) `blocked_payload`،
+oversize در `on-fallback` یک‌بار direct و در `on-block` بدون تلاش drop، و bypass
+seam برای سوکت‌های engine. بازبینی پس از رفع‌ها `Ready with findings` شد. پس UDP از TUN در `on-*`
+proxied و در `off` direct است (نه بلاک سرتاسری)؛ **XHTTP gap، خروجی واقعی
+عمومی/hysteria2 QUIC/UDP-443 واقعی و ۱۴۵۳/۱۵۰۰ IPv6 آزمون‌نشده‌اند** و نمونهٔ
+واقعی pool (J-5) و پذیرش A18 (J-6) باز است؛ **این batch منتشر نشد**.
 **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN همهٔ UDP غیرDNS را مستقیم
 می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛ محدودیت‌ها block/drop) و
 `on-fallback` (محدودیت‌ها direct؛ قطع engine هم UDP را مستقیم می‌برد). TCP
-همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پیاده‌سازی در R16-J-4..J-6 و
+همیشه fail-closed؛ DNS/53 و local/LAN مستقیم. ادامهٔ پذیرش در R16-J-5..J-6 و
 جلسه‌های جدا است. R16-I-1 (DNS) همچنان شروع‌نشده است و DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و

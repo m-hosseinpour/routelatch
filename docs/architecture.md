@@ -334,11 +334,13 @@ TUN در D29 (۲۰۲۶-۱۱-۲۶) از «مرحلهٔ بعدی مبهم» به �
 شد و طراحی آن در §۹ آمده است. UDP از pool در D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ pilot
 opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` نوشته شد؛ D44 سه‌حالت
 `udp_mode` را تعریف کرد (`on-block` پیش‌فرض، `on-fallback`، `off`)؛ R16-J-2 در
-۲۰۲۶-۱۱-۲۹ مسیر UDP را در engine/frontend و R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN،
-`tun.configure` و flush را پیاده کرد (شاهد runtime در
-`spike/tun/R16-J-3-UDP-TUN.md`). رفتار **منتشرشدهٔ v1.4.0** همچنان UDP غیرDNS را
-بلاک می‌کند؛ در source، UDP روی listener SOCKS و مسیر TUN برای VLESS plain/XUDP
-و Trojan سرو می‌شود و در `off` مستقیم است. در R16-C سرویس جداگانهٔ TUN
+۲۰۲۶-۱۱-۲۹ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN،
+`tun.configure` و flush، و R16-J-4 transport/exit و ماتریس runtime را پیاده کردند
+(شاهد J-3 در `spike/tun/R16-J-3-UDP-TUN.md`). رفتار **منتشرشدهٔ v1.4.0** همچنان
+UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و مسیر TUN برای
+VLESS (plain/XUDP و Vision `-udp443`)، Trojan، SOCKS5 و hysteria2 سرو می‌شود،
+`raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP همچنان gap
+است و در `off` مسیر مستقیم است. در R16-C سرویس جداگانهٔ TUN
 (`internal/tun` و `__tun-service`) با lifecycle، lease، control socket و seam
 interface فیزیکی، در R16-D اتصال engine/bypass، در R16-E سطح CLI
 (`tun status|on|off` و `tun setup|uninstall`)، در R16-F زیرمنوی Coverage و
@@ -444,10 +446,44 @@ flow را حمل کند block/drop می‌شود؛ در `on-fallback` همان f
 fail-closed می‌ماند؛ در `on-block` قطع کامل engine برای UDP هم fail-closed است
 و در `on-fallback` TUN مسیر direct را می‌گیرد.
 health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability فقط در حافظه و
-کران‌دار است. R16-J-2 مسیر SOCKS/engine و R16-J-3 مسیر TUN را پیاده کردند؛
-patch dispatcher تأخیر sniff UDP را حذف کرد و patch استک سقف flow/queue/idle و
-flush را اعمال می‌کند. A17 برای ترافیک غیرUDP دست‌نخورده است، ولی A18 (pilot
-UDP) هنوز پذیرفته نشده و transportها/نمونهٔ pool واقعی در J-4/J-5 باز است.
+کران‌دار است. R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN و R16-J-4
+transport/exit را پیاده کردند؛ patch dispatcher تأخیر sniff UDP را حذف کرد و
+patch استک سقف flow/queue/idle و flush را اعمال می‌کند. A17 برای ترافیک غیرUDP
+دست‌نخورده است، ولی A18 (pilot UDP) هنوز پذیرفته نشده و نمونهٔ واقعی pool
+(J-5) و soak/پذیرش نهایی (J-6) باز است.
+
+**UDP transport/exit (R16-J-4).** importer و engine برای VLESS فقط سه flow
+خالی، `xtls-rprx-vision` و `xtls-rprx-vision-udp443` را می‌پذیرند؛ هر flow دیگر
+و هر flow روی Trojan/SOCKS5/hysteria2 رد می‌شود. VLESS (plain/XUDP) و Trojan
+datagram را روی stream transportهای `raw`/`tls`/`ws`/`grpc` حمل می‌کنند و
+matrix runtime با IPv4/IPv6 و ۱۲۰۰/۱۴۰۰/۱۴۷۲/۱۴۵۲B عبور کرده است. Vision
+`-udp443` روی TLS عبور کرده، ولی bind واقعی پورت 443 برای کاربر غیرroot ممکن
+نبود؛ خود UDP/443 فقط config/source-inferred است. XHTTP خارج از pilot و تنها
+gap transportی است (Vision ساده/443 جدا gap می‌ماند). خروجی SOCKS5 با adapter خودمان یک UDP ASSOCIATE واقعی باز
+می‌کند: کانال کنترل تا پایان flow می‌ماند، BND wildcard با آدرس سرور جایگزین
+می‌شود و RSV/FRAG/ATYP خودمان framing می‌شود. hysteria2 همان کلاینت را روی
+`mixed` inbound لوپ‌بک sidecar استفاده می‌کند؛ نبود runtime یا refusal/timeout
+sidecar به `blocked_capability` بدون entry کش map می‌شود. فقط refusal صریح
+SOCKS5 (`0x02` ruleset denial، `0x07` unsupported، `0x08` ATYP unsupported) کش
+incapability می‌سازد؛ کدهای گذرا `exit_unreachable` می‌مانند.
+
+**payload/MTU policy (R16-J-4).** سقف pool همان ۱۴۷۲ IPv4/۱۴۵۲ IPv6 است و
+engine بزرگ‌تر از آن را با `blocked_payload` رد می‌کند (۱۴۷۳ runtime؛ ۱۴۵۳ با
+همان شاخهٔ family در source). در `on-fallback` یک تلاش direct با
+`policy_fallbacks` و `udp_direct_fallback` انجام می‌شود و اگر direct هم رد کند
+دقیقاً یک‌بار drop و شمارش می‌شود؛ `on-block` هیچ تلاشی نمی‌کند. مسیر direct
+عادی (LAN و DNS/EDNS0) سقف ۱۴۷۲/۱۴۵۲ ندارد تا datagram بزرگ LAN/DNS قابل‌تحویل
+بماند؛ فقط flowی که قبلاً fallback شده سخت‌بند همان سقف است. cancellation
+(سوییچ mode/sweep/Stop) هیچ شمارنده یا هشداری نمی‌سازد، حتی برای flow در حال
+اجرا و مسیر sidecar.
+
+**bypass socketهای engine (R16-J-4).** engine یک egress controller مشترک
+می‌گیرد و علاوه بر dialهای core، dial کنترل SOCKS5 UDP، سوکت relay غیرلوپ‌بک و
+dial موجود SOCKS5 CONNECT را زیر TUN به interface فیزیکی bind می‌کند؛ ترافیک
+لوپ‌بک sidecar (hysteria2) مستثناست تا به inbound محلی برسد و مسیر QUIC خود
+sidecar همچنان از `default_interface` سطح route بیرون TUN می‌ماند. این bind از طریق
+همان seam و با `SO_BINDTODEVICE` بررسی شده است، نه در یک اجرای TUN واقعی؛ این
+محدودیت در checkهای J-4 ثبت است.
 
 **UDP route/configure/flush (R16-J-3).** document ثابت TUN یک outbound
 `rl-tun-udp-direct` (freedom روی interface فیزیکی) را از شروع core دارد، بنابراین
@@ -494,11 +530,12 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 مسیر DNS را از pool/مستقیم عوض می‌کند، جدا از mode و سایر ترافیک؛ تا verdict
 آن، DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به pilot جداگانهٔ
 opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش را نوشت.
-R16-J-2 مسیر SOCKS/engine و R16-J-3 مسیر TUN/configure/flush را پیاده کردند؛
-transportها در J-4، نمونهٔ pool در J-5 و پذیرش A18 در J-6 باقی است؛ تا آن زمان
-ادعای پوشش کامل UDP مجاز نیست و رفتار **منتشرشده** همان بلاک فاز اول است. D44
-`on-block` را پیش‌فرض می‌کند. هیچ‌کدام بدون قرارداد/acceptance جدید پیاده
-نمی‌شوند و D29 را برای فاز اول تغییر نمی‌دهند.
+R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4
+transport/exit + ماتریس runtime را پیاده کردند؛ نمونهٔ pool در J-5 و پذیرش A18
+در J-6 باقی است؛ تا آن زمان ادعای پوشش کامل UDP مجاز نیست و رفتار
+**منتشرشده** همان بلاک فاز اول است. D44 `on-block` را پیش‌فرض می‌کند. هیچ‌کدام
+بدون قرارداد/acceptance جدید پیاده نمی‌شوند و D29 را برای فاز اول تغییر
+نمی‌دهند.
 
 **IPv6.** TUN دو-stack است و routeهای `::/1` و `8000::/1` هم به TUN می‌روند تا
 نشت IPv6 نباشد. gatewayهای غیرقابل‌مسیریابی (IPv4 benchmarking و ULA) انتخاب

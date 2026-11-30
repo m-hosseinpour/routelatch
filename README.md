@@ -586,17 +586,24 @@ other software.
 - **UDP pilot is source-only and not fully covered.** In `on-block` (the
   default) and `on-fallback`, SOCKS5 `UDP ASSOCIATE` and the TUN UDP route are
   served by a controlled relay that applies the same approved-destination
-  policy for outbounds that carry UDP (currently VLESS plain/XUDP and Trojan),
-  with per-flow caps, a TUN-side cap of 1024 source flows, 64 queued
-  datagrams per flow and a 120-second idle timeout (capped drops are counted),
-  1472/1452-byte payload limits and an ECH-aware QUIC sniff;
+  policy for outbounds that carry UDP: VLESS (plain/XUDP, and Vision with the
+  `xtls-rprx-vision-udp443` flow), Trojan, SOCKS5 exit nodes (through their own
+  UDP ASSOCIATE adapter), and hysteria2 through the local sing-box sidecar's
+  `mixed` inbound. VLESS and Trojan carry UDP over `raw`, `tls`, `ws` and
+  `grpc` on IPv4 and IPv6 in the loopback runtime matrix; `xhttp` remains a
+  documented capability gap, and plain Vision on port 443 stays a gap
+  unless the `-udp443` flow is present. The relay has per-flow caps, a TUN-side
+  cap of 1024 source flows, 64 queued datagrams per flow and a 120-second idle
+  timeout (capped drops are counted), 1472/1452-byte pool payload limits
+  (ordinary direct LAN/DNS paths are not capped), and an ECH-aware QUIC sniff;
   limitations block and count in `on-block` and fall back to direct in
   `on-fallback`. `udp_mode=off` refuses `UDP ASSOCIATE` with `0x07` and sends
   TUN UDP direct; `BIND` is always refused. Still unverified or unimplemented:
-  the SOCKS5/hysteria2/VLESS-Vision exit runtime matrix and payload sizes
-  (R16-J-4), a real-pool sample (R16-J-5), and final A18 acceptance/soak
-  (R16-J-6). This pilot is source-only: it is not released and A18 is not
-  accepted.
+  real public exits, a real hysteria2/QUIC outbound, a real privileged
+  UDP/443 bind, XHTTP, IPv6 1453/1500 and later-datagram oversize, `ws`/`grpc`
+  combined with TLS, a real-pool sample (R16-J-5), and final A18 acceptance/soak
+  (R16-J-6). This pilot is source-only: this batch is not released and A18 is
+  not accepted.
 - **No system DNS change** and no fake DNS.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
@@ -608,11 +615,12 @@ other software.
   (D29/R16, v1.2.0+) sits on top of the existing modes rather than adding a
   fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is proxied in
   `on-block`/`on-fallback` (direct in `on-fallback` when the engine is down) and
-  direct in `off`; it is not covered for the full transport/exit matrix yet
-  (R16-J-4) and is not part of the released v1.4.0 behaviour, which still blocks
-  non-DNS UDP (A18 not accepted). DNS-through-pool remains separate design work
-  (D30/R16-I-1) with its own independent switch and will not silently change the
-  routing mode.
+  direct in `off`; the loopback matrix proves VLESS/Trojan over `raw`, `tls`,
+  `ws` and `grpc`, plus SOCKS5 and hysteria2 sidecar UDP, but XHTTP and real
+  public exits remain outside that evidence (R16-J-5) and it is not part of the
+  released v1.4.0 behaviour, which still blocks non-DNS UDP (A18 not accepted).
+  DNS-through-pool remains separate design work (D30/R16-I-1) with its own
+  independent switch and will not silently change the routing mode.
 
 ## Verified status
 
@@ -620,11 +628,12 @@ The current acceptance suite
 ([`internal/acceptance/`](internal/acceptance/README.md)) drives the shipped
 binary as a real process against loopback-only fixture exits and peers. The
 2026-11-28 run on that revision printed **274 PASS, 0 FAIL and 15 NOTE in about
-117 s**; after R16-J-3 the full `go test -count=1 ./...` suite (including the
-acceptance run, about 117–118 s) was green again on 2026-11-30, together with
-`go build ./...`, `go vet ./...`, `gofmt -l internal cmd`,
-`go test -race -count=1 ./internal/tun ./internal/control` and the gated TUN
-matrix at `-count=2`. NOTE means a gated or impossible check, not a pass; the
+117 s**; after R16-J-4 the full `go test -count=1 ./...` suite (including the
+acceptance run, about 118–124 s) was green in each round, together with
+`go build ./...`, `go vet ./...`, `gofmt -l`,
+`go test -count=1 -race ./internal/engine ./internal/frontend ./internal/control`
+and the real-sidecar test when `dist/singbox` is present (it skips cleanly
+otherwise). NOTE means a gated or impossible check, not a pass; the
 gated tests stay skipped unless a real desktop or authorized user-manager check
 is enabled.
 
@@ -723,15 +732,16 @@ Three different kinds of gap are kept separate:
   general mux are unsupported by the product; the UDP pilot only allows XUDP on
   its own UDP path. XHTTP over h3/QUIC is still excluded. Windows and GUI are
   later milestones that need a new decision; UDP is a post-v1 pilot
-  (D42/D44/R16-J), implemented at the SOCKS/engine and TUN levels in this source
-  revision. TUN coverage was moved from "undefined later milestone" to the
+  (D42/D44/R16-J), implemented at the SOCKS/engine, TUN and transport/exit
+  levels in this source revision. TUN coverage was moved from "undefined later milestone" to the
   post-v1 R16 plan (D29) in 2026-11-26; its service, engine connection, CLI,
   tray surface and privileged setup are implemented in this source revision and
   shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
   and remains in the current v1.4.0 release (id `461570166`).
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
-  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks the
-  J-4 transport/exit matrix, J-5 real-pool evidence and J-6 A18 acceptance, and
+  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks
+  real public-exit evidence (J-5) and J-6 A18 acceptance; the J-4 loopback
+  transport/payload matrix is implemented and proven in source, and this batch
   is not in the released artifacts.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**

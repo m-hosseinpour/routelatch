@@ -189,8 +189,9 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
    جدا (R16-I/J) دارند؛ DNS یک switch مستقل خواهد داشت. D32 UDP را به pilot
    opt-in و D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ آن را تعیین کرد؛ R16-J-1 قرارداد/پذیرش را
    نوشت، R16-J-2 (۲۰۲۶-۱۱-۲۹) مسیر UDP را در engine/frontend پیاده کرد و
-   R16-J-3 (۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush را پیاده کرد؛
-   R16-J-4..J-6 (transportها، نمونهٔ pool، A18) باز است. DNS capture/
+   R16-J-3 (۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush را پیاده کرد و
+   R16-J-4 (همان تاریخ) transport/exit و ماتریس runtime را پیاده/اثبات کرد؛
+   R16-J-5..J-6 (نمونهٔ pool، A18) باز است. DNS capture/
    FakeDNS، per-app coverage و پایان pilot UDP همچنان مرحلهٔ جدا می‌خواهند.
    وجود TUN در Xray اثبات تکمیل R16 نیست؛ R16-A دروازه است. سیاست **منتشرشدهٔ**
    v1 همچنان no-UDP/QUIC است (`requirements.md` بخش «امنیت و موارد خارج از
@@ -217,7 +218,7 @@ R15 (سطح کنترل tray) یک capability پس از v1 است که در بخ�
 | A10/A11 | T5/T6، CLI/menu/launcher/desktop recovery در T7 |
 | A16 | R15، سطح کنترل tray: نگاشت actionها، اجرای تک‌کلیکی (D33)، pagination، حالت unavailable/stopped، sanitize/D21، restart و Quit/restore؛ check نهایی در R15-H |
 | A17 | R16، پوشش TUN: helper/setup، dual-stack، TCP→router/pool، sniffing، DNS مستقیم/UDP غیرDNS طبق `udp_mode` (محدودیت‌ها در `on-block`)، fail-closed، persistence، tray/icon، D21؛ check نهایی در R16-A/H و `contracts.md §۱۰.۸` |
-| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine و J-3 مسیر TUN/`tun.configure`/flush را پیاده کردند؛ transportها (J-4)، نمونهٔ واقعی pool (J-5) و پذیرش نهایی (J-6) باز است |
+| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ نمونهٔ واقعی pool (J-5) و پذیرش نهایی/soak (J-6) باز است |
 | A14 | **مجوز/ممیزی/بسته (R3+R8):** Apache-2.0، ممیزی ۶۸ ماژول، بستهٔ release با checksum و source offer؛ طبق تصمیم کاربر بررسی رسمی نام لازم نیست، ایمیل committer قابل‌انتشار است، و push مجاز است — ./release-readiness.md |
 
 DNS-through-pool (D30/R16-I-1) عمداً معیار A جدا ندارد؛ تحقیق آن انجام شده ولی
@@ -239,99 +240,73 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۱-۳۰): R16-J-3 — مسیر UDP در TUN، `tun.configure` و flush
-انجام شد و در یک کانتینر ایزوله runtime-verified است؛ A18 همچنان پذیرفته نشده
-است.** روی `e86eaca` پنج commit (`aa5cd5d` overlay/patch build، `7973089`
-`tun.configure`/route swap، `0a01255` liveness/engine-down/lease/status، `5b40d34`
-شاهد گیت‌شدهٔ کانتینر و `4cd5abe` رفع بازبینی) ثبت شد. J-2 (مسیر SOCKS/engine،
-commits `c3647d9`/`4fa948a`/`7d0efab`/`b533608`/`7c2c1f5`) از قبل انجام و
-`Ready` بود؛ جزئیات J-2 در تاریخ همان بخش باقی است.
+**کار جاری (۲۰۲۶-۱۱-۳۰): R16-J-4 — پوشش transport/exit و ماتریس runtime
+انجام شد؛ بازبینی پس از رفع‌ها `Ready with findings` است و A18 همچنان پذیرفته
+نشده است.** روی `61e40f3` پنج commit ثبت شد: `645ed0b` (پذیرش flow
+`xtls-rprx-vision-udp443` در importer/engine)، `d1d4b55` (مسیر UDP خروجی
+SOCKS5)، `7fbdc23` (مسیر UDP hysteria2 از `mixed` inbound sidecar)، `ed1d125`
+(ماتریس transport و لبه‌های payload) و `872bc17` (رفع یافته‌های بازبینی).
+J-2/J-3 و شاهدهایشان در بخش‌های خود باقی‌اند.
 
-- **build/patch overlay:** core pin‌شده دیگر بدون patch نمی‌سازد. Go 1.27 جایگزینی
-  overlay برای فایلی زیر `GOMODCACHE` را رد می‌کند، پس `scripts/xray-overlay.sh`
-  ماژول pin‌شده را resolve/دانلود می‌کند، یک‌بار در `.build/xray-core/<version>/`
-  (git-ignored) کپی می‌کند و `overlay.mod`/`overlay.sum`/`overlay.json` گذرا
-  می‌سازد؛ فایل‌های patch‌شده فقط زیر `patches/xray-core/<version>/` می‌مانند.
-  `scripts/build.sh`، هر دو workflow CI، build محصول در acceptance و PR template
-  از همین overlay استفاده می‌کنند. `go.mod`/`go.sum` مخزن تغییر نمی‌کنند و
-  `replace` فقط در modfile تولیدشده است. compile guard در
-  `internal/tun/patch_guard.go` به marker پکیج patch‌شده ارجاع می‌دهد، پس یک
-  `go build` ساده **عمداً** شکست می‌خورد، نه اینکه core بدون patch را بی‌صدا
-  بسازد. فایل‌های patch‌شده MPL-2.0 می‌مانند (بند انتشار/مجوز پایین).
-- **hunkهای patch‌شده:** flush کران‌دار `udpConns` منبع‌محور (generation counter،
-  آزادکردن bufferهای صف‌شده، برگرداندن تعداد)، metrics صادرشدهٔ UDP، صف ۶۴،
-  سقف ۱۰۲۴ flow، احترام به idle ۱۲۰s + reaper، flush هنگام shutdown، بستن device
-  TUN پیش از stack تا datagram پس از shutdown flow نسازد، رد sniff UDP در
-  dispatcher (TCP `http,tls` بدون تغییر؛ انتظار ~۲۰۰ms حذف شد)، و شمارندهٔ
-  process-global drop UDP در blackhole. این شمارنده تحت فرض یک core/یک document
-  TUN در هر process معتبر است (AGENTS.md) و بدون مقصد است (D21).
-- **`tun.configure`:** request `{cmd:configure,udp_mode}`؛ سرویس مجموعهٔ rule ثابت
-  را برای mode بازتولید می‌کند (`off` → `rl-tun-udp-direct` با آزادی interface
-  فیزیکی، `on-block`/`on-fallback` → `rl-tun-socks`)، با
-  `AddRule(shouldAppend=false)` هستهٔ pin‌شده اتمیک جایگزین می‌کند و سپس flowهای
-  UDP را زیر سقف ۵۰۰ms flush و `flushed_flows` را می‌شمارد. flush شکست‌خورده یا
-  خارج از بودجه، route را rollback می‌کند و `mismatch` می‌گذارد، نه ادعای
-  applied؛ helper قدیمی `unsupported` می‌گیرد و هرگز direct جعلی نمی‌گوید.
-  outbound direct از شروع core در document هست تا هیچ switchی restart نخواهد.
-  `config set udp_mode` پیش از persist سرویس TUN را configure می‌کند و
-  startup/adoption وقتی config و lease فرق دارند configure می‌فرستد.
-- **liveness/failover:** probe = TCP connect به آدرس SOCKS لوپ‌بک + handshake
-  SOCKS5 UDP ASSOCIATE بدون datagram، فقط وقتی پوشش روشن و mode ≠ `off` است و
-  از registry/caps/D13 مستثناست؛ دو شکست/بازیابی متوالی با فاصلهٔ ~۵۰۰ms و
-  timeout ۴۰۰ms. engine-down: `on-fallback` به route direct و `on-block` به
-  blackhole (`rl-block`؛ drop + شمارش، هرگز direct) سوییچ می‌کند.
-  `udp_last{route,since,switches}` و ring کران‌دار
-  `engine_down{since,until?,route,count}` (۶۴ entry، prune تاریخچهٔ قدیمی‌تر از
-  ۲۴h، جدیدترین همیشه نگه داشته می‌شود تا count یکنوا بماند) در lease هستند و از
-  restart سرویس/engine جان سالم به در می‌برند.
-- **status:** `tun.status` شکل `{tun, warnings, udp_counters}` را برمی‌گرداند؛
-  `tun` فیلدهای `udp_mode`، `udp_desired`، `udp_state`
-  (`applied|applying|mismatch`)، `udp_applied_route`، `udp_last`، `engine_down`
-  را دارد و `udp` مسیر خام شناخته‌شده است. شمارنده‌های TUN-owned
-  (`blocked_engine_down`، `flushed_flows`، `dropped_caps`) در
-  `status.udp_counters` ادغام می‌شوند و وقتی owner در دسترس نیست `null`اند.
-  TUN off/unavailable/error همیشه سه‌گانهٔ `blocked`/`unknown`/`mismatch` را
-  گزارش می‌کنند؛ `starting` مقدار `applying` و `stopped` هیچ ادعایی نمی‌کند.
-- **شاهد runtime (کانتینر ایزولهٔ privileged، Docker 29.10.1، Ubuntu 26.04،
-  kernel 7.0.0-44، core/TUN/engine واقعی + exit VLESS fixture):** در `on-block`
-  IP تأییدشده و QUIC SNI تأییدشده در ~۲ms به exit pool رسیدند؛ SIGKILL engine →
-  blackhole در ۶۴۳٫۷ms (تکرار ۵۹۷٫۸/۶۲۳٫۸)، ۳ datagram drop،
-  `blocked_engine_down=3`، و اولین status پس از restart
-  `tun.udp=blocked` + `tun_udp_blocked` داد و سپس proxied بازیابی شد؛ `off`:
-  `tun.udp=direct` + `udp_direct`، SOCKS `0x07`، میانهٔ اولین datagram غیرQUIC
-  ۰٫۷۲۲ms (تکرار ۰٫۵۳۴/۰٫۷۰۵) و DNS/53 ۰٫۵۶۹ms؛ `on-fallback`: kill → direct در
-  ۹۷۶٫۰ms (تکرار ۹۷۳٫۳/۹۹۴٫۳)، `udp_direct_engine_down` و پنجرهٔ visible، پنجرهٔ
-  `count=3` از SIGKILL/restart سرویس TUN جان سالم برد، بازیابی proxied شد و
-  `flushed_flows=18`؛ DNS با engine مرده مستقیم ماند و `/etc/resolv.conf` تغییر
-  نکرد. شاهد: `spike/tun/R16-J-3-UDP-TUN.md` و
-  `spike/tun/evidence/r16j3-2026-11-30/`.
-- **به‌تعویق/آزمون‌نشده در J-3:** ماتریس transport/exit (SOCKS5، hysteria2،
-  Vision-443، TLS/WS/gRPC) و اندازه‌های payload در R16-J-4؛ نمونهٔ واقعی pool در
-  R16-J-5؛ پذیرش A18/soak/D21 نهایی در R16-J-6. در همین J-3، ردیف‌های ۱/۴/۱۸
-  (fallback per-flow و `blocked_pool`/`blocked_capability`/`blocked_payload`)،
-  ردیف ۵ (ECH/Initial تقسیم‌شده از TUN)، ردیف ۷ (pool مرده)، ردیف‌های ۱۵/۱۷،
-  `tun off/on` با flow فعال UDP، پنجرهٔ fail-open با UDP در جریان، و سنجش عددی
-  سقف `applying` ≤۵۰۰ms آزمون/ادعا نشده‌اند (configure خیلی داخل سقف تمام شد)؛
-  TCP fail-closed در engine-down رفتار موجود و در suiteهای دیگر پوشش دارد.
-- **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛ `go build ./...`؛
-  `go vet ./...`؛ **`go test -count=1 ./...` همهٔ پکیج‌ها سبز** (acceptance
-  ~۱۱۷–۱۱۸s)؛ `go test -race -count=1 ./internal/tun ./internal/control`؛ ماتریس
-  گیت‌شده با `-count=2` سبز؛ مسیر overlay با `GOMODCACHE` سرد بررسی شد. محیط:
-  Go 1.27.4 کاربری (نه نصب سیستمی) با `GOTOOLCHAIN=local`. **بازبینی مستقل:**
-  verdict اول `Not ready` (تست shape وضعیت `tun` قرمز بود، پس full suite شکست
-  می‌خورد؛ dead-route latch در configure گم می‌شد؛ semantics وضعیت TUN-off؛
-  شکست overlay با cache سرد؛ سه nit)؛ رفع در `4cd5abe`؛ verdict بعدی
-  **`Ready with findings`** و یک nit توضیحی هم رفع شد. مشاهدهٔ غیرمسدودکننده برای
-  ثبت: چون §11.2 برای TUN off مقدار `tun_udp_blocked` را فهرست می‌کند، یک نصب
-  پیش‌فرض بدون TUN تا وقتی پوشش خاموش است و engine روشن است
-  `tun_udp_blocked` + `tun_udp_mode_mismatch` نشان می‌دهد.
-- **رفع ابهام قرارداد:** «بدون switch» در ردیف ۲۰ §11.9 یعنی «بدون switch به
-  direct»؛ در `on-block` swap به `rl-block` همان چیزی است که drop را قابل‌شمارش
-  می‌کند. `dropped_caps` نام شمارندهٔ جدید TUN-owned است.
-- **انتشار:** برای این batch هنوز ریلیزی ساخته نمی‌شود؛ pilot پذیرفته نشده و
-  شاهد J-4/J-5 و A18 (J-6) را ندارد، پس یادداشت‌ها باید قابلیت را ناتمام اعلام
-  کنند. **قدم بعد:** R16-J-4 (پوشش transport/exit و ماتریس runtime)؛ J-5 پس از
-  J-3/J-4 و J-6 آخرین task است.
+- **Vision/flow:** importer و engine دقیقاً سه مقدار خالی، `xtls-rprx-vision` و
+  `xtls-rprx-vision-udp443` را برای VLESS می‌پذیرند؛ هر رشتهٔ دیگر رد می‌شود و
+  Trojan/SOCKS5/hysteria2 همچنان flow را refuse می‌کنند. sanitization بدون تغییر
+  است. UDP/443 برای variant `-udp443` دیگر gap پیش‌دسته نیست؛ Vision ساده روی
+  443 gap می‌ماند.
+- **SOCKS5 exit:** یک مسیر UDP ASSOCIATE سمت کلاینت و متعلق به خود engine (نه
+  handler کتابخانه): کانال کنترل برای طول flow باز می‌ماند، BND wildcard با آدرس
+  سرور جایگزین می‌شود، framing کامل RSV/FRAG/ATYP برای مقصد IP و domain،
+  `FRAG != 0` drop+شمارش، source غیرrelay نادیده گرفته می‌شود، deadlineها واقعی
+  و خطاها redacted هستند. فقط refusalهای صریح `0x02` (ruleset denial)، `0x07`
+  (unsupported) و `0x08` (ATYP unsupported) entry کش capability ۳۰دقیقه‌ای
+  می‌سازند؛ `0x01/0x03/0x04/0x05/0x06` هر تلاش را `exit_unreachable` می‌کنند و
+  entry نمی‌سازند.
+- **hysteria2:** با باینری واقعی pin‌شدهٔ `dist/singbox` 1.14.4 اثبات شد `mixed`
+  inbound sidecar به UDP ASSOCIATE پاسخ می‌دهد و یک datagram را روی direct
+  outbound لوپ‌بک relay می‌کند. UDP hysteria2 حالا از همان inbound و با همان
+  کلاینت UDP SOCKS5 می‌رود؛ handoff TCP بدون تغییر است. نبود runtime، ASSOCIATE
+  ردشده یا timeout به `blocked_capability` بدون entry کش map می‌شود (در
+  `on-block` drop و در `on-fallback` direct صریح). سرور واقعی hysteria2/QUIC
+  همچنان J-5 است. bypass در TUN همان `default_interface` سطح route می‌ماند.
+- **ماتریس transport (runtime، exit child loopback + UDP echo):** VLESS و Trojan
+  روی `raw`، `tls`، `ws` و `grpc`، IPv4 و IPv6، payloadهای 1200/1400/1472 (v4)
+  و 1452 (v6) عبور کردند؛ Vision `-udp443` روی TLS عبور کرد. bind واقعی پورت 443
+  برای کاربر غیرroot ممکن نیست، پس خود UDP/443 فقط config/source-inferred است.
+  XHTTP تنها gap transportی است؛ Vision ساده روی 443 جدا gap می‌ماند.
+- **payload/MTU:** engine 1473/1453 را با `blocked_payload` رد می‌کند (1473
+  runtime؛ 1453 با همان شاخهٔ family در source، بدون تست جدا). تلاش oversize در
+  `on-fallback` یک‌بار direct می‌رود (`policy_fallbacks` + `udp_direct_fallback`)
+  و اگر direct هم refuse کند دقیقاً یک‌بار drop می‌شود؛ `on-block` هیچ تلاشی
+  نمی‌کند. مسیرهای direct عادی (LAN و DNS/EDNS0) دیگر به 1472/1452 محدود نیستند
+  تا datagram بزرگ LAN/DNS قابل‌تحویل بماند؛ فقط flowی که قبلاً fallback شده
+  سخت‌بند 1472/1452 دارد.
+- **bypass:** engine اکنون یک egress controller می‌گیرد و dial کنترل SOCKS5 UDP،
+  سوکت relay غیرلوپ‌بک و dial موجود SOCKS5 CONNECT را زیر TUN به interface
+  فیزیکی bind می‌کند؛ ترافیک لوپ‌بک sidecar مستثناست. `SO_BINDTODEVICE` واقعی زیر
+  TUN زنده از طریق همین seam بررسی شد، نه در یک اجرای TUN واقعی؛ این محدودیت ثبت
+  است.
+- **cancellation:** flow لغوشده هیچ شمارنده/هشداری نمی‌سازد، حتی flow در حال اجرا
+  و مسیر sidecar؛ timeout handshake sidecar به `timeout`/`blocked_pool` map
+  می‌شود، نه `blocked_capability`.
+- **checkهای اجراشده:** `gofmt -l` تمیز؛ `go build ./...`؛ `go vet ./...`؛
+  **`go test -count=1 ./...` سبز در هر دور** (acceptance ~۱۱۸–۱۲۴s)؛
+  `go test -count=1 -race ./internal/engine ./internal/frontend ./internal/control`
+  سبز؛ تست sidecar واقعی وقتی `dist/singbox` موجود است اجرا و در غیر این صورت
+  تمیز skip می‌شود. محیط: Go 1.27.4 کاربری با `GOTOOLCHAIN=local` و overlay
+  build wrapper.
+- **بازبینی مستقل:** verdict اول `Not ready` (مسدودکننده: relay/کنترل SOCKS5 UDP
+  بیرون TUN bind نمی‌شد؛ مهم: کدهای گذرای SOCKS در کش incapability، شمارش دوبارهٔ
+  `blocked_payload`، سقف MTU مستقیم که LAN/DNS را می‌شکست؛ nitها: cancellation و
+  buffer ۶۴KiB). رفع در `872bc17`؛ verdict بعدی **`Ready with findings`** و گارد
+  باقی‌ماندهٔ شمارندهٔ cancellation هم بسته شد. یادداشت باز برای واژه‌نگاری: «رد
+  صریح» در §۱۱.۴ باید بگوید ruleset denial (`0x02`) هم شمرده می‌شود؛ در contracts
+  اصلاح شد.
+- **به‌تعویق/آزمون‌نشده:** خروجی واقعی عمومی، مسیر واقعی hysteria2/QUIC، bind
+  واقعی UDP/443، پوشش XHTTP، 1453/1500 و oversize datagram بعدی روی IPv6، و
+  ترکیب `ws`/`grpc` با TLS همگی J-5/J-6 هستند.
+- **انتشار:** برای این batch هنوز ریلیزی ساخته نمی‌شود؛ شاهد J-5 و A18 (J-6)
+  باقی است و pilot پذیرفته نشده. **قدم بعد:** R16-J-5 (نمونهٔ واقعی pool در مرز
+  D42)؛ سپس J-6 آخرین task و پذیرش A18 است.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۹ (D43/D44 — مدل سه‌حالتی UDP):** کاربر ابتدا
 fallback مستقیم UDP (D43) و سپس مدل سه‌حالتی `udp_mode` (D44) را تأیید کرد:
@@ -352,7 +327,7 @@ Self دست‌نخورده. §۱۱/A18/R-32/R-39 و acceptance بازنویسی 
 نیست)؛ `git diff --check` سبز و تغییرات فقط شش فایل `docs/`. یافته‌های باز
 مادی نداریم. **قدم بعد:** R16-J-2 (engine/frontend) در ۲۰۲۶-۱۱-۲۹ و R16-J-3
 (TUN/configure/flush) در ۲۰۲۶-۱۱-۳۰ انجام شدند («کار جاری»)؛ سپس J-4
-(transport/exit) در جلسهٔ جدا.
+(transport/exit) در جلسهٔ جدا — که در ۲۰۲۶-۱۱-۳۰ انجام شد.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -531,7 +506,7 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; A18 still unaccepted; implementation J-4..J-6 pending)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; A18 still unaccepted; implementation J-5..J-6 pending)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**
@@ -1006,9 +981,10 @@ checks، و گزارش passed/failed/not-run. انتشار فقط طبق `AGENTS
   پوشش حداکثری **تأیید شد**؛ R16-J-2 در همان تاریخ مسیر UDP را در engine و
   frontend پیاده کرد و بازبینی **Ready** گرفت؛ R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN،
   `tun.configure` و flush را پیاده و runtime-verified کرد (جزئیات/checkها در
-  «کار جاری»)؛ **قدم بعد R16-J-4 (transport/exit) است.** R16-I-1 (design/contract
-  برای DNS) همچنان تعریف‌شده و شروع‌نشده است. نمونهٔ واقعی pool فقط در R16-J-5
-  مجاز است.
+  «کار جاری»)؛ R16-J-4 در همان تاریخ transport/exit و ماتریس payload را پیاده و
+  runtime-verified کرد (`Ready with findings`)؛ **قدم بعد R16-J-5 (نمونهٔ واقعی
+  pool) است.** R16-I-1 (design/contract برای DNS) همچنان تعریف‌شده و شروع‌نشده
+  است. نمونهٔ واقعی pool فقط در R16-J-5 مجاز است.
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۷ (R16-H/R-28 post-release — انجام شد؛ v1.2.1 منتشر شد):**
 - **بازبینی پس از انتشار (rev `899b036`):** R-28 off-link از نظر ایمنی PASS بود
@@ -1220,7 +1196,7 @@ loopback، سقف payload ۱۴۷۲/۱۴۵۲، taxonomy خطا پس از پذیر
 «پوشش حداکثری» تأیید کرد؛ این شرط در بند ۱۱.۵ (همهٔ پروتکل‌ها/transportها با
 capability gap مستند) تفسیر و ثبت شده است.
 
-**taskهای پیاده‌سازی UDP (تعریف ۲۰۲۶-۱۱-۲۸؛ R16-J-2 در ۲۰۲۶-۱۱-۲۹ و R16-J-3 در ۲۰۲۶-۱۱-۳۰ انجام شدند؛ J-4 قدم بعد است):**
+**taskهای پیاده‌سازی UDP (تعریف ۲۰۲۶-۱۱-۲۸؛ R16-J-2 در ۲۰۲۶-۱۱-۲۹ و R16-J-3/J-4 در ۲۰۲۶-۱۱-۳۰ انجام شدند؛ J-5 قدم بعد است):**
 
 - **R16-J-2 — مسیر دادهٔ engine و frontend UDP (بدون TUN). انجام شد (۲۰۲۶-۱۱-۲۹؛
   بازبینی `Ready`؛ جزئیات و checkها در «کار جاری»).** UDP ASSOCIATE
@@ -1258,14 +1234,21 @@ capability gap مستند) تفسیر و ثبت شده است.
   **دروازه (گذشت):** J-2؛ اولین datagram غیرQUIC/DNS با میانهٔ ۰٫۷۲ms/۰٫۵۶۹ms
   (<۱۰ms)، QUIC-through-TUN (engine sniff → pool)، TCP sniff بدون رگرسیون،
   **flow فعال از همان source port در `off→on-block`/engine-down/switch-back و
-  دیده‌شدن `flushed_flows`**. **محدودیت باقی:** ماتریس transport/exit و
-  نمونهٔ pool واقعی هنوز J-4/J-5 هستند؛ پنجرهٔ `applying` عددی سنجیده نشد.
-- **R16-J-4 — پوشش transport/exit.** importer/engine برای
-  `xtls-rprx-vision-udp443`، XUDP فقط در مسیر UDP، hysteria2 sidecar UDP،
-  SOCKS5 exit UDP، matrix هر stream transport (`raw`/`tls`/`ws`/`grpc`/`xhttp`)،
-  IPv6، ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B، ۱۴۷۳/۱۵۰۰B تلاش direct، exit ناتوان →
-  `on-block` drop و `on-fallback` direct/capability.
-  **دروازه:** J-2؛ fixture محلی برای هر transport.
+  دیده‌شدن `flushed_flows`**. **محدودیت باقی:** ماتریس transport/exit در J-4
+  انجام شد؛ نمونهٔ pool واقعی هنوز J-5 است؛ پنجرهٔ `applying` عددی سنجیده نشد.
+- **R16-J-4 — پوشش transport/exit. انجام شد (۲۰۲۶-۱۱-۳۰؛ بازبینی `Ready with
+  findings`؛ جزئیات/checkها در «کار جاری»).** importer/engine برای
+  `xtls-rprx-vision-udp443` (فقط سه flow مجاز)، XUDP فقط در مسیر UDP، hysteria2
+  sidecar UDP از `mixed` inbound، SOCKS5 exit UDP با adapter خودمان، و matrix
+  runtime برای VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc`، IPv4/IPv6،
+  ۱۲۰۰/۱۴۰۰/۱۴۷۲ (v4) و ۱۴۵۲B (v6) پیاده/اثبات شد. Vision `-udp443` روی TLS
+  عبور کرد؛ bind واقعی پورت 443 ممکن نشد. ۱۴۷۳ (runtime) و ۱۴۵۳ (source)
+  `blocked_payload` می‌گیرند؛
+  oversize در `on-fallback` یک‌بار direct و در `on-block` بدون تلاش drop می‌شود؛
+  مسیر direct عادی برای LAN/DNS سقف ندارد. exit ناتوان → `on-block` drop و
+  `on-fallback` direct/capability. **دروازه (گذشت):** J-2؛ fixture محلی برای هر
+  transport. **آزمون‌نشده:** XHTTP، UDP/443 واقعی، hysteria2/QUIC واقعی،
+  ۱۴۵۳/۱۵۰۰ و oversize بعدی IPv6، و ترکیب ws/grpc با TLS (J-5/J-6).
 - **R16-J-5 — نمونهٔ واقعی pool (مجاز D42).** ≤۱۰ exit، ≤۳ datagram ساختگی،
   timeout ۲s، هم‌زمانی ۲، data-dir/port اختصاصی، بدون مقصد خصوصی/credential/
   link در evidence؛ نتیجه per-protocol و ID exit. **دروازه:** J-3 و J-4
@@ -1274,10 +1257,10 @@ capability gap مستند) تفسیر و ثبت شده است.
   docs/README، بازبینی مستقل، سپس گیت‌های انتشار `AGENTS.md`. **دروازه:**
   همهٔ موارد قبل (شامل acceptance 1/7/8/9/10/14/20 برای D43/D44،
   engine-down و in-flight flow)؛ **شاهد flush patch و in-flight-flow test در J-3
-  انجام شد ولی بخش per-flow pool و transport هنوز J-4/J-5 است**؛ هر کاهش دامنه
-  صریح و مستند، نه بی‌صدا.
+  و transport/exit runtime matrix در J-4 انجام شد؛ بخش per-flow pool و نمونهٔ
+  واقعی همچنان J-5 است**؛ هر کاهش دامنه صریح و مستند، نه بی‌صدا.
 
-#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-3 انجام شدند، J-4 قدم بعد و بقیه شروع‌نشده)
+#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-4 انجام شدند، J-5 قدم بعد و J-6 شروع‌نشده)
 
 - **R16-I-1 — design/contract سوئیچ DNS (بدون کد).** ورودی‌ها:
   `spike/tun/R16-I-DNS-RESEARCH.md`، D30/D31 و `contracts.md §۱۰`. خروجی یک
@@ -1307,9 +1290,16 @@ capability gap مستند) تفسیر و ثبت شده است.
   route سه‌حالتی، liveness/engine-down، lease/status و patch overlay پیاده شدند؛
   جزئیات/checkها در «کار جاری» و bullet همان task بالا است. **UDP از TUN در
   `on-*` proxied و در `off` direct است** (نه بلاک سرتاسری)؛ A18 پذیرفته نشده است.
-- **R16-J-4..J-6 — ادامهٔ پیاده‌سازی/پذیرش pilot UDP:** در بخش «taskهای
-  پیاده‌سازی UDP» بالا تعریف شده‌اند. **J-4 (transport/exit) قدم بعد است؛**
-  J-5 پس از J-3/J-4 و J-6 آخرین task و پذیرش A18 است.
+- **R16-J-4 — transport/exit و ماتریس runtime: انجام شد (۲۰۲۶-۱۱-۳۰؛ بازبینی
+  `Ready with findings`؛ جزئیات در «کار جاری»).** Vision `-udp443`، SOCKS5 UDP،
+  hysteria2 sidecar، VLESS/Trojan روی raw/tls/ws/grpc برای IPv4/IPv6، سقف
+  payload، bypass seam و cancellation پیاده/اثبات شدند؛ XHTTP تنها gap
+  transportی و Vision ساده/443 جدا gap است و
+  خروجی‌های واقعی/hysteria2 QUIC/UDP-443 واقعی آزمون‌نشده‌اند. **قدم بعد J-5
+  (نمونهٔ واقعی pool) است؛ J-6 آخرین task و پذیرش A18 است.**
+- **R16-J-5..J-6 — ادامهٔ پذیرش pilot UDP:** در بخش «taskهای پیاده‌سازی UDP»
+  بالا تعریف شده‌اند. **J-5 (نمونهٔ واقعی pool) قدم بعد است؛** J-6 آخرین task و
+  پذیرش A18 است.
 - **Verification backlog (باز، شروع‌نشده؛ به‌روزشده ۲۰۲۶-۱۱-۲۸):** Wayland/GNOME،
   دیده‌شدن fail-open در status/آیکن (in-gap calls فقط block/timeout می‌شوند)،
   Login/autostart auto-enable، runtime arm64 (تعویق کاربر)، caveat D21 debug؛
@@ -1322,10 +1312,10 @@ capability gap مستند) تفسیر و ثبت شده است.
   `3616d11`/`9f89518`. H addendum rerun انجام شد (۱۴ PASS / ۲ NOTRUN)؛
   **R-28 off-link و start-limit recovery دیگر باز نیستند** (هر دو PASS؛ warning
   R-28 در `status` دیده می‌شود ولی در `tun status`/tray نه).
-- پیاده‌سازی UDP فقط در R16-J-4..J-6 و با دروازهٔ همان task مجاز است؛ نمونهٔ pool
+- پیاده‌سازی UDP فقط در R16-J-5..J-6 و با دروازهٔ همان task مجاز است؛ نمونهٔ pool
   فقط در R16-J-5 و دقیقاً در مرز D42 (کوچک/خواندنی/ساختگی/بدون دادهٔ خصوصی) مجاز
-  است. رفتار منتشرشدهٔ v1.4.0 (DNS مستقیم و UDP غیرDNS بلاک) با کد J-2/J-3 تغییر
-  نکرده و pilot هنوز منتشر نشده است.
+  است. رفتار منتشرشدهٔ v1.4.0 (DNS مستقیم و UDP غیرDNS بلاک) با کد J-2/J-3/J-4
+  تغییر نکرده و pilot هنوز منتشر نشده است.
 
 #### ترتیب، موازی‌کاری و دروازه‌ها
 
@@ -1342,7 +1332,7 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
                                                                       │
                               ┌───────────────────────────────────────┴──┐
                               ▼                                          ▼
-                       R16-J-3 (TUN، انجام ۲۰۲۶-۱۱-۳۰)    R16-J-4 (transport، قدم بعد)
+                       R16-J-3 (TUN، انجام ۲۰۲۶-۱۱-۳۰)    R16-J-4 (transport، انجام ۲۰۲۶-۱۱-۳۰)
                               └───────────────────┬──────────────────────┘
                                                   ▼
                                           R16-J-5 ──► R16-J-6
@@ -1355,17 +1345,19 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
 - R16-I/J پس از H شروع می‌شوند و **بخشی از A17 نیستند**؛ تحقیق آن‌ها می‌تواند
   از شواهد R16-A استفاده کند. J-1 قرارداد را نوشت، بازبینی و تأیید شد؛ J-2 مسیر
   engine/frontend را پیاده کرد و بازبینی `Ready` گرفت؛ J-3 مسیر TUN/configure/
-  flush را پیاده و runtime-verified کرد (`Ready with findings`)؛ **J-4 قدم بعد
-  است** و J-3/J-4 پیش‌نیاز J-5 هستند؛ J-6 آخرین task است. I-1 مستقل و همچنان
-  شروع‌نشده است.
+  flush را پیاده و runtime-verified کرد (`Ready with findings`)؛ J-4
+  transport/exit و ماتریس payload را پیاده و runtime-verified کرد (`Ready with
+  findings`)؛ **J-5 قدم بعد است** و J-3/J-4 پیش‌نیاز آن بودند؛ J-6 آخرین task
+  است. I-1 مستقل و همچنان شروع‌نشده است.
 - هیچ taskی مجوز نصب واقعی systemd، تغییر شبکه، تست با خروجی عمومی یا انتشار
   نیست؛ این‌ها در R16-A/G/H/I/J با مجوز همان جلسه/محیط انجام می‌شوند. نمونهٔ
   واقعی pool فقط در J-5 و در مرز D42 مجاز است، نه زودتر.
 - اگر R16-A `Blocked` شد، تصمیم D29 باز می‌شود؛ کاهش بی‌صدا (root engine، TUN
   در engine، حذف fail-closed، direct کردن UDP) مجاز نیست. دروازهٔ J-2
-  (sniff/ECH/engine data path) و دروازهٔ J-3 (delay/TUN caps/switch/flush) گذشتند؛
-  اگر دروازهٔ J-4 (transport) شکست بخورد، pilot محدود/بلاک می‌شود و محدودیت صریح
-  ثبت می‌شود، نه ادعای پوشش.
+  (sniff/ECH/engine data path)، دروازهٔ J-3 (delay/TUN caps/switch/flush) و
+  دروازهٔ J-4 (transport/exit و payload matrix) گذشتند؛ اگر دروازهٔ J-5
+  (نمونهٔ واقعی pool) شکست بخورد، pilot محدود/بلاک می‌شود و محدودیت صریح ثبت
+  می‌شود، نه ادعای پوشش.
 
 ### R15 — سطح کنترل tray (تعریف ۲۰۲۶-۱۱-۲۵؛ R15-0 تا R15-H انجام شدند؛ v1.1.0 در ۲۰۲۶-۱۱-۲۶ منتشر شد)
 
@@ -2323,7 +2315,7 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 | انتشار `v1.2.0` | **انجام شد — پوشش TUN opt-in (۲۰۲۶-۱۱-۲۷):** تگ annotated `cda1fe352a2b1144633415f8b3071b2dcf542382` روی `a8ee4d3` (هر دو remote)؛ CI `45984462533` (attempt 2) سبز؛ `Release` `45985695347`؛ Release عمومی id `460485888` با ۱۷ دارایی و body آغازشده با «RouteLatch v1.2.0 — opt-in TUN coverage»؛ بدون draft/prerelease | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 | انتشار `v1.2.1` | **انجام شد — patch هشدار وضعیت R-28 (۲۰۲۶-۱۱-۲۷):** تگ annotated `0361006377656a70af94b4fd40401fadc4c2a7ba` روی `d90e17a` (هر دو remote)؛ CI `46037851906` سبز؛ `Release` `46038540738`؛ Release عمومی id `460876153` با ۱۷ دارایی، بدون draft/prerelease، منتشرشده در ۲۰۲۶-۱۱-۲۷T۱۷:۱۰:۱۱Z و body آغازشده با «RouteLatch v1.2.1 — R-28 status warning»؛ رفع `cd1c848`+`2d4da2a` با شاهد `d36361b`؛ بازبینی مستقل PASS؛ اجرای off-link ۳۶/۰/۰ و H addendum ۱۴/۲ | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 
-**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0` و `v1.2.1` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend و R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush را پیاده کردند؛ **قدم بعد R16-J-4 (transport/exit) است** و J-5/J-6 و R16-I-1 (design-only) باز/شروع‌نشده‌اند.
+**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0` و `v1.2.1` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ **قدم بعد R16-J-5 (نمونهٔ واقعی pool) است** و J-6 و R16-I-1 (design-only) باز/شروع‌نشده‌اند.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
 کارهای باز v1 و محدودیت‌های محیط/مجوز در بخش «تفکیک محدودیت‌ها» فهرست شده‌اند؛
@@ -2559,8 +2551,8 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
 2. وضعیت مرجع (۲۰۲۶-۱۱-۳۰): **`v1.4.0` آخرین ریلیز عمومی است و R1–R15 و
-   R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-3 انجام شده‌اند و
-   R16-J-4 (transport/exit) قدم بعد است؛ R16-I-1 و J-5..J-6 باز/شروع‌نشده‌اند.**
+   R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-4 انجام شده‌اند و
+   R16-J-5 (نمونهٔ واقعی pool) قدم بعد است؛ R16-I-1 و J-6 باز/شروع‌نشده‌اند.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
@@ -2578,9 +2570,11 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت، بازبینی و در ۲۰۲۶-۱۱-۲۹
    تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend پیاده کرد و
    بازبینی `Ready` گرفت؛ R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush را
-   پیاده و runtime-verified کرد (`Ready with findings`؛ جزئیات در «کار جاری»)؛
-   **قدم بعد R16-J-4 (transport/exit) است**؛ R16-I-1 فقط design-only تعریف شده و
-   **شروع نشده است**. implementation
+   پیاده و runtime-verified کرد (`Ready with findings`؛ جزئیات در «کار جاری») و
+   R16-J-4 در همان تاریخ transport/exit و ماتریس payload را پیاده و
+   runtime-verified کرد (`Ready with findings`)؛ **قدم بعد R16-J-5 (نمونهٔ واقعی
+   pool) است**؛ R16-I-1
+   فقط design-only تعریف شده و **شروع نشده است**. implementation
    هر task قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
    `status.resume_requires_restart` و lifecycle restart سطح process را اضافه کرد:
    تگ annotated `7abe9704f66cbcc78fe6340093e8a365324b9407` روی
@@ -2656,10 +2650,10 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    رقابت قفل تست `TestLaunchTrayUnavailable` در `902959f` رفع شد (CI
    `46069056473` سبز)؛
    R16-J-1 قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2
-   همان تاریخ مسیر UDP را در engine/frontend و R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/
-   configure/flush را پیاده کردند؛
-   هیچ کار منتشرشدهٔ باز نمانده است ولی **R16-J-4..J-6 باز است و قدم بعد J-4
-   (transport/exit) است**؛ R16-I-1 (design-only) همچنان شروع‌نشده است.
+   همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/
+   configure/flush و R16-J-4 transport/exit و ماتریس runtime را پیاده کردند؛
+   هیچ کار منتشرشدهٔ باز نمانده است ولی **R16-J-5..J-6 باز است و قدم بعد J-5
+   (نمونهٔ واقعی pool) است**؛ R16-I-1 (design-only) همچنان شروع‌نشده است.
    موارد آزمون‌نشده (Wayland/GNOME،
    اسکرین‌شات، desktop set/restore، autostart، proposal accept/recheck/clear،
    pool remove/test، runtime غیر-amd64، Login/autostart و service
