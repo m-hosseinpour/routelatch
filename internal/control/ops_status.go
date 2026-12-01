@@ -560,10 +560,20 @@ type ConfigPathData struct {
 	Config string `json:"config"`
 	State  string `json:"state"`
 	Socket string `json:"socket"`
+	Log    string `json:"log"`
 }
 
 func (s *Service) configPath() ConfigPathData {
-	return ConfigPathData{Config: SanitizeTerminal(s.paths.Config), State: SanitizeTerminal(s.paths.State), Socket: SanitizeTerminal(s.paths.Socket)}
+	logPath := ""
+	if s.paths.LogDir != "" {
+		logPath = filepath.Join(s.paths.LogDir, "routelatch.log")
+	}
+	return ConfigPathData{
+		Config: SanitizeTerminal(s.paths.Config),
+		State:  SanitizeTerminal(s.paths.State),
+		Socket: SanitizeTerminal(s.paths.Socket),
+		Log:    SanitizeTerminal(logPath),
+	}
 }
 
 func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData, error) {

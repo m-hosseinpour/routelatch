@@ -1463,9 +1463,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 
 | فرمان | `data` (خلاصه) | exitهای ممکن | معادل منو |
 | --- | --- | --- | --- |
-| `run [--headless]` | پیش‌فرض: `pid, listeners, log, already_running?` یا `state/reason`؛ `--headless`: `listeners` در shutdown | 0، 1، 2، 4، 6، 7، 8، 9، 10، 12 | «شروع اپ (tray)» / «شروع headless» |
+| `run [--headless]` | پیش‌فرض: `pid, listeners, log, already_running?` یا `state/reason`؛ `--headless`: `listeners` در shutdown | 0، 1، 2، 4، 6، 7، 8، 9، 10، 12 | «Start app with tray (desktop)» / «Start headless (blocks this menu; Ctrl-C stops)» |
 | `autostart enable\|disable\|status` | `path, enabled, managed, tray_available, pidfd_available, conflict?` | 0، 1، 2، 6، 7 | — |
-| `service install\|uninstall\|status` | `unit, enabled, active, linger, managed, conflict?` | 0، 1، 2، 6، 7، 8، 9، 10، 12 | — |
+| `service install\|uninstall\|status` | `unit, enabled, active, linger, managed, conflict?` | 0، 1، 2، 6، 7، 8، 9، 10، 12 | «سرویس (وضعیت/نصب/حذف)» |
 | `version` (`-v`/`--version`) | `version, commit, build_date` | 0 | — |
 | `help [command [subcommand]]` | — (صفحهٔ help روی stderr؛ `--json` آن را عوض نمی‌کند) | 0، 2 (هدف ناشناخته) | — |
 | `status` (آلیاس `st`) | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,cooling,active_exit,alert{active,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
@@ -1499,6 +1499,11 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `desktop entry install\|status\|remove` | `path, present, managed, exec` | 0، 1، 2، 6 | — |
 | `backup` / `restore <ref>` | `ref{path,schema_version,created_at}` | 0، 3، 6، 10 | «پشتیبان» |
 | `menu` | — | 0، 2، 3 | خودش |
+
+`config path` علاوه بر `config`، `state` و `socket`، کلید افزودهٔ `log` را هم
+برمی‌گرداند: مسیر `log/routelatch.log` زیر state/data همان instance. این یک
+افزودهٔ سازگار در schema 1 است و برای دیدن رخدادها روی VPS همان فایل دنبال
+می‌شود؛ هیچ محتوای لاگ از این op عبور نمی‌کند.
 
 `pool remove <id>` تنها مسیر حذف رکورد است (از جمله رکورد `unsupported` با دلیل
 `engine_record_rejected`)؛ v1 هیچ فرمان حذف آفلاین ندارد.
@@ -1651,8 +1656,40 @@ restore ناامن)، `7` پلتفرم/ویژگی خارج v1، `8` timeout، `9
 منوی huh فقط پوستهٔ همین فرمان‌هاست: هر عمل یک فرمان با همان JSON و همان exit code را
 صدا می‌زند. عمل مخرب (حذف قانون/pool، restore، توقف) تأیید صریح می‌خواهد و
 پیش‌فرض «نه» است. منو هیچ منطق مسیری جدا ندارد. پس از R13 منو باید دو ورودی
-جدا داشته باشد: «Start app (tray)» → `run` و «Start headless (foreground)» →
-`run --headless`؛ نگاشت قدیمی «Start the service» → `run` کافی نیست (A10/A15).
+جدا داشته باشد: «Start app with tray (desktop)» → `run` و «Start headless
+(blocks this menu; Ctrl-C stops)» → `run --headless`؛ نگاشت قدیمی
+«Start the service» → `run` کافی نیست (A10/A15).
+
+**منوی تعاملی ترمینال (۲۰۲۶-۱۲-۰۱، درخواست کاربر برای VPS).** منو دو سطح دارد:
+صفحهٔ اصلی `Status`، گروه‌ها و `Quit` را نشان می‌دهد و هر گروه صفحهٔ فرمان‌های
+خودش را با یک `← Back` دارد. گروه‌ها `Mode & runtime`، `Pool`، `Approved rules`،
+`Proposals`، `Diagnostics`، `Data & config` و (فقط با display) `Desktop` هستند.
+گروه‌بندی فقط نمایشی است و هر ردیف همان `menuCommand` ثابت را صدا می‌زند.
+صفحهٔ اصلی یک خط وضعیت read-only از `status` دارد
+(`RouteLatch · targeted · ready · pool 2/5 usable · 3 conns · TUN on`)؛ اگر
+سرویس در دسترس نباشد `not running — start the service or run --headless` و در
+غیر این صورت `status unavailable` نمایش داده می‌شود؛ این خواندن منو را fail
+نمی‌کند و سقف انتظار کوتاه دارد.
+
+فیلتر از همان اولین کلید فعال است و نیازی به `/` ندارد: تایپ فهرست را محدود
+می‌کند، `↑/↓` حرکت می‌کند، `Enter` انتخاب می‌کند و `Ctrl-C` منو را می‌بندد.
+چون huh ورودی فیلتر را جای عنوان می‌کشد، عنوان/action در خط description و
+کنار راهنمای کلیدها می‌ماند و راهنمای `/ filter` عمداً پنهان است. هر جا شناسه
+لازم است (حذف/تبدیل rule، حذف/انتخاب exit، accept/reject/recheck proposal) منو
+یک فهرست زنده از `rules.list`/`pool.list`/`proposals.list` با همان idها و همان
+برچسب‌های tray می‌سازد و گزینهٔ «Type an id manually…» را هم نگه می‌دارد؛ اگر
+سرویس در دسترس نباشد به ورودی متنی قبلی برمی‌گردد و accept/reject/recheck فقط
+pendingها را نشان می‌دهند. accept/reject/recheck و `pool.select` پیش از اجرا
+تأیید صریح می‌گیرند؛ متن تأیید accept برای `route` و `unroute` متفاوت است
+(unroute یک قاعدهٔ تأییدشده را حذف می‌کند) و recheck فقط route را فهرست
+می‌کند چون unroute شاهد probe ندارد. ردیف pin فعلی و گزینهٔ auto در فهرست
+انتخاب علامت می‌خورند.
+در محیط بدون display
+(`DISPLAY` و `WAYLAND_DISPLAY` خالی؛ SSH/VPS) آیتم `run` (tray) و گروه
+`Desktop` پنهان می‌شوند و `service status|install|uninstall` در
+`Mode & runtime` می‌مانند؛ `run --headless` با برچسب هشدار «blocks this menu»
+ارائه می‌شود. همهٔ برچسب‌های پویا از `SanitizeTerminal` عبور می‌کنند؛ مقدار id
+خام می‌ماند چون فقط به argv می‌رود و رندر نمی‌شود.
 
 **سطح کنترل tray (D28، ۲۰۲۶-۱۱-۲۵؛ controller/model در R15-B و اتصال واقعی deedles در R15-D2 پیاده شدند).** tray child یک
 کلاینت نازک روی همان management socket است و هیچ منطق مسیریابی، pool، rule،

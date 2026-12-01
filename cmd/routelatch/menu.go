@@ -2,7 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/huh"
 
@@ -13,55 +19,82 @@ import (
 // It must state that pending proposals are included (D47).
 const clearAllConfirm = "Clear ALL proposals, including pending ones? Approved rules are not removed."
 
+// Menu groups. The top-level menu shows one row per group (plus Status and
+// Quit); the group screen lists only its own commands. Grouping is presentation
+// only: every item still maps to the same CLI command.
+const (
+	menuGroupRuntime   = "Mode & runtime"
+	menuGroupPool      = "Pool"
+	menuGroupRules     = "Approved rules"
+	menuGroupProposals = "Proposals"
+	menuGroupDiagnose  = "Diagnostics"
+	menuGroupData      = "Data & config"
+	menuGroupDesktop   = "Desktop"
+)
+
+// menuManualChoice is the value of the "type an id" row in a live-list picker.
+// It starts with NUL so it cannot collide with a real rule, exit or proposal id.
+const menuManualChoice = "\x00manual"
+
+// menuBackChoice is the Back row's value. It must not be the empty string: a
+// Select whose bound value starts empty would match that row in Options(), put
+// the cursor on the last line, and scroll the whole list out of view.
+const menuBackChoice = "\x00back"
+
 // menuChoice is one line of the simple menu. It only names a command; the menu
 // has no routing, pool or state logic of its own (docs/contracts.md §7.3).
+// Group is empty for a direct top-level item (Status) and for Quit.
 type menuChoice struct {
+	Group string
 	Key   string
 	Label string
 }
 
 func menuChoices() []menuChoice {
 	return []menuChoice{
-		{"run", "Start app (tray)"},
-		{"run.headless", "Start headless (foreground)"},
-		{"status", "Status"},
-		{"mode", "Change mode"},
-		{"tun", "TUN coverage (system-wide)"},
-		{"udp.status", "UDP status"},
-		{"udp.mode", "UDP mode"},
-		{"rules.list", "List approved destinations"},
-		{"rules.add", "Add an approved destination"},
-		{"rules.set-kind", "Convert a rule kind"},
-		{"rules.remove", "Remove an approved destination"},
-		{"pool.list", "Pool"},
-		{"pool.add", "Add an exit (link or file)"},
-		{"pool.remove", "Remove an exit"},
-		{"pool.refresh", "Refresh the pool"},
-		{"pool.test", "Test the pool"},
-		{"pool.select", "Select an exit"},
-		{"pool.rerank", "Re-rank exits now"},
-		{"import", "Import a source"},
-		{"diagnose", "Diagnose a destination"},
-		{"proposals.list", "Proposals"},
-		{"proposals.accept", "Accept a proposal"},
-		{"proposals.reject", "Reject a proposal"},
-		{"proposals.recheck", "Recheck a proposal"},
-		{"proposals.clear", "Clear decided proposals"},
-		{"proposals.clear_all", "Clear all proposals"},
-		{"config.get", "Show configuration"},
-		{"config.set", "Change a configuration value"},
-		{"config.path", "Show data paths"},
-		{"doctor", "Health check"},
-		{"env", "Show launcher environment"},
-		{"env.status", "Proxy environment status"},
-		{"env.mode", "Change proxy environment mode"},
-		{"exec", "Run an application through the proxy"},
-		{"desktop.status", "Desktop proxy status"},
-		{"desktop.set", "Apply desktop proxy"},
-		{"desktop.restore", "Restore desktop proxy"},
-		{"backup", "Back up state"},
-		{"restore", "Restore a backup"},
-		{"quit", "Quit"},
+		{"", "status", "Status"},
+		{menuGroupRuntime, "mode", "Change mode"},
+		{menuGroupRuntime, "tun", "TUN coverage (system-wide)"},
+		{menuGroupRuntime, "udp.status", "UDP status"},
+		{menuGroupRuntime, "udp.mode", "UDP mode"},
+		{menuGroupRuntime, "run.headless", "Start headless (blocks this menu; Ctrl-C stops)"},
+		{menuGroupRuntime, "run", "Start app with tray (desktop)"},
+		{menuGroupRuntime, "service.status", "Service status (systemd user unit)"},
+		{menuGroupRuntime, "service.install", "Install the systemd user service (VPS)"},
+		{menuGroupRuntime, "service.uninstall", "Uninstall the systemd user service"},
+		{menuGroupPool, "pool.list", "List exits"},
+		{menuGroupPool, "pool.add", "Add an exit (link or file)"},
+		{menuGroupPool, "import", "Import a source"},
+		{menuGroupPool, "pool.refresh", "Refresh the pool"},
+		{menuGroupPool, "pool.test", "Test the pool"},
+		{menuGroupPool, "pool.select", "Select an exit"},
+		{menuGroupPool, "pool.rerank", "Re-rank exits now"},
+		{menuGroupPool, "pool.remove", "Remove an exit"},
+		{menuGroupRules, "rules.list", "List approved destinations"},
+		{menuGroupRules, "rules.add", "Add an approved destination"},
+		{menuGroupRules, "rules.set-kind", "Convert a rule kind"},
+		{menuGroupRules, "rules.remove", "Remove an approved destination"},
+		{menuGroupProposals, "proposals.list", "List proposals"},
+		{menuGroupProposals, "proposals.accept", "Accept a proposal"},
+		{menuGroupProposals, "proposals.reject", "Reject a proposal"},
+		{menuGroupProposals, "proposals.recheck", "Recheck a proposal"},
+		{menuGroupProposals, "proposals.clear", "Clear decided proposals"},
+		{menuGroupProposals, "proposals.clear_all", "Clear all proposals"},
+		{menuGroupDiagnose, "doctor", "Health check"},
+		{menuGroupDiagnose, "diagnose", "Diagnose a destination"},
+		{menuGroupDiagnose, "env.status", "Proxy environment status"},
+		{menuGroupDiagnose, "env.mode", "Change proxy environment mode"},
+		{menuGroupDiagnose, "env", "Show launcher environment"},
+		{menuGroupDiagnose, "exec", "Run an application through the proxy"},
+		{menuGroupData, "config.get", "Show configuration"},
+		{menuGroupData, "config.set", "Change a configuration value"},
+		{menuGroupData, "config.path", "Show data paths"},
+		{menuGroupData, "backup", "Back up state"},
+		{menuGroupData, "restore", "Restore a backup"},
+		{menuGroupDesktop, "desktop.status", "Desktop proxy status"},
+		{menuGroupDesktop, "desktop.set", "Apply desktop proxy"},
+		{menuGroupDesktop, "desktop.restore", "Restore desktop proxy"},
+		{"", "quit", "Quit"},
 	}
 }
 
@@ -149,6 +182,12 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"desktop", "proxy", "set"}, true
 	case "desktop.restore":
 		return []string{"desktop", "proxy", "restore"}, true
+	case "service.status":
+		return []string{"service", "status"}, true
+	case "service.install":
+		return []string{"service", "install"}, true
+	case "service.uninstall":
+		return []string{"service", "uninstall"}, true
 	case "backup":
 		return []string{"backup"}, true
 	case "restore":
@@ -160,29 +199,232 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 	}
 }
 
-func (c *cli) menu(ctx context.Context) int {
-	choices := menuChoices()
-	options := make([]huh.Option[string], 0, len(choices))
-	for _, choice := range choices {
-		options = append(options, huh.NewOption(menuLabel(choice.Label), choice.Key))
-	}
-	for {
-		var selected string
-		err := huh.NewForm(huh.NewGroup(
-			huh.NewSelect[string]().Title("RouteLatch").Options(options...).Value(&selected),
-		)).RunWithContext(ctx)
-		if err != nil {
-			return 0
-		}
-		if selected == "quit" {
-			return 0
-		}
-		args, ok := c.menuArgs(ctx, selected)
-		if !ok {
+// menuGroups returns the group order used by the top-level menu. A group first
+// appears where its first item appears in menuChoices.
+func menuGroups() []string {
+	seen := make(map[string]bool)
+	var groups []string
+	for _, choice := range menuChoices() {
+		if choice.Group == "" || seen[choice.Group] {
 			continue
 		}
-		_ = c.dispatch(ctx, args)
+		seen[choice.Group] = true
+		groups = append(groups, choice.Group)
 	}
+	return groups
+}
+
+// menuGroupChoices returns the visible items of one group.
+func menuGroupChoices(group string) []menuChoice {
+	var choices []menuChoice
+	for _, choice := range menuChoices() {
+		if choice.Group == group && menuChoiceVisible(choice) {
+			choices = append(choices, choice)
+		}
+	}
+	return choices
+}
+
+// menuHeadless reports a session with no desktop to point at. The tray start and
+// the desktop-proxy items are noise (and the tray start fails with exit 7) on a
+// VPS or a plain SSH session, so the menu hides them there.
+func menuHeadless() bool {
+	return os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
+func menuChoiceVisible(choice menuChoice) bool {
+	if !menuHeadless() {
+		return true
+	}
+	if choice.Group == menuGroupDesktop {
+		return false
+	}
+	return choice.Key != "run"
+}
+
+// menuFilterHint is shown in the description because the filter is active from
+// the first keystroke; the select's title is replaced by the filter input.
+const menuFilterHint = "type to filter · backspace clears · ↑/↓ move · Enter select"
+
+// menuFilterKeyMap hides huh's "/ filter" hint: filtering is always on, so the
+// hint would invite a literal "/" into the filter and empty the list.
+func menuFilterKeyMap() *huh.KeyMap {
+	km := huh.NewDefaultKeyMap()
+	km.Select.Filter.SetEnabled(false)
+	return km
+}
+
+// runFilteredSelect renders one select with its filter already focused. The
+// title is repeated in the description because huh renders the filter input in
+// place of the title; the key hints live there too.
+func (c *cli) runFilteredSelect(ctx context.Context, title, detail string, options []huh.Option[string], value *string) error {
+	if len(options) == 0 {
+		return errors.New("menu: no options")
+	}
+	var selected string
+	err := huh.NewForm(huh.NewGroup(
+		huh.NewSelect[string]().
+			Title(menuLabel(title)).
+			Description(menuSelectDescription(title, detail)).
+			Options(options...).
+			Value(&selected).
+			Filtering(true),
+	)).WithKeyMap(menuFilterKeyMap()).RunWithContext(ctx)
+	if err != nil {
+		return err
+	}
+	if value != nil {
+		*value = selected
+	}
+	return nil
+}
+
+// menuSelectDescription keeps the action name and the key hints visible while
+// huh replaces the title with the filter input. Each dynamic part goes through
+// the terminal sanitizer separately; the fixed hint is appended afterwards so a
+// long status cannot truncate it at the 120-rune bound.
+func menuSelectDescription(title, detail string) string {
+	description := menuLabel(title)
+	if detail != "" {
+		description += " · " + menuLabel(detail)
+	}
+	return description + " · " + menuFilterHint
+}
+
+func (c *cli) menu(ctx context.Context) int {
+	for {
+		status := c.menuStatus(ctx)
+		top, ok := c.menuTop(ctx, status)
+		if !ok || top == "quit" {
+			return 0
+		}
+		if top == "status" {
+			_ = c.dispatch(ctx, []string{"status"})
+			continue
+		}
+		for {
+			status = c.menuStatus(ctx)
+			key, ok := c.menuGroup(ctx, top, status)
+			if !ok {
+				return 0
+			}
+			if key == menuBackChoice {
+				break
+			}
+			args, ok := c.menuArgs(ctx, key)
+			if !ok {
+				continue
+			}
+			_ = c.dispatch(ctx, args)
+		}
+	}
+}
+
+// menuTop renders the top-level select. Filtering starts enabled so typing
+// narrows the list without a "/" prefix; Enter selects the highlighted row.
+func (c *cli) menuTop(ctx context.Context, status string) (string, bool) {
+	options := []huh.Option[string]{
+		huh.NewOption(menuLabel("Status"), "status"),
+	}
+	for _, group := range menuGroups() {
+		items := menuGroupChoices(group)
+		if len(items) == 0 {
+			continue
+		}
+		options = append(options, huh.NewOption(menuLabel(fmt.Sprintf("%s (%d)", group, len(items))), group))
+	}
+	options = append(options, huh.NewOption(menuLabel("Quit"), "quit"))
+
+	// Start on the first row so an empty bound value cannot match a later row;
+	// Select.Options sets the viewport offset from the current selection.
+	var selected string
+	err := c.runFilteredSelect(ctx, "RouteLatch", status, options, &selected)
+	if err != nil {
+		return "", false
+	}
+	return selected, true
+}
+
+// menuGroup renders one group's commands plus a Back row.
+func (c *cli) menuGroup(ctx context.Context, group, status string) (string, bool) {
+	items := menuGroupChoices(group)
+	options := make([]huh.Option[string], 0, len(items)+1)
+	for _, choice := range items {
+		options = append(options, huh.NewOption(menuLabel(choice.Label), choice.Key))
+	}
+	options = append(options, huh.NewOption(menuLabel("← Back"), menuBackChoice))
+
+	// The first item is the initial cursor row; Back is last and is never the
+	// empty value (see menuBackChoice).
+	var selected string
+	err := c.runFilteredSelect(ctx, group, status, options, &selected)
+	if err != nil {
+		return "", false
+	}
+	return selected, true
+}
+
+// menuStatus is the one-line header above the menu. It is read-only and never
+// blocks startup: an absent service or a slow socket degrades to a clear line
+// instead of failing the menu.
+func (c *cli) menuStatus(ctx context.Context) string {
+	if c.paths.Socket == "" {
+		return "not running"
+	}
+	client := &control.Client{Path: c.paths.Socket, Timeout: 2 * time.Second}
+	env, err := client.Call(ctx, control.Request{Op: control.OpStatus})
+	if err != nil {
+		if errors.Is(err, control.ErrNotRunning) {
+			return "not running — start the service or run --headless"
+		}
+		return "status unavailable"
+	}
+	if !env.OK {
+		return "status unavailable"
+	}
+	data, _ := env.Data.(map[string]any)
+	return menuStatusLine(data)
+}
+
+// menuStatusLine formats the documented status payload for the menu header.
+// Dynamic text is sanitized; the function has no state of its own. The caller
+// supplies the "RouteLatch" title, so the line starts with the mode.
+func menuStatusLine(data map[string]any) string {
+	if data == nil {
+		return "status unavailable"
+	}
+	var parts []string
+	if mode, ok := data["mode"].(string); ok && mode != "" {
+		parts = append(parts, menuLabel(mode))
+	}
+	switch data["ready"] {
+	case true:
+		parts = append(parts, "ready")
+	case false:
+		parts = append(parts, "not ready")
+	}
+	if open, ok := data["listeners_open"].(bool); ok && !open {
+		parts = append(parts, "listeners closed")
+	}
+	if p, ok := data["pool"].(map[string]any); ok {
+		parts = append(parts, fmt.Sprintf("pool %v/%v usable", p["usable"], p["total"]))
+		if alert, ok := p["alert"].(map[string]any); ok && alert["active"] == true {
+			parts = append(parts, "no usable exit")
+		}
+	}
+	if cn, ok := data["connections"].(map[string]any); ok {
+		parts = append(parts, fmt.Sprintf("%v conns", cn["open"]))
+	}
+	// TUN off is the default, so only a non-off layer is worth a header token.
+	if tun, ok := data["tun"].(map[string]any); ok {
+		if state, _ := tun["state"].(string); state != "" && state != "off" {
+			parts = append(parts, "TUN "+menuLabel(state))
+		}
+	}
+	if len(parts) == 0 {
+		return "status unavailable"
+	}
+	return strings.Join(parts, " · ")
 }
 
 // menuArgs asks for the operands one command needs, then returns exactly the
@@ -249,8 +491,8 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, host, kind, "")
 	case "rules.remove":
-		var id string
-		if err := c.input(ctx, "Rule id", &id); err != nil || id == "" {
+		id, ok := c.pickRuleID(ctx, "Remove which rule?", false)
+		if !ok {
 			return nil, false
 		}
 		if !c.confirm(ctx, "Remove rule "+menuLabel(id)+"? Direct connections to it close.") {
@@ -258,8 +500,8 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, id, "", "")
 	case "rules.set-kind":
-		var id string
-		if err := c.input(ctx, "Rule id", &id); err != nil || id == "" {
+		id, ok := c.pickRuleID(ctx, "Convert which rule?", true)
+		if !ok {
 			return nil, false
 		}
 		var kind string
@@ -280,8 +522,8 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, input, "", "")
 	case "pool.remove":
-		var id string
-		if err := c.input(ctx, "Record id", &id); err != nil || id == "" {
+		id, ok := c.pickPoolID(ctx, "Remove which exit?", false)
+		if !ok {
 			return nil, false
 		}
 		if !c.confirm(ctx, "Remove exit "+menuLabel(id)+"? Its live connections close.") {
@@ -289,8 +531,15 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, id, "", "")
 	case "pool.select":
-		var id string
-		if err := c.input(ctx, "Exit id or 'auto'", &id); err != nil || id == "" {
+		id, ok := c.pickPoolID(ctx, "Select which exit?", true)
+		if !ok {
+			return nil, false
+		}
+		target := "automatic ranking"
+		if id != "auto" {
+			target = "exit " + menuLabel(id)
+		}
+		if !c.confirm(ctx, "Select "+target+"? Conflicting live connections close.") {
 			return nil, false
 		}
 		return menuCommand(key, id, "", "")
@@ -315,12 +564,33 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, input, "", "")
-	case "proposals.accept", "proposals.reject", "proposals.recheck":
-		var id string
-		if err := c.input(ctx, "Proposal id", &id); err != nil || id == "" {
+	case "proposals.accept":
+		choice, ok := c.pickProposalID(ctx, "Accept which proposal?", true)
+		if !ok {
 			return nil, false
 		}
-		return menuCommand(key, id, "", "")
+		if !c.confirm(ctx, proposalAcceptConfirm(choice.Kind, menuLabel(choice.ID))) {
+			return nil, false
+		}
+		return menuCommand(key, choice.ID, "", "")
+	case "proposals.reject":
+		choice, ok := c.pickProposalID(ctx, "Reject which proposal?", true)
+		if !ok {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Reject proposal "+menuLabel(choice.ID)+"? It does not change approved rules.") {
+			return nil, false
+		}
+		return menuCommand(key, choice.ID, "", "")
+	case "proposals.recheck":
+		choice, ok := c.pickProposalID(ctx, "Recheck which proposal?", false)
+		if !ok {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Recheck proposal "+menuLabel(choice.ID)+"? This runs bounded probes.") {
+			return nil, false
+		}
+		return menuCommand(key, choice.ID, "", "")
 	case "proposals.clear":
 		if !c.confirm(ctx, "Clear decided and expired proposals?") {
 			return nil, false
@@ -348,6 +618,14 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		if !c.confirm(ctx, "Restore the previous desktop proxy values?") {
 			return nil, false
 		}
+	case "service.install":
+		if !c.confirm(ctx, "Install and start the systemd user service for this user?") {
+			return nil, false
+		}
+	case "service.uninstall":
+		if !c.confirm(ctx, "Uninstall the RouteLatch systemd user service?") {
+			return nil, false
+		}
 	case "exec":
 		var commandLine string
 		if err := c.input(ctx, "Command and arguments", &commandLine); err != nil || strings.TrimSpace(commandLine) == "" {
@@ -371,6 +649,303 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 	return menuCommand(key, "", "", "")
 }
 
+// pickRuleID lists live rules so the user can select instead of typing an id.
+// The list is read-only; the actual mutation still goes through the CLI command
+// and its own validation. domainOnly keeps rules set-kind to convertible rule
+// kinds. Any failure or an empty list falls back to the old text input.
+func (c *cli) pickRuleID(ctx context.Context, title string, domainOnly bool) (string, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpRulesList})
+	if err != nil || !env.OK {
+		return c.inputID(ctx, title)
+	}
+	data, _ := env.Data.(map[string]any)
+	rules, _ := data["rules"].([]any)
+	options := rulePickOptions(rules, domainOnly)
+	if len(options) == 0 {
+		if domainOnly {
+			fmt.Fprintln(c.stderr, "no domain rules to convert")
+			return "", false
+		}
+		return c.inputID(ctx, title)
+	}
+	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
+	detail := ""
+	if domainOnly {
+		detail = "domain rules only"
+	}
+	selected, ok := c.pickFiltered(ctx, title, detail, options)
+	if !ok {
+		return "", false
+	}
+	if selected == menuManualChoice {
+		return c.inputID(ctx, title)
+	}
+	return selected, true
+}
+
+// pickPoolID lists live pool rows for remove/select. Labels mirror the tray
+// (name · protocol · status · delay · reason) and add the record id so two
+// exits with the same name can be told apart.
+func (c *cli) pickPoolID(ctx context.Context, title string, allowAuto bool) (string, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpPoolList, Limit: 500})
+	if err != nil || !env.OK {
+		return c.inputID(ctx, title)
+	}
+	data, _ := env.Data.(map[string]any)
+	records, _ := data["records"].([]any)
+	current := ""
+	currentKnown := false
+	if allowAuto {
+		if statusEnv, statusErr := c.client().Call(ctx, control.Request{Op: control.OpStatus}); statusErr == nil && statusEnv.OK {
+			if statusData, ok := statusEnv.Data.(map[string]any); ok {
+				if raw, present := statusData["selected_exit"]; present {
+					currentKnown = true
+					current, _ = raw.(string)
+				}
+			}
+		}
+	}
+	options := poolPickOptions(records, allowAuto, current, currentKnown)
+	if len(options) == 0 {
+		return c.inputID(ctx, title)
+	}
+	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
+	selected, ok := c.pickFiltered(ctx, title, "", options)
+	if !ok {
+		return "", false
+	}
+	if selected == menuManualChoice {
+		return c.inputID(ctx, title)
+	}
+	return selected, true
+}
+
+// proposalChoice is one pending proposal selected from the live list. Kind is
+// "route" or "unroute" when known; a manually typed id is looked up in the same
+// list so the confirmation wording still matches the real action.
+type proposalChoice struct {
+	ID   string
+	Kind string
+}
+
+// pickProposalID lists pending proposals. allowUnroute is false for recheck,
+// which the service refuses for an unroute proposal (it has no probe evidence).
+func (c *cli) pickProposalID(ctx context.Context, title string, allowUnroute bool) (proposalChoice, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpProposalsList})
+	if err != nil || !env.OK {
+		id, ok := c.inputID(ctx, title)
+		return proposalChoice{ID: id}, ok
+	}
+	data, _ := env.Data.(map[string]any)
+	list, _ := data["proposals"].([]any)
+	options, pending := proposalPickOptions(list, allowUnroute)
+	if pending == 0 {
+		if allowUnroute {
+			fmt.Fprintln(c.stderr, "no pending proposals")
+		} else {
+			fmt.Fprintln(c.stderr, "no pending route proposals to recheck")
+		}
+		return proposalChoice{}, false
+	}
+	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
+	selected, ok := c.pickFiltered(ctx, title, "", options)
+	if !ok {
+		return proposalChoice{}, false
+	}
+	if selected == menuManualChoice {
+		id, ok := c.inputID(ctx, title)
+		if !ok {
+			return proposalChoice{}, false
+		}
+		kind := proposalKind(list, id)
+		if !allowUnroute && !proposalRecheckAllowed(kind) {
+			fmt.Fprintln(c.stderr, "an unroute proposal has no probe evidence to recheck")
+			return proposalChoice{}, false
+		}
+		return proposalChoice{ID: id, Kind: kind}, true
+	}
+	return proposalChoice{ID: selected, Kind: proposalKind(list, selected)}, true
+}
+
+// proposalKind returns the kind of one proposal id, or "" when the id is not in
+// the live list (a manual id).
+func proposalKind(list []any, id string) string {
+	for _, item := range list {
+		p, ok := item.(map[string]any)
+		if !ok || fmt.Sprint(p["id"]) != id {
+			continue
+		}
+		kind, _ := p["kind"].(string)
+		return kind
+	}
+	return ""
+}
+
+// proposalRecheckAllowed reports whether a proposal kind has probe evidence.
+// An unroute proposal only names a rule to remove, so recheck refuses it.
+func proposalRecheckAllowed(kind string) bool {
+	return kind != "unroute"
+}
+
+// proposalAcceptConfirm words the accept confirmation by proposal kind: an
+// unroute proposal removes a rule, it never adds a destination.
+func proposalAcceptConfirm(kind, id string) string {
+	switch kind {
+	case "unroute":
+		return "Accept proposal " + id + "? It removes an approved rule and closes its connections."
+	case "route":
+		return "Accept proposal " + id + "? It adds one approved destination."
+	default:
+		return "Accept proposal " + id + "? It adds or removes one approved destination, as the proposal shows."
+	}
+}
+
+func (c *cli) inputID(ctx context.Context, title string) (string, bool) {
+	var id string
+	if err := c.input(ctx, title, &id); err != nil || id == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// pickFiltered is a select whose filter is active from the first keystroke, so
+// the user does not have to press "/" before typing. The title is shown in the
+// description because the filter input replaces the title while active.
+func (c *cli) pickFiltered(ctx context.Context, title, detail string, options []huh.Option[string]) (string, bool) {
+	var selected string
+	if err := c.runFilteredSelect(ctx, title, detail, options, &selected); err != nil {
+		return "", false
+	}
+	return selected, true
+}
+
+// rulePickOptions builds the live-rule rows. Values are raw ids; only labels
+// pass through the terminal sanitizer.
+func rulePickOptions(rules []any, domainOnly bool) []huh.Option[string] {
+	options := make([]huh.Option[string], 0, len(rules))
+	for _, item := range rules {
+		rule, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind := fmt.Sprint(rule["kind"])
+		if domainOnly && kind != "domain" && kind != "domain_suffix" {
+			continue
+		}
+		label := fmt.Sprintf("%v · %v · %v", rule["id"], kind, ruleOperandFromJSON(rule))
+		if note, _ := rule["note"].(string); note != "" {
+			label += " · " + note
+		}
+		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(rule["id"])))
+	}
+	return options
+}
+
+// poolPickOptions builds the live-exit rows; Auto is first when the command
+// accepts it. current (the manual pin, empty for automatic) is marked only when
+// currentKnown is true, so a missing status field cannot claim a choice.
+func poolPickOptions(records []any, allowAuto bool, current string, currentKnown bool) []huh.Option[string] {
+	options := make([]huh.Option[string], 0, len(records)+1)
+	if allowAuto {
+		label := "Auto — best ranked exit"
+		if currentKnown && current == "" {
+			label += " · current"
+		}
+		options = append(options, huh.NewOption(menuLabel(label), "auto"))
+	}
+	for _, item := range records {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		label := poolMenuLabel(row)
+		if currentKnown && current != "" && fmt.Sprint(row["id"]) == current {
+			label += " · current pin"
+		}
+		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(row["id"])))
+	}
+	return options
+}
+
+// proposalPickOptions keeps only pending proposals. allowUnroute is false for
+// recheck, which has no probe evidence for an unroute proposal. It returns the
+// pending count so the caller can say "none" clearly.
+func proposalPickOptions(list []any, allowUnroute bool) ([]huh.Option[string], int) {
+	options := make([]huh.Option[string], 0, len(list))
+	pending := 0
+	for _, item := range list {
+		p, ok := item.(map[string]any)
+		if !ok || p["status"] != "pending" {
+			continue
+		}
+		kind, _ := p["kind"].(string)
+		if kind == "unroute" && !allowUnroute {
+			continue
+		}
+		pending++
+		label := fmt.Sprintf("%v · %v · %v", p["id"], p["kind"], destinationText(p["destination"]))
+		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(p["id"])))
+	}
+	return options, pending
+}
+
+// poolMenuLabel mirrors the tray's label so the two surfaces cannot drift.
+func poolMenuLabel(row map[string]any) string {
+	name, _ := row["display_name"].(string)
+	if name == "" {
+		name = fmt.Sprintf("exit %v", row["id"])
+	}
+	label := fmt.Sprintf("%s · %v · %v · %v", name, row["protocol"], row["status"], row["id"])
+	if delay := poolDelayMS(row); delay > 0 {
+		label += fmt.Sprintf(" · %d ms", delay)
+	} else {
+		label += " · delay —"
+	}
+	if reason, _ := row["status_reason"].(string); reason != "" {
+		label += " · " + reason
+	}
+	return label
+}
+
+// poolDelayMS is the tray's measured-delay rule: the last successful endpoint
+// round trip, falling back to egress EWMA only for a healthy record.
+func poolDelayMS(row map[string]any) int64 {
+	health, _ := row["health"].(map[string]any)
+	if health == nil {
+		return 0
+	}
+	if v, ok := health["transport_latency_ms"].(float64); ok && v > 0 {
+		return int64(v)
+	}
+	if row["status"] == "healthy" {
+		if v, ok := health["ewma_latency_ms"].(float64); ok {
+			return int64(v)
+		}
+	}
+	return 0
+}
+
+// destinationText renders a Destination object for a menu label or table row.
+// The JSON shape exposes host, addr, prefix, port and tls; no other field is
+// used, and the result stays inside the terminal sanitizer.
+func destinationText(raw any) string {
+	dest, ok := raw.(map[string]any)
+	if !ok {
+		return ""
+	}
+	text := fmt.Sprint(ruleOperandFromJSON(dest))
+	if text == "" {
+		return ""
+	}
+	if port, ok := dest["port"].(float64); ok && port > 0 {
+		text = net.JoinHostPort(text, strconv.Itoa(int(port)))
+	}
+	if tls, _ := dest["tls"].(bool); tls {
+		text = "tls://" + text
+	}
+	return menuLabel(text)
+}
+
 // udpModeMenuOptions is the interactive prompt's three-option list. It mirrors
 // the tray labels and the CLI values, so the prompt and the command mapping
 // cannot drift.
@@ -389,9 +964,7 @@ func (c *cli) input(ctx context.Context, title string, value *string) error {
 }
 
 func (c *cli) selectPrompt(ctx context.Context, title string, options []huh.Option[string], value *string) error {
-	return huh.NewForm(huh.NewGroup(
-		huh.NewSelect[string]().Title(menuLabel(title)).Options(options...).Value(value),
-	)).RunWithContext(ctx)
+	return c.runFilteredSelect(ctx, title, "", options, value)
 }
 
 func (c *cli) confirm(ctx context.Context, title string) bool {

@@ -68,8 +68,9 @@ RouteLatch never silently falls back to direct for approved traffic.
   `routelatch env`. Already-running programs are not affected.
 - A desktop menu entry in the packages and tarball, plus
   `routelatch desktop entry install|status|remove` for a user-only install.
-- A CLI, `--json` output on every command, a small interactive menu, a tray
-  control surface for the running app and documented exit codes.
+- A CLI, `--json` output on every command, a grouped type-to-filter
+  interactive menu, a tray control surface for the running app and documented
+  exit codes.
 
 Changing mode closes connections that no longer match the new policy,
 including in-flight dials; the change is reported successful only after that
@@ -558,6 +559,28 @@ or `stopped`. The status reports this as additive `pool.active_exit` and
 `pool.alert` fields. The durable notification asks the desktop to keep it until
 dismissed; ordinary job results use a separate slot and cannot replace it.
 Choosing `stopped` or `all-direct` clears the alert without a recovery message.
+
+### Terminal menu (`routelatch menu`)
+
+`routelatch menu` is the keyboard-first surface for a terminal or SSH session.
+It groups commands into `Status`, `Mode & runtime`, `Pool`, `Approved rules`,
+`Proposals`, `Diagnostics`, `Data & config` and (on a desktop) `Desktop`; every
+row still runs the same CLI command.
+
+- **Type to filter.** The filter is active from the first keystroke, so there is
+  no `/` to press: type `pool`, then Enter, to open the Pool group. Arrow keys
+  move, Enter selects and Ctrl-C closes the menu. Without a running service the
+  header says `not running — start the service or run --headless`.
+- **Pick ids from the live lists.** Removing or converting a rule, removing or
+  selecting an exit, and accepting, rejecting or rechecking a proposal show the
+  current records with the same ids (`rules.list`, `pool.list` and pending
+  proposals from `proposals.list`); a manual id entry stays available when the
+  service is not running.
+- **VPS-friendly.** With no `DISPLAY`/`WAYLAND_DISPLAY` the tray start and the
+  Desktop group are hidden, and `service status|install|uninstall` sit in
+  `Mode & runtime`. `Run headless` blocks the menu until Ctrl-C by design.
+- **Where is the log?** `routelatch config path` prints
+  `log: .../routelatch.log` (also available under `Data & config` in the menu).
 
 ### Upgrading from the old packaged unit
 

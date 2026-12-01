@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"routelatch/internal/autostart"
@@ -426,6 +428,17 @@ func (c *cli) human(env contract.Envelope) {
 		}
 		return
 	}
+	// Offline commands (doctor, backup, restore) build their envelope in this
+	// process, so Data is often a typed struct; service responses arrive as
+	// the decoded map. Normalize once so every human printer reads one shape.
+	if _, ok := env.Data.(map[string]any); !ok && env.Data != nil {
+		if raw, err := json.Marshal(env.Data); err == nil {
+			var body map[string]any
+			if json.Unmarshal(raw, &body) == nil {
+				env.Data = body
+			}
+		}
+	}
 	switch env.Command {
 	case "status":
 		if d, ok := env.Data.(map[string]any); ok {
@@ -484,12 +497,16 @@ func (c *cli) human(env contract.Envelope) {
 			if rules, ok := d["rules"].([]any); ok {
 				if len(rules) == 0 {
 					fmt.Fprintln(c.stdout, "no approved destinations")
+					return
 				}
+				rows := make([][]string, 0, len(rules))
 				for _, item := range rules {
 					if r, ok := item.(map[string]any); ok {
-						fmt.Fprintf(c.stdout, "%v  %v  %v  %v\n", r["id"], r["kind"], ruleOperandFromJSON(r), r["note"])
+						note, _ := r["note"].(string)
+						rows = append(rows, []string{fmt.Sprint(r["id"]), fmt.Sprint(r["kind"]), fmt.Sprint(ruleOperandFromJSON(r)), note})
 					}
 				}
+				c.humanTable([]string{"ID", "KIND", "OPERAND", "NOTE"}, rows)
 			}
 			return
 		}
@@ -521,15 +538,33 @@ func (c *cli) human(env contract.Envelope) {
 			records, _ := d["records"].([]any)
 			if len(records) == 0 {
 				fmt.Fprintln(c.stdout, "pool is empty; run 'pool refresh --all' or 'pool add <link>'")
-			}
-			for _, item := range records {
-				if r, ok := item.(map[string]any); ok {
-					fmt.Fprintf(c.stdout, "%v  %v  %v  %v:%v  %v/%v  %v\n",
-						r["id"], r["status"], r["protocol"], r["server"], r["port"], r["transport"], r["security"], r["display_name"])
+			} else {
+				rows := make([][]string, 0, len(records))
+				for _, item := range records {
+					if r, ok := item.(map[string]any); ok {
+						status := fmt.Sprint(r["status"])
+						if reason, _ := r["status_reason"].(string); reason != "" {
+							status += " (" + reason + ")"
+						}
+						delay := "—"
+						if ms := poolDelayMS(r); ms > 0 {
+							delay = fmt.Sprintf("%d ms", ms)
+						}
+						rows = append(rows, []string{
+							fmt.Sprint(r["id"]), status, delay, fmt.Sprint(r["protocol"]),
+							poolEndpoint(r),
+							fmt.Sprint(r["transport"]), fmt.Sprint(r["security"]),
+							fmt.Sprint(r["display_name"]),
+						})
+					}
 				}
+				c.humanTable([]string{"ID", "STATUS", "DELAY", "PROTOCOL", "EXIT", "TRANSPORT", "SECURITY", "NAME"}, rows)
 			}
 			if counts, ok := d["counts"].(map[string]any); ok {
 				fmt.Fprintf(c.stdout, "total %v, usable %v, healthy %v, cooling %v\n", counts["total"], counts["usable"], counts["healthy"], counts["cooling"])
+			}
+			if d["truncated"] == true {
+				fmt.Fprintln(c.stdout, "truncated; use --limit/--offset for the next page")
 			}
 			return
 		}
@@ -600,7 +635,7 @@ func (c *cli) human(env contract.Envelope) {
 		}
 	case "diagnose":
 		if d, ok := env.Data.(map[string]any); ok {
-			fmt.Fprintf(c.stdout, "diagnose %v (%v)\n", d["destination"], d["kind"])
+			fmt.Fprintf(c.stdout, "diagnose %v (%v)\n", destinationText(d["destination"]), d["kind"])
 			if attempts, ok := d["attempts"].([]any); ok {
 				for _, item := range attempts {
 					if a, ok := item.(map[string]any); ok {
@@ -620,12 +655,18 @@ func (c *cli) human(env contract.Envelope) {
 			if list, ok := d["proposals"].([]any); ok {
 				if len(list) == 0 {
 					fmt.Fprintln(c.stdout, "no proposals")
+					return
 				}
+				rows := make([][]string, 0, len(list))
 				for _, item := range list {
 					if p, ok := item.(map[string]any); ok {
-						fmt.Fprintf(c.stdout, "%v  %v  %v  %v\n", p["id"], p["status"], p["destination"], p["expires_at"])
+						rows = append(rows, []string{
+							fmt.Sprint(p["id"]), fmt.Sprint(p["kind"]),
+							destinationText(p["destination"]), fmt.Sprint(p["status"]), fmt.Sprint(p["expires_at"]),
+						})
 					}
 				}
+				c.humanTable([]string{"ID", "KIND", "DESTINATION", "STATUS", "EXPIRES"}, rows)
 			}
 			return
 		}
@@ -650,6 +691,11 @@ func (c *cli) human(env contract.Envelope) {
 	case "config path":
 		if d, ok := env.Data.(map[string]any); ok {
 			fmt.Fprintf(c.stdout, "config: %v\nstate: %v\nsocket: %v\n", d["config"], d["state"], d["socket"])
+			if logPath, ok := d["log"].(string); ok && logPath != "" {
+				fmt.Fprintf(c.stdout, "log: %v\n", logPath)
+			} else {
+				fmt.Fprintln(c.stdout, "log: unknown (the running service does not report the log path; restart it after upgrading)")
+			}
 			return
 		}
 	case "doctor":
@@ -713,7 +759,18 @@ func (c *cli) human(env contract.Envelope) {
 		}
 	case "desktop proxy restore":
 		if d, ok := env.Data.(map[string]any); ok {
-			fmt.Fprintf(c.stdout, "desktop proxy restored; modified by user: %v\n", d["user_modified"])
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stdout, notice)
+				return
+			}
+			modified := "none"
+			if keys, ok := d["user_modified"].([]any); ok && len(keys) > 0 {
+				modified = fmt.Sprint(keys)
+			}
+			fmt.Fprintf(c.stdout, "desktop proxy restored; modified by user: %v\n", modified)
+			if failed, ok := d["failed"].([]any); ok && len(failed) > 0 {
+				fmt.Fprintf(c.stdout, "failed to restore: %v\n", failed)
+			}
 			return
 		}
 	case "desktop entry install", "desktop entry status", "desktop entry remove":
@@ -982,6 +1039,28 @@ func yesNo(v any) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// poolEndpoint renders the exit endpoint with IPv6 brackets. It reads only the
+// documented pool row fields; the hostname/address is not a route claim.
+func poolEndpoint(row map[string]any) string {
+	server, _ := row["server"].(string)
+	port := fmt.Sprint(row["port"])
+	if server == "" {
+		return ":" + port
+	}
+	return net.JoinHostPort(server, port)
+}
+
+// humanTable aligns the human list output. The JSON envelope stays the stable
+// machine contract; this table only makes the same fields readable over SSH.
+func (c *cli) humanTable(header []string, rows [][]string) {
+	w := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, strings.Join(header, "\t"))
+	for _, row := range rows {
+		fmt.Fprintln(w, strings.Join(row, "\t"))
+	}
+	_ = w.Flush()
 }
 
 func (c *cli) localFailure(command string, err error) int {

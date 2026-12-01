@@ -415,8 +415,11 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "config path",
-		summary: "show config, state and socket paths",
+		summary: "show config, state, socket and log paths",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] config path"},
+		notes: []string{
+			"Takes no arguments or flags. Prints the config, state and socket paths plus the operational log at log/routelatch.log under the same data directory.",
+		},
 	},
 	{
 		path:    "doctor",
@@ -630,6 +633,8 @@ var helpEntries = []helpEntry{
 		usage:   []string{"routelatch [--json] [--data-dir DIR] menu"},
 		notes: []string{
 			"Takes no arguments or flags. Every menu action maps to the same CLI command; destructive actions ask for an explicit yes.",
+			"Commands are grouped; the filter is active from the first keystroke, so typing narrows the list without a '/' prefix. Arrow keys move, Enter selects and Ctrl-C leaves. Rule, exit and proposal ids are picked from the live lists.",
+			"The menu also opens without a running service: the header says how to start it, and doctor keeps its offline check. In a session with no display it hides the tray start and the desktop-proxy group.",
 		},
 	},
 	{
