@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -492,21 +493,24 @@ func firstErr(a, b error) error {
 	return b
 }
 
-// traySize is the fixed 22px StatusNotifier pixmap, and trayCornerRadius is the
-// rounded-square body radius that mirrors packaging/routelatch.svg.
+// traySize is the fixed 22px StatusNotifier pixmap. The artwork is the 128px
+// application icon (packaging/routelatch.svg) rendered at 8x and downsampled,
+// so its rounded body and route keep smooth edges at tray size.
 const (
-	traySize         = 22
-	trayCornerRadius = 5
+	traySize        = 22
+	traySupersample = 8
+	trayIconScale   = float64(traySize) / 128.0
 )
 
-// trayStatusIcon draws the 22px status icon for one semantic tray state. The
-// icon has three independent layers (D50): the rounded-square body colour and
-// inner mark are the engine lifecycle, with the routing mode coloring a ready
-// body; the bottom-right badge is the TUN layer; the top-right badge is the
-// desktop proxy; the top-left badge is the persistent pool alert. The body is a
-// rounded square with the same route motif as the desktop-entry icon; the ready
-// route stays clear of the three fixed badge corners. The badge positions and
-// shapes are fixed so they cannot be confused with each other
+// trayStatusIcon draws the application icon in the tray without changing its
+// shape: the same rounded body and two-stop route as
+// packaging/routelatch.svg, with the body colour carrying the engine lifecycle
+// and the routing mode. The route is not moved for the badges, so a desktop
+// badge covers its upper stop (user decision 2026-12-01). The three
+// independent badge layers are unchanged
+// (D50): the bottom-right badge is the TUN layer; the top-right badge is the
+// desktop proxy; the top-left badge is the persistent pool alert. The badge
+// positions and shapes are fixed so they cannot be confused with each other
 // (docs/contracts.md §10.2, D29, D48, D50).
 func trayStatusIcon(t trayui.Tray) image.Image {
 	type iconStyle struct {
@@ -528,100 +532,130 @@ func trayStatusIcon(t trayui.Tray) image.Image {
 	if state == "ready" {
 		style = iconStyle{fill: routingModeFill(t.Mode)}
 	}
-	img := image.NewRGBA(image.Rect(0, 0, traySize, traySize))
+	img := drawTrayAppIcon(style.fill)
 	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	fillRoundedSquare(img, style.fill)
-	switch state {
-	case "ready":
-		drawRouteMark(img, white)
-	case "starting", "loading":
-		for y := 9; y < 13; y++ {
-			for x := 7; x < 15; x++ {
-				img.Set(x, y, white)
-			}
-		}
-	case "stopped":
-		for y := 12; y < 14; y++ {
-			for x := 7; x < 15; x++ {
-				img.Set(x, y, white)
-			}
-		}
-	case "restarting":
-		for y := 7; y < 15; y++ {
-			for x := 8; x < 12; x++ {
-				img.Set(x, y, white)
-			}
-		}
-		img.Set(6, 9, white)
-		img.Set(13, 9, white)
-	case "unavailable":
-		for i := 0; i < 8; i++ {
-			img.Set(7+i, 7+i, white)
-			img.Set(14-i, 7+i, white)
-		}
-	}
 	drawPoolAlertBadge(img, t.PoolAlert, white)
 	drawDesktopBadge(img, t.Desktop, white)
 	drawTunBadge(img, t.Tun, white)
 	return img
 }
 
-// fillRoundedSquare paints the 22px body. A 5px radius matches the 28px radius
-// of the 128px desktop icon at this scale, so the tray and application icon
-// read as the same mark.
-func fillRoundedSquare(img *image.RGBA, fill color.RGBA) {
+// drawTrayAppIcon paints packaging/routelatch.svg at traySize. Coordinates are
+// the SVG's 128-unit space scaled by trayIconScale; rendering happens on a
+// traySupersample grid and is box-filtered down, which keeps the route's arc
+// and round caps crisp without hand-tuned pixels.
+func drawTrayAppIcon(fill color.RGBA) *image.RGBA {
+	big := image.NewRGBA(image.Rect(0, 0, traySize*traySupersample, traySize*traySupersample))
+	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	trayFill(big, func(x, y float64) bool {
+		return trayRoundedRect(x, y, 0, 0, traySize, traySize, 28*trayIconScale)
+	}, fill)
+
+	px := func(v float64) float64 { return v * trayIconScale }
+	half := 6 * trayIconScale
+	// M32 94h20 a12 12 0 0 0 12-12 V70 a12 12 0 0 1 12-12 h20,
+	// stroke-width 12 with round caps/joins, plus the two r=11 stops.
+	trayFill(big, func(x, y float64) bool {
+		return traySegmentDistance(x, y, px(32), px(94), px(52), px(94)) <= half
+	}, white)
+	trayFill(big, func(x, y float64) bool {
+		return trayArcDistance(x, y, px(52), px(82), 12*trayIconScale, 0, math.Pi/2) <= half
+	}, white)
+	trayFill(big, func(x, y float64) bool {
+		return traySegmentDistance(x, y, px(64), px(82), px(64), px(70)) <= half
+	}, white)
+	trayFill(big, func(x, y float64) bool {
+		return trayArcDistance(x, y, px(76), px(70), 12*trayIconScale, math.Pi, 1.5*math.Pi) <= half
+	}, white)
+	trayFill(big, func(x, y float64) bool {
+		return traySegmentDistance(x, y, px(76), px(58), px(96), px(58)) <= half
+	}, white)
+	trayFill(big, func(x, y float64) bool {
+		return math.Hypot(x-px(32), y-px(94)) <= 11*trayIconScale
+	}, white)
+	trayFill(big, func(x, y float64) bool {
+		return math.Hypot(x-px(96), y-px(58)) <= 11*trayIconScale
+	}, white)
+	return trayDownsample(big)
+}
+
+// trayFill paints one shape on the supersampled canvas. The predicate receives
+// the centre of each subpixel in final-icon coordinates.
+func trayFill(img *image.RGBA, inside func(x, y float64) bool, fill color.RGBA) {
+	bounds := img.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if inside((float64(x)+0.5)/traySupersample, (float64(y)+0.5)/traySupersample) {
+				img.SetRGBA(x, y, fill)
+			}
+		}
+	}
+}
+
+// trayDownsample box-filters the supersampled canvas with premultiplied alpha
+// so transparent corners and anti-aliased edges composite correctly.
+func trayDownsample(big *image.RGBA) *image.RGBA {
+	out := image.NewRGBA(image.Rect(0, 0, traySize, traySize))
+	samples := traySupersample * traySupersample
 	for y := 0; y < traySize; y++ {
 		for x := 0; x < traySize; x++ {
-			cx, cy := x, y
-			if cx < trayCornerRadius {
-				cx = trayCornerRadius
+			var r, g, b, a int
+			for sy := 0; sy < traySupersample; sy++ {
+				for sx := 0; sx < traySupersample; sx++ {
+					c := big.RGBAAt(x*traySupersample+sx, y*traySupersample+sy)
+					r += int(c.R) * int(c.A)
+					g += int(c.G) * int(c.A)
+					b += int(c.B) * int(c.A)
+					a += int(c.A)
+				}
 			}
-			if cx > traySize-1-trayCornerRadius {
-				cx = traySize - 1 - trayCornerRadius
+			if a == 0 {
+				continue
 			}
-			if cy < trayCornerRadius {
-				cy = trayCornerRadius
-			}
-			if cy > traySize-1-trayCornerRadius {
-				cy = traySize - 1 - trayCornerRadius
-			}
-			dx, dy := x-cx, y-cy
-			if dx*dx+dy*dy <= trayCornerRadius*trayCornerRadius {
-				img.Set(x, y, fill)
-			}
+			out.SetRGBA(x, y, color.RGBA{
+				R: uint8(r / a),
+				G: uint8(g / a),
+				B: uint8(b / a),
+				A: uint8(a / samples),
+			})
 		}
 	}
+	return out
 }
 
-// drawRouteMark paints the compact route used for the ready state: two stops
-// joined by a stepped path, the same motif as the desktop icon. It occupies the
-// lower-left/centre so the three fixed status badges (top-left, top-right,
-// bottom-right) never sit on top of it.
-func drawRouteMark(img *image.RGBA, white color.RGBA) {
-	fillTrayRect(img, 5, 13, 8, 14, white)
-	fillTrayRect(img, 7, 9, 8, 14, white)
-	fillTrayRect(img, 7, 9, 11, 10, white)
-	fillTrayDisc(img, 5, 14, 2, white)
-	fillTrayDisc(img, 11, 9, 2, white)
+func trayRoundedRect(px, py, x0, y0, x1, y1, r float64) bool {
+	cx := math.Max(x0+r, math.Min(px, x1-r))
+	cy := math.Max(y0+r, math.Min(py, y1-r))
+	dx, dy := px-cx, py-cy
+	return dx*dx+dy*dy <= r*r
 }
 
-func fillTrayRect(img *image.RGBA, x0, y0, x1, y1 int, fill color.RGBA) {
-	for y := y0; y <= y1; y++ {
-		for x := x0; x <= x1; x++ {
-			img.Set(x, y, fill)
-		}
+// traySegmentDistance is the distance from a point to a line segment, which
+// gives a round-capped stroke when compared against the half stroke width.
+func traySegmentDistance(px, py, ax, ay, bx, by float64) float64 {
+	dx, dy := bx-ax, by-ay
+	length := dx*dx + dy*dy
+	t := 0.0
+	if length > 0 {
+		t = ((px-ax)*dx + (py-ay)*dy) / length
+		t = math.Max(0, math.Min(1, t))
 	}
+	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
 }
 
-func fillTrayDisc(img *image.RGBA, cx, cy, r int, fill color.RGBA) {
-	for y := cy - r; y <= cy+r; y++ {
-		for x := cx - r; x <= cx+r; x++ {
-			dx, dy := x-cx, y-cy
-			if dx*dx+dy*dy <= r*r {
-				img.Set(x, y, fill)
-			}
-		}
+// trayArcDistance is the distance from a point to a circular arc between a0
+// and a1, including the round end caps.
+func trayArcDistance(px, py, cx, cy, r, a0, a1 float64) float64 {
+	angle := math.Atan2(py-cy, px-cx)
+	if angle < a0 {
+		angle += 2 * math.Pi
 	}
+	if angle >= a0 && angle <= a1 {
+		return math.Abs(math.Hypot(px-cx, py-cy) - r)
+	}
+	return math.Min(math.Hypot(px-cx, py-cy), math.Min(
+		math.Hypot(px-(cx+r*math.Cos(a0)), py-(cy+r*math.Sin(a0))),
+		math.Hypot(px-(cx+r*math.Cos(a1)), py-(cy+r*math.Sin(a1)))))
 }
 
 // routingModeFill is the ready-state body colour. An unknown or empty mode

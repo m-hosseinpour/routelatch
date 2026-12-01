@@ -163,33 +163,30 @@ func TestTrayStatusIconDistinguishesStates(t *testing.T) {
 	}
 }
 
-// The body is the same rounded-square mark as the application icon rather than
-// a plain circle, and the ready route stays clear of the three fixed badge
-// corners so a badge never lands on the artwork.
-func TestTrayStatusIconBodyAndReadyMark(t *testing.T) {
+// The tray uses the application icon's artwork unchanged: the same rounded
+// body (transparent corners, anti-aliased edge) and the same two-stop route as
+// packaging/routelatch.svg. Only the body colour varies with the state.
+func TestTrayStatusIconUsesAppIcon(t *testing.T) {
 	img := trayStatusIcon(trayui.Tray{Icon: "ready"}).(*image.RGBA)
-	for _, p := range []image.Point{{11, 0}, {0, 11}, {21, 11}, {11, 21}} {
-		if _, _, _, a := img.At(p.X, p.Y).RGBA(); a != 0xffff {
-			t.Fatalf("edge %v is not body: alpha=%d", p, a)
-		}
+	if b := img.Bounds(); b.Dx() != 22 || b.Dy() != 22 {
+		t.Fatalf("bounds = %v", b)
 	}
-	for _, p := range []image.Point{{0, 0}, {1, 1}, {21, 0}, {0, 21}, {21, 21}} {
-		if _, _, _, a := img.At(p.X, p.Y).RGBA(); a != 0 {
-			t.Fatalf("corner %v is filled, want a rounded corner", p)
-		}
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+		t.Fatalf("corner (0,0) alpha = %d, want transparent", a)
 	}
-	// White ready artwork must not sit under the pool, desktop or TUN badge.
-	for y := 0; y < 22; y++ {
-		for x := 0; x < 22; x++ {
-			r, g, b, a := img.At(x, y).RGBA()
-			if a == 0 || r != 0xffff || g != 0xffff || b != 0xffff {
-				continue
-			}
-			for _, c := range []image.Point{{5, 5}, {17, 5}, {17, 17}} {
-				dx, dy := x-c.X, y-c.Y
-				if dx*dx+dy*dy <= 16 {
-					t.Fatalf("ready mark pixel (%d,%d) sits under badge %v", x, y, c)
-				}
+	if _, _, _, a := img.At(1, 1).RGBA(); a == 0 || a == 0xffff {
+		t.Fatalf("corner (1,1) alpha = %d, want an anti-aliased edge", a)
+	}
+	if _, _, _, a := img.At(1, 11).RGBA(); a != 0xffff {
+		t.Fatalf("body edge alpha = %d", a)
+	}
+	// Both route stops are the same white pixels in every lifecycle state.
+	for _, state := range []string{"ready", "starting", "stopped", "restarting", "unavailable"} {
+		icon := trayStatusIcon(trayui.Tray{Icon: state}).(*image.RGBA)
+		for _, p := range []image.Point{{5, 16}, {16, 9}} {
+			r, g, b, a := icon.At(p.X, p.Y).RGBA()
+			if a != 0xffff || r != 0xffff || g != 0xffff || b != 0xffff {
+				t.Fatalf("%s route stop %v = %d,%d,%d,%d", state, p, r, g, b, a)
 			}
 		}
 	}
