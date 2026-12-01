@@ -79,7 +79,8 @@ unrelated actions while a long job runs (D56), committed as `b4862cb` on
 
 - **Scope:** a running job now blocks only the single long-job slot and its own
   resource state: pool edits during a pool check, proposal decisions during a
-  recheck, desktop/env actions of the same job. Mode, approved rules, UDP,
+  recheck. Desktop set/restore/clear and env set are jobs themselves, so the
+  slot still keeps them until the current job ends. Mode, approved rules, UDP,
   proposal decisions on unrelated jobs and other short actions stay usable
   during pool checks, source refreshes, backups and doctor runs. Restart,
   quit-with-restore and TUN enable/disable stay exclusive because they own the
