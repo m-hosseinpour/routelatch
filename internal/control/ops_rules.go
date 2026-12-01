@@ -78,6 +78,9 @@ func (s *Service) setMode(ctx context.Context, raw string) (ModeData, error) {
 			return ModeData{}, err
 		}
 		s.logger.Logf(levelInfo, "mode.change", "mode=%s policy=%d fresh-start", mode, nextVersion)
+		if notice, rerr := s.reconcileProxyEnvLocked(ctx, false, "start"); rerr != nil {
+			s.logger.Logf(levelWarning, "env.start_reconcile", "%s", notice)
+		}
 		return modeResult(mode, nextVersion, contract.CloseReport{}), nil
 	}
 	if mode == cur {
@@ -124,6 +127,10 @@ func (s *Service) setMode(ctx context.Context, raw string) (ModeData, error) {
 		s.listenersOpen = false
 		s.stopped = true
 		s.stoppedByThisProcess = true
+		// The listener is gone: new processes must not point at it (D49).
+		if notice, err := s.revertProxyEnvLocked(ctx, false, "stopped"); err != nil {
+			s.logger.Logf(levelWarning, "env.stopped_revert", "%s", notice)
+		}
 		s.logger.Logf(levelInfo, "mode.change", "mode=stopped policy=%d closed=%d pending=%d kept=%d", nextVersion, report.Closed, report.PendingCancel, report.Kept)
 		return modeResult(mode, nextVersion, report), nil
 	}
@@ -329,6 +336,118 @@ func ruleInputNotice(input string) string {
 	default:
 		return ""
 	}
+}
+
+// RuleSetKindData is the `rules set-kind` payload (D51). The rule keeps its
+// ID, note, origin and added time; only the kind and its resolved operand move.
+type RuleSetKindData struct {
+	Rule       RuleView `json:"rule"`
+	Normalized string   `json:"normalized"`
+	Closed     int      `json:"closed"`
+}
+
+// parseDomainRuleKind accepts the exact and suffix aliases the CLI and tray
+// use. A conversion target is deliberately narrower than rules.add: an ip or
+// cidr rule cannot become a domain rule.
+func parseDomainRuleKind(raw string) (contract.RuleKind, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "domain", "exact":
+		return contract.RuleDomain, true
+	case "domain_suffix", "suffix":
+		return contract.RuleDomainSuffix, true
+	default:
+		return "", false
+	}
+}
+
+// setRuleKind converts one domain or domain_suffix rule in place. It runs as a
+// rule change: one atomic mutation, one policy bump, and the same D13 sweep as
+// adding or removing a rule. An unchanged kind is an idempotent no-op.
+func (s *Service) setRuleKind(ctx context.Context, rawID, rawKind string) (RuleSetKindData, error) {
+	id := contract.RuleID(strings.TrimSpace(rawID))
+	if id == "" {
+		return RuleSetKindData{}, usage("rules set-kind needs a rule id")
+	}
+	target, ok := parseDomainRuleKind(rawKind)
+	if !ok {
+		return RuleSetKindData{}, usage("rule kind must be exact (domain) or suffix (domain_suffix)")
+	}
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	before := s.Snapshot()
+	var current contract.Rule
+	found := false
+	for _, r := range before.State.Rules {
+		if r.ID == id {
+			current, found = r, true
+			break
+		}
+	}
+	if !found {
+		return RuleSetKindData{}, NotFound("rule " + string(id))
+	}
+	if current.Kind != contract.RuleDomain && current.Kind != contract.RuleDomainSuffix {
+		return RuleSetKindData{}, usage("rules set-kind applies only to domain or domain_suffix rules")
+	}
+	if current.Kind == target {
+		return RuleSetKindData{Rule: ruleView(current), Normalized: ruleOperand(current)}, nil
+	}
+
+	updated, err := routing.NormalizeRuleAs(target, ruleOperand(current))
+	if err != nil {
+		return RuleSetKindData{}, err
+	}
+	updated.ID = current.ID
+	updated.Note = current.Note
+	updated.Origin = current.Origin
+	updated.AddedAt = current.AddedAt
+	if err := routing.ValidateRule(updated); err != nil {
+		return RuleSetKindData{}, err
+	}
+	for _, existing := range before.State.Rules {
+		if existing.ID != id && sameRule(existing, updated) {
+			return RuleSetKindData{}, duplicateRule()
+		}
+	}
+
+	applied := false
+	_, nextPolicy, err := s.mutateAndCommit(ctx, func(st *contract.State) error {
+		for i := range st.Rules {
+			if st.Rules[i].ID != id {
+				continue
+			}
+			for j := range st.Rules {
+				if j != i && sameRule(st.Rules[j], updated) {
+					return duplicateRule()
+				}
+			}
+			// Replacing in place keeps the stored newest-first order.
+			st.Rules[i] = updated
+			st.PolicyVersion++
+			applied = true
+			return nil
+		}
+		return NotFound("rule " + string(id))
+	})
+	if err != nil {
+		return RuleSetKindData{}, err
+	}
+	if !applied {
+		return RuleSetKindData{}, NotFound("rule " + string(id))
+	}
+	report, err := s.sweep(ctx, contract.CloseRuleChange, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
+	if err != nil {
+		return RuleSetKindData{Rule: ruleView(updated), Normalized: ruleOperand(updated), Closed: report.Closed}, err
+	}
+	s.logger.Logf(levelInfo, "rules.set-kind", "rule=%s kind=%s closed=%d", updated.ID, updated.Kind, report.Closed)
+	return RuleSetKindData{Rule: ruleView(updated), Normalized: ruleOperand(updated), Closed: report.Closed}, nil
+}
+
+// duplicateRule is the refusal shape rules.set-kind shares with the other rule
+// commands: a usage failure, never a second error vocabulary.
+func duplicateRule() error {
+	return usage("an approved rule with this kind and operand already exists")
 }
 
 // RuleRemoveData is the `rules remove` payload.

@@ -151,14 +151,11 @@ func TestCoverageMenuStateHelperWarningsAndActions(t *testing.T) {
 			t.Fatalf("missing warning %q in %v", want, labels)
 		}
 	}
-	if enable, _ := findNode(view.Root, "coverage.enable"); enable.Enabled {
-		t.Fatal("enable is available while coverage is on")
+	if toggle, _ := findNode(view.Root, "coverage.toggle"); !toggle.Checked || toggle.Check != CheckCheckbox || !toggle.Enabled || toggle.Action != ActionTunDisable {
+		t.Fatalf("coverage toggle while on = %+v", toggle)
 	}
-	if enableReason, _ := findNode(view.Root, "coverage.enable.reason"); !strings.Contains(enableReason.Label, "already on") {
-		t.Fatalf("enable reason = %q", enableReason.Label)
-	}
-	if disable, _ := findNode(view.Root, "coverage.disable"); !disable.Enabled {
-		t.Fatal("disable is disabled while coverage is on")
+	if _, ok := findNode(view.Root, "coverage.reason"); ok {
+		t.Fatal("coverage reason shown while the toggle can disable")
 	}
 
 	coverage, _ := findNode(view.Root, "coverage")
@@ -187,18 +184,14 @@ func TestCoverageMenuHelperAndUnknownStates(t *testing.T) {
 	if helper, _ := findNode(view.Root, "coverage.helper"); !strings.Contains(helper.Label, "missing") {
 		t.Fatalf("helper = %q", helper.Label)
 	}
-	if enable, _ := findNode(view.Root, "coverage.enable"); enable.Enabled {
-		t.Fatal("enable is available with a missing helper")
+	if toggle, _ := findNode(view.Root, "coverage.toggle"); toggle.Enabled || toggle.Checked || toggle.Action != ActionTunEnable {
+		t.Fatalf("coverage toggle with a missing helper = %+v", toggle)
 	}
-	if reason, _ := findNode(view.Root, "coverage.enable.reason"); !strings.Contains(reason.Label, "helper is missing") {
-		t.Fatalf("enable reason = %q", reason.Label)
-	}
-	if disable, _ := findNode(view.Root, "coverage.disable"); !disable.Enabled {
-		t.Fatal("disable must stay available with a missing helper and a requested preference")
+	if reason, _ := findNode(view.Root, "coverage.reason"); !strings.Contains(reason.Label, "helper is missing") {
+		t.Fatalf("coverage reason = %q", reason.Label)
 	}
 
-	// An incompatible helper blocks enable with a specific reason; disable
-	// remains available so the preference can be cleared.
+	// An incompatible helper blocks enable with a specific reason.
 	inc := newFixture()
 	inc.tun = contract.TunStatus{
 		Desired: true, State: contract.TunStateError,
@@ -209,14 +202,11 @@ func TestCoverageMenuHelperAndUnknownStates(t *testing.T) {
 	if helper, _ := findNode(incompatible.Root, "coverage.helper"); !strings.Contains(helper.Label, "incompatible") {
 		t.Fatalf("incompatible helper = %q", helper.Label)
 	}
-	if enable, _ := findNode(incompatible.Root, "coverage.enable"); enable.Enabled {
-		t.Fatal("enable is available with an incompatible helper")
+	if toggle, _ := findNode(incompatible.Root, "coverage.toggle"); toggle.Enabled || toggle.Checked {
+		t.Fatalf("coverage toggle with an incompatible helper = %+v", toggle)
 	}
-	if reason, _ := findNode(incompatible.Root, "coverage.enable.reason"); !strings.Contains(reason.Label, "incompatible") {
-		t.Fatalf("incompatible enable reason = %q", reason.Label)
-	}
-	if disable, _ := findNode(incompatible.Root, "coverage.disable"); !disable.Enabled {
-		t.Fatal("disable is disabled with an incompatible helper")
+	if reason, _ := findNode(incompatible.Root, "coverage.reason"); !strings.Contains(reason.Label, "incompatible") {
+		t.Fatalf("incompatible coverage reason = %q", reason.Label)
 	}
 
 	fx.noTun = true
@@ -227,11 +217,11 @@ func TestCoverageMenuHelperAndUnknownStates(t *testing.T) {
 	if warnings, _ := findNode(unknown.Root, "coverage.warnings"); warnings.Label != "Warnings" {
 		t.Fatalf("unknown warning title = %q, want no count", warnings.Label)
 	}
-	if enable, _ := findNode(unknown.Root, "coverage.enable"); enable.Enabled {
-		t.Fatal("enable is available without a TUN status")
+	if toggle, _ := findNode(unknown.Root, "coverage.toggle"); toggle.Enabled || toggle.Checked {
+		t.Fatalf("coverage toggle without a TUN status = %+v", toggle)
 	}
-	if disable, _ := findNode(unknown.Root, "coverage.disable"); disable.Enabled {
-		t.Fatal("disable is available without a TUN status")
+	if reason, _ := findNode(unknown.Root, "coverage.reason"); !strings.Contains(reason.Label, "TUN status is unavailable") {
+		t.Fatalf("unknown coverage reason = %q", reason.Label)
 	}
 }
 
@@ -271,14 +261,14 @@ func TestTunCoverageTransitionsAllowIdempotentDisable(t *testing.T) {
 			}
 			s := newSetup(t, fx, nil)
 			view := s.ctl.View()
-			if enable, _ := findNode(view.Root, "coverage.enable"); enable.Enabled {
-				t.Fatalf("enable is available while coverage is %s", state)
+			// A transition is not "on", so the checkbox shows the pending state
+			// as unchecked and disabled with its reason; the documented
+			// idempotent disable operation itself still works.
+			if toggle, _ := findNode(view.Root, "coverage.toggle"); toggle.Enabled || toggle.Checked {
+				t.Fatalf("coverage toggle while %s = %+v", state, toggle)
 			}
-			if reason, _ := findNode(view.Root, "coverage.enable.reason"); !strings.Contains(reason.Label, string(state)) {
-				t.Fatalf("%s enable reason = %q", state, reason.Label)
-			}
-			if disable, _ := findNode(view.Root, "coverage.disable"); !disable.Enabled {
-				t.Fatalf("idempotent disable is disabled while coverage is %s", state)
+			if reason, _ := findNode(view.Root, "coverage.reason"); !strings.Contains(reason.Label, string(state)) {
+				t.Fatalf("%s coverage reason = %q", state, reason.Label)
 			}
 
 			ctx := context.Background()
@@ -306,11 +296,8 @@ func TestTunActionsStoppedAndUnavailable(t *testing.T) {
 	stopped.tun = st
 	s := newSetup(t, stopped, nil)
 	view := s.ctl.View()
-	if enable, _ := findNode(view.Root, "coverage.enable"); enable.Enabled {
-		t.Fatal("enable is enabled in stopped mode")
-	}
-	if disable, _ := findNode(view.Root, "coverage.disable"); !disable.Enabled {
-		t.Fatal("disable is disabled in stopped mode")
+	if toggle, _ := findNode(view.Root, "coverage.toggle"); !toggle.Checked || !toggle.Enabled || toggle.Action != ActionTunDisable {
+		t.Fatalf("coverage toggle in stopped mode = %+v", toggle)
 	}
 	if _, err := s.ctl.Trigger(ctx, ActionTunEnable, Target{}); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("enable in stopped = %v, want ErrBlocked", err)
@@ -326,11 +313,8 @@ func TestTunActionsStoppedAndUnavailable(t *testing.T) {
 		t.Fatal("transport failure should be reported")
 	}
 	view = down.ctl.View()
-	if enable, _ := findNode(view.Root, "coverage.enable"); enable.Enabled {
-		t.Fatal("enable is enabled while the engine is unavailable")
-	}
-	if disable, _ := findNode(view.Root, "coverage.disable"); disable.Enabled {
-		t.Fatal("disable is enabled while the engine is unavailable")
+	if toggle, _ := findNode(view.Root, "coverage.toggle"); toggle.Enabled {
+		t.Fatalf("coverage toggle is enabled while the engine is unavailable: %+v", toggle)
 	}
 }
 

@@ -18,7 +18,7 @@ func (c *cli) mode(ctx context.Context, args []string) int {
 
 func (c *cli) rules(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("rules", usageErr("rules needs list, add or remove; run 'routelatch help rules'"))
+		return c.localFailure("rules", usageErr("rules needs list, add, set-kind or remove; run 'routelatch help rules'"))
 	}
 	switch args[0] {
 	case "list":
@@ -34,6 +34,11 @@ func (c *cli) rules(ctx context.Context, args []string) int {
 			return c.localFailure("rules add", usageErr("rules add needs one hostname, IP or CIDR"))
 		}
 		return c.call(ctx, control.Request{Op: control.OpRulesAdd, Input: fs.Arg(0), RuleKind: *kind, Note: *note})
+	case "set-kind":
+		if len(args) != 3 {
+			return c.localFailure("rules set-kind", usageErr("rules set-kind needs a rule id and exact or suffix"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpRulesSetKind, ID: args[1], RuleKind: args[2]})
 	case "remove":
 		if len(args) != 2 {
 			return c.localFailure("rules remove", usageErr("rules remove needs one rule id"))
@@ -246,8 +251,18 @@ func (c *cli) config(ctx context.Context, args []string) int {
 }
 
 func (c *cli) desktop(ctx context.Context, args []string) int {
-	if len(args) < 2 || args[0] != "proxy" {
-		return c.localFailure("desktop proxy", usageErr("desktop needs 'proxy status|set|restore'; run 'routelatch help desktop'"))
+	if len(args) == 0 {
+		return c.localFailure("desktop", usageErr("desktop needs 'proxy status|set|restore' or 'entry install|status|remove'; run 'routelatch help desktop'"))
+	}
+	switch args[0] {
+	case "entry":
+		return c.desktopEntry(ctx, args[1:])
+	case "proxy":
+	default:
+		return c.localFailure("desktop", usageErr(helpUnknownMessage("desktop", args[0])))
+	}
+	if len(args) < 2 {
+		return c.localFailure("desktop proxy", usageErr("desktop proxy needs status, set or restore; run 'routelatch help desktop proxy'"))
 	}
 	switch args[1] {
 	case "status":

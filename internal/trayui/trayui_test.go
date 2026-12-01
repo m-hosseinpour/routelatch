@@ -145,6 +145,7 @@ type fixture struct {
 	counts      pool.Counts
 	proposals   []control.ProposalView
 	desktop     control.DesktopData
+	proxyEnv    control.EnvStateData
 	config      contract.Config
 	paths       control.ConfigPathData
 	env         control.EnvData
@@ -198,7 +199,15 @@ func newFixture() fixture {
 			{ID: "p-expired", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "expired.example", Port: 443}, Status: contract.ProposalExpired},
 		},
 		desktop: desktop,
-		config:  cfg,
+		proxyEnv: control.EnvStateData{
+			Mode: contract.ProxyEnvAuto, FollowDesktop: true,
+			Keys: []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"},
+			Files: []control.EnvFileData{
+				{Path: "/data/env.d/90-routelatch-proxy.conf", Scope: "environment.d"},
+				{Path: "/data/routelatch/env.sh", Scope: "shell"},
+			},
+		},
+		config: cfg,
 		tun: contract.TunStatus{
 			Desired: false, State: contract.TunOff, DNS: contract.TunDNSDirect,
 			UDP: contract.TunUDPBlocked, Helper: contract.TunHelperInstalled,
@@ -388,6 +397,41 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(fx.paths)
 	case control.OpEnv:
 		return ok(fx.env)
+	case control.OpEnvStatus:
+		return ok(fx.proxyEnv)
+	case control.OpEnvSet:
+		mode, valid := contract.ParseProxyEnvMode(req.Mode)
+		if !valid {
+			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
+				Error: &contract.ErrorBody{Kind: contract.InvalidDestination, Message: "env mode must be auto, on or off"}}, nil
+		}
+		f.mu.Lock()
+		f.fx.proxyEnv.Mode = mode
+		f.fx.proxyEnv.FollowDesktop = mode == contract.ProxyEnvAuto
+		data := f.fx.proxyEnv
+		f.mu.Unlock()
+		return ok(data)
+	case control.OpRulesSetKind:
+		kind := contract.RuleKind(req.RuleKind)
+		if kind != contract.RuleDomain && kind != contract.RuleDomainSuffix {
+			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
+				Error: &contract.ErrorBody{Kind: contract.InvalidDestination, Message: "rule kind must be exact or suffix"}}, nil
+		}
+		f.mu.Lock()
+		var rule control.RuleView
+		for i := range f.fx.rules {
+			if string(f.fx.rules[i].ID) == req.ID {
+				f.fx.rules[i].Kind = kind
+				rule = f.fx.rules[i]
+				break
+			}
+		}
+		f.mu.Unlock()
+		if rule.ID == "" {
+			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
+				Error: &contract.ErrorBody{Kind: contract.NotFound, Message: "rule not found"}}, nil
+		}
+		return ok(control.RuleSetKindData{Rule: rule, Normalized: rule.Host})
 	case control.OpDoctor:
 		return ok(fx.doctor)
 	case control.OpMode:
@@ -517,6 +561,12 @@ func (f *fixtureCaller) setDesktop(d control.DesktopData) {
 func (f *fixtureCaller) setTun(st contract.TunStatus) {
 	f.mu.Lock()
 	f.fx.tun = st
+	f.mu.Unlock()
+}
+
+func (f *fixtureCaller) setProxyEnv(e control.EnvStateData) {
+	f.mu.Lock()
+	f.fx.proxyEnv = e
 	f.mu.Unlock()
 }
 

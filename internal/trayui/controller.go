@@ -90,6 +90,13 @@ type View struct {
 	// carry the same data; this copy avoids a second traversal and is immutable
 	// like Root.
 	Tun TunView
+	// Mode, Desktop and ProxyEnv are the three independent tray layers (D50):
+	// the routing mode colors the icon body, the desktop proxy gets its own
+	// badge, and the managed environment is reported in the tooltip. They are
+	// copies, like Root.
+	Mode     contract.Mode
+	Desktop  DesktopView
+	ProxyEnv EnvProxyView
 	// PoolAlert is the persistent zero-usable attention flag for the tray
 	// icon. It is already gated on a ready engine and an alerting mode.
 	PoolAlert  bool
@@ -168,6 +175,7 @@ func copySnapshot(s Snapshot) Snapshot {
 	out.Desktop.Restored = append([]string(nil), s.Desktop.Restored...)
 	out.Desktop.UserModified = append([]string(nil), s.Desktop.UserModified...)
 	out.Desktop.Failed = append([]string(nil), s.Desktop.Failed...)
+	out.ProxyEnv.Files = append([]EnvProxyFile(nil), s.ProxyEnv.Files...)
 	out.Doctor = append([]Check(nil), s.Doctor...)
 	return out
 }
@@ -189,6 +197,9 @@ func (c *Controller) View() View {
 		Fingerprint: fp,
 		Engine:      engine,
 		Tun:         copyTunView(c.snap.Status.Tun),
+		Mode:        c.snap.Status.Mode,
+		Desktop:     copyDesktopView(c.snap.Desktop),
+		ProxyEnv:    copyEnvProxyView(c.snap.ProxyEnv),
 		PoolAlert:   c.poolAlertVisibleLocked(),
 		Job:         copyJob(c.job),
 		LastAction:  c.lastAction,
@@ -202,6 +213,21 @@ func (c *Controller) View() View {
 func copyTunView(v TunView) TunView {
 	out := v
 	out.Warnings = append([]contract.TunWarning(nil), v.Warnings...)
+	return out
+}
+
+func copyDesktopView(v DesktopView) DesktopView {
+	out := v
+	out.Conflict = append([]string(nil), v.Conflict...)
+	out.Restored = append([]string(nil), v.Restored...)
+	out.UserModified = append([]string(nil), v.UserModified...)
+	out.Failed = append([]string(nil), v.Failed...)
+	return out
+}
+
+func copyEnvProxyView(v EnvProxyView) EnvProxyView {
+	out := v
+	out.Files = append([]EnvProxyFile(nil), v.Files...)
 	return out
 }
 
@@ -407,16 +433,19 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		return ErrUnavailable
 	}
 	// A starting engine serves status/lists but is not a safe mutation target.
-	if engine == EngineStarting && action != ActionDesktopRefresh {
+	if engine == EngineStarting && action != ActionDesktopRefresh && action != ActionEnvRefresh {
 		return ErrUnavailable
 	}
-	// Desktop status is a read; it stays available while a job runs. An
+	// Desktop/env status reads stay available while a job runs. An
 	// unsupported desktop only shows its status and reason (§7.3), but a
 	// failed read leaves Refresh enabled so the unknown state can recover.
 	if action == ActionDesktopRefresh {
 		if d := c.snap.Desktop; d.Known && !d.Err && !d.Supported {
 			return ErrBlocked
 		}
+		return nil
+	}
+	if action == ActionEnvRefresh {
 		return nil
 	}
 	if busy {
@@ -466,6 +495,13 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if c.udpModeBlockedReasonLocked() != "" {
 			return ErrBlocked
 		}
+	case ActionEnvSet:
+		if !target.ProxyEnvMode.Valid() {
+			return ErrBlocked
+		}
+		if c.envModeBlockedReasonLocked() != "" {
+			return ErrBlocked
+		}
 	}
 	return nil
 }
@@ -474,7 +510,7 @@ func stoppedActionAllowed(action Action) bool {
 	switch action {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect,
 		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable,
-		ActionUDPMode:
+		ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
 		return true
 	default:
 		// Pool/probe/rules mutation, proposals and diagnostics do not run while
@@ -622,6 +658,32 @@ func (c *Controller) udpModeBlockedReasonLocked() string {
 	}
 	if !c.snap.Status.UDPMode.Valid() {
 		return "the configured UDP mode is unknown"
+	}
+	return ""
+}
+
+// envModeBlockedReasonLocked is the one rule behind the disabled env radios and
+// a rejected click. The preference is independent of mode and desktop state,
+// and stays changeable while stopped: it is persisted for the next start.
+func (c *Controller) envModeBlockedReasonLocked() string {
+	if c.job != nil {
+		return "another job is running"
+	}
+	switch c.snap.Engine {
+	case EngineLoading:
+		return "proxy environment status is loading"
+	case EngineStarting:
+		return "the engine is starting"
+	case EngineUnavailable:
+		return "the engine is unavailable"
+	case EngineRestarting:
+		return "the engine is restarting"
+	}
+	if !c.snap.ProxyEnv.Known {
+		return "proxy environment status is unavailable from this engine"
+	}
+	if c.snap.ProxyEnv.Err {
+		return "proxy environment status could not be read"
 	}
 	return ""
 }
@@ -922,6 +984,18 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 		c.applyDesktop(desktopFromData(data))
 		message = "Desktop status refreshed"
+	case ActionEnvRefresh:
+		var data control.EnvStateData
+		if err := decodeData(env, &data); err != nil {
+			return c.failSync(action, err)
+		}
+		c.applyProxyEnv(proxyEnvFromData(data))
+		message = "Env proxy status refreshed"
+	case ActionRuleSetKind:
+		var data control.RuleSetKindData
+		if err := decodeData(env, &data); err == nil {
+			message = ruleSetKindResultLabel(data)
+		}
 	case ActionProposalsClear, ActionProposalsClearAll:
 		var data control.ProposalStatusData
 		if err := decodeData(env, &data); err == nil {
@@ -1066,6 +1140,13 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		default:
 			return "Desktop proxy could not be cleared", nil
 		}
+	case ActionEnvSet:
+		var data control.EnvStateData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		c.applyProxyEnv(proxyEnvFromData(data))
+		return envProxySetSummary(data), nil
 	case ActionPoolRefresh:
 		return "Sources refreshed", nil
 	case ActionPoolTest, ActionPoolTestFirst20:
@@ -1284,6 +1365,46 @@ func closedFlowLabel(n int) string {
 	return fmt.Sprintf("%d flows closed", n)
 }
 
+// envProxySetSummary reports the persisted wish and the derived file state. A
+// drifted file is named as drift instead of being reported as applied.
+func envProxySetSummary(d control.EnvStateData) string {
+	message := "Env proxy: " + string(d.Mode.Effective())
+	switch {
+	case hasEnvFileDrift(d.Files):
+		message += " · drift"
+	case d.Applied:
+		message += " · applied"
+	default:
+		message += " · not applied"
+	}
+	return message
+}
+
+func hasEnvFileDrift(files []control.EnvFileData) bool {
+	for _, f := range files {
+		if f.Drifted {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleSetKindResultLabel names the converted target kind. It never includes the
+// rule operand, so the outcome stays destination-free (D21).
+func ruleSetKindResultLabel(d control.RuleSetKindData) string {
+	message := "Rule kind changed"
+	switch d.Rule.Kind {
+	case contract.RuleDomainSuffix:
+		message = "Rule converted to a domain suffix"
+	case contract.RuleDomain:
+		message = "Rule converted to an exact domain"
+	}
+	if d.Closed > 0 {
+		message += " · " + closedFlowLabel(d.Closed)
+	}
+	return message
+}
+
 // ---------- pool groups ----------
 
 // poolGroupLocked returns one group in display order. Healthy and reachable
@@ -1341,6 +1462,7 @@ type fingerprintPayload struct {
 	Desktop    DesktopView
 	Autostart  AutostartView
 	Env        EnvView
+	ProxyEnv   EnvProxyView
 	Config     ConfigView
 	Paths      Paths
 	Doctor     []Check
@@ -1362,6 +1484,7 @@ func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 		Desktop:    c.snap.Desktop,
 		Autostart:  c.snap.Autostart,
 		Env:        c.snap.Env,
+		ProxyEnv:   c.snap.ProxyEnv,
 		Config:     c.snap.Config,
 		Paths:      c.snap.Paths,
 		Doctor:     c.snap.Doctor,

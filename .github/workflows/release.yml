@@ -328,6 +328,8 @@ jobs:
           cat >"$PWD/expected-files" <<'EOF'
           /usr/bin/routelatch
           /usr/bin/rlch
+          /usr/share/applications/routelatch.desktop
+          /usr/share/icons/hicolor/scalable/apps/routelatch.svg
           /usr/share/doc/routelatch/BUILD-INFO
           /usr/share/doc/routelatch/INSTALL.md
           /usr/share/doc/routelatch/PACKAGE-NOTES
@@ -380,7 +382,7 @@ jobs:
               grep -Eq '^(preinstall|postinstall|preuninstall|postuninstall) scriptlet'; then
               echo "RPM has maintainer scriptlets"; exit 1
             fi
-            if rpm -qpl "$file" | grep -Eq '(\.service$|\.desktop$|/systemd/|/autostart/)'; then
+            if rpm -qpl "$file" | grep -Eq '(\.service$|/systemd/|/autostart/)'; then
               echo "RPM ships a systemd unit or autostart entry"; exit 1
             fi
             echo "RPM $(basename "$file") inspected: version/arch/license/requires/layout/scripts/no-unit OK"

@@ -59,6 +59,7 @@ type Snapshot struct {
 	Desktop      DesktopView
 	Autostart    AutostartView
 	Env          EnvView
+	ProxyEnv     EnvProxyView
 	Config       ConfigView
 	Paths        Paths
 	Doctor       []Check
@@ -245,6 +246,32 @@ type EnvView struct {
 	HTTPSProxy string
 	ALLProxy   string
 	NoProxy    string
+}
+
+// EnvProxyView is the system-wide proxy environment surface (D49). Mode is the
+// persisted wish, Applied is derived from the managed files, and Files carries
+// only the app-owned paths and their ownership/drift state. No value and no
+// secret is kept here.
+type EnvProxyView struct {
+	Known          bool
+	Err            bool
+	Mode           contract.ProxyEnvMode
+	FollowDesktop  bool
+	Applied        bool
+	AppliedAt      string
+	DesktopApplied bool
+	Files          []EnvProxyFile
+	Notice         string
+}
+
+// EnvProxyFile is one managed proxy-environment path. Path and Scope are
+// sanitized; the file contents are never part of the payload.
+type EnvProxyFile struct {
+	Path    string
+	Scope   string
+	Present bool
+	Managed bool
+	Drifted bool
 }
 
 // ConfigView is the three-field configuration summary the contract allows.
@@ -542,6 +569,32 @@ func envFromData(d control.EnvData) EnvView {
 		ALLProxy:   SanitizeHeader(d.ALLProxy),
 		NoProxy:    SanitizeHeader(d.NoProxy),
 	}
+}
+
+// proxyEnvFromData copies the `env status` payload into the menu view. The mode
+// is normalized through Effective so an older or malformed payload reads as
+// auto (never as on), and the applied time is kept only as the documented
+// RFC3339 instant.
+func proxyEnvFromData(d control.EnvStateData) EnvProxyView {
+	out := EnvProxyView{
+		Known:          true,
+		Mode:           d.Mode.Effective(),
+		FollowDesktop:  d.FollowDesktop,
+		Applied:        d.Applied,
+		DesktopApplied: d.DesktopApplied,
+		Notice:         SanitizeHeader(d.Notice),
+		Files:          make([]EnvProxyFile, 0, len(d.Files)),
+	}
+	if at := alertInstant(d.AppliedAt); !at.IsZero() {
+		out.AppliedAt = at.Format(time.RFC3339)
+	}
+	for _, f := range d.Files {
+		out.Files = append(out.Files, EnvProxyFile{
+			Path: SanitizeHeader(f.Path), Scope: SanitizeLabel(f.Scope),
+			Present: f.Present, Managed: f.Managed, Drifted: f.Drifted,
+		})
+	}
+	return out
 }
 
 func configFromData(d control.ConfigData) ConfigView {

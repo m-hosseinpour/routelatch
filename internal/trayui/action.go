@@ -26,6 +26,7 @@ const (
 	ActionProposalsClear
 	ActionProposalsClearAll
 	ActionRuleRemove
+	ActionRuleSetKind
 	ActionPoolSelectAuto
 	ActionPoolSelect
 	ActionPoolRemove
@@ -38,6 +39,8 @@ const (
 	ActionDesktopSet
 	ActionDesktopRestore
 	ActionDesktopClear
+	ActionEnvRefresh
+	ActionEnvSet
 	ActionBackup
 	ActionDoctor
 	ActionAutostartToggle
@@ -68,6 +71,7 @@ var allActions = []Action{
 	ActionProposalsClear,
 	ActionProposalsClearAll,
 	ActionRuleRemove,
+	ActionRuleSetKind,
 	ActionPoolSelectAuto,
 	ActionPoolSelect,
 	ActionPoolRemove,
@@ -80,6 +84,8 @@ var allActions = []Action{
 	ActionDesktopSet,
 	ActionDesktopRestore,
 	ActionDesktopClear,
+	ActionEnvRefresh,
+	ActionEnvSet,
 	ActionBackup,
 	ActionDoctor,
 	ActionAutostartToggle,
@@ -126,6 +132,8 @@ func (a Action) String() string {
 		return "proposals.clear-all"
 	case ActionRuleRemove:
 		return "rule.remove"
+	case ActionRuleSetKind:
+		return "rule.set-kind"
 	case ActionPoolSelectAuto:
 		return "pool.select-auto"
 	case ActionPoolSelect:
@@ -150,6 +158,10 @@ func (a Action) String() string {
 		return "desktop.restore"
 	case ActionDesktopClear:
 		return "desktop.clear"
+	case ActionEnvRefresh:
+		return "env.refresh"
+	case ActionEnvSet:
+		return "env.set"
 	case ActionBackup:
 		return "backup"
 	case ActionDoctor:
@@ -173,11 +185,13 @@ func (a Action) String() string {
 
 // Target is the data attached to a node. It is never parsed from a label.
 type Target struct {
-	Mode       contract.Mode
-	UDPMode    contract.UDPMode
-	ProposalID contract.ProposalID
-	RuleID     contract.RuleID
-	ExitID     contract.ExitID
+	Mode         contract.Mode
+	UDPMode      contract.UDPMode
+	ProxyEnvMode contract.ProxyEnvMode
+	RuleKind     contract.RuleKind
+	ProposalID   contract.ProposalID
+	RuleID       contract.RuleID
+	ExitID       contract.ExitID
 }
 
 // Section identifies one pool group in the menu. It is not pagination state:
@@ -209,10 +223,10 @@ func kindOf(a Action) actionKind {
 	switch a {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening,
 		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
-		ActionRuleRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
+		ActionRuleRemove, ActionRuleSetKind, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
-		ActionTunEnable, ActionTunDisable, ActionUDPMode:
+		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
 		return kindRequest
 	case ActionRestartEngine:
 		return kindRestartJob
@@ -263,6 +277,8 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpProposalsClearAll}, true
 	case ActionRuleRemove:
 		return control.Request{Op: control.OpRulesRemove, ID: string(t.RuleID)}, true
+	case ActionRuleSetKind:
+		return control.Request{Op: control.OpRulesSetKind, ID: string(t.RuleID), RuleKind: string(t.RuleKind)}, true
 	case ActionPoolSelectAuto:
 		return control.Request{Op: control.OpPoolSelect, ID: "auto"}, true
 	case ActionPoolSelect:
@@ -287,6 +303,10 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpDesktopRestore}, true
 	case ActionDesktopClear:
 		return control.Request{Op: control.OpDesktopClear}, true
+	case ActionEnvRefresh:
+		return control.Request{Op: control.OpEnvStatus}, true
+	case ActionEnvSet:
+		return control.Request{Op: control.OpEnvSet, Mode: string(t.ProxyEnvMode)}, true
 	case ActionBackup:
 		return control.Request{Op: control.OpBackup}, true
 	case ActionDoctor:
@@ -323,6 +343,8 @@ func jobName(a Action) (string, bool) {
 		return "desktop restore", true
 	case ActionDesktopClear:
 		return "desktop clear", true
+	case ActionEnvSet:
+		return "env set", true
 	case ActionBackup:
 		return "backup", true
 	case ActionDoctor:

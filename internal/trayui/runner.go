@@ -14,9 +14,10 @@ import (
 // Lifecycle:
 //   - Start renders the initial (Loading) View and returns.
 //   - A refresh worker performs the initial RefreshAll, then status every two
-//     seconds and lists every fifteen seconds, plus core refreshes after an
-//     action and after a LifecycleReady event. During restarting the status
-//     cadence is 500ms. Refresh calls never block the main loop.
+//     seconds, lists every fifteen seconds and the desktop/environment layers
+//     every twenty seconds, plus core refreshes after an action and after a
+//     LifecycleReady event. During restarting the status cadence is 500ms.
+//     Refresh calls never block the main loop.
 //   - A click worker calls Controller.Trigger for one backend click at a time,
 //     so a slow management call cannot block the backend or the main loop.
 //   - The main loop forwards LifecycleEvents to HandleEvent and applies the
@@ -59,8 +60,12 @@ type RunnerOptions struct {
 	Now       func() time.Time
 	NewTicker func(time.Duration) Ticker
 
-	StatusInterval  time.Duration
-	ListInterval    time.Duration
+	StatusInterval time.Duration
+	ListInterval   time.Duration
+	// ProxyInterval is the independent desktop-proxy/system-environment
+	// re-read cadence (D50). It is deliberately slower than status and lists
+	// because it bounds a local desktop query and a file inspection.
+	ProxyInterval   time.Duration
 	RestartInterval time.Duration
 	ApplyTimeout    time.Duration
 	CloseTimeout    time.Duration
@@ -82,6 +87,7 @@ func (t realTicker) Stop()               { t.t.Stop() }
 const (
 	defaultStatusInterval  = 2 * time.Second
 	defaultListInterval    = 15 * time.Second
+	defaultProxyInterval   = 20 * time.Second
 	defaultRestartInterval = 500 * time.Millisecond
 	defaultApplyTimeout    = 3 * time.Second
 	defaultCloseTimeout    = 2 * time.Second
@@ -108,6 +114,9 @@ func NewRunner(ctl *Controller, opts RunnerOptions) (*Runner, error) {
 	}
 	if opts.ListInterval <= 0 {
 		opts.ListInterval = defaultListInterval
+	}
+	if opts.ProxyInterval <= 0 {
+		opts.ProxyInterval = defaultProxyInterval
 	}
 	if opts.RestartInterval <= 0 {
 		opts.RestartInterval = defaultRestartInterval
@@ -142,6 +151,7 @@ const (
 	refreshStatus
 	refreshLists
 	refreshCore
+	refreshProxy
 )
 
 // Start performs the initial render and starts the workers. The initial
@@ -294,6 +304,7 @@ func (r *Runner) mainLoop(engine EngineState) {
 	defer ticker.Stop()
 	nextStatus := r.opts.Now().Add(interval)
 	nextLists := r.opts.Now().Add(r.opts.ListInterval)
+	nextProxy := r.opts.Now().Add(r.opts.ProxyInterval)
 	var lastRenderErr string
 
 	for {
@@ -314,6 +325,11 @@ func (r *Runner) mainLoop(engine EngineState) {
 			if !now.Before(nextLists) {
 				if r.requestRefresh(refreshLists) {
 					nextLists = now.Add(r.opts.ListInterval)
+				}
+			}
+			if !now.Before(nextProxy) {
+				if r.requestRefresh(refreshProxy) {
+					nextProxy = now.Add(r.opts.ProxyInterval)
 				}
 			}
 		case ev, ok := <-events:
@@ -388,6 +404,8 @@ func (r *Runner) refreshLoop() {
 				err = r.ctl.RefreshLists(r.ctx)
 			case refreshCore:
 				err = r.ctl.RefreshCore(r.ctx)
+			case refreshProxy:
+				err = r.ctl.RefreshProxyStatus(r.ctx)
 			}
 			if err != nil && r.ctx.Err() != nil {
 				continue // shutdown, not a data state to publish
@@ -424,7 +442,7 @@ func actionNeedsRefresh(a Action, res Result) bool {
 	}
 	switch a {
 	case ActionTerminalMenu,
-		ActionShowLogPath, ActionDesktopRefresh, ActionAutostartToggle,
+		ActionShowLogPath, ActionDesktopRefresh, ActionEnvRefresh, ActionAutostartToggle,
 		ActionQuit, ActionQuitKeepDesktop, ActionQuitRestoreDesktop:
 		return false
 	}

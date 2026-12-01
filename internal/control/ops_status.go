@@ -597,6 +597,14 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 			_, _ = s.diag.Disable(ctx)
 		}
 	}
+	// A listener change may alter the managed proxy environment values. The
+	// bound addresses are used while listeners are open, so this is a safe
+	// no-op until a restart actually binds the new pair (D49).
+	if key == "http_listen" || key == "socks_listen" {
+		if envNotice, rerr := s.reconcileProxyEnvLocked(ctx, true, "listener-config"); rerr != nil {
+			s.logger.Logf(levelWarning, "env.listener_config", "%s", envNotice)
+		}
+	}
 	return ConfigData{Path: SanitizeTerminal(s.paths.Config), Values: snap.Config, Notice: notice}, nil
 }
 

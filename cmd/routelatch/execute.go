@@ -46,6 +46,10 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		c.usage()
 		return int(contract.ExitUsage)
 	}
+	// Short aliases are an input convenience only (D53): rewrite them before
+	// help resolution and dispatch so every help page, human line and JSON
+	// envelope keeps the canonical subcommand name.
+	rest = normalizeAliases(rest)
 	// Explicit help must not need a service, socket or data directory, and
 	// --help must never reach a command parser as an invalid flag.
 	if path, ok := helpRequest(rest); ok {
@@ -79,6 +83,46 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	c.paths = paths
 	return c.dispatch(ctx, rest)
+}
+
+// commandAliases maps a noun's short subcommand to its canonical name (D53).
+// The canonical name stays in help, human output and the JSON envelope; only
+// the dispatch input is rewritten. A noun without the canonical subcommand gets
+// no alias, so an unknown command still fails as before.
+var commandAliases = map[string]map[string]string{
+	"rules":     {"ls": "list", "rm": "remove"},
+	"pool":      {"ls": "list", "rm": "remove"},
+	"proposals": {"ls": "list"},
+}
+
+// normalizeAliases rewrites a short subcommand at the command position. It also
+// accepts the help form, so 'help rules ls' resolves to the documented page;
+// aliases have no help pages of their own.
+func normalizeAliases(args []string) []string {
+	if len(args) < 2 {
+		return args
+	}
+	offsets := []int{0}
+	if args[0] == "help" {
+		offsets = append(offsets, 1)
+	}
+	for _, offset := range offsets {
+		if offset+1 >= len(args) {
+			continue
+		}
+		aliases, ok := commandAliases[args[offset]]
+		if !ok {
+			continue
+		}
+		canonical, ok := aliases[args[offset+1]]
+		if !ok {
+			continue
+		}
+		out := append([]string(nil), args...)
+		out[offset+1] = canonical
+		return out
+	}
+	return args
 }
 
 // parseGlobal removes --json and --data-dir from anywhere before a literal
@@ -153,7 +197,7 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 	case "service":
 		return c.serviceCmd(ctx, rest)
 	case "env":
-		return c.call(ctx, control.Request{Op: control.OpEnv})
+		return c.env(ctx, rest)
 	case "exec":
 		return c.exec(ctx, rest)
 	case "desktop":
@@ -289,6 +333,25 @@ func (c *cli) doctor(ctx context.Context) int {
 	return c.print(control.EnvelopeFor("doctor", data, handleErr))
 }
 
+// env keeps the bare launcher view byte-compatible and adds the managed
+// system-wide environment subcommands (D49).
+func (c *cli) env(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		return c.call(ctx, control.Request{Op: control.OpEnv})
+	}
+	if len(args) != 1 {
+		return c.localFailure("env", usageErr("env takes no arguments, or one of status, on, off or auto"))
+	}
+	switch args[0] {
+	case "status":
+		return c.call(ctx, control.Request{Op: control.OpEnvStatus})
+	case "on", "off", "auto":
+		return c.call(ctx, control.Request{Op: control.OpEnvSet, Mode: args[0]})
+	default:
+		return c.localFailure("env", usageErr("env takes status, on, off or auto; run 'routelatch help env'"))
+	}
+}
+
 // call sends one request and prints either the JSON envelope or human output.
 func (c *cli) call(ctx context.Context, req control.Request) int {
 	env, err := c.client().Call(ctx, req)
@@ -409,6 +472,14 @@ func (c *cli) human(env contract.Envelope) {
 			}
 			if notice, _ := d["notice"].(string); notice != "" {
 				fmt.Fprintln(c.stderr, notice)
+			}
+			return
+		}
+	case "rules set-kind":
+		if d, ok := env.Data.(map[string]any); ok {
+			if r, ok := d["rule"].(map[string]any); ok {
+				fmt.Fprintf(c.stdout, "rule %v is now %v (%v); closed %v connection(s)\n",
+					r["id"], r["kind"], ruleOperandFromJSON(r), d["closed"])
 			}
 			return
 		}
@@ -578,6 +649,11 @@ func (c *cli) human(env contract.Envelope) {
 			}
 			return
 		}
+	case "env status", "env set":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printEnvState(d)
+			return
+		}
 	case "backup":
 		if d, ok := env.Data.(map[string]any); ok {
 			if ref, ok := d["ref"].(map[string]any); ok {
@@ -610,6 +686,13 @@ func (c *cli) human(env contract.Envelope) {
 	case "desktop proxy restore":
 		if d, ok := env.Data.(map[string]any); ok {
 			fmt.Fprintf(c.stdout, "desktop proxy restored; modified by user: %v\n", d["user_modified"])
+			return
+		}
+	case "desktop entry install", "desktop entry status", "desktop entry remove":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "desktop entry: %v\n", control.SanitizeTerminal(fmt.Sprint(d["path"])))
+			fmt.Fprintf(c.stdout, "present: %v\nmanaged: %v\nexec: %v\n",
+				yesNo(d["present"]), yesNo(d["managed"]), control.SanitizeTerminal(fmt.Sprint(d["exec"])))
 			return
 		}
 	case "autostart status", "autostart enable", "autostart disable":
@@ -652,6 +735,40 @@ func (c *cli) human(env contract.Envelope) {
 	// Fallback: print the data as indented JSON on stdout.
 	raw, _ := json.MarshalIndent(env.Data, "", "  ")
 	fmt.Fprintln(c.stdout, string(raw))
+}
+
+// printEnvState renders the managed proxy environment view. The mode line is
+// explicit about "follows desktop" so an auto default is not mistaken for an
+// explicit on.
+func (c *cli) printEnvState(d map[string]any) {
+	fmt.Fprintf(c.stdout, "env mode: %v (follows desktop: %v)\n", d["mode"], yesNo(d["follow_desktop"]))
+	applied := fmt.Sprintf("applied: %v", yesNo(d["applied"]))
+	if at, _ := d["applied_at"].(string); at != "" {
+		applied += " at " + control.SanitizeTerminal(at)
+	}
+	fmt.Fprintln(c.stdout, applied)
+	fmt.Fprintf(c.stdout, "desktop proxy applied: %v\n", yesNo(d["desktop_applied"]))
+	if files, ok := d["files"].([]any); ok {
+		for _, item := range files {
+			file, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			fmt.Fprintf(c.stdout, "file: %v (%v) present=%v managed=%v drifted=%v\n",
+				control.SanitizeTerminal(fmt.Sprint(file["path"])), control.SanitizeTerminal(fmt.Sprint(file["scope"])),
+				file["present"], file["managed"], file["drifted"])
+		}
+	}
+	if keys, ok := d["keys"].([]any); ok {
+		names := make([]string, 0, len(keys))
+		for _, key := range keys {
+			names = append(names, control.SanitizeTerminal(fmt.Sprint(key)))
+		}
+		fmt.Fprintln(c.stdout, "keys:", strings.Join(names, ", "))
+	}
+	if notice, _ := d["notice"].(string); notice != "" {
+		fmt.Fprintln(c.stderr, "notice:", control.SanitizeTerminal(notice))
+	}
 }
 
 func (c *cli) printStatus(d map[string]any) {

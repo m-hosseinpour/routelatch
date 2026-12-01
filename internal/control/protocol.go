@@ -38,11 +38,15 @@ type Request struct {
 // Operation names. They are stable inside the management protocol; the CLI and
 // menu are thin wrappers over them.
 const (
-	OpStatus            = "status"
-	OpMode              = "mode"
-	OpRulesList         = "rules.list"
-	OpRulesAdd          = "rules.add"
-	OpRulesRemove       = "rules.remove"
+	OpStatus      = "status"
+	OpMode        = "mode"
+	OpRulesList   = "rules.list"
+	OpRulesAdd    = "rules.add"
+	OpRulesRemove = "rules.remove"
+	// rules.set-kind switches one rule between exact host and domain suffix
+	// (D51). The rule keeps its ID and metadata; the request reuses ID and
+	// RuleKind. The handler validates and persists atomically.
+	OpRulesSetKind      = "rules.set-kind"
 	OpPoolList          = "pool.list"
 	OpPoolAdd           = "pool.add"
 	OpPoolRemove        = "pool.remove"
@@ -82,6 +86,12 @@ const (
 	// (docs/contracts.md §11.2).
 	OpUDPStatus = "udp.status"
 	OpUDPMode   = "udp.mode"
+	// The system-wide proxy environment is an independent user surface (D49):
+	// env.status reports the derived applied state and env.set persists the
+	// three-state preference and reconciles the managed files. The bare `env`
+	// operation above stays the launcher-only view.
+	OpEnvStatus = "env.status"
+	OpEnvSet    = "env.set"
 )
 
 // CommandName maps an operation to the command string shown in envelopes.
@@ -93,6 +103,8 @@ func CommandName(op string) string {
 		return "rules add"
 	case OpRulesRemove:
 		return "rules remove"
+	case OpRulesSetKind:
+		return "rules set-kind"
 	case OpPoolList:
 		return "pool list"
 	case OpPoolAdd:
@@ -133,6 +145,10 @@ func CommandName(op string) string {
 		return "udp status"
 	case OpUDPMode:
 		return "udp mode"
+	case OpEnvStatus:
+		return "env status"
+	case OpEnvSet:
+		return "env set"
 	default:
 		return op
 	}

@@ -26,7 +26,7 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 		t.Fatalf("root = %+v", view.Root)
 	}
 	wantKeys := []string{
-		"status", "mode", "coverage", "udp", "proposals", "rules", "pool", "desktop", "diagnostics",
+		"status", "mode", "coverage", "udp", "proposals", "rules", "pool", "desktop", "envproxy", "diagnostics",
 		"data", "settings", "advanced", "last_action", "quit",
 	}
 	if got := rootKeys(view.Root); !reflect.DeepEqual(got, wantKeys) {
@@ -48,11 +48,8 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 	if helper, _ := findNode(view.Root, "coverage.helper"); helper.Label != "Helper: installed" {
 		t.Fatalf("coverage helper = %q", helper.Label)
 	}
-	if enable, _ := findNode(view.Root, "coverage.enable"); !enable.Enabled {
-		t.Fatalf("enable coverage = %+v", enable)
-	}
-	if disable, _ := findNode(view.Root, "coverage.disable"); disable.Enabled {
-		t.Fatalf("disable coverage = %+v", disable)
+	if coverage, _ := findNode(view.Root, "coverage.toggle"); !coverage.Enabled || coverage.Checked || coverage.Check != CheckCheckbox {
+		t.Fatalf("coverage toggle = %+v", coverage)
 	}
 	if n, _ := findNode(view.Root, "proposals"); n.Label != "Proposals (3)" {
 		t.Fatalf("proposals = %q", n.Label)
@@ -258,8 +255,8 @@ func TestStoppedDisablesDynamicAndMutationActions(t *testing.T) {
 	view := s.ctl.View()
 	for _, key := range []string{
 		"mode.stop", "proposals.clear", "proposals.clear_all", "rules.r-000.remove",
-		"pool.auto", "pool.refresh", "pool.rerank", "pool.scan", "pool.test.first20",
-		"desktop.set", "diagnostics.doctor",
+		"pool.auto", "pool.pinned", "pool.refresh", "pool.rerank", "pool.scan", "pool.test.first20",
+		"desktop.toggle", "diagnostics.doctor",
 	} {
 		n, ok := findNode(view.Root, key)
 		if !ok {

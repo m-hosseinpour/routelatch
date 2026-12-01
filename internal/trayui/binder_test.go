@@ -3,8 +3,11 @@ package trayui
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
+
+	"routelatch/internal/contract"
 )
 
 // fakeBackend is the recording sink: it captures every Build/Apply/Close and
@@ -386,6 +389,51 @@ func TestBinderKindChangeAndTrayUpdate(t *testing.T) {
 	ops = backend.batch(1)
 	if len(ops) != 1 || ops[0].Kind != OpSetTray || ops[0].Tray.Icon != "stopped" {
 		t.Fatalf("tray ops = %+v", ops)
+	}
+}
+
+// TestBinderRefreshesTrayWhenOnlyLayersChange covers the D50 tokens: a change
+// only in the routing mode, the desktop proxy or the managed environment must
+// emit exactly one SetTray and no menu ops.
+func TestBinderRefreshesTrayWhenOnlyLayersChange(t *testing.T) {
+	backend := newFakeBackend()
+	binder, err := NewBinder(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	view := menuView(EngineReady, disabledItem("status", "Targeted · 3 usable"))
+	view.Mode = contract.ModeTargeted
+	view.Desktop = DesktopView{Known: true, Supported: true, Applied: true}
+	view.ProxyEnv = EnvProxyView{Known: true, Mode: contract.ProxyEnvAuto, Applied: true}
+	if _, err := binder.Apply(ctx, view); err != nil {
+		t.Fatal(err)
+	}
+	if tray := backend.trayState(); tray.Mode != "targeted" || tray.Desktop != "on" {
+		t.Fatalf("initial layers = %+v", tray)
+	}
+
+	steps := []struct {
+		name  string
+		apply func(*View)
+		want  func(Tray) bool
+	}{
+		{"mode", func(v *View) { v.Mode = contract.ModeProxyAll }, func(t Tray) bool { return t.Mode == "all-proxy" }},
+		{"desktop", func(v *View) { v.Desktop = DesktopView{Known: true, Supported: true} }, func(t Tray) bool { return t.Desktop == "off" }},
+		{"env", func(v *View) { v.ProxyEnv = EnvProxyView{Known: true, Mode: contract.ProxyEnvOff} }, func(t Tray) bool { return strings.Contains(t.Tooltip, "env off") }},
+	}
+	for i, step := range steps {
+		step.apply(&view)
+		if _, err := binder.Apply(ctx, view); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		ops := backend.batch(i)
+		if len(ops) != 1 || ops[0].Kind != OpSetTray {
+			t.Fatalf("%s ops = %+v, want one SetTray", step.name, ops)
+		}
+		if !step.want(ops[0].Tray) {
+			t.Fatalf("%s tray = %+v", step.name, ops[0].Tray)
+		}
 	}
 }
 

@@ -118,6 +118,76 @@ func TestRuleRemoveRunsOnClickWithTheSelectedRule(t *testing.T) {
 	}
 }
 
+// TestRuleKindConversion covers the D51 conversion item: a domain rule offers
+// exactly one conversion, the request carries the selected id and target kind,
+// and an IP/CIDR rule shows a disabled explanation instead.
+func TestRuleKindConversion(t *testing.T) {
+	s := newSetup(t, newFixture(), nil)
+	view := s.ctl.View()
+
+	node, ok := findNode(view.Root, "rules.r-005.convert-suffix")
+	if !ok || !node.Enabled || node.Action != ActionRuleSetKind ||
+		node.Target.RuleID != "r-005" || node.Target.RuleKind != contract.RuleDomainSuffix {
+		t.Fatalf("convert-suffix node = %+v", node)
+	}
+	if node.Label != "Convert to domain suffix" {
+		t.Fatalf("convert label = %q", node.Label)
+	}
+	if _, ok := findNode(view.Root, "rules.r-005.convert-exact"); ok {
+		t.Fatal("a domain rule offered the exact-domain conversion")
+	}
+
+	if _, err := s.ctl.Trigger(context.Background(), node.Action, node.Target); err != nil {
+		t.Fatalf("convert trigger: %v", err)
+	}
+	var sent control.Request
+	for _, req := range s.caller.requests() {
+		if req.Op == control.OpRulesSetKind {
+			sent = req
+		}
+	}
+	if sent.ID != "r-005" || sent.RuleKind != string(contract.RuleDomainSuffix) {
+		t.Fatalf("rules.set-kind request = %+v", sent)
+	}
+	if got := s.ctl.View().LastAction; got != "Rule converted to a domain suffix" {
+		t.Fatalf("last action = %q", got)
+	}
+
+	// The service answers with the converted rule; the binder refresh after the
+	// click re-reads the list, so the menu flips to the exact-domain conversion.
+	if err := s.ctl.RefreshLists(context.Background()); err != nil {
+		t.Fatalf("list refresh after conversion: %v", err)
+	}
+	if n, _ := findNode(s.ctl.View().Root, "rules.r-005.convert-exact"); !n.Enabled || n.Target.RuleKind != contract.RuleDomain {
+		t.Fatalf("converted rule menu = %+v", n)
+	}
+
+	// A suffix rule offers the reverse conversion.
+	suffix := newFixture()
+	suffix.rules[0].Kind = contract.RuleDomainSuffix
+	view = newSetup(t, suffix, nil).ctl.View()
+	ruleKey := "rules." + stableKeyPart(string(suffix.rules[0].ID))
+	if n, ok := findNode(view.Root, ruleKey+".convert-exact"); !ok || !n.Enabled ||
+		n.Target.RuleKind != contract.RuleDomain || n.Label != "Convert to exact domain" {
+		t.Fatalf("suffix conversion = %+v", n)
+	}
+
+	// IP/CIDR rules keep their kind: a disabled row explains why.
+	fixed := newFixture()
+	fixed.rules[0].Kind = contract.RuleIP
+	fixed.rules[0].Host = ""
+	fixed.rules[0].Addr = "192.0.2.10"
+	view = newSetup(t, fixed, nil).ctl.View()
+	ruleKey = "rules." + stableKeyPart(string(fixed.rules[0].ID))
+	if _, ok := findNode(view.Root, ruleKey+".convert-suffix"); ok {
+		t.Fatal("an IP rule offered a suffix conversion")
+	}
+	reason, ok := findNode(view.Root, ruleKey+".convert.reason")
+	if !ok || reason.Enabled || !strings.Contains(reason.Label, "keeps its kind") {
+		t.Fatalf("IP conversion reason = %+v", reason)
+	}
+}
+
 func TestProposalAcceptRouteRunsOnTheClick(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 	ctx := context.Background()

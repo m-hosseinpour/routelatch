@@ -28,10 +28,10 @@ func TestDesktopSetAndRestoreRunOnClickAndSendOneRequest(t *testing.T) {
 	ctx := context.Background()
 	view := s.ctl.View()
 
-	if set, _ := findNode(view.Root, "desktop.set"); set.Label != "Set/Re-apply desktop proxy" || !set.Enabled {
-		t.Fatalf("set item = %+v", set)
+	if set, _ := findNode(view.Root, "desktop.toggle"); set.Label != "Desktop proxy (system settings)" || !set.Enabled || set.Checked || set.Check != CheckCheckbox || set.Action != ActionDesktopSet {
+		t.Fatalf("desktop toggle = %+v", set)
 	}
-	if restore, _ := findNode(view.Root, "desktop.restore"); restore.Label != "Restore previous desktop proxy" || !restore.Enabled {
+	if restore, _ := findNode(view.Root, "desktop.restore"); restore.Label != "Restore previous settings…" || !restore.Enabled {
 		t.Fatalf("restore item = %+v", restore)
 	}
 
@@ -46,6 +46,9 @@ func TestDesktopSetAndRestoreRunOnClickAndSendOneRequest(t *testing.T) {
 	}
 	if got := s.ctl.Snapshot().Desktop; !got.Applied || !got.Known {
 		t.Fatalf("desktop after set = %+v", got)
+	}
+	if toggle, _ := findNode(s.ctl.View().Root, "desktop.toggle"); !toggle.Checked || toggle.Action != ActionDesktopRestore {
+		t.Fatalf("desktop toggle after set = %+v", toggle)
 	}
 	if got := s.ctl.View().LastAction; got != "Desktop proxy set" {
 		t.Fatalf("last action = %q", got)
@@ -85,7 +88,7 @@ func TestDesktopSetAndRestoreRunOnClickAndSendOneRequest(t *testing.T) {
 
 func TestDesktopClearIsAvailableWithoutAMarkerOrWhileStopped(t *testing.T) {
 	ctx := context.Background()
-	const clearLabel = "Clear desktop proxy (disable system proxy)"
+	const clearLabel = "Clear without restoring…"
 
 	t.Run("no recorded marker", func(t *testing.T) {
 		s := newSetup(t, newFixture(), nil)
@@ -291,8 +294,11 @@ func TestDesktopAvailabilityMatchesContract(t *testing.T) {
 		fx.status["resume_requires_restart"] = false
 		s := newSetup(t, fx, nil)
 		view := s.ctl.View()
-		if n, _ := findNode(view.Root, "desktop.set"); n.Enabled {
-			t.Fatal("Set is enabled in stopped mode")
+		if n, _ := findNode(view.Root, "desktop.toggle"); n.Enabled {
+			t.Fatal("the desktop toggle is enabled in stopped mode")
+		}
+		if n, _ := findNode(view.Root, "desktop.toggle"); n.Checked {
+			t.Fatal("the desktop toggle is checked while no setting is applied")
 		}
 		for _, key := range []string{"desktop.restore", "desktop.clear", "desktop.refresh"} {
 			if n, _ := findNode(view.Root, key); !n.Enabled {
@@ -306,8 +312,8 @@ func TestDesktopAvailabilityMatchesContract(t *testing.T) {
 		fx.status["listeners_open"] = false
 		s := newSetup(t, fx, nil)
 		view := s.ctl.View()
-		if n, _ := findNode(view.Root, "desktop.set"); n.Enabled {
-			t.Fatal("Set is enabled with no listener to point at")
+		if n, _ := findNode(view.Root, "desktop.toggle"); n.Enabled {
+			t.Fatal("the desktop toggle is enabled with no listener to point at")
 		}
 		if n, _ := findNode(view.Root, "desktop.restore"); !n.Enabled {
 			t.Fatal("Restore is disabled without listeners")
@@ -326,7 +332,7 @@ func TestDesktopAvailabilityMatchesContract(t *testing.T) {
 		fx.desktop = control.DesktopData{Environment: "sway", Supported: false}
 		s := newSetup(t, fx, nil)
 		view := s.ctl.View()
-		for _, key := range []string{"desktop.set", "desktop.restore", "desktop.clear", "desktop.refresh"} {
+		for _, key := range []string{"desktop.toggle", "desktop.restore", "desktop.clear", "desktop.refresh"} {
 			n, ok := findNode(view.Root, key)
 			if !ok || n.Enabled {
 				t.Fatalf("%q = %+v, want disabled", key, n)
@@ -356,7 +362,7 @@ func TestDesktopAvailabilityMatchesContract(t *testing.T) {
 			t.Fatal("expected a read failure")
 		}
 		view := s.ctl.View()
-		for _, key := range []string{"desktop.set", "desktop.restore", "desktop.clear"} {
+		for _, key := range []string{"desktop.toggle", "desktop.restore", "desktop.clear"} {
 			if n, _ := findNode(view.Root, key); n.Enabled {
 				t.Fatalf("%q is enabled with an unknown desktop state", key)
 			}
@@ -386,11 +392,15 @@ func TestDesktopConflictAndNoticeAreVisible(t *testing.T) {
 	if containsControl(n.Label) || runeLen(n.Label) > LabelLimit {
 		t.Fatalf("notice label is unsafe: %q", n.Label)
 	}
-	// A conflict is re-applied explicitly, so Set and Restore stay available.
-	for _, key := range []string{"desktop.set", "desktop.restore"} {
+	// A conflict is re-applied explicitly, so the toggle (Set) and Restore stay
+	// available.
+	for _, key := range []string{"desktop.toggle", "desktop.restore"} {
 		if n, _ := findNode(view.Root, key); !n.Enabled {
 			t.Fatalf("%q disabled on a conflict", key)
 		}
+	}
+	if toggle, _ := findNode(view.Root, "desktop.toggle"); toggle.Checked {
+		t.Fatal("the desktop toggle claimed on while the setting conflicts")
 	}
 	if _, err := s.ctl.Trigger(context.Background(), ActionDesktopSet, Target{}); err != nil {
 		t.Fatalf("set on conflict: %v", err)

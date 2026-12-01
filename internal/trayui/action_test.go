@@ -28,7 +28,7 @@ func TestActionRequestTable(t *testing.T) {
 	id := contract.ProposalID("p-1")
 	rule := contract.RuleID("r-1")
 	exit := contract.ExitID("x-1")
-	target := Target{ProposalID: id, RuleID: rule, ExitID: exit}
+	target := Target{ProposalID: id, RuleID: rule, ExitID: exit, ProxyEnvMode: contract.ProxyEnvOn, RuleKind: contract.RuleDomainSuffix}
 
 	cases := []struct {
 		action Action
@@ -47,6 +47,7 @@ func TestActionRequestTable(t *testing.T) {
 		{ActionProposalsClear, control.Request{Op: control.OpProposalsClear}},
 		{ActionProposalsClearAll, control.Request{Op: control.OpProposalsClearAll}},
 		{ActionRuleRemove, control.Request{Op: control.OpRulesRemove, ID: string(rule)}},
+		{ActionRuleSetKind, control.Request{Op: control.OpRulesSetKind, ID: string(rule), RuleKind: string(contract.RuleDomainSuffix)}},
 		{ActionPoolSelectAuto, control.Request{Op: control.OpPoolSelect, ID: "auto"}},
 		{ActionPoolSelect, control.Request{Op: control.OpPoolSelect, ID: string(exit)}},
 		{ActionPoolRemove, control.Request{Op: control.OpPoolRemove, ID: string(exit)}},
@@ -59,6 +60,8 @@ func TestActionRequestTable(t *testing.T) {
 		{ActionDesktopSet, control.Request{Op: control.OpDesktopSet}},
 		{ActionDesktopRestore, control.Request{Op: control.OpDesktopRestore}},
 		{ActionDesktopClear, control.Request{Op: control.OpDesktopClear}},
+		{ActionEnvRefresh, control.Request{Op: control.OpEnvStatus}},
+		{ActionEnvSet, control.Request{Op: control.OpEnvSet, Mode: string(contract.ProxyEnvOn)}},
 		{ActionBackup, control.Request{Op: control.OpBackup}},
 		{ActionDoctor, control.Request{Op: control.OpDoctor}},
 	}
@@ -116,6 +119,7 @@ func TestActionClassificationAndJobs(t *testing.T) {
 		ActionDesktopSet:         "desktop set",
 		ActionDesktopRestore:     "desktop restore",
 		ActionDesktopClear:       "desktop clear",
+		ActionEnvSet:             "env set",
 		ActionBackup:             "backup",
 		ActionDoctor:             "doctor",
 		ActionAutostartToggle:    "autostart",

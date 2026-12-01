@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"routelatch/internal/contract"
@@ -45,17 +46,71 @@ type MenuItem struct {
 
 // Tray is the status-notifier item itself. Icon is a semantic token
 // (TrayIcon); Tun is a separate semantic token for the coverage layer so a
-// backend can show both without parsing either. PoolAlert is the persistent
-// zero-usable attention flag; a backend should show it as its own badge and
-// keep the engine artwork (the engine itself is healthy). Tooltip is sanitized
-// and bounded.
+// backend can show both without parsing either. Mode is the routing-mode token
+// that colors the icon body while the engine is ready, and Desktop is the
+// desktop-proxy token for its own badge (D50). Desktop is "" when the desktop
+// state has never been read or the desktop is unsupported. PoolAlert is the
+// persistent zero-usable attention flag; a backend should show it as its own
+// badge and keep the engine artwork (the engine itself is healthy). Tooltip is
+// sanitized and bounded.
 type Tray struct {
 	Title     string
 	Tooltip   string
 	Icon      string
 	Engine    EngineState
+	Mode      string
 	Tun       string
+	Desktop   string
 	PoolAlert bool
+}
+
+// ModeIcon returns the routing-mode token for the icon body: "targeted",
+// "all-proxy", "all-direct", or "" for any other/unknown value. The app applies
+// it only while the engine is ready; the transient lifecycles keep their own
+// colours so all-proxy cannot be confused with a restart (D50).
+func ModeIcon(mode contract.Mode) string {
+	switch mode {
+	case contract.ModeTargeted:
+		return "targeted"
+	case contract.ModeProxyAll:
+		return "all-proxy"
+	case contract.ModeDirectAll:
+		return "all-direct"
+	default:
+		return ""
+	}
+}
+
+// DesktopIcon returns the desktop-proxy badge token. "on" is applied and not
+// conflicted, "conflict" is a read failure or a changed/failed set of keys,
+// "off" is cleared or never applied, and "" means there is nothing to show
+// (unsupported desktop, or a read that has never succeeded).
+func DesktopIcon(d DesktopView) string {
+	if d.Err {
+		return "conflict"
+	}
+	if !d.Known || !d.Supported {
+		return ""
+	}
+	if len(d.Conflict) > 0 || len(d.UserModified) > 0 || len(d.Failed) > 0 {
+		return "conflict"
+	}
+	if d.Applied && !d.Cleared {
+		return "on"
+	}
+	return "off"
+}
+
+// EnvProxyIcon reports whether the managed proxy environment is applied:
+// "on", "off", or "" when the layer is unknown.
+func EnvProxyIcon(e EnvProxyView) string {
+	if e.Err || !e.Known {
+		return ""
+	}
+	if e.Applied {
+		return "on"
+	}
+	return "off"
 }
 
 // TunIcon returns the semantic coverage token for the tray icon:
@@ -356,13 +411,32 @@ func trayFor(view View) Tray {
 			break
 		}
 	}
+	// The three independent layers are also said textually: coverage, desktop
+	// proxy and the managed environment. Every segment is a fixed word, so no
+	// host, destination or file content can reach the tooltip (D21, D50).
+	segments := make([]string, 0, 3)
 	if suffix := tunTooltipSuffix(view.Tun); suffix != "" {
-		tooltip = SanitizeHeader(tooltip + " · " + suffix)
+		segments = append(segments, suffix)
 	}
+	segments = append(segments, "desktop "+desktopTooltipWord(view.Desktop))
+	if env := EnvProxyIcon(view.ProxyEnv); env != "" {
+		segments = append(segments, "env "+env)
+	}
+	tooltip = SanitizeHeader(tooltip + " · " + strings.Join(segments, " · "))
 	return Tray{
 		Title: title, Tooltip: tooltip, Icon: TrayIcon(view.Engine),
-		Engine: view.Engine, Tun: TunIcon(view.Tun), PoolAlert: view.PoolAlert,
+		Engine: view.Engine, Mode: ModeIcon(view.Mode), Tun: TunIcon(view.Tun),
+		Desktop: DesktopIcon(view.Desktop), PoolAlert: view.PoolAlert,
 	}
+}
+
+// desktopTooltipWord is the bounded word for the desktop layer; the badge has
+// no artwork for unknown, but the tooltip still says it is unknown.
+func desktopTooltipWord(d DesktopView) string {
+	if token := DesktopIcon(d); token != "" {
+		return token
+	}
+	return "unknown"
 }
 
 // tunTooltipSuffix adds the coverage state to the safe status tooltip. It uses

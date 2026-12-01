@@ -64,6 +64,12 @@ type Options struct {
 	// operation.
 	TrayProbe  func(context.Context) error
 	PIDFDProbe func() error
+	// ProxyEnv manages the system-wide proxy environment files and the live
+	// systemd user environment (D49). Production `run` passes
+	// platform.NewProxyEnvManager(); nil keeps the feature unavailable in this
+	// process (offline helpers and unit tests), and the env operations report
+	// that instead of touching an unknown home directory.
+	ProxyEnv *platform.ProxyEnvManager
 	// Tun is the TUN control seam. Production passes the internal/tun client;
 	// a nil runtime keeps the honest R16-B fallback (off/unavailable, enable
 	// unsupported) and the TUN lifecycle becomes a no-op.
@@ -188,6 +194,9 @@ type Service struct {
 
 	trayProbe  func(context.Context) error
 	pidfdProbe func() error
+	// proxyEnv is nil when this process does not own the user environment
+	// (offline helpers, tests). env.status then reports unavailable.
+	proxyEnv *platform.ProxyEnvManager
 	// desktopAdapter is a test seam for the desktop proxy adapter. Production
 	// code leaves it nil and gets the platform ExecRunner.
 	desktopAdapter func(platform.HealthChecker) *platform.DesktopAdapter
@@ -288,6 +297,7 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		httpListen:            snap.Config.HTTPListen, socksListen: snap.Config.SOCKSListen,
 		stopped:   snap.State.Mode == contract.ModeStopped,
 		trayProbe: opts.TrayProbe, pidfdProbe: opts.PIDFDProbe,
+		proxyEnv: opts.ProxyEnv,
 	}
 	s.snap.Store(&snap)
 	s.policy.Store(policy)
@@ -374,7 +384,15 @@ func (s *Service) Registry() *conns.Registry { return s.reg }
 func (s *Service) StartNetwork(ctx context.Context) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	return s.startNetworkLocked(ctx)
+	if err := s.startNetworkLocked(ctx); err != nil {
+		return err
+	}
+	// A process that starts in stopped mode has no listener, so this reverts
+	// stale files from a previous run; a normal start applies them (D49).
+	if notice, err := s.reconcileProxyEnvLocked(ctx, false, "start"); err != nil {
+		s.logger.Logf(levelWarning, "env.start_reconcile", "%s", notice)
+	}
+	return nil
 }
 
 func (s *Service) startNetworkLocked(ctx context.Context) error {
@@ -603,7 +621,16 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 // A failed TUN disable aborts the close and leaves the listeners serving; the
 // caller reports the error instead of pretending the stop completed (§10.1).
 func (s *Service) Close(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.logger.Logf(levelInfo, "service.close", "shutting down")
+	// New processes must not inherit a proxy that points at the listener this
+	// shutdown is about to close (D49). Reverting is best-effort for the user
+	// manager but the files are removed atomically; a later start applies them
+	// again from the persisted mode.
+	if notice, err := s.revertProxyEnvLocked(ctx, false, "shutdown"); err != nil {
+		s.logger.Logf(levelWarning, "env.shutdown_revert", "%s", notice)
+	}
 	if err := s.stopTunForShutdown(ctx); err != nil {
 		return err
 	}
@@ -750,6 +777,8 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.listRules(ctx)
 	case OpRulesAdd:
 		return s.addRule(ctx, req)
+	case OpRulesSetKind:
+		return s.setRuleKind(ctx, req.ID, req.RuleKind)
 	case OpRulesRemove:
 		return s.removeRule(ctx, req.ID)
 	case OpPoolList:
@@ -794,6 +823,10 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.doctor(ctx)
 	case OpEnv:
 		return s.env()
+	case OpEnvStatus:
+		return s.envStatusOp()
+	case OpEnvSet:
+		return s.envSetOp(ctx, req.Mode)
 	case OpDesktopStatus:
 		return s.desktopStatus(ctx)
 	case OpDesktopSet:

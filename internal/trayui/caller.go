@@ -421,6 +421,20 @@ func (c *Controller) loadDesktop(ctx context.Context) (DesktopView, error) {
 	return desktopFromData(data), nil
 }
 
+func (c *Controller) loadProxyEnv(ctx context.Context) (EnvProxyView, error) {
+	readCtx, cancel := c.readContext(ctx)
+	defer cancel()
+	env, err := c.call(readCtx, control.Request{Op: control.OpEnvStatus})
+	if err != nil {
+		return EnvProxyView{Err: true}, err
+	}
+	var data control.EnvStateData
+	if err := decodeData(env, &data); err != nil {
+		return EnvProxyView{Err: true}, err
+	}
+	return proxyEnvFromData(data), nil
+}
+
 func (c *Controller) loadAutostart(ctx context.Context) (AutostartView, error) {
 	if c.opts.Autostart == nil {
 		return AutostartView{}, errors.New("autostart manager is not configured")
@@ -447,6 +461,11 @@ func (c *Controller) RefreshAll(ctx context.Context) error {
 		c.applyDesktopError()
 	} else {
 		c.applyDesktop(desktop)
+	}
+	if proxyEnv, err := c.loadProxyEnv(ctx); err != nil {
+		c.applyProxyEnvError()
+	} else {
+		c.applyProxyEnv(proxyEnv)
 	}
 	if autostart, err := c.loadAutostart(ctx); err != nil {
 		c.applyAutostartError()
@@ -519,6 +538,31 @@ func (c *Controller) RefreshDesktop(ctx context.Context) error {
 	return nil
 }
 
+// RefreshProxyStatus re-reads the desktop proxy and the system-wide proxy
+// environment together. It is the independent 20s cadence (D50): a manual or
+// third-party desktop-proxy change must show up in the icon and the menu. A
+// failed read marks only that layer's Err; the engine state is untouched.
+func (c *Controller) RefreshProxyStatus(ctx context.Context) error {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	var firstErr error
+	if desktop, err := c.loadDesktop(ctx); err != nil {
+		c.applyDesktopError()
+		firstErr = err
+	} else {
+		c.applyDesktop(desktop)
+	}
+	if proxyEnv, err := c.loadProxyEnv(ctx); err != nil {
+		c.applyProxyEnvError()
+		if firstErr == nil {
+			firstErr = err
+		}
+	} else {
+		c.applyProxyEnv(proxyEnv)
+	}
+	return firstErr
+}
+
 // RefreshAutostart re-reads the local autostart entry.
 func (c *Controller) RefreshAutostart(ctx context.Context) error {
 	c.refreshMu.Lock()
@@ -563,6 +607,24 @@ func (c *Controller) applyDesktopError() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.snap.Desktop.Err = true
+}
+
+// applyProxyEnv stores the `env status`/`env set` view. It never touches the
+// engine state: a missing user bus or unreadable file is a notice, not an
+// unavailable engine.
+func (c *Controller) applyProxyEnv(v EnvProxyView) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap.ProxyEnv = v
+}
+
+// applyProxyEnvError marks the env layer as unknown while keeping the last known
+// mode so the radios can still show the persisted preference. As with the
+// desktop read, this must not mark the engine unavailable.
+func (c *Controller) applyProxyEnvError() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap.ProxyEnv.Err = true
 }
 
 func (c *Controller) applyAutostart(v AutostartView) {

@@ -335,6 +335,82 @@ func TestRunnerRestartingReadyAndCadence(t *testing.T) {
 	waitFor(t, "mode after ready", func() bool { return h.ctlSetup.caller.countOp(control.OpMode) == 1 })
 }
 
+// TestRunnerProxyCadenceIsTwentySeconds covers the independent desktop/env
+// cadence (D50): it is slower than status and lists and refreshes both layers
+// together so a manual or third-party change shows up in the icon and menu.
+func TestRunnerProxyCadenceIsTwentySeconds(t *testing.T) {
+	h := startRunner(t, newFixture())
+	// The initial RefreshAll reads the desktop/env layers after its list step,
+	// so wait for the last step before sampling the baseline counts.
+	waitFor(t, "initial full refresh", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpConfigPath) >= 2
+	})
+	desktopBefore := h.ctlSetup.caller.countOp(control.OpDesktopStatus)
+	envBefore := h.ctlSetup.caller.countOp(control.OpEnvStatus)
+	statusBefore := h.ctlSetup.caller.countOp(control.OpStatus)
+
+	h.tick(18 * time.Second)
+	waitFor(t, "status tick before the proxy cadence", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpStatus) > statusBefore
+	})
+	if got := h.ctlSetup.caller.countOp(control.OpDesktopStatus); got != desktopBefore {
+		t.Fatalf("desktop status refreshed before 20s: %d -> %d", desktopBefore, got)
+	}
+	if got := h.ctlSetup.caller.countOp(control.OpEnvStatus); got != envBefore {
+		t.Fatalf("env status refreshed before 20s: %d -> %d", envBefore, got)
+	}
+
+	h.ctlSetup.caller.setDesktop(control.DesktopData{Environment: "GNOME", Supported: true, Applied: true})
+	h.tick(2 * time.Second)
+	waitFor(t, "desktop proxy cadence", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpDesktopStatus) > desktopBefore
+	})
+	waitFor(t, "env proxy cadence", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpEnvStatus) > envBefore
+	})
+	waitFor(t, "desktop badge update", func() bool {
+		return h.backend.trayState().Desktop == "on"
+	})
+	waitFor(t, "menu desktop checkbox", func() bool {
+		n, ok := h.backend.find("desktop.toggle")
+		return ok && n.Checked
+	})
+}
+
+// TestRunnerProxyReadFailureKeepsEngineReady covers the failure rule: a desktop
+// or env read failure only marks that layer unknown; the engine and the mode
+// keep the icon ready, and the badge shows the conflict.
+func TestRunnerProxyReadFailureKeepsEngineReady(t *testing.T) {
+	h := startRunner(t, newFixture())
+	waitFor(t, "initial full refresh", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpConfigPath) >= 2
+	})
+	h.ctlSetup.caller.setFail(control.OpDesktopStatus, contract.ExternalToolFailed, "tool failed")
+	h.tick(20 * time.Second)
+	waitFor(t, "desktop read failure", func() bool { return h.ctlSetup.ctl.Snapshot().Desktop.Err })
+	if got := h.ctlSetup.ctl.Snapshot().Engine; got != EngineReady {
+		t.Fatalf("engine = %s after a desktop read failure", got)
+	}
+	if label, _ := h.backend.label("status"); !strings.HasPrefix(label, "Targeted") {
+		t.Fatalf("status label = %q after a desktop read failure", label)
+	}
+	waitFor(t, "desktop conflict badge", func() bool { return h.backend.trayState().Desktop == "conflict" })
+	if tray := h.backend.trayState(); tray.Icon != "ready" || tray.Mode != "targeted" {
+		t.Fatalf("tray = %+v after a desktop read failure", tray)
+	}
+
+	h.ctlSetup.caller.setFail(control.OpEnvStatus, contract.ExternalToolFailed, "tool failed")
+	h.tick(20 * time.Second)
+	waitFor(t, "env read failure", func() bool { return h.ctlSetup.ctl.Snapshot().ProxyEnv.Err })
+	if got := h.ctlSetup.ctl.Snapshot().Engine; got != EngineReady {
+		t.Fatalf("engine = %s after an env read failure", got)
+	}
+	waitFor(t, "env menu reason", func() bool {
+		n, ok := h.backend.find("envproxy.mode.reason")
+		return ok && strings.Contains(n.Label, "could not be read")
+	})
+}
+
 func TestRunnerListCadenceIsFifteenSeconds(t *testing.T) {
 	h := startRunner(t, newFixture())
 	listsBefore := h.ctlSetup.caller.countOp(control.OpRulesList)

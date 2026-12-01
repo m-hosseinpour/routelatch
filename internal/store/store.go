@@ -317,6 +317,11 @@ func (s *Store) readStateLocked(ctx context.Context) (contract.State, error) {
 	if st.Mode == "" {
 		st.Mode = contract.ModeTargeted
 	}
+	// An older state file has no proxy_env block. Resolve the empty zero value to
+	// auto in memory; the next write persists it (D49).
+	if st.ProxyEnv.Mode == "" {
+		st.ProxyEnv.Mode = contract.DefaultProxyEnvMode
+	}
 	if err := ctx.Err(); err != nil {
 		return contract.State{}, canceledFailure(err)
 	}
@@ -454,6 +459,7 @@ func defaultState(now time.Time) contract.State {
 		Sources:       []contract.Source{},
 		Records:       []contract.Record{},
 		Health:        []contract.ExitHealth{},
+		ProxyEnv:      contract.ProxyEnvState{Mode: contract.DefaultProxyEnvMode},
 		// Proposals stay nil: they are process memory only (D21).
 		UpdatedAt: now.UTC(),
 	}

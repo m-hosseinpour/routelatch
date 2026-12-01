@@ -493,11 +493,12 @@ func firstErr(a, b error) error {
 }
 
 // trayStatusIcon draws the 22px status icon for one semantic tray state. The
-// colour and inner mark change with the engine state, and a bottom-right badge
-// shows the TUN layer without relying on a tooltip: green for active, orange
-// "!" for an error or desired-vs-actual mismatch, blue for a transition, and a
-// near-white ring for desired-off. The badge position and shape are fixed so
-// it cannot be confused with the engine marks (docs/contracts.md §10.2, D29).
+// icon has three independent layers (D50): the body colour and inner mark are
+// the engine lifecycle, with the routing mode coloring a ready body; the
+// bottom-right badge is the TUN layer; the top-right badge is the desktop
+// proxy; the top-left badge is the persistent pool alert. The badge positions
+// and shapes are fixed so they cannot be confused with each other
+// (docs/contracts.md §10.2, D29, D48, D50).
 func trayStatusIcon(t trayui.Tray) image.Image {
 	type iconStyle struct {
 		fill color.RGBA
@@ -507,13 +508,16 @@ func trayStatusIcon(t trayui.Tray) image.Image {
 		"starting":    {color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}},
 		"loading":     {color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}},
 		"stopped":     {color.RGBA{R: 0xd2, G: 0x99, B: 0x22, A: 0xff}},
-		"restarting":  {color.RGBA{R: 0xa3, G: 0x71, B: 0xf7, A: 0xff}},
+		"restarting":  {color.RGBA{R: 0x39, G: 0xc5, B: 0xcf, A: 0xff}},
 		"unavailable": {color.RGBA{R: 0xf8, G: 0x51, B: 0x49, A: 0xff}},
 	}
 	state := t.Icon
 	style, ok := styles[state]
 	if !ok {
 		style = styles["loading"]
+	}
+	if state == "ready" {
+		style = iconStyle{fill: routingModeFill(t.Mode)}
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 22, 22))
 	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
@@ -562,8 +566,71 @@ func trayStatusIcon(t trayui.Tray) image.Image {
 		}
 	}
 	drawPoolAlertBadge(img, t.PoolAlert, white)
+	drawDesktopBadge(img, t.Desktop, white)
 	drawTunBadge(img, t.Tun, white)
 	return img
+}
+
+// routingModeFill is the ready-state body colour. An unknown or empty mode
+// keeps the long-standing ready blue; all-proxy purple and all-direct grey are
+// deliberately distinct from the lifecycle colours (restarting is cyan).
+func routingModeFill(mode string) color.RGBA {
+	switch mode {
+	case "all-proxy":
+		return color.RGBA{R: 0xa3, G: 0x71, B: 0xf7, A: 0xff}
+	case "all-direct":
+		return color.RGBA{R: 0x6e, G: 0x76, B: 0x81, A: 0xff}
+	default:
+		return color.RGBA{R: 0x2f, G: 0x81, B: 0xf7, A: 0xff}
+	}
+}
+
+// drawDesktopBadge paints the fixed top-right desktop-proxy badge: filled white
+// for an applied proxy, a hollow grey ring for off, and an orange "!" for a
+// conflict or failed read. A thin dark halo is drawn behind every state so the
+// badge stays legible on every body colour, including all-direct grey where the
+// hollow ring would otherwise disappear. No token (unsupported/unknown) leaves
+// the icon unchanged, so absence is distinguishable from off (D50).
+func drawDesktopBadge(img *image.RGBA, desktop string, white color.RGBA) {
+	const cx, cy, r = 17, 5, 4
+	inside := func(x, y, radius int) bool {
+		dx, dy := x-cx, y-cy
+		return dx*dx+dy*dy <= radius*radius
+	}
+	fillCircle := func(radius int, fill color.RGBA) {
+		for y := cy - radius; y <= cy+radius; y++ {
+			for x := cx - radius; x <= cx+radius; x++ {
+				if inside(x, y, radius) {
+					img.Set(x, y, fill)
+				}
+			}
+		}
+	}
+	switch desktop {
+	case "on", "conflict", "off":
+		fillCircle(r+1, color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff})
+	default:
+		return
+	}
+	switch desktop {
+	case "on":
+		fillCircle(r, color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff})
+	case "conflict":
+		fillCircle(r, color.RGBA{R: 0xdb, G: 0x6d, B: 0x28, A: 0xff})
+		for _, y := range []int{cy - 2, cy - 1, cy + 1} {
+			img.Set(cx, y, white)
+		}
+	case "off":
+		ring := color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}
+		for y := cy - r; y <= cy+r; y++ {
+			for x := cx - r; x <= cx+r; x++ {
+				dx, dy := x-cx, y-cy
+				if d := dx*dx + dy*dy; d <= r*r && d >= (r-1)*(r-1) {
+					img.Set(x, y, ring)
+				}
+			}
+		}
+	}
 }
 
 // drawPoolAlertBadge paints a fixed top-left amber badge while the pool has no

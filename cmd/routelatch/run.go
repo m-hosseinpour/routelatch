@@ -17,6 +17,7 @@ import (
 	"routelatch/internal/contract"
 	"routelatch/internal/control"
 	"routelatch/internal/instance"
+	"routelatch/internal/platform"
 	"routelatch/internal/store"
 	"routelatch/internal/tun"
 )
@@ -136,6 +137,7 @@ func (c *cli) runHeadless(ctx context.Context) int {
 		Store: st, Paths: c.paths, LogOutput: c.serviceLogOutput(),
 		TrayProbe: appTrayProbe, PIDFDProbe: appPIDFDProbe,
 		Tun:                   &tun.Client{Path: tun.ControlSocketPath},
+		ProxyEnv:              platform.NewProxyEnvManager(c.paths.StateDir),
 		PreserveTunOnShutdown: supervised,
 		TunShutdownMarker:     app.TunShutdownIntentPath(c.paths.RuntimeDir),
 	})

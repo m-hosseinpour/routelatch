@@ -77,12 +77,82 @@ type State struct {
 	// Rules are approved destinations in newest-first order: a newly approved
 	// rule is at index 0. The order is part of the stored contract; routing
 	// matching ignores it (docs/contracts.md §4.3, §7.3).
-	Rules     []Rule            `json:"rules"`
-	Sources   []Source          `json:"sources"`
-	Records   []Record          `json:"records"`
-	Health    []ExitHealth      `json:"health"`
-	Desktop   DesktopProxyState `json:"desktop"`
-	UpdatedAt time.Time         `json:"updated_at"`
+	Rules   []Rule            `json:"rules"`
+	Sources []Source          `json:"sources"`
+	Records []Record          `json:"records"`
+	Health  []ExitHealth      `json:"health"`
+	Desktop DesktopProxyState `json:"desktop"`
+	// ProxyEnv is the system-wide proxy environment preference and the last
+	// time RouteLatch applied it (D49). It is additive: an older state file
+	// without the key decodes to the zero value, which resolves to auto, and
+	// the field is omitted while zero so an old backup keeps its checksum. It
+	// is a wish, not proof that the files are present; applied-ness is derived
+	// from the managed files so an external edit shows as drift.
+	ProxyEnv  ProxyEnvState `json:"proxy_env,omitzero"`
+	UpdatedAt time.Time     `json:"updated_at"`
+}
+
+// ProxyEnvMode is the three-state managed proxy environment preference. It is
+// independent of the routing Mode and of udp_mode: it only decides whether the
+// standard proxy variables are written for new processes.
+type ProxyEnvMode string
+
+const (
+	// ProxyEnvAuto follows the desktop proxy: applied while RouteLatch's
+	// desktop proxy is applied, reverted when it is restored or cleared. It is
+	// the default.
+	ProxyEnvAuto ProxyEnvMode = "auto"
+	// ProxyEnvOn always applies the environment while a traffic listener runs,
+	// regardless of desktop transitions.
+	ProxyEnvOn ProxyEnvMode = "on"
+	// ProxyEnvOff never applies the environment and reverts managed files.
+	ProxyEnvOff ProxyEnvMode = "off"
+
+	// DefaultProxyEnvMode is the safe default: an absent or invalid value
+	// resolves to auto, never to on.
+	DefaultProxyEnvMode = ProxyEnvAuto
+)
+
+// ProxyEnvModes returns the accepted values in documentation order.
+func ProxyEnvModes() []ProxyEnvMode {
+	return []ProxyEnvMode{ProxyEnvAuto, ProxyEnvOn, ProxyEnvOff}
+}
+
+// Valid reports whether m is one of the three documented values.
+func (m ProxyEnvMode) Valid() bool {
+	switch m {
+	case ProxyEnvAuto, ProxyEnvOn, ProxyEnvOff:
+		return true
+	default:
+		return false
+	}
+}
+
+// EffectiveProxyEnvMode turns an empty or invalid persisted value into auto so
+// no caller can accidentally read it as on.
+func (m ProxyEnvMode) Effective() ProxyEnvMode {
+	if m.Valid() {
+		return m
+	}
+	return DefaultProxyEnvMode
+}
+
+// ParseProxyEnvMode resolves a CLI value. The second result is false for empty
+// or unknown input; the returned mode is then auto.
+func ParseProxyEnvMode(raw string) (ProxyEnvMode, bool) {
+	mode := ProxyEnvMode(raw)
+	if mode.Valid() {
+		return mode, true
+	}
+	return DefaultProxyEnvMode, false
+}
+
+// ProxyEnvState is the persisted preference. AppliedAt is the last successful
+// apply; it is cleared on revert. Values are never persisted: they are rebuilt
+// from the configured loopback listeners.
+type ProxyEnvState struct {
+	Mode      ProxyEnvMode `json:"mode,omitempty"`
+	AppliedAt time.Time    `json:"applied_at,omitzero"`
 }
 
 // DesktopProxyState is the ownership marker for the optional desktop proxy

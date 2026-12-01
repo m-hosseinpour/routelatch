@@ -4,7 +4,9 @@
 # directory tree, a .tar.gz, a .deb and an RPM .spec under ./dist for inspection
 # and for the user's own install steps (packaging/README.md). Packages ship no
 # systemd unit and no maintainer scripts; the opt-in user unit is written only
-# by `routelatch service install` (docs/contracts.md §7.5).
+# by `routelatch service install` (docs/contracts.md §7.5). They do ship a
+# desktop menu entry (share/applications/routelatch.desktop), which is a
+# launcher and not an autostart file.
 #
 # Usage: scripts/package.sh            (after scripts/build.sh)
 #
@@ -162,7 +164,8 @@ for arch in $arches; do
 		echo "missing $bin; run scripts/build.sh first" >&2
 		exit 2
 	fi
-	mkdir -p "$root/bin" "$root/share/doc/routelatch/docs"
+	mkdir -p "$root/bin" "$root/share/doc/routelatch/docs" \
+		"$root/share/applications" "$root/share/icons/hicolor/scalable/apps"
 	install -m 0755 "$bin" "$root/bin/routelatch"
 	# The short command is a relative symlink so the tarball works under any
 	# prefix and the package does not carry a second copy of the binary.
@@ -261,6 +264,14 @@ for arch in $arches; do
 	install -m 0644 "$info" "$root/share/doc/routelatch/BUILD-INFO"
 	install -m 0644 "$repo/README.md" "$root/share/doc/routelatch/README.md"
 	install -m 0644 "$repo/packaging/README.md" "$root/share/doc/routelatch/INSTALL.md"
+	# A desktop *menu* entry and its icon, not an autostart file: it only adds
+	# a launcher for `routelatch run`. The .deb maps share/ onto /usr/share, so
+	# these relative paths install the entry and icon there; the RPM spec below
+	# installs them explicitly.
+	install -m 0644 "$repo/packaging/routelatch.desktop" \
+		"$root/share/applications/routelatch.desktop"
+	install -m 0644 "$repo/packaging/routelatch.svg" \
+		"$root/share/icons/hicolor/scalable/apps/routelatch.svg"
 	# INSTALL.md sends readers to deploy/README.md for uninstall and crash
 	# recovery, so that document ships too. Its paths describe the source tree;
 	# this header maps them onto the extracted package.
@@ -322,7 +333,8 @@ service, without touching desktop proxy or network settings, and without a
 system-wide install. It ships no systemd unit, autostart entry or maintainer
 script: plain 'routelatch run' starts the detached app/tray, and creating the
 opt-in user unit or login autostart is an explicit 'routelatch service install'
-or 'routelatch autostart enable'.
+or 'routelatch autostart enable'. The only desktop file it installs is the
+application-menu launcher for 'routelatch run'; it does not run at login.
 EOF
 	else
 		cat >"$root/share/doc/routelatch/PACKAGE-NOTES" <<EOF
@@ -341,7 +353,8 @@ service, without touching desktop proxy or network settings, and without a
 system-wide install. It ships no systemd unit, autostart entry or maintainer
 script: plain 'routelatch run' starts the detached app/tray, and creating the
 opt-in user unit or login autostart is an explicit 'routelatch service install'
-or 'routelatch autostart enable'.
+or 'routelatch autostart enable'. The only desktop file it installs is the
+application-menu launcher for 'routelatch run'; it does not run at login.
 EOF
 	fi
 	if [ "$singbox_present" = 1 ] && [ "$sidecar_arch" = 1 ]; then
@@ -484,6 +497,8 @@ EOF
 rm -rf %{buildroot}
 install -D -m 0755 bin/routelatch %{buildroot}%{_bindir}/routelatch
 ln -s routelatch %{buildroot}%{_bindir}/rlch
+install -D -m 0644 share/applications/routelatch.desktop %{buildroot}%{_datadir}/applications/routelatch.desktop
+install -D -m 0644 share/icons/hicolor/scalable/apps/routelatch.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/routelatch.svg
 install -d -m 0755 %{buildroot}%{_datadir}/licenses/routelatch
 install -m 0644 share/doc/routelatch/LICENSE %{buildroot}%{_datadir}/licenses/routelatch/LICENSE
 install -m 0644 share/doc/routelatch/NOTICE %{buildroot}%{_datadir}/licenses/routelatch/NOTICE
@@ -511,6 +526,8 @@ EOF
 %license %{_datadir}/licenses/routelatch/NOTICE
 %{_bindir}/routelatch
 %{_bindir}/rlch
+%{_datadir}/applications/routelatch.desktop
+%{_datadir}/icons/hicolor/scalable/apps/routelatch.svg
 %{_datadir}/doc/routelatch/README.md
 %{_datadir}/doc/routelatch/INSTALL.md
 %{_datadir}/doc/routelatch/SERVICE.md

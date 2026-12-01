@@ -27,6 +27,9 @@ type helpEntry struct {
 	flags   []helpField
 	notes   []string
 	global  []string
+	// alias is the short subcommand spelling accepted at dispatch (D53). It is
+	// printed as one line; aliases never get their own page.
+	alias string
 }
 
 var helpEntries = []helpEntry{
@@ -172,7 +175,7 @@ var helpEntries = []helpEntry{
 		path:    "rules",
 		summary: "manage approved destinations",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] rules <command>"},
-		global:  []string{"rules list|add|remove     manage approved destinations"},
+		global:  []string{"rules list|add|set-kind|remove   manage approved destinations"},
 		notes: []string{
 			"Adding or removing an approved route is an explicit user action. Diagnostics only propose rules; they never change this list.",
 		},
@@ -181,6 +184,7 @@ var helpEntries = []helpEntry{
 		path:    "rules list",
 		summary: "list approved destinations",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] rules list"},
+		alias:   "ls",
 		notes: []string{
 			"Takes no arguments or flags.",
 		},
@@ -201,12 +205,26 @@ var helpEntries = []helpEntry{
 		},
 	},
 	{
+		path:    "rules set-kind",
+		summary: "switch one rule between exact host and domain suffix",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules set-kind <rule-id> <exact|suffix>"},
+		args: []helpField{
+			{"<rule-id>", "required: the id shown by 'rules list'"},
+			{"<exact|suffix>", "required: exact for one hostname, suffix for its subdomains too"},
+		},
+		notes: []string{
+			"Only domain and domain_suffix rules can be converted; an IP or CIDR rule keeps its kind. The rule keeps its id, note, origin and added time, and the result is normalized and validated like a new rule.",
+			"A conversion that would duplicate another rule is refused. Connections that the new kind no longer matches are closed.",
+		},
+	},
+	{
 		path:    "rules remove",
 		summary: "remove one approved destination",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] rules remove <rule-id>"},
 		args: []helpField{
 			{"<rule-id>", "required: the id shown by 'rules list'"},
 		},
+		alias: "rm",
 	},
 	{
 		path:    "pool",
@@ -221,6 +239,7 @@ var helpEntries = []helpEntry{
 		path:    "pool list",
 		summary: "list pool records and counts",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] pool list [--limit N] [--offset N]"},
+		alias:   "ls",
 		flags: []helpField{
 			{"--limit N", "page size (default: 100)"},
 			{"--offset N", "page offset (default: 0)"},
@@ -244,6 +263,7 @@ var helpEntries = []helpEntry{
 		args: []helpField{
 			{"<record-id>", "required: the id shown by 'pool list'"},
 		},
+		alias: "rm",
 	},
 	{
 		path:    "pool refresh",
@@ -323,6 +343,7 @@ var helpEntries = []helpEntry{
 		path:    "proposals list",
 		summary: "list pending and decided proposals",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals list"},
+		alias:   "ls",
 	},
 	{
 		path:    "proposals accept",
@@ -456,9 +477,47 @@ var helpEntries = []helpEntry{
 	{
 		path:    "env",
 		summary: "print the launcher proxy environment",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] env"},
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env [status|on|off|auto]"},
+		global: []string{
+			"env                       print the launcher proxy environment",
+			"env status|on|off|auto    managed system-wide proxy environment for new processes",
+		},
 		notes: []string{
-			"Takes no arguments or flags. Prints HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY; exits 3 when RouteLatch is not running.",
+			"With no argument it prints HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for one child; it exits 3 when RouteLatch is not running and is unchanged by the managed environment.",
+			"The managed subcommands write ~/.config/environment.d/90-routelatch-proxy.conf, ~/.config/routelatch/env.sh and a guarded block in the user's existing shell rc files. auto (the default) follows the desktop proxy, on and off are explicit and are not overridden by desktop changes.",
+			"Only new processes read the variables. Already-running programs keep their environment; the desktop proxy covers applications that read system settings instead.",
+		},
+	},
+	{
+		path:    "env status",
+		summary: "show the managed system-wide proxy environment",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env status"},
+		notes: []string{
+			"Takes no arguments or flags. Reports the mode, whether it follows the desktop proxy, the derived applied state, the managed files and any drift.",
+		},
+	},
+	{
+		path:    "env on",
+		summary: "apply the proxy environment and keep it on",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env on"},
+		notes: []string{
+			"Explicit on: desktop proxy transitions do not override it. Files are written only while a traffic listener is running; a stopped service applies them on the next start.",
+		},
+	},
+	{
+		path:    "env off",
+		summary: "revert the managed proxy environment",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env off"},
+		notes: []string{
+			"Explicit off: removes the two managed files (only when they carry the RouteLatch marker) and the guarded block from the existing rc files. Everything else is left untouched.",
+		},
+	},
+	{
+		path:    "env auto",
+		summary: "follow the desktop proxy again",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env auto"},
+		notes: []string{
+			"Auto is the default. The environment is applied while RouteLatch's desktop proxy is applied and reverted when it is restored or cleared.",
 		},
 	},
 	{
@@ -474,9 +533,48 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "desktop",
-		summary: "desktop proxy status, set or restore",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop proxy <command>"},
-		global:  []string{"desktop proxy status|set|restore"},
+		summary: "desktop proxy setting and application-menu entry",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] desktop <noun> <command>"},
+		global: []string{
+			"desktop proxy status|set|restore",
+			"desktop entry install|status|remove",
+			"                          desktop proxy setting and user application-menu entry",
+		},
+		notes: []string{
+			"proxy manages the GNOME/KDE desktop proxy setting; entry manages the per-user application-menu launcher.",
+		},
+	},
+	{
+		path:    "desktop entry",
+		summary: "manage the per-user application-menu entry",
+		usage:   []string{"routelatch [--json] desktop entry <command>"},
+		notes: []string{
+			"The entry starts the app and its tray from the desktop menu. It is written to $XDG_DATA_HOME/applications/routelatch.desktop (falling back to ~/.local/share/applications) and is separate from the XDG autostart entry.",
+		},
+	},
+	{
+		path:    "desktop entry install",
+		summary: "write the user application-menu entry",
+		usage:   []string{"routelatch [--json] desktop entry install"},
+		notes: []string{
+			"Uses the absolute path of the running executable and is idempotent. A file without the RouteLatch marker is never overwritten.",
+		},
+	},
+	{
+		path:    "desktop entry status",
+		summary: "show the user application-menu entry state",
+		usage:   []string{"routelatch [--json] desktop entry status"},
+		notes: []string{
+			"Takes no arguments or flags. Reports the path, whether the file is present, whether RouteLatch manages it, and the executable path install would write.",
+		},
+	},
+	{
+		path:    "desktop entry remove",
+		summary: "remove only the user application-menu entry RouteLatch owns",
+		usage:   []string{"routelatch [--json] desktop entry remove"},
+		notes: []string{
+			"Takes no arguments or flags. A missing entry is a successful no-op; a file without the RouteLatch marker is left untouched.",
+		},
 	},
 	{
 		path:    "desktop proxy",
@@ -707,6 +805,9 @@ func (c *cli) printHelp(path string) {
 	fmt.Fprintf(&b, "\n%s\n", entry.summary)
 	if parent := parentHelpPath(entry.path); parent != "" {
 		fmt.Fprintf(&b, "\nInvoked as 'routelatch %s <command>' (see 'routelatch help %s').\n", parent, parent)
+	}
+	if entry.alias != "" {
+		fmt.Fprintf(&b, "\nalias: %s\n", entry.alias)
 	}
 	if len(entry.args) > 0 {
 		b.WriteString("\nArguments:\n")

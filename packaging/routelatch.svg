@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="RouteLatch">
+  <rect width="128" height="128" rx="28" ry="28" fill="#1552b8"/>
+  <path d="M32 94h20a12 12 0 0 0 12-12V70a12 12 0 0 1 12-12h20"
+        fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="94" r="11" fill="#ffffff"/>
+  <circle cx="96" cy="58" r="11" fill="#ffffff"/>
+</svg>

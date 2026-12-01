@@ -31,6 +31,7 @@ func menuChoices() []menuChoice {
 		{"udp.mode", "UDP mode"},
 		{"rules.list", "List approved destinations"},
 		{"rules.add", "Add an approved destination"},
+		{"rules.set-kind", "Convert a rule kind"},
 		{"rules.remove", "Remove an approved destination"},
 		{"pool.list", "Pool"},
 		{"pool.add", "Add an exit (link or file)"},
@@ -52,6 +53,8 @@ func menuChoices() []menuChoice {
 		{"config.path", "Show data paths"},
 		{"doctor", "Health check"},
 		{"env", "Show launcher environment"},
+		{"env.status", "Proxy environment status"},
+		{"env.mode", "Change proxy environment mode"},
 		{"exec", "Run an application through the proxy"},
 		{"desktop.status", "Desktop proxy status"},
 		{"desktop.set", "Apply desktop proxy"},
@@ -90,6 +93,8 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"rules", "list"}, true
 	case "rules.add":
 		return []string{"rules", "add", "--kind", kind, operand}, true
+	case "rules.set-kind":
+		return []string{"rules", "set-kind", operand, kind}, true
 	case "rules.remove":
 		return []string{"rules", "remove", operand}, true
 	case "pool.list":
@@ -132,6 +137,10 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"doctor"}, true
 	case "env":
 		return []string{"env"}, true
+	case "env.status":
+		return []string{"env", "status"}, true
+	case "env.mode":
+		return []string{"env", operand}, true
 	case "exec":
 		return []string{"exec", "--", operand}, true
 	case "desktop.status":
@@ -214,6 +223,16 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, mode, "", "")
+	case "env.mode":
+		var mode string
+		if err := c.selectPrompt(ctx, "Proxy environment mode", []huh.Option[string]{
+			huh.NewOption("Auto — follow the desktop proxy", "auto"),
+			huh.NewOption("On — apply to new processes", "on"),
+			huh.NewOption("Off — revert", "off"),
+		}, &mode); err != nil {
+			return nil, false
+		}
+		return menuCommand(key, mode, "", "")
 	case "rules.add":
 		var host string
 		if err := c.input(ctx, "Hostname, IP or CIDR", &host); err != nil || strings.TrimSpace(host) == "" {
@@ -238,6 +257,22 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, id, "", "")
+	case "rules.set-kind":
+		var id string
+		if err := c.input(ctx, "Rule id", &id); err != nil || id == "" {
+			return nil, false
+		}
+		var kind string
+		if err := c.selectPrompt(ctx, "New rule kind", []huh.Option[string]{
+			huh.NewOption("Exact hostname", "exact"),
+			huh.NewOption("Hostname and subdomains", "suffix"),
+		}, &kind); err != nil {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Convert rule "+menuLabel(id)+"? Connections that no longer match close.") {
+			return nil, false
+		}
+		return menuCommand(key, id, kind, "")
 	case "pool.add":
 		var input string
 		if err := c.input(ctx, "Share link or file path", &input); err != nil || input == "" {

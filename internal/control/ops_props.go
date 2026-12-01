@@ -426,6 +426,7 @@ func (s *Service) desktopApply(ctx context.Context) (DesktopData, error) {
 		return DesktopData{}, err
 	}
 	s.snap.Store(&after)
+	s.desktopProxyEnvLocked(ctx, true)
 	return DesktopData{Environment: string(kind), Supported: true, Applied: state.Applied, PreviousSet: len(state.Keys) > 0}, nil
 }
 
@@ -451,6 +452,7 @@ func (s *Service) desktopRestore(ctx context.Context) (DesktopData, error) {
 		return DesktopData{}, err
 	}
 	s.snap.Store(&after)
+	s.desktopProxyEnvLocked(ctx, true)
 	return DesktopData{
 		Environment: snap.State.Desktop.Environment, Supported: true,
 		Applied: result.State.Applied, PreviousSet: len(result.State.Keys) > 0,
@@ -509,6 +511,9 @@ func (s *Service) desktopClear(ctx context.Context) (DesktopData, error) {
 	if environment == "" {
 		environment = string(kind)
 	}
+	// Clear disables the desktop proxy without a restore, so auto mode reverts
+	// the environment now (D49).
+	s.desktopProxyEnvLocked(ctx, true)
 	return DesktopData{
 		Environment: environment, Supported: true,
 		Applied: result.State.Applied, Cleared: result.State.Cleared,

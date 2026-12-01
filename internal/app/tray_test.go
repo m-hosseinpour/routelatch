@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,25 @@ import (
 
 	"routelatch/internal/trayui"
 )
+
+func relativeLuminance(c color.RGBA) float64 {
+	lin := func(v uint8) float64 {
+		s := float64(v) / 255
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+}
+
+func contrastRatio(a, b color.RGBA) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
 
 // A cancelled context must abort the probe before it dials the session bus.
 func TestProbeTrayContextHonoursCancellation(t *testing.T) {
@@ -164,10 +184,138 @@ func TestTrayStatusIconPoolAlertBadgeKeepsEngineArt(t *testing.T) {
 	}
 }
 
-// Every distinct engine artwork/TUN combination must be distinct: the coverage
-// badge cannot collide with an engine mark or another coverage state. loading
-// and starting intentionally share the pre-existing grey artwork, so only one
-// of those two identical bases is used here.
+// The ready body color is the routing mode, while the transient lifecycles keep
+// their own colors (D50).
+func TestTrayStatusIconReadyUsesRoutingModeColor(t *testing.T) {
+	blue := color.RGBA{R: 0x2f, G: 0x81, B: 0xf7, A: 0xff}
+	purple := color.RGBA{R: 0xa3, G: 0x71, B: 0xf7, A: 0xff}
+	gray := color.RGBA{R: 0x6e, G: 0x76, B: 0x81, A: 0xff}
+	cases := []struct {
+		mode string
+		want color.RGBA
+	}{
+		{"", blue},
+		{"targeted", blue},
+		{"all-proxy", purple},
+		{"all-direct", gray},
+		{"unknown", blue},
+	}
+	for _, tc := range cases {
+		img := trayStatusIcon(trayui.Tray{Icon: "ready", Mode: tc.mode})
+		if got := color.RGBAModel.Convert(img.At(1, 11)).(color.RGBA); got != tc.want {
+			t.Fatalf("ready mode %q fill = %v, want %v", tc.mode, got, tc.want)
+		}
+	}
+	if blue == purple || blue == gray || purple == gray {
+		t.Fatal("routing mode colors are not distinct")
+	}
+
+	// A transient lifecycle keeps its own color: the mode never repaints it.
+	for _, state := range []string{"starting", "loading", "stopped", "restarting", "unavailable"} {
+		plain := trayStatusIcon(trayui.Tray{Icon: state})
+		withMode := trayStatusIcon(trayui.Tray{Icon: state, Mode: "all-proxy"})
+		if string(plain.(*image.RGBA).Pix) != string(withMode.(*image.RGBA).Pix) {
+			t.Fatalf("%s icon changed with a routing mode", state)
+		}
+	}
+
+	// restarting moved off purple: it is now a distinct cyan.
+	restart := color.RGBAModel.Convert(trayStatusIcon(trayui.Tray{Icon: "restarting"}).At(1, 11)).(color.RGBA)
+	if restart == purple {
+		t.Fatal("restarting still uses the all-proxy purple")
+	}
+	if restart != (color.RGBA{R: 0x39, G: 0xc5, B: 0xcf, A: 0xff}) {
+		t.Fatalf("restarting fill = %v, want cyan", restart)
+	}
+}
+
+func TestTrayStatusIconDesktopBadge(t *testing.T) {
+	base := string(trayStatusIcon(trayui.Tray{Icon: "ready"}).(*image.RGBA).Pix)
+	signatures := map[string]string{}
+	for _, desktop := range []string{"on", "off", "conflict"} {
+		img := trayStatusIcon(trayui.Tray{Icon: "ready", Desktop: desktop}).(*image.RGBA)
+		sig := string(img.Pix)
+		if sig == base {
+			t.Fatalf("desktop %q did not change the icon", desktop)
+		}
+		signatures[desktop] = sig
+		// The engine fill is untouched: the badge owns only its corner.
+		if got := color.RGBAModel.Convert(img.At(1, 11)).(color.RGBA); got != (color.RGBA{R: 0x2f, G: 0x81, B: 0xf7, A: 0xff}) {
+			t.Fatalf("desktop %q repainted the body: %v", desktop, got)
+		}
+	}
+	if signatures["on"] == signatures["off"] || signatures["on"] == signatures["conflict"] || signatures["off"] == signatures["conflict"] {
+		t.Fatal("on/off/conflict desktop badges are not distinct")
+	}
+	// unknown/unsupported render no badge at all.
+	for _, desktop := range []string{"", "unknown"} {
+		img := trayStatusIcon(trayui.Tray{Icon: "ready", Desktop: desktop}).(*image.RGBA)
+		if string(img.Pix) != base {
+			t.Fatalf("desktop %q rendered a badge", desktop)
+		}
+	}
+
+	// The fixed badge positions stay independent: top-right desktop, bottom-
+	// right TUN.
+	on := trayStatusIcon(trayui.Tray{Icon: "ready", Desktop: "on"}).(*image.RGBA)
+	if got := color.RGBAModel.Convert(on.At(17, 5)).(color.RGBA); got != (color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff}) {
+		t.Fatalf("desktop on badge center = %v", got)
+	}
+	off := trayStatusIcon(trayui.Tray{Icon: "ready", Desktop: "off"}).(*image.RGBA)
+	ring := color.RGBAModel.Convert(off.At(17, 1)).(color.RGBA)
+	if ring != (color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}) {
+		t.Fatalf("desktop off ring = %v", ring)
+	}
+
+	// MINOR 5: on the all-direct grey body the hollow ring needs the dark halo
+	// behind it, and the ring must keep a real contrast against that halo.
+	directOff := trayStatusIcon(trayui.Tray{Icon: "ready", Mode: "all-direct", Desktop: "off"}).(*image.RGBA)
+	body := color.RGBAModel.Convert(directOff.At(1, 11)).(color.RGBA)
+	halo := color.RGBAModel.Convert(directOff.At(17, 0)).(color.RGBA)
+	directRing := color.RGBAModel.Convert(directOff.At(17, 1)).(color.RGBA)
+	if halo == body || halo == directRing {
+		t.Fatalf("all-direct off badge has no contrasting halo: body=%v halo=%v ring=%v", body, halo, directRing)
+	}
+	if ratio := contrastRatio(directRing, halo); ratio < 3 {
+		t.Fatalf("all-direct off ring/halo contrast = %.2f, want >= 3", ratio)
+	}
+}
+
+// Every rendered combination of the three independent layers must be distinct,
+// so no badge can be mistaken for another layer or for an engine mark.
+func TestTrayStatusIconLayersDoNotCollide(t *testing.T) {
+	modes := []string{"targeted", "all-proxy", "all-direct"}
+	desktops := []string{"", "on", "off", "conflict"}
+	tuns := []string{"", "on", "error", "off", "pending"}
+	seen := make(map[string]string)
+	for _, mode := range modes {
+		for _, desktop := range desktops {
+			for _, tun := range tuns {
+				for _, alert := range []bool{false, true} {
+					tray := trayui.Tray{Icon: "ready", Mode: mode, Desktop: desktop, Tun: tun, PoolAlert: alert}
+					sig := string(trayStatusIcon(tray).(*image.RGBA).Pix)
+					label := mode + "/" + desktop + "/" + tun
+					if alert {
+						label += "/alert"
+					}
+					if prev, dup := seen[sig]; dup {
+						t.Fatalf("%s collides with %s", label, prev)
+					}
+					seen[sig] = label
+				}
+			}
+		}
+	}
+	want := len(modes) * len(desktops) * len(tuns) * 2
+	if len(seen) != want {
+		t.Fatalf("icon signatures = %d, want %d", len(seen), want)
+	}
+}
+
+// Every engine artwork/TUN combination must be distinct: the coverage badge
+// cannot collide with an engine mark or another coverage state. loading and
+// starting intentionally share the pre-existing grey artwork, so only one of
+// those two identical bases is used here.
 func TestTrayStatusIconTunBadgesDoNotCollide(t *testing.T) {
 	states := []string{"ready", "starting", "stopped", "restarting", "unavailable"}
 	tun := []string{"on", "error", "off", "pending", ""}

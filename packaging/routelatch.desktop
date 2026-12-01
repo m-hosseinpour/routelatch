@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=RouteLatch
+GenericName=Targeted Proxy Client
+Comment=Send approved destinations through a proxy pool
+Exec=/usr/bin/routelatch run
+Icon=routelatch
+Terminal=false
+StartupNotify=false
+Categories=Network;
+Keywords=proxy;routing;tunnel;xray;sing-box;

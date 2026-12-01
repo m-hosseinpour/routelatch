@@ -104,6 +104,7 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	root = append(root, c.rulesMenuLocked(engine))
 	root = append(root, c.poolMenuLocked(engine))
 	root = append(root, c.desktopMenuLocked(engine))
+	root = append(root, c.envProxyMenuLocked())
 	root = append(root, c.diagnosticsMenuLocked(engine))
 	root = append(root, c.dataMenuLocked())
 	root = append(root, c.settingsMenuLocked())
@@ -190,7 +191,7 @@ func (c *Controller) modeMenuLocked(engine EngineState) Node {
 		c.modeNode("mode.targeted", "Targeted", ActionModeTargeted, contract.ModeTargeted),
 		c.modeNode("mode.all-proxy", "All proxy", ActionModeAllProxy, contract.ModeProxyAll),
 		c.modeNode("mode.all-direct", "All direct", ActionModeAllDirect, contract.ModeDirectAll),
-		c.actionItem("mode.stop", "Stop listening", ActionStopListening, Target{}),
+		c.stoppedModeNode(),
 	}
 	if warning := c.desktopCutWarningLocked(); warning != "" {
 		children = append(children, disabledItem("mode.desktop-warning", warning))
@@ -198,11 +199,25 @@ func (c *Controller) modeMenuLocked(engine EngineState) Node {
 	return submenu("mode", "Mode", children...)
 }
 
+// modeNode is one radio of the exclusive Mode axis (D51). Every option is
+// always a radio, checked or not, so the host renders the whole choice set.
 func (c *Controller) modeNode(key, label string, action Action, mode contract.Mode) Node {
 	n := c.actionItem(key, label, action, Target{Mode: mode})
+	n.Check = CheckRadio
 	if c.snap.Engine == EngineReady && c.snap.Status.Mode == mode {
 		n.Checked = true
-		n.Check = CheckRadio
+	}
+	return n
+}
+
+// stoppedModeNode is the fourth Mode option. Stopping the listeners is a mode
+// choice, not a one-off command, so it is a radio checked exactly when the
+// service reports stopped (D51).
+func (c *Controller) stoppedModeNode() Node {
+	n := c.actionItem("mode.stop", "Stop listening", ActionStopListening, Target{})
+	n.Check = CheckRadio
+	if c.snap.Status.Mode == contract.ModeStopped {
+		n.Checked = true
 	}
 	return n
 }
@@ -246,15 +261,21 @@ func (c *Controller) coverageMenuLocked() Node {
 	}
 	children = append(children, submenu("coverage.warnings", warnTitle, warnChildren...))
 
-	enable := c.actionItem("coverage.enable", "Enable system-wide coverage…", ActionTunEnable, Target{})
-	disable := c.actionItem("coverage.disable", "Disable system-wide coverage…", ActionTunDisable, Target{})
-	children = append(children, enable)
-	if reason := c.tunActionBlockedReasonLocked(ActionTunEnable); reason != "" {
-		children = append(children, disabledItem("coverage.enable.reason", "Unavailable: "+reason))
+	// One checkbox toggles the coverage layer (D51). It is checked when the
+	// layer is actually on; unchecked means the click tries to enable it. A
+	// blocked action still shows its own reason row instead of demoting the
+	// checkbox to a plain item.
+	on := t.Known && t.State == contract.TunOn
+	action := ActionTunEnable
+	if on {
+		action = ActionTunDisable
 	}
-	children = append(children, disable)
-	if reason := c.tunActionBlockedReasonLocked(ActionTunDisable); reason != "" {
-		children = append(children, disabledItem("coverage.disable.reason", "Unavailable: "+reason))
+	toggle := c.actionItem("coverage.toggle", "System-wide coverage (TUN)", action, Target{})
+	toggle.Check = CheckCheckbox
+	toggle.Checked = on
+	children = append(children, toggle)
+	if reason := c.tunActionBlockedReasonLocked(action); reason != "" {
+		children = append(children, disabledItem("coverage.reason", "Unavailable: "+reason))
 	}
 	return submenu("coverage", "Coverage", children...)
 }
@@ -377,9 +398,11 @@ func udpModeWord(mode contract.UDPMode) string {
 
 func (c *Controller) udpModeNode(mode contract.UDPMode) Node {
 	n := c.actionItem("udp.mode."+string(mode), udpModeLabel(mode), ActionUDPMode, Target{UDPMode: mode})
+	// Every option of this exclusive axis is a radio even when the configured
+	// mode is unknown and none is checked (D51).
+	n.Check = CheckRadio
 	if c.snap.Status.UDPMode.Valid() && c.snap.Status.UDPMode == mode {
 		n.Checked = true
-		n.Check = CheckRadio
 	}
 	return n
 }
@@ -514,9 +537,31 @@ func (c *Controller) ruleNode(r Rule) Node {
 	)
 	children := []Node{
 		c.actionItem(key+".remove", "Remove", ActionRuleRemove, target),
-		details,
 	}
+	if convert, ok := c.ruleConvertNode(key, r); ok {
+		children = append(children, convert)
+	}
+	children = append(children, details)
 	return submenu(key, ruleLabel(r), children...)
+}
+
+// ruleConvertNode renders the one in-place kind conversion a rule supports
+// (D51): a domain rule can become a suffix rule, a suffix rule an exact domain.
+// IP/CIDR rules keep a fixed kind, so they get a disabled explanation instead.
+func (c *Controller) ruleConvertNode(key string, r Rule) (Node, bool) {
+	target := Target{RuleID: r.ID}
+	switch r.Kind {
+	case contract.RuleDomain:
+		target.RuleKind = contract.RuleDomainSuffix
+		return c.actionItem(key+".convert-suffix", "Convert to domain suffix", ActionRuleSetKind, target), true
+	case contract.RuleDomainSuffix:
+		target.RuleKind = contract.RuleDomain
+		return c.actionItem(key+".convert-exact", "Convert to exact domain", ActionRuleSetKind, target), true
+	case contract.RuleIP, contract.RuleCIDR:
+		return disabledItem(key+".convert.reason", "Convert unavailable: an IP/CIDR rule keeps its kind"), true
+	default:
+		return Node{}, false
+	}
 }
 
 func ruleLabel(r Rule) string {
@@ -547,18 +592,27 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 	}
 	children := []Node{disabledItem("pool.summary", summary)}
 
+	// Auto/pin is one exclusive axis (D51): both options always render as
+	// radios. Without a pinned exit the pinned row stays visible but disabled.
+	selected := c.snap.Status.SelectedExit
 	auto := c.actionItem("pool.auto", "Auto select", ActionPoolSelectAuto, Target{})
-	if c.snap.Status.SelectedExit == "" {
-		auto.Checked = true
-		auto.Check = CheckRadio
-	}
+	auto.Check = CheckRadio
+	auto.Checked = selected == ""
 	children = append(children, auto)
-	if c.snap.Status.SelectedExit != "" {
-		pinned := c.actionItem("pool.pinned", "Pinned: "+shortID(string(c.snap.Status.SelectedExit)), ActionPoolSelect, Target{ExitID: c.snap.Status.SelectedExit})
-		pinned.Checked = true
-		pinned.Check = CheckRadio
-		children = append(children, pinned)
+	pinnedLabel := "Pinned: none"
+	target := Target{}
+	if selected != "" {
+		pinnedLabel = "Pinned: " + shortID(string(selected))
+		target = Target{ExitID: selected}
 	}
+	pinned := c.actionItem("pool.pinned", pinnedLabel, ActionPoolSelect, target)
+	pinned.Check = CheckRadio
+	if selected == "" {
+		pinned.Enabled = false
+	} else {
+		pinned.Checked = true
+	}
+	children = append(children, pinned)
 
 	for _, group := range []struct {
 		section Section
@@ -642,10 +696,21 @@ func poolRowLabel(row PoolRow) string {
 func (c *Controller) desktopMenuLocked(engine EngineState) Node {
 	d := c.snap.Desktop
 	children := []Node{disabledItem("desktop.status", desktopStatusLabel(d))}
+	// The desktop proxy is an independent on/off axis (D51): one checkbox is
+	// checked while RouteLatch's setting is applied and clicking it sets or
+	// restores the previous values. The explicit restore/clear commands stay.
+	applied := d.Applied && !d.Cleared && len(d.Conflict) == 0
+	action := ActionDesktopSet
+	if applied {
+		action = ActionDesktopRestore
+	}
+	toggle := c.actionItem("desktop.toggle", "Desktop proxy (system settings)", action, Target{})
+	toggle.Check = CheckCheckbox
+	toggle.Checked = applied
+	children = append(children, toggle)
 	children = append(children, c.actionItem("desktop.refresh", "Refresh status", ActionDesktopRefresh, Target{}))
-	children = append(children, c.actionItem("desktop.set", "Set/Re-apply desktop proxy", ActionDesktopSet, Target{}))
-	children = append(children, c.actionItem("desktop.restore", "Restore previous desktop proxy", ActionDesktopRestore, Target{}))
-	children = append(children, c.actionItem("desktop.clear", "Clear desktop proxy (disable system proxy)", ActionDesktopClear, Target{}))
+	children = append(children, c.actionItem("desktop.restore", "Restore previous settings…", ActionDesktopRestore, Target{}))
+	children = append(children, c.actionItem("desktop.clear", "Clear without restoring…", ActionDesktopClear, Target{}))
 	if reason := c.desktopClearBlockedReasonLocked(); reason != "" && c.snap.Desktop.Known && !c.snap.Desktop.Err {
 		children = append(children, disabledItem("desktop.clear.reason", "Clear unavailable: "+reason))
 	}
@@ -659,6 +724,97 @@ func (c *Controller) desktopMenuLocked(engine EngineState) Node {
 		children = append(children, disabledItem("desktop.notice", d.Notice))
 	}
 	return submenu("desktop", "Desktop proxy", children...)
+}
+
+// envProxyMenuLocked renders the system-wide proxy environment surface (D49):
+// the derived status, the three exclusive mode radios, a read action and the
+// read-only managed-file view. The files carry no value and no secret, and the
+// submenu never claims coverage for already-running processes.
+func (c *Controller) envProxyMenuLocked() Node {
+	e := c.snap.ProxyEnv
+	children := []Node{disabledItem("envproxy.status", envProxyStatusLabel(e))}
+	for _, mode := range contract.ProxyEnvModes() {
+		children = append(children, c.envProxyModeNode(mode))
+	}
+	children = append(children, c.actionItem("envproxy.refresh", "Refresh status", ActionEnvRefresh, Target{}))
+	children = append(children, envProxyFilesMenu(e))
+	if reason := c.envModeBlockedReasonLocked(); reason != "" {
+		children = append(children, disabledItem("envproxy.mode.reason", "Unavailable: "+reason))
+	}
+	return submenu("envproxy", "Env proxy", children...)
+}
+
+func (c *Controller) envProxyModeNode(mode contract.ProxyEnvMode) Node {
+	n := c.actionItem("envproxy.mode."+string(mode), envProxyModeLabel(mode), ActionEnvSet, Target{ProxyEnvMode: mode})
+	n.Check = CheckRadio
+	if e := c.snap.ProxyEnv; e.Known && e.Mode.Effective() == mode {
+		n.Checked = true
+	}
+	return n
+}
+
+func envProxyModeLabel(mode contract.ProxyEnvMode) string {
+	switch mode {
+	case contract.ProxyEnvAuto:
+		return "Follow desktop proxy"
+	case contract.ProxyEnvOn:
+		return "Always on"
+	case contract.ProxyEnvOff:
+		return "Off"
+	default:
+		return "Env mode " + string(mode)
+	}
+}
+
+func envProxyStatusLabel(e EnvProxyView) string {
+	switch {
+	case e.Err:
+		return "Env proxy: status read failed"
+	case !e.Known:
+		return "Env proxy: loading…"
+	}
+	label := "Env proxy: " + string(e.Mode.Effective())
+	if e.Applied {
+		label += " · applied"
+	} else {
+		label += " · not applied"
+	}
+	return SanitizeLabel(label)
+}
+
+// envProxyFilesMenu is the read-only managed-file view. Each row names the path,
+// the scope and whether the file is present, ours and drifted; the notice row
+// repeats the service's fixed explanation.
+func envProxyFilesMenu(e EnvProxyView) Node {
+	title := fmt.Sprintf("Files (%d)", len(e.Files))
+	children := make([]Node, 0, len(e.Files)+2)
+	if !e.Known {
+		children = append(children, disabledItem("envproxy.files.unknown", "Managed files unknown"))
+	} else if len(e.Files) == 0 {
+		children = append(children, disabledItem("envproxy.files.empty", "No managed files"))
+	} else {
+		for i, f := range e.Files {
+			children = append(children, disabledItem(fmt.Sprintf("envproxy.file.%d", i), envProxyFileLabel(f)))
+		}
+	}
+	if e.Notice != "" {
+		children = append(children, disabledItem("envproxy.notice", e.Notice))
+	}
+	return submenu("envproxy.files", title, children...)
+}
+
+func envProxyFileLabel(f EnvProxyFile) string {
+	state := "unmanaged"
+	switch {
+	case f.Drifted:
+		state = "drift"
+	case !f.Present:
+		state = "missing"
+	case f.Managed:
+		state = "managed"
+	}
+	label := state + " · " + f.Scope + " · " + f.Path
+	return SanitizeLabel(label)
 }
 
 func desktopStatusLabel(d DesktopView) string {
@@ -759,9 +915,11 @@ func (c *Controller) settingsMenuLocked() Node {
 		}
 	}
 	autostart := c.actionItem("settings.autostart", autostartLabel, ActionAutostartToggle, Target{})
+	// An independent toggle is always a checkbox, including the unavailable
+	// state: the reason row explains why it cannot be clicked (D51).
+	autostart.Check = CheckCheckbox
 	if c.snap.Autostart.Enabled {
 		autostart.Checked = true
-		autostart.Check = CheckCheckbox
 	}
 	children := []Node{autostart}
 	if reason := c.autostartDisabledLocked(); reason != "" {

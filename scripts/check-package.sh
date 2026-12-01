@@ -137,6 +137,8 @@ for arch in $arches; do
 	for path in \
 		bin/routelatch \
 		bin/rlch \
+		share/applications/routelatch.desktop \
+		share/icons/hicolor/scalable/apps/routelatch.svg \
 		share/doc/routelatch/README.md \
 		share/doc/routelatch/INSTALL.md \
 		share/doc/routelatch/SERVICE.md \
@@ -160,12 +162,32 @@ for arch in $arches; do
 			fail "$tar PACKAGE-NOTES still describes a local build"
 		fi
 	fi
-	# The package carries no install-time service or desktop integration: no
-	# unit, no autostart entry and no systemd path.
+	# The package carries no install-time service or autostart integration: no
+	# unit, no autostart entry and no systemd path. The only desktop file is the
+	# menu entry at its fixed path. Check its contract too: it launches the
+	# installed binary, stays terminal-less and visible, and names an icon that
+	# is actually shipped.
 	if printf '%s\n' "$tar_files" |
-		grep -Eq '(\.service$|\.desktop$|(^|/)systemd(/|$)|(^|/)autostart/)'; then
-		fail "$tar ships a systemd unit, autostart entry or systemd path"
+		grep -Eq '(\.service$|(^|/)systemd(/|$)|(^|/)autostart/)'; then
+		fail "$tar ships a systemd unit or autostart entry"
 	fi
+	tar_desktop="$name/share/applications/routelatch.desktop"
+	if printf '%s\n' "$tar_files" | grep -F '.desktop' | grep -Fvx "$tar_desktop"; then
+		fail "$tar ships an unexpected .desktop entry"
+	fi
+	desktop_body=$(tar -xOzf "$tar" "$tar_desktop")
+	printf '%s\n' "$desktop_body" | grep -Fxq 'Type=Application' ||
+		fail "$tar desktop entry is not Type=Application"
+	printf '%s\n' "$desktop_body" | grep -Fxq 'Exec=/usr/bin/routelatch run' ||
+		fail "$tar desktop entry does not run /usr/bin/routelatch run"
+	printf '%s\n' "$desktop_body" | grep -Fxq 'Terminal=false' ||
+		fail "$tar desktop entry does not set Terminal=false"
+	if printf '%s\n' "$desktop_body" | grep -Eiq '^NoDisplay[[:space:]]*='; then
+		fail "$tar desktop entry sets NoDisplay"
+	fi
+	tar_desktop_icon=$(printf '%s\n' "$desktop_body" | sed -n 's/^Icon=//p')
+	[ -n "$tar_desktop_icon" ] || fail "$tar desktop entry has no Icon"
+	expect_file "$tar_files" "$name/share/icons/hicolor/scalable/apps/$tar_desktop_icon.svg" "$tar"
 	# tar -t output is "mode owner/group size date time path -> target"; require
 	# the exact relative link, not a second copy of the binary.
 	tar_link_mode=$(tar -tvzf "$tar" |
@@ -215,6 +237,8 @@ for arch in $arches; do
 		for path in \
 			usr/bin/routelatch \
 			usr/bin/rlch \
+			usr/share/applications/routelatch.desktop \
+			usr/share/icons/hicolor/scalable/apps/routelatch.svg \
 			usr/share/doc/routelatch/README.md \
 			usr/share/doc/routelatch/INSTALL.md \
 			usr/share/doc/routelatch/SERVICE.md \
@@ -236,8 +260,12 @@ for arch in $arches; do
 	diff -u "$tmp/deb.expected" "$tmp/deb.actual" ||
 		fail "$deb payload file set does not match the expected layout"
 	if printf '%s\n' "$deb_listing" |
-		grep -Eq '(\.service$|\.desktop$|/usr/lib/systemd/|/usr/share/routelatch/systemd/)'; then
-		fail "$deb ships a systemd unit, autostart entry or systemd path"
+		grep -Eq '(\.service$|/usr/lib/systemd/|/usr/share/routelatch/systemd/|/autostart/)'; then
+		fail "$deb ships a systemd unit or autostart entry"
+	fi
+	if grep -F '.desktop' "$tmp/deb.actual" |
+		grep -Fvx 'usr/share/applications/routelatch.desktop'; then
+		fail "$deb ships an unexpected .desktop entry"
 	fi
 
 	printf '%s\n' "$deb_listing" |
@@ -250,10 +278,28 @@ for arch in $arches; do
 	printf '%s\n' "$deb_listing" |
 		grep -Eq '^-rw-r--r-- root/root +[0-9]+ .* \./usr/share/doc/routelatch/README.md$' ||
 		fail "$deb /usr/share/doc/routelatch/README.md is not a 0644 root:root file"
+	printf '%s\n' "$deb_listing" |
+		grep -Eq '^-rw-r--r-- root/root +[0-9]+ .* \./usr/share/applications/routelatch.desktop$' ||
+		fail "$deb /usr/share/applications/routelatch.desktop is not a 0644 root:root file"
+	printf '%s\n' "$deb_listing" |
+		grep -Eq '^-rw-r--r-- root/root +[0-9]+ .* \./usr/share/icons/hicolor/scalable/apps/routelatch.svg$' ||
+		fail "$deb desktop icon is not a 0644 root:root file"
 
 	deb_bin_hash=$(dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/bin/routelatch | sha256sum | awk '{print $1}')
 	[ "$deb_bin_hash" = "$dist_bin_hash" ] ||
 		fail "$deb /usr/bin/routelatch does not match $dist_bin"
+
+	tar_desktop_hash=$(tar -xOzf "$tar" "$tar_desktop" | sha256sum | awk '{print $1}')
+	deb_desktop_hash=$(dpkg-deb --fsys-tarfile "$deb" |
+		tar -xO ./usr/share/applications/routelatch.desktop | sha256sum | awk '{print $1}')
+	[ "$deb_desktop_hash" = "$tar_desktop_hash" ] ||
+		fail "$deb desktop entry does not match the tarball entry"
+	tar_icon_hash=$(tar -xOzf "$tar" "$name/share/icons/hicolor/scalable/apps/$tar_desktop_icon.svg" |
+		sha256sum | awk '{print $1}')
+	deb_icon_hash=$(dpkg-deb --fsys-tarfile "$deb" |
+		tar -xO "./usr/share/icons/hicolor/scalable/apps/$tar_desktop_icon.svg" | sha256sum | awk '{print $1}')
+	[ "$deb_icon_hash" = "$tar_icon_hash" ] ||
+		fail "$deb icon does not match the tarball icon"
 
 	if [ "$sidecar" = 1 ]; then
 		deb_sidecar_hash=$(dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/bin/sing-box | sha256sum | awk '{print $1}')
@@ -293,6 +339,8 @@ for arch in $arches; do
 	# document in doc/, and a prebuilt static binary in /usr/bin.
 	expect_spec_line 'install -D -m 0755 bin/routelatch %{buildroot}%{_bindir}/routelatch'
 	expect_spec_line 'ln -s routelatch %{buildroot}%{_bindir}/rlch'
+	expect_spec_line 'install -D -m 0644 share/applications/routelatch.desktop %{buildroot}%{_datadir}/applications/routelatch.desktop'
+	expect_spec_line "install -D -m 0644 share/icons/hicolor/scalable/apps/$tar_desktop_icon.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$tar_desktop_icon.svg"
 	expect_spec_line 'install -m 0644 share/doc/routelatch/LICENSE %{buildroot}%{_datadir}/licenses/routelatch/LICENSE'
 	expect_spec_line 'install -m 0644 share/doc/routelatch/NOTICE %{buildroot}%{_datadir}/licenses/routelatch/NOTICE'
 	expect_spec_line '%license %{_datadir}/licenses/routelatch/LICENSE'
@@ -300,6 +348,8 @@ for arch in $arches; do
 	for path in \
 		%{_bindir}/routelatch \
 		%{_bindir}/rlch \
+		%{_datadir}/applications/routelatch.desktop \
+		"%{_datadir}/icons/hicolor/scalable/apps/$tar_desktop_icon.svg" \
 		%{_datadir}/doc/routelatch/README.md \
 		%{_datadir}/doc/routelatch/INSTALL.md \
 		%{_datadir}/doc/routelatch/SERVICE.md \
@@ -322,9 +372,13 @@ for arch in $arches; do
 		fail "$spec enables a service"
 	fi
 	# The unit/autostart entry are created only by `routelatch service install`
-	# or `routelatch autostart enable`, never by the package.
-	if grep -Eiq 'systemd|routelatch\.service|\.desktop' "$spec"; then
-		fail "$spec ships a systemd unit or autostart entry"
+	# or `routelatch autostart enable`, never by the package. The single desktop
+	# file the spec may reference is the menu entry installed above.
+	if grep -Eiq 'systemd|routelatch\.service' "$spec"; then
+		fail "$spec ships a systemd unit"
+	fi
+	if grep -F '.desktop' "$spec" | grep -Fv 'applications/routelatch.desktop'; then
+		fail "$spec ships an unexpected .desktop entry"
 	fi
 	if [ "$sidecar" = 1 ]; then
 		expect_spec_line 'install -D -m 0755 bin/sing-box %{buildroot}%{_bindir}/sing-box'

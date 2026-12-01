@@ -295,7 +295,7 @@ func requestTimeout(req Request) time.Duration {
 		// A subscription fetch is bounded by SourceTotalTimeout (30s); a file
 		// import is local. The 5s default would cut a valid fetch short.
 		return 60 * time.Second
-	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore:
+	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet:
 		return 30 * time.Second
 	case OpTunEnable, OpTunDisable, OpMode:
 		// The TUN service allows a 30s operation, the client outlives that
