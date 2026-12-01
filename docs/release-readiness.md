@@ -37,10 +37,11 @@ refreshes the tray artwork to a compact rounded-square route, and **v1.10.2**
 uses the application icon itself in the tray. **v1.11.0** added the grouped
 terminal/VPS menu (D55; its evidence is in the implementation plan's
 terminal/VPS record), **v1.12.0** keeps unrelated tray actions usable while a
-long job runs (D56), and **v1.13.0**, the current public release, makes the
+long job runs (D56), **v1.13.0** makes the
 automatic health cycle egress-first and keeps promoting replacements without a
-healthy cap (D57). The sections below record the review, checks and publication
-gates.
+healthy cap (D57), and **v1.13.1**, the current public release, fixes direct UDP
+media under TUN by keeping one NAT mapping per association. The sections below
+record the review, checks and publication gates.
 The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
@@ -117,8 +118,13 @@ site that was not in the rules (so both its TCP and UDP were direct).
   Negative controls with temporary overlays: forcing the old direct path made
   the subtest fail with i/o timeout; the old delivery gate made the pool-header
   gate test fail; removing `dropDirectSession` made the reader-exit test fail.
-- **Publication gates:** to be recorded after the CI run, tag push and release
-  workflow for `v1.13.1`.
+- **Publication gates:** met for `v1.13.1`. CI on `main` run `46754536815`
+  succeeded; the annotated tag `v1.13.1` (object
+  `8e2f1e1a9ae12480edc1d92afbe7d1928b6ae586`) points at `6c03aad`; tag CI
+  `46755634505` and `Release` `46755634283` succeeded; the public release id
+  `465516181` has 17 assets including `SHA256SUMS`, is not a draft and is not a
+  prerelease. Docs-only follow-ups after the tag do not change the released
+  artifacts.
 
 ## Pool health maintenance and fast replacement (released v1.13.0, 2026-12-01)
 

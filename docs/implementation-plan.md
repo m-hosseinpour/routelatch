@@ -293,7 +293,8 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
 **کار جاری (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
-جیتسی/WebRTC زیر TUN).** `v1.13.0` آخرین ریلیز عمومی است. علت ریشه‌ای: مسیر
+جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
+عمومی است. علت ریشه‌ای: مسیر
 direct برای هر destination یک سوکت connected باز می‌کرد، پس mapping NAT برای
 یک source socket endpoint-dependent می‌شد و پاسخ peer به پورتی که STUN دیده بود
 (peer-reflexive) دور ریخته می‌شد. اصلاح: یک سوکت unconnected مشترک
@@ -306,9 +307,10 @@ PASS با subtest جدید `on-block/direct-peer-reflexive` (reply از
 `198.51.104.2:9996` که client هرگز به آن نفرستاده به app رسید)؛ همان subtest
 با غیرفعال‌کردن موقت `directSessionFor` در کپی آزمایشی FAIL (timeout) شد، پس
 تست واقعاً رگرسیون را می‌گیرد. `go test ./internal/frontend ./internal/control
-./internal/egress` سبز. **قدم بعدی:** بازبینی مستقل و رفع یافته‌ها؛ سپس commit و
-در صورت سبزی دروازه‌ها انتشار patch. R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده)
-و R16-I-1 (DNS، design-only) همچنان تصمیم‌محور و باز هستند.
+./internal/egress` سبز. **بازبینی مستقل دو دور (verdict نهایی `Ready`) انجام و
+batch با `v1.13.1` منتشر شد** (جزئیات انتشار در R30). قدم بعدی: بررسی صدا در
+جلسهٔ واقعی کاربر؛ R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده) و R16-I-1 (DNS،
+design-only) همچنان تصمیم‌محور و باز هستند.
 
 **مدیریت healthy و بازبینی egress (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R29/D57؛ پیاده‌سازی/تست انجام، بازبینی مستقل در انتظار).** هیچ سقف healthy وجود ندارد؛ با target، sweep خودکار egress-only است، healthyهای قدیمی‌تر از ۱۵ دقیقه بازبینی می‌شوند، مسیر سریع ۳۰s حداکثر ۴ egress probe اضافه می‌کند و دو شکست غیرقابل‌انتساب healthy را به unknown (نه cooling) می‌برد. بدون target همان transport می‌ماند. پاسخ auto select: healthy-first از همان رکوردهای usable. جزئیات، checkها و محدودیت‌ها در R29.
 
@@ -1012,8 +1014,8 @@ draft/prerelease).
 
 ### R30 — full-cone مسیر direct UDP برای STUN/ICE (۲۰۲۶-۱۲-۰۲؛ درخواست کاربر: صدای جیتسی زیر TUN)
 
-**وضعیت واحد: پیاده‌سازی، تست، رفع یافته‌ها و بازبینی مستقل انجام شد (دور تأیید
-نهایی `Ready`)؛ آمادهٔ commit/انتشار patch؛ منتشرنشده.**
+**وضعیت واحد: پیاده‌سازی، تست، رفع یافته‌ها، بازبینی مستقل (دور تأیید نهایی
+`Ready`) و انتشار انجام شد؛ منتشرشده با `v1.13.1` (patch، ۲۰۲۶-۱۲-۰۲).**
 گزارش کاربر: در جلسهٔ آنلاین Jitsi زیر TUN صدا نمی‌آمد (مشکوک به UDP/QUIC) و
 سایت در rules نبود. پیکربندی بررسی‌شده: mode=`targeted`، rules فقط
 domain/domain_suffix (بدون IP/CIDR)، `udp_mode=on-block`، helper نصب‌شده.
@@ -1075,8 +1077,15 @@ domain/domain_suffix (بدون IP/CIDR)، `udp_mode=on-block`، helper نصب‌
   association تا آن زمان یک hop اضافه دارند. مسیر pool و exitهای غیرfull-cone
   همچنان می‌توانند ICE را نشکنند؛ `udp_mode=off` یا direct (targeted) مسیر
   full-cone است.
-- **قدم بعد:** commit، push، CI سبز روی main، تگ annotated `v1.13.1` و انتشار
-  patch؛ سپس ثبت run IDها و بررسی مجدد صدا در جلسهٔ واقعی کاربر.
+- **انتشار (۲۰۲۶-۱۲-۰۲):** commit `6c03aad` روی هر دو remote push شد؛ CI
+  `main` (run `46754536815`) سبز؛ تگ annotated `v1.13.1` (object
+  `8e2f1e1a9ae12480edc1d92afbe7d1928b6ae586`) روی `6c03aad`؛ CI تگ
+  (`46755634505`) و `Release` (`46755634283`) سبز؛ Release عمومی id `465516181`
+  با ۱۷ دارایی (شامل `SHA256SUMS`)، بدون draft/prerelease. بخش v1.13.1 در
+  `docs/release-readiness.md` و فهرست ریلیزها در `docs/README.md` ثبت شد
+  (commit مستنداتی بعدی، بدون تگ تازه).
+- **قدم بعد:** ندارد؛ بررسی صدا در جلسهٔ واقعی کاربر (خارج از محیط CI) باقی
+  است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
