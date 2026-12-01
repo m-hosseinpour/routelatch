@@ -30,7 +30,9 @@ race. **v1.6.0** added the UDP control surface from the CLI, tray and
 interactive menu. **v1.7.0** added suffix rules for private Public Suffix List
 namespaces. **v1.8.0**, the current public release, adds the pool availability
 guard and durable alerts; its evidence is in "v1.8.0 — pool availability guard
-and durable alerts (2026-11-30)" below. The v1.0.1
+and durable alerts (2026-11-30)" below. **R25** (D49–D53, 2026-12-01) is
+implemented and tested but has **no release yet**; its section below records the
+pending independent review and publication gates. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -108,6 +110,75 @@ data-format change.
 - **Not runtime-tested:** a real D-Bus host honouring `urgency=2` and
   `expire_timeout=0`, real panel badge rendering, the real TUN helper, a real
   sing-box/QUIC hysteria2 exit and real public pool exits.
+
+## R25 — proxy environment, layered tray icon, rule conversion and the desktop menu entry (release pending, 2026-12-01)
+
+Minor release from `v1.8.0` (the next minor tag; the version and release id are
+**pending** because no tag or release exists yet): R25 implements D49–D53. It is
+one batch with four implementation units and a documentation unit, and the
+change is currently uncommitted in the working tree.
+
+- **Scope:** a managed proxy environment for new processes (D49); a layered
+  tray status icon (mode-coloured body plus three badges) with a 20-second
+  desktop-proxy re-read (D50); consistent radio/checkbox menus and per-rule
+  exact↔suffix conversion (D51); a desktop menu entry in packages and the
+  tarball plus the `desktop entry install|status|remove` commands (D52); and
+  the input-only `ls`/`rm` aliases (D53).
+- **What changed for users:** new processes can inherit
+  `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` in both cases, with the same
+  values as `routelatch env`, through `~/.config/environment.d/90-routelatch-proxy.conf`,
+  `~/.config/routelatch/env.sh`, a guarded rc block and a best-effort
+  `systemctl --user set-environment`. The three-state mode is `auto` (default,
+  follows the desktop proxy), `on` and `off`; an explicit `on`/`off` is never
+  overridden by a desktop transition, and the environment is reverted when the
+  engine stops. A failed file write rolls the whole apply back, a symlinked
+  whole file is refused instead of being destroyed by revert, and the previous
+  user-manager values are held in a private `0600` restore point so revert
+  restores them instead of blanking them. `routelatch rules set-kind <id> <exact|suffix>` and the tray
+  Convert items switch one rule in place. `rules ls`, `pool ls` and
+  `proposals ls` (plus `rules rm` and `pool rm`) are accepted aliases. Packages
+  and the tarball now ship a desktop menu launcher (not an autostart entry) and
+  its icon. The tray icon shows the routing mode as body colour, the pool alert
+  top-left, the desktop proxy top-right and TUN bottom-right, and reports the
+  same signals in fixed words in the tooltip. There is no config change; the
+  state gains one additive, omitted-when-zero `proxy_env` field (the mode and
+  the last applied time), so an older state file decodes to `auto` and an old
+  backup keeps its checksum. The new layer reads the existing desktop-proxy
+  marker and this persisted wish.
+- **Artifact impact:** two new files in each architecture's tarball
+  (`share/applications/routelatch.desktop` and
+  `share/icons/hicolor/scalable/apps/routelatch.svg`) and the same two paths
+  under `/usr/share/` in the `.deb` and RPM. The package count and the
+  17-asset release layout are unchanged; `scripts/check-package.sh` accepts
+  only those two `.desktop`/icon paths and still rejects any unit, autostart
+  entry or other `.desktop` file.
+- **Checks run (reported by the implementation units):** env —
+  `gofmt`/`go build`/`go vet`/`go test` green and `-race` green on
+  `internal/control` and `internal/platform`; the first run hit the
+  already-documented `internal/app` session-bus flake and passed on rerun.
+  After the independent-review fixes, `gofmt -l internal cmd`, `go build ./...`,
+  `go vet ./...`, `go test -count=1 ./...` and `-race` on
+  `internal/platform`, `internal/control`, `internal/app` and
+  `cmd/routelatch` were green.
+  Packaging — `bash -n`, `desktop-file-validate`, `xmllint`,
+  `ARCHES=amd64 scripts/package.sh` and `scripts/check-package.sh` PASS, with a
+  reproducible `SHA256SUMS`; that worker had no `rpmbuild` or `go`, so no binary
+  RPM was built and existing stamped binaries were reused. Rules/aliases/desktop
+  entry — `gofmt`/`go build`/`go vet`/`go test` green. Tray — `gofmt`/`go
+  build`/`go vet`/`go test` green and `-race` green on `internal/trayui` and
+  `internal/app`; one unrelated `internal/app` TempDir-cleanup flake was seen
+  once and not reproduced.
+- **Limits:** the environment was never applied to a real login or
+  systemd session (only fake-HOME/runner tests), and no real end-to-end
+  desktop-proxy→environment coupling was exercised on this machine. The tray
+  runtime was not exercised against a live status-notifier host. The managed
+  files belong to the user, not a data directory, so two independent instances
+  share them, the last apply wins and one instance's stop reverts it for both.
+  Independent review and publication are still pending.
+- **Publication gates:** not met yet. Independent review, a green CI run on the
+  tagged commit, reproducible artifacts with checksums, updated notes and
+  notices, and the annotated `v*` tag are all pending; no CI run id, tag object
+  or release id is recorded for this batch.
 
 ## v1.7.0 — suffix rules for private PSL namespaces (2026-11-30)
 

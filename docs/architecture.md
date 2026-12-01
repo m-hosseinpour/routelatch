@@ -26,6 +26,7 @@ CLI / منوی huh / tray control surface / GUI آینده
 کد اختصاصی ما: سیاست، وضعیت، انتخاب خروجی، ثبت/قطع اتصال، sanitization و CLI.
 پارس HTTP/SOCKS، VLESS/Trojan/XHTTP و رمزنگاری از کتابخانه‌های آماده می‌آیند.
 یک مالک state وجود دارد؛ CLI وقتی سرویس بالاست فایل را مستقیم نمی‌نویسد.
+همان سرویس تنها نویسندهٔ مجموعهٔ per-user محیط پروکسی سیستم هم هست (D49، §۱۰).
 
 ## ۲. اتصال کتابخانه‌ای و محدودیت‌های موتور
 
@@ -251,20 +252,24 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   `run` پیش‌فرض در این محیط‌ها با پیام روشن fail می‌شود و `--headless` پیشنهاد
   می‌دهد؛ fallback بی‌صدا وجود ندارد. KDE مسیر آزمون اولیه است؛ سایر DEها تا آزمون
   واقعی ادعا نمی‌شوند.
-- **سطح کنترل tray (D28؛ controller/model در R15-B و اتصال واقعی deedles در R15-D2 پیاده شدند).** tray child یک کلاینت نازک
+- **سطح کنترل tray (D28؛ controller/model در R15-B و اتصال واقعی tray در R15-D2 پیاده شدند).** tray child یک کلاینت نازک
   روی همان management socket است، نه یک لایهٔ منطق دوم:
-  status/mode/rules/pool/proposals/desktop/backup/doctor
-  را با همان `control.Request`های موجود می‌خواند و تغییر می‌دهد. فقط `quit` و
-  `restart-engine` از pipe به supervisor می‌روند، چون lifecycle اپ را engine
-  مدیریت نمی‌کند. tray هیچ فایل state را مستقیم نمی‌خواند/نمی‌نویسد، listener
-  جدید باز نمی‌کند و سرویس/systemd را مدیریت نمی‌کند. منطق منو در یک بستهٔ pure-Go
-  و testable (`internal/trayui`، مسیر پیشنهادی) از binding D-Bus جدا می‌شود؛
+  status/mode/rules/pool/proposals/desktop/udp/env/backup/doctor
+  را با همان `control.Request`های موجود می‌خواند و تغییر می‌دهد. **همهٔ وضعیت
+  نمایش‌داده‌شده از سرویس مشتق می‌شود، نه در tray محاسبه:** mode، pool، rules،
+  TUN، پروکسی دسکتاپ و محیط سیستم از پاسخ همان opها می‌آیند و tray فقط آن‌ها را
+  به رنگ بدنه/بج/برچسب تبدیل می‌کند؛ هیچ فایل، تنظیم دسکتاپ یا فایل محیط را
+  خودش نمی‌خواند و هیچ قاعدهٔ مسیریابی/اولویت/health را دوباره پیاده نمی‌کند.
+  فقط `quit` و `restart-engine` از pipe به supervisor می‌روند، چون lifecycle اپ
+  را engine مدیریت نمی‌کند. tray هیچ فایل state را مستقیم نمی‌خواند/نمی‌نویسد،
+  listener جدید باز نمی‌کند و سرویس/systemd را مدیریت نمی‌کند. منطق منو در یک
+  بستهٔ pure-Go و testable (`internal/trayui`) از binding D-Bus جدا می‌شود؛
   GUI آینده می‌تواند از همان management contract استفاده کند، نه از داخلی‌های tray.
   actionهای طولانی asynchronous‌اند و handler D-Bus را بلوکه نمی‌کنند؛ هر action
   با یک کلیک صریح روی آیتم منو اجرا می‌شود (بدون تأیید دو مرحله‌ای؛ D33). labelها از همان
   `SanitizeTerminal` می‌گذرند و notification/log هیچ مقصد/URL/credentialی ندارد
   (D21). عملیات نیازمند متن در CLI/`Terminal menu` می‌مانند. جزئیات درخت منو،
-  refresh و حالت‌ها در `contracts.md §۷.۳` است. این تصمیم GUI کامل نیست (D24).
+  آیکن، refresh و حالت‌ها در `contracts.md §۷.۳` است. این تصمیم GUI کامل نیست (D24).
 - **ترتیب و صفحه‌بندی (D38/D40).** فهرست rules در state، `rules list` و منو یک
   ترتیب دارد: جدیدترین اول. tray برای نمایش معکوس نمی‌کند و `Match` مستقل از
   ترتیب است؛ مهاجرت schema یک‌باره و با backup انجام می‌شود. صفحه‌بندی state در
@@ -305,7 +310,7 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   `docs/contracts.md §۷.۵` است. **استثنای D29/R16:** `tun setup` یک system unit
   جدا برای سرویس کوچک TUN می‌سازد (فقط با `CAP_NET_ADMIN`، بدون traffic listener)؛
   این unit بخشی از بسته نیست و engine/tray را root نمی‌کند.
-- آرتیفکتهای `riscv64` و `ppc64le` فقط cross-build و runtime-untestedاند؛ پشتیبانی runtime نسخهٔ v1 همان amd64/arm64 است. بستهٔ `.deb` محلی محتوای tarball را به `/usr` نگاشت میکند (`bin`→`/usr/bin`، `share/doc`→`/usr/share/doc`، `share/routelatch`→`/usr/share/routelatch`)، بسته‌های منتشرشده تا `v0.1.3` unit دارند و از `v1.0.0` طبق D26 هیچ unit/postinst یا فعالسازی سرویسی ندارد؛ sidecar فقط برای amd64/arm64 قرار میگیرد و `.deb` پاورپیسی با نام Debian یعنی `ppc64el` ساخته میشود. اسپک RPM برای هر چهار معماری (`amd64`→`x86_64`، `arm64`→`aarch64`، `riscv64` و `ppc64le` بدون تغییر) از همان BUILD-INFO ساخته و در SHA256SUMS ثبت میشود؛ VERSION آن دقیقاً برابر `.deb` است. LICENSE/NOTICE زیر `/usr/share/licenses/routelatch` و بقیهٔ اسناد زیر `/usr/share/doc/routelatch` نصب میشوند، بدون scriptlet یا فعالسازی سرویس. rpmbuild روی host نصب نیست؛ باینری RPM در container یک‌بارمصرف ساخته، بازرسی و payload آن اجرا شده است، CI نیز باینری‌ها را می‌سازد/بازرسی می‌کند؛ انتشار `v1.0.0` با مجوز کاربر انجام شد. نصب واقعی تحت RPM و اجرای سرویس opt-in روی معماری‌های غیر amd64 هنوز آزمون‌نشده‌اند.
+- آرتیفکتهای `riscv64` و `ppc64le` فقط cross-build و runtime-untestedاند؛ پشتیبانی runtime نسخهٔ v1 همان amd64/arm64 است. بستهٔ `.deb` محلی محتوای tarball را به `/usr` نگاشت میکند (`bin`→`/usr/bin`، `share/doc`→`/usr/share/doc`، `share/routelatch`→`/usr/share/routelatch`، `share/applications` و `share/icons`→`/usr/share/...`)، بسته‌های منتشرشده تا `v0.1.3` unit دارند و از `v1.0.0` طبق D26 هیچ unit/postinst یا فعالسازی سرویسی ندارد؛ sidecar فقط برای amd64/arm64 قرار میگیرد و `.deb` پاورپیسی با نام Debian یعنی `ppc64el` ساخته میشود. اسپک RPM برای هر چهار معماری (`amd64`→`x86_64`، `arm64`→`aarch64`، `riscv64` و `ppc64le` بدون تغییر) از همان BUILD-INFO ساخته و در SHA256SUMS ثبت میشود؛ VERSION آن دقیقاً برابر `.deb` است. LICENSE/NOTICE زیر `/usr/share/licenses/routelatch` و بقیهٔ اسناد زیر `/usr/share/doc/routelatch` نصب میشوند، بدون scriptlet یا فعالسازی سرویس. از D52 (۲۰۲۶-۱۲-۰۱) بسته یک menu entry و آیکن هم دارد (`share/applications/routelatch.desktop` و `share/icons/hicolor/scalable/apps/routelatch.svg`؛ در RPM با `%{_datadir}`) و `scripts/check-package.sh` فقط همان دو مسیر را allow-list می‌کند؛ این launcher است، نه autostart/unit. rpmbuild روی host نصب نیست؛ باینری RPM در container یک‌بارمصرف ساخته، بازرسی و payload آن اجرا شده است، CI نیز باینری‌ها را می‌سازد/بازرسی می‌کند؛ انتشار `v1.0.0` با مجوز کاربر انجام شد. نصب واقعی تحت RPM و اجرای سرویس opt-in روی معماری‌های غیر amd64 هنوز آزمون‌نشده‌اند.
 - پروکسی دسکتاپ opt-in است و فقط GNOME (`gsettings`) و KDE (`kwriteconfig`) را
   پشتیبانی می‌کند؛ بقیهٔ محیط‌ها پیام صریح «پشتیبانی نمی‌شود» می‌گیرند، نه ادعای
   «پروکسی کل سیستم». شکست خود ابزار `external_tool_failed` (exit `1`) است و نتیجهٔ
@@ -318,7 +323,9 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   می‌شود. اگر پروکسی از قبل غیرفعال باشد فقط notice می‌دهد و marker نمی‌سازد؛
   «already-disabled» هرگز به مقدار قبلی ساختگی تبدیل نمی‌شود.
 - launcher فقط در فرزند خودش `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` را
-  تنظیم می‌کند؛ `NO_PROXY` ارث‌رسیده قانون تأییدشده را دور نمی‌زند. توقف یا خرابی
+  تنظیم می‌کند؛ `NO_PROXY` ارث‌رسیده قانون تأییدشده را دور نمی‌زند. لایهٔ
+  مدیریت‌شدهٔ محیط سیستم (D49، §۱۰) از همان builder استفاده می‌کند ولی فقط
+  پروسه‌های **جدید** را می‌گیرد. توقف یا خرابی
   listener مجوز اجرای مستقیم نیست. برنامه‌ای که مستقل اجرا شده خارج از کنترل ماست،
   همان‌طور که DNS آن خارج از listener است.
 - crash می‌تواند اشارهٔ دسکتاپ به listener مرده بگذارد؛ `doctor` و `desktop restore`
@@ -589,8 +596,8 @@ readiness کل app را به آن گره نمی‌زند، چون نبود helpe
 بیندازد.
 
 **tray و CLI.** زیرمنوی Coverage در tray یک toggle «System-wide (TUN)» با وضعیت
-on/off/starting/error و دلیل امن دارد؛ رنگ آیکن برای TUN active/error/desired-off
-متفاوت است. عملیات متنی و نصب helper در CLI می‌مانند (`routelatch tun setup|
+on/off/starting/error و دلیل امن دارد؛ بج TUN در پایین-راست برای
+active/error/desired-off رنگ/شکل متفاوت دارد. عملیات متنی و نصب helper در CLI می‌مانند (`routelatch tun setup|
 uninstall|status|on|off`)؛ tray فقط پس از نصب helper toggle می‌کند. هیچ مقصد،
 URL، نام exit یا credentialی در label/notification/log نمی‌رود (D21/D28).
 
@@ -613,3 +620,84 @@ D26 ناسازگار است. جداکردن TUN به یک سرویس کوچک ب
 واحد بمانند. گزینه‌های ردشده: TUN داخل engine (state سراسری/restart)، اجرای
 engine با root (سطح حمله)، و sing-box به‌عنوان موتور TUN اصلی (وابستگی GPL و
 مدل سیاست دوم).
+
+## ۱۰. محیط سیستم، نمایش tray و میانبر دسکتاپ (D49/D50/D52)
+
+**لایهٔ محیط پروکسی سیستم (D49).** این لایه مالکیت **اپلیکیشن** است، نه مالکیت
+ارائه‌دهندهٔ اشتراک یا پروکسی: import/subscription فقط رکورد pool می‌سازد و هیچ
+مسیری برای نوشتن env، فایل shell، تنظیم دسکتاپ یا systemd ندارد. مقادیر از همان
+`BuildProxyEnvironment` می‌آیند که `routelatch env`/`exec` برای فرزند می‌سازند
+(listenerهای loopback و `NO_PROXY` ثابت)، پس دو سطح نمی‌توانند از هم drift کنند
+و هیچ secretی در فایل نیست.
+
+یک مجموعهٔ **per-user** و یک **نویسنده** دارد: drop-in
+`environment.d/90-routelatch-proxy.conf`، فایل `routelatch/env.sh` و یک بلوک
+marker‌دار در rcهای موجود (`.zshrc`/`.bashrc`/`.bash_profile`/`.profile`؛ اگر
+هیچ‌کدام نباشد `.profile` ساخته می‌شود). همهٔ نوشتن‌ها از سرویس single-writer
+(`internal/platform.ProxyEnvManager` پشت opهای `env.status`/`env.set`) می‌گذرند؛
+CLI از management socket می‌آید و فایل را مستقیم نمی‌نویسد. فایل کامل با marker
+خط اول و بلوک rc با marker شروع/پایان شناخته می‌شود؛ preflight پیش از هر نوشتن
+فایل غیرمالک، فایل کامل symlink‌شده یا marker ناقص را رد می‌کند و هیچ فایلی
+overwrite نمی‌شود (rc symlink مجاز است چون فقط بلوک ویرایش می‌شود). هر فایل
+با temp هم‌دایرکتوری + `rename` + `fsync` جایگزین می‌شود، mode موجود حفظ
+می‌شود و فایل تازه `0600` است؛ حذف فقط فایل/بلوک خودمان را برمی‌دارد و بقیهٔ
+فایل بایت‌به‌بایت می‌ماند. apply تراکنشی است: خطای هر نوشتن، نوشته‌های قبلی همان
+تماس را حذف یا به محتوای قبلی بازمی‌گرداند و `applied_at` تنها پس از موفقیت کامل
+ثبت می‌شود.
+
+سه حالت `auto|on|off` است و به mode مسیریابی و `udp_mode` کاری ندارد: `auto`
+(پیش‌فرض) از applied‌بودن پروکسی دسکتاپ پیروی می‌کند، `on` مستقل از دسکتاپ
+اعمال می‌شود و `off` هرگز اعمال نمی‌شود؛ گذار دسکتاپ فقط در `auto` بازنویسی
+می‌کند. **revert روی stopped/shutdown عمدی است:** listener loopback که مرده باشد
+پروسه‌های جدید را به پورتی می‌فرستد که کسی سرو نمی‌کند، پس سرویس با
+stopped/shutdown فایل‌ها را برمی‌گرداند (در shutdown پیش از بستن listener) و هر
+start بعدی که listener باز کند دوباره apply می‌کند. revert ضمنی فقط
+وقتی انجام می‌شود که همین state یک apply موفق را ثبت کرده باشد تا سرویسی که در
+stopped بالا آمده محیط instance دیگری را پاک نکند؛ `off` صریح همیشه revert است.
+**پروسهٔ در حال اجرا env خود را عوض نمی‌کند:** این لایه فقط پروسهٔ جدید را
+می‌گیرد و «interception» نیست؛ برنامه‌های باز همچنان کار پروکسی دسکتاپ‌اند و
+هیچ ادعای پوشش برای آن‌ها مجاز نیست.
+
+لایهٔ `systemctl --user set-environment`/`unset-environment` **best-effort** است:
+اگر user bus/systemctl نباشد فقط notice می‌آید و فایل‌ها برای shellهای جدید کار
+می‌کنند؛ این خطا هرگز routing یا engine را unavailable نمی‌کند. پیش از اولین set،
+`show-environment` خوانده می‌شود و مقادیر قبلی فقط برای کلیدهای موجود در یک
+restore point `0600` زیر state dir ذخیره می‌شوند؛ revert همان‌ها را بازمی‌گرداند،
+فقط کلیدهای بدون مقدار قبلی را unset می‌کند و بدون restore point هیچ تماسی با
+user manager ندارد. روی VPS بدون دسکتاپ، `auto` تا وقتی پروکسی دسکتاپ applied
+نشود کاری نمی‌کند ولی `on` مستقل کاربرد دارد. **هشدار چند-instance:** فایل‌ها per-user‌اند و بین data-dirهای
+مختلف share می‌شوند؛ هر instanceی که apply کرده باشد با stopped/shutdown/`env off` همان
+فایل‌ها را برمی‌گرداند و instance دیگر تا reconcile بعدی (start، `env set`، گذار
+دسکتاپ) drift/not-applied می‌بیند. restore point هم زیر state dir همان instance
+است، پس instance دوم می‌تواند مقادیر listener instance اول را «قبلی» ثبت کند و
+revert آن تا apply/restart بعدی مقدار درست را برنگرداند. این محدودیت همراه R-19
+است و ادعای isolation per data-dir برای env وجود ندارد.
+
+**نمایش tray (D50).** آیکن و منو فقط **presentation** هستند و هیچ اختیار مسیریابی
+یا state جدیدی نمی‌سازند: mode، TUN، پروکسی دسکتاپ و env از پاسخ‌های همان سرویس
+می‌آیند و tray فقط token آن‌ها را به رنگ بدنه (`ready` = رنگ mode؛ گذراها رنگ
+چرخهٔ عمر؛ restarting فیروزه‌ای تا با all-proxy اشتباه نشود)، بج TUN
+(پایین-راست)، بج دسکتاپ (بالا-راست؛ unknown بدون بج) و بج هشدار pool
+(بالا-چپ) تبدیل می‌کند. tooltip و زیرمنوها همان وضعیت‌ها را متنی و بدون مقصد
+می‌گویند؛ env فقط tooltip/زیرمنو دارد چون سه جای بج ثابت است. وضعیت دسکتاپ و env
+با cadence مستقل ۲۰ ثانیه دوباره خوانده می‌شود (status هر ۲s، listها هر ۱۵s) و
+خطای خواندن فقط همان لایه را unknown می‌کند، نه engine را. radio/checkbox بودن
+هر محور هم بخشی از نمایش است، نه منطق جدید: هر محور انحصاری رادیو (شامل گزینهٔ
+unchecked) و هر toggle مستقل checkbox است و کلیک همان action/op موجود را
+می‌فرستد (D51، `contracts.md §۷.۳`). هیچ عملیات متنی، نصب helper یا service
+مستقیماً از این سطح انجام نمی‌شود و `exec` هم مسیر tray نیست (فقط `Terminal menu`
+که همان CLI را باز می‌کند).
+
+**desktop entry (D52).** entry فقط **launch** است: از منوی برنامه‌ها همان
+`routelatch run` را اجرا می‌کند و هیچ سرویس، unit، autostart، تنظیم دسکتاپ یا
+تغییر شبکه نمی‌سازد. بسته یک فایل سیستمی در `share/applications` (و آیکن در
+`share/icons/hicolor/scalable/apps`) دارد که checker آن را با مسیر دقیق می‌پذیرد
+و هر `.desktop`/autostart دیگر را رد می‌کند. نصب کاربری
+`routelatch desktop entry install|status|remove` فقط یک فایل در
+`$XDG_DATA_HOME/applications` (fallback `~/.local/share/applications`) با marker
+`X-RouteLatch-DesktopEntry=true` و `Exec` مطلق باینری فعلی می‌نویسد/می‌خواند/حذف
+می‌کند؛ idempotent است، فایل غیرمالک/symlink/مالک دیگر را overwrite یا حذف
+نمی‌کند و اپ را start نمی‌کند. **محدودیت GNOME:** entry یک launcher است، نه راه‌حل
+نبود tray؛ روی GNOME بدون StatusNotifier host همان `run` با خطای روشن
+`tray_unavailable`/`7` و پیشنهاد `--headless` متوقف می‌شود و entry هیچ fallback
+بی‌صدایی نمی‌سازد.

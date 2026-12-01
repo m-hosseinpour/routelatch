@@ -23,6 +23,25 @@
 
 **مرز بسته‌بندی R12:** آرتیفکت‌های `riscv64` و `ppc64le` فقط cross-build و runtime-untestedاند و ماتریس پشتیبانی runtime نسخهٔ v1 (`amd64`/`arm64`) را تغییر نمیدهند. بستهٔ `.deb` محلی محتوای همان tarball را زیر `/usr` نصب می‌کند؛ بسته‌های منتشرشده تا `v0.1.3` unit دارند و از `v1.0.0` طبق D26 هیچ user unit/postinst ندارند. سرویس فقط با `routelatch service install` (user unit، D26) به‌صورت opt-in ساخته می‌شود و فعال‌سازی سرویس/تنظیم دسکتاپ در نصب نیست. برای RPM یک اسپک در هر معماری (`x86_64`، `aarch64`، `riscv64`، `ppc64le`) ساخته و در SHA256SUMS ثبت میشود؛ Version آن دقیقاً برابر Version `.deb` است (نرمالسازی واحد: `v0.1.0-r12.1` → `0.1.0.r12.1`). `%files` LICENSE/NOTICE را در `/usr/share/licenses/routelatch` و بقیهٔ اسناد را در `/usr/share/doc/routelatch` قرار میدهد و هیچ scriptlet یا %post ندارد. باینری RPM روی host ساخته نمی‌شود (rpmbuild نصب نیست)؛ ساخت/بازرسی محلی فقط در container یک‌بارمصرف انجام شده است و CI نیز آن را با rpmbuild می‌سازد و با rpm بازرسی می‌کند.
 
+**menu entry و آیکن بسته (D52؛ ۲۰۲۶-۱۲-۰۱).** هر tarball دو فایل ثابت
+`share/applications/routelatch.desktop` و
+`share/icons/hicolor/scalable/apps/routelatch.svg` را دارد؛ `.deb` همان‌ها را زیر
+`/usr/share/applications/...` و `/usr/share/icons/hicolor/scalable/apps/...` نصب
+می‌کند و RPM با `%{_datadir}/applications/routelatch.desktop` و
+`%{_datadir}/icons/hicolor/scalable/apps/routelatch.svg` در `%files` می‌آورد.
+این یک **menu entry** است، نه autostart و نه unit: `Type=Application`،
+`Exec=/usr/bin/routelatch run`، `Terminal=false`، بدون `NoDisplay` و بدون کلید
+autostart. فایل بسته marker مالکیت `X-RouteLatch-DesktopEntry=true` ندارد (فایل
+سیستمی است و `desktop entry remove` آن را مدیریت نمی‌کند)؛ نسخهٔ user-level با
+همان marker و `Exec` مطلق باینریِ در حال اجرا از `routelatch desktop entry
+install` می‌آید (§۷.۱). entry نوشته‌شده در tarball مسیر نصب متعارف `/usr/bin` را
+فرض می‌کند؛ نصب دستی در prefix دیگر باید از فرمان user-level استفاده کند.
+`scripts/check-package.sh` و CI هر سه قالب را با allow-list **مسیر دقیق** بررسی
+می‌کنند: همان دو مسیر مجازند و هر `.desktop` دیگر یا هر مسیر `autostart`/unit
+رد می‌شود؛ متن entry (Type/Exec/Terminal/NoDisplay)، وجود آیکنِ نام‌برده و
+یکسان‌بودن hash فایل‌های tar/deb هم بررسی می‌شود. نصب هیچ autostart، unit یا
+سرویسی نمی‌سازد.
+
 ماژول‌های بالا در `go.mod` پین‌اند؛ `internal/contract/pins.go` با build tag `tools`
 فقط برای این وجود دارد که `go mod tidy` قبل از ورود importکننده‌ها آن‌ها را حذف نکند.
 
@@ -432,6 +451,7 @@ fail-closed اجازه نمی‌دهد؛ ردیف‌های ۵ و ۱۱ جدول �
 | هر حالت → متوقف | همه، و سرویس خارج می‌شود | — |
 | افزودن قانون | اتصال‌های direct همان مقصد | بقیه |
 | حذف قانون | اتصال‌های pool همان مقصد | بقیه |
+| تبدیل kind قانون (`rules.set-kind`) | اتصال‌هایی که تصمیم مسیرشان با نوع جدید عوض می‌شود (exact→suffix: اتصال‌های direct زیردامنه‌ها؛ suffix→exact: اتصال‌های pool زیردامنه‌ها) | اتصال‌هایی که مسیرشان یکسان می‌ماند (exact→suffix: pool خود میزبان؛ suffix→exact: direct خود میزبان) |
 | حذف/unsupported رکورد خروجی | اتصال‌های همان exit | اتصال‌های exitهای دیگر |
 | rotate/rerank عادی | هیچ (اتصال زنده drain می‌شود) | همه |
 
@@ -625,6 +645,7 @@ probe استفاده شد.
 | management socket | `<InstanceDir>/control.sock` | پوشه `0700`، socket `0600` |
 | app lock/owner | `<InstanceDir>/app.lock` و `<InstanceDir>/app.owner` (D26) | `0600` |
 | log | `$XDG_STATE_HOME/routelatch/log/routelatch.log` | پوشه `0700`، فایل `0600` (append-only) |
+| restore point محیط | `<StateDir>/proxy-env-restore.json` (در اولین apply نوشته می‌شود، حتی بدون مقدار قبلی، چون نشانهٔ «ما تنظیم کردیم» هم هست) | `0600`؛ هرگز در state/log/status بازنشر نمی‌شود |
 
 > **وضعیت:** R12 فعلی بسته به محیط سه چیدمان دارد: با `XDG_RUNTIME_DIR`، lock در
 > `$XDG_RUNTIME_DIR/routelatch/state.lock` و socket در همان پوشه؛ بدون آن، lock در
@@ -705,9 +726,21 @@ listenerهای ترافیک احراز هویت ندارند و هیچ‌گاه 
   "records": [{ "id": "x-...", "dedupe_key": "sha256:...", "source_ids": ["s-..."], "protocol": "vless", "server": "...", "port": 443, "transport": "xhttp", "security": "tls", "status": "unknown" }],
   "health": [{ "exit": "x-...", "status": "healthy", "ewma_latency_ms": 210, "samples": 4 }],
   "desktop": { "applied": false, "environment": "", "instance_id": "", "keys": [] },
+  "proxy_env": { "mode": "auto", "applied_at": "2026-12-01T10:00:00Z" },
   "updated_at": "..."
 }
 ```
+
+`proxy_env` (D49) یک افزودهٔ schema ۲ است و فقط **خواست** و زمان آخرین apply موفق را
+نگه می‌دارد: `mode` یکی از `auto|on|off` (پیش‌فرض `auto`؛ مقدار غایب/نامعتبر در
+حافظه به `auto` می‌رسد و در نوشتن بعدی persist می‌شود) و `applied_at` (RFC3339 UTC)
+زمان آخرین apply موفق است و با revert صفر/حذف می‌شود. مقدار فایل‌ها هرگز persist
+نمی‌شود و از listenerهای loopback پیکربندی‌شده بازساخته می‌شود. **اعمال‌شده‌بودن از
+فایل‌ها مشتق می‌شود، نه از این بلوک:** حذف/ویرایش دستی فایل‌ها `applied=false` یا
+drift نشان می‌دهد ولی `applied_at` را پاک نمی‌کند (تا apply/revert بعدی).
+`schema_version` state همچنان ۲ است و `schema_version` پروتکل management همچنان
+`1` می‌ماند؛ این فیلد additive و `omitzero` است تا backup/state قدیمی بدون کلید
+همان checksum خود را نگه دارد.
 
 `rules` جدیدترین‌اول است: قانون تازه‌اضافه‌شده اندیس ۰ می‌گیرد و حذف ترتیب نسبی
 بقیه را حفظ می‌کند. این ترتیب بخشی از قرارداد ذخیره است، ولی `Match` مستقل از آن
@@ -798,7 +831,7 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   `MaxPoolTestExits = 20` بریده می‌شود و هر `pool.scan` یک batch حداکثر ۱۰۰ exit و
   بودجهٔ probe ۸ دقیقه دارد تا فراخوانی‌های cursorدار از deadline سوکت بیرون نزنند)،
   `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add` ۶۰s، و
-  `desktop set|restore|clear`/`backup`/`restore` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
+  `desktop set|restore|clear`/`backup`/`restore`/`env set` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
   deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
   deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. درخواست بدون پاسخ هرگز state را نیمه‌کاره
   رها نمی‌کند (mutation اتمیک است).
@@ -882,6 +915,123 @@ authentication دست‌نخورده‌اند.
 `desktop proxy set` از پوسته‌ای که هیچ‌کدام را ندارد `unsupported` (exit `7`) می‌دهد؛
 `desktop proxy status` در همان محیط با `supported:false` و exit `0` برمی‌گردد و
 هیچ تنظیمی را تغییر نمی‌دهد.
+
+### ۴.۹ سطح مدیریت محیط پروکسی سیستم و `rules.set-kind` (D49/D51)
+
+**`env.status` و `env.set` (D49).** این دو op سطح management همان feature
+«محیط پروکسی سیستم» هستند و با op قدیمی `env` (نمای launcher برای یک child)
+اشتباه نشوند. هر دو در پاسخ موفق همان شکل داده را برمی‌گردانند تا tray یک payload را
+برای خواندن و تغییر رندر کند:
+
+```json
+{
+  "mode": "auto",
+  "follow_desktop": true,
+  "applied": true,
+  "applied_at": "2026-12-01T10:00:00Z",
+  "desktop_applied": true,
+  "files": [
+    { "path": "/home/u/.config/environment.d/90-routelatch-proxy.conf", "scope": "environment.d", "present": true, "managed": true, "drifted": false },
+    { "path": "/home/u/.config/routelatch/env.sh", "scope": "shell-env", "present": true, "managed": true, "drifted": false },
+    { "path": "/home/u/.zshrc", "scope": "shell-rc", "present": true, "managed": true, "drifted": false }
+  ],
+  "keys": ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"],
+  "notice": ""
+}
+```
+
+- `mode` همیشه `auto|on|off` است (مقدار ذخیره‌شدهٔ غایب/نامعتبر به `auto` می‌رسد) و
+  `follow_desktop` فقط برای `auto` مقدار true دارد. `on`/`off` صریح با گذار پروکسی
+  دسکتاپ بازنویسی نمی‌شود.
+- `applied` مشتق از فایل‌هاست، نه از `mode`: فقط وقتی true است که هر دو فایل کامل
+  (`environment.d` و `shell-env`) marker مالکانه داشته باشند و حداقل یک فایل
+  `shell-rc` بلوک مالکانه داشته باشد. `applied_at` زمان آخرین apply موفق است و
+  مستقل از inspection؛ حذف دستی فایل‌ها آن را پاک نمی‌کند.
+- `desktop_applied` همان `desktop.applied && !desktop.cleared` سرویس است؛ `auto`
+  از همین مقدار پیروی می‌کند.
+- `files` همیشه دو فایل کامل و چهار نامزد rc را (حتی وقتی وجود ندارند) با
+  `scope=environment.d|shell-env|shell-rc` فهرست می‌کند (نمونهٔ بالا کوتاه شده و همهٔ
+  چهار rc را نشان نمی‌دهد). `present` وجود مسیر،
+  `managed` وجود marker دقیق و `drifted` تفاوت بایت/بلوک با مقدار فعلی است. مسیرها
+  فقط مسیر محلی‌اند و هیچ محتوا/مقدار/secret در payload نیست.
+- `keys` همان هشت نام ثابت (چهار بزرگ و چهار کوچک) به همان ترتیبی است که در
+  فایل‌ها و `systemctl --user set-environment` نوشته می‌شوند.
+- `notice` متن ثابت و بدون مقدار است: فایل غیرمالک، drift، listener بسته،
+  applied نبودن در `on`/`auto`، یا وجود فایل در `off`. اگر restore point user
+  manager موجود باشد، notice فقط **نام** کلیدهای ذخیره‌شده را می‌گوید و هرگز مقدار
+  (که می‌تواند URL پروکسی با credential باشد) را لو نمی‌دهد. در فرآیندی که manager
+  محیط در آن نصب نشده فقط notice می‌دهد و هیچ خطایی نمی‌سازد.
+
+`env.set` فیلد `mode` را **پیش از هر نوشتن** با همان سه مقدار اعتبارسنجی می‌کند؛
+مقدار غایب/ناشناخته `usage` (`invalid_destination`/exit `2`) است و هیچ تغییری
+نمی‌دهد. مقدار معتبر ابتدا در state persist می‌شود (`proxy_env.mode`) و سپس فایل‌ها
+با wish جدید reconcile می‌شوند. `auto` از `desktop_applied`، `on` از true و
+`off` از false پیروی می‌کند. هیچ applyی تا وقتی listener باز نیست
+نوشته نمی‌شود؛ در `on`/`auto` بدون listener فقط preference ذخیره می‌شود (یک apply
+ثبت‌شده ممکن است revert شود) و apply در start بعدی
+انجام می‌شود؛ revert (به‌ویژه `off` صریح) به listener وابسته نیست.
+اگر persist موفق و reconcile ناموفق باشد، mode ذخیره‌شده می‌ماند و
+پاسخ `internal`/exit `1` با پیام «mode saved but files could not be updated» است؛
+هیچ فایلی نیمه‌کاره نمی‌ماند (هر فایل جدا اتمیک است).
+
+apply تراکنشی است: اگر یکی از نوشتن‌ها شکست بخورد، فایل‌های تازه‌ساخته‌شدهٔ همان
+تماس حذف و فایل‌های قبلی به محتوای قبلی بازگردانده می‌شوند و `applied_at` ثبت
+نمی‌شود؛ بنابراین stop هرگز یک apply نیمه‌کاره را «موفق» فرض نمی‌کند.
+
+چرخهٔ عمر: start برای mode جاری reconcile می‌کند (apply، یا در stopped فقط
+revertِ ثبت‌شده)؛
+`mode=stopped`، shutdown و Quit فایل‌ها را برمی‌گردانند (shutdown این کار را پیش
+از بستن listener انجام می‌دهد) تا پروسهٔ جدید به پورت مرده اشاره نکند؛ restart/start
+بعدی که listener باز کند دوباره apply می‌کند. revert
+ضمنی فقط فایل‌هایی را برمی‌گرداند که همین state یک apply موفق را ثبت کرده باشد
+(`applied_at`)، پس سرویسی که در stopped بالا آمده محیط instance دیگری را پاک
+نمی‌کند؛ `off` صریح همیشه revert می‌کند. تغییر `http_listen`/`socks_listen` هم
+reconcile می‌کند، ولی چون listener هنوز bind نشده مقدار جدید تا restart اثر
+ندارد. فایل غیرمالک یا فایل کامل symlink‌شده preflight را abort می‌کند
+(`conflict` با پیام روشن، بدون نوشتن)؛ rc symlink مجاز است چون فقط بلوک خودمان
+ویرایش می‌شود. `systemctl --user` فقط best-effort است: نبود systemctl/user bus
+پیام notice می‌دهد و فایل‌ها برای shellهای جدید کار می‌کنند.
+
+**restore point محیط user manager.** پیش از اولین `set-environment`،
+`systemctl --user show-environment` خوانده می‌شود و فایل `proxy-env-restore.json`
+با mode `0600` زیر state dir ساخته می‌شود (نه در `state.json`، لاگ یا status).
+این فایل دو نقش دارد و در هر apply **همیشه** وجود دارد: نقش marker «ما این env را
+نوشتیم» و نقش snapshot. snapshot دو بخش دارد: `previous` فقط مقادیر قبلی هشت کلید
+مدیریت‌شده‌ای که از قبل وجود داشتند (اگر هیچ‌کدام نبودند، map خالی است) و `applied`
+دقیقاً مقادیری که این instance نوشته است. apply بعدی مقدارهای `previous` را حفظ
+می‌کند و فقط `applied` را تازه می‌کند؛ فایل با temp+rename و `O_EXCL` نوشته می‌شود
+و فایل JSON خراب/ناقص «غایب» شمرده و بازنویسی می‌شود، نه دلیلی برای قفل‌شدن.
+revert فقط وقتی user manager را لمس می‌کند که این restore point وجود داشته باشد:
+`show-environment` فعلی با `applied` مقایسه می‌شود، کلیدهایی که مقدارشان با مقدارِ
+ما برابر است به `previous` برمی‌گردند یا (اگر قبلاً نبودند) `unset` می‌شوند، و
+کلیدهایی که بیرون از RouteLatch دستکاری شده‌اند دست‌نخورده می‌مانند و فقط با **نام**
+در notice گزارش می‌شوند؛ سپس فایل حذف می‌شود. revert بدون restore point هیچ
+`unset-environment` صادر نمی‌کند؛ اگر user bus نباشد فایل‌ها برمی‌گردند و restore
+point برای تلاش بعدی می‌ماند.
+
+**`rules.set-kind` (D51).** یک rule را در جای خود بین `domain` و `domain_suffix`
+عوض می‌کند. request همان `id` و `rule_kind` است؛ مقدارهای پذیرفته‌شده
+`exact|domain` و `suffix|domain_suffix` هستند. `ip`/`cidr` هدف تبدیل نیستند
+(`invalid_destination`/`2`). response:
+
+```json
+{ "rule": { "id": "r-...", "kind": "domain_suffix", "host": "example.com", "origin": "user", "added_at": "..." },
+  "normalized": "example.com", "closed": 2 }
+```
+
+- ID، Note، Origin و AddedAt حفظ می‌شوند و فقط kind و operand عوض می‌شود.
+  normalization/validation همان `NormalizeRuleAs`/`ValidateRule` است
+  (`rules.add`)، پس قاعدهٔ public suffix/IDNA/دسترس‌پذیری یکسان است.
+- یک mutation اتمیک با یک `policy_version` bump، persist و سپس همان sweep
+  تغییر rule (D13)؛ `closed` تعداد اتصال‌های بسته‌شده است و اتصال‌های سازگار
+  می‌مانند.
+- اگر kind درخواستی همان kind فعلی باشد، no-op است: `closed:0`، بدون policy
+  bump و بدون sweep.
+- تبدیل به قانونی که همان kind/operand را از قبل دارد با `usage`/`2` رد می‌شود
+  (بدون تغییر). id ناشناخته `not_found`/exit `5` است. قفل state `state_locked`/`6`
+  و خطای داخلی `internal`/`1`.
+
+هر دو op مستقل از `schema_version` پروتکل management هستند که همچنان `1` است.
 
 ## ۵. pool، import و sanitization
 
@@ -1328,6 +1478,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `udp mode <on-block\|on-fallback\|off>` | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
 | `rules list` | `rules[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست مقصدها» |
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
+| `rules set-kind <id> <exact\|suffix>` | `rule{...}, normalized, closed` | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
 | `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{...}}], counts, truncated` | 0، 3 | «pool» |
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
@@ -1341,8 +1492,11 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared`؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
-| `env` / `exec -- <cmd>` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY` / child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
+| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY` | 0، 3، 7 | «اجرای برنامه» |
+| `env status\|on\|off\|auto` | `mode, follow_desktop, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
+| `exec -- <cmd>` | child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
 | `desktop proxy status\|set\|restore` | `environment, supported, applied, cleared, previous_set, conflict` | 0، 1، 3، 6، 7، 8، 10، 12 | «پروکسی دسکتاپ» |
+| `desktop entry install\|status\|remove` | `path, present, managed, exec` | 0، 1، 2، 6 | — |
 | `backup` / `restore <ref>` | `ref{path,schema_version,created_at}` | 0، 3، 6، 10 | «پشتیبان» |
 | `menu` | — | 0، 2، 3 | خودش |
 
@@ -1351,8 +1505,31 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 
 `rules list` همان ترتیب ذخیره‌شدهٔ جدیدترین‌اول را برمی‌گرداند؛ `rules add` قانون
 تازه را prepend می‌کند و `rules remove` ترتیب نسبی بقیه را حفظ می‌کند (D38).
+`rules set-kind` نوع یک rule دامنه را در جای خود عوض می‌کند و op/خطاهای آن در §۴.۹
+است؛ مقدار `exact` معادل `domain` و `suffix` معادل `domain_suffix` است.
 `pool.scan` و `desktop.clear` در این جدول نیستند چون فرمان CLI ندارند؛ opهای
 management برای tray هستند (§۴.۶، §۷.۳).
+
+**`env` و محیط مدیریت‌شده (D49).** `env` بدون زیرفرمان همان فرمان قدیمی است:
+`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` یک child را چاپ می‌کند، به
+service وابسته است (exit `3` وقتی سرویس نیست) و از فایل‌های مدیریت‌شده مستقل
+است. `env status|on|off|auto` زیرفرمان‌های تازه‌اند: `status` فقط می‌خواند و
+`on|off|auto` همان `env.set` را با mode صریح صدا می‌زند؛ شکل داده و semantics در
+§۴.۹ است. رادیوهای زیرمنوی `Env proxy` در tray دقیقاً همان `env.set` را با
+`Target.ProxyEnvMode` می‌فرستند و Refresh فقط `env.status` است. `exec -- <cmd>`
+رفتار قبلی خود را دارد و proxy variables محیط فرزند را عوض می‌کند، نه فایل‌های
+مدیریت‌شده.
+
+**`desktop entry install|status|remove` (D52).** فایل user-level در
+`$XDG_DATA_HOME/applications/routelatch.desktop` (fallback
+`~/.local/share/applications`) با `Exec` مطلق باینریِ در حال اجرا و
+`run` نوشته می‌شود؛ marker `X-RouteLatch-DesktopEntry=true` مالکیت را مشخص می‌کند.
+`install` idempotent است، فایل غیرمالک را overwrite نمی‌کند و symlink/مالک دیگر/
+non-regular را با `state_locked`/exit `6` رد می‌کند (همین قاعده در `status`/`remove`
+هم برقرار است)؛ `status` فقط می‌خواند
+(`present`/`managed`/`exec`)؛ `remove` فقط فایل مالک را حذف می‌کند و نبودن آن
+موفق است. هیچ‌کدام اپ، سرویس یا autostart را start/نصب نمی‌کنند و `--json` همان
+envelope را می‌دهد. این فرمان به سرویس و management socket وابسته نیست.
 
 **`help` و کمک هر فرمان (۲۰۲۶-۱۱-۳۰).** `routelatch help` صفحهٔ ریشه و
 `routelatch help <command> [<subcommand>]` صفحهٔ همان فرمان را از یک registry واحد
@@ -1362,6 +1539,14 @@ management برای tray هستند (§۴.۶، §۷.۳).
 چاپ می‌شود؛ `--json` شکل آن را عوض نمی‌کند. entrypointهای داخلی supervisor/tray/
 TUN-service در registry و usage ریشه ظاهر نمی‌شوند. این خروجی با جدول بالا از یک
 منبع ساخته می‌شود تا usage و معنای فرمان از هم جدا نشوند.
+
+**آلیاس‌های کوتاه (D53).** `ls`→`list` و `rm`→`remove` فقط در ورودی dispatch
+نرمال می‌شوند: `rules ls|rm`، `pool ls|rm` و `proposals ls`. نام canonical در
+`command` envelope، خروجی انسانی، پیام‌ها و help می‌ماند؛ آلیاس صفحهٔ جدا ندارد و
+`help rules ls` همان صفحهٔ `rules list` است. صفحهٔ هر فرمان canonical یک خط
+`alias: ls` (یا `alias: rm`) نشان می‌دهد. آلیاس فقط برای همین سه noun تعریف شده
+است؛ `desktop` (با `entry remove`) و بقیهٔ nounها آلیاس نمی‌گیرند و نام ناشناخته
+مانند قبل خطا می‌دهد. `rlch` و exit codeها تغییر نمی‌کنند.
 
 **فیلدهای additive وضعیت pool (D48).** `pool.active_exit` همیشه حاضر است: پین دستی
 اگر `selected_exit` مجموعه باشد، وگرنه انتخاب خودکار فعلی؛ پیش از اولین انتخاب
@@ -1491,8 +1676,8 @@ RouteLatch
   No usable exit — checking the pool every 60s    disabled (D48 alert, retrying)
   No usable exit — add/import or probe target     disabled (D48 alert, retrying=false)
   Mode ▸
-    Targeted | All proxy | All direct            radio
-    Stop listening
+    Targeted | All proxy | All direct            radio (D51)
+    Stop listening                               radio, checked when stopped
     Desktop proxy warning: <reason>              disabled (applied, not cleared, or unknown)
   Coverage ▸
     Coverage: <state> · desired <on|off>         disabled
@@ -1501,8 +1686,8 @@ RouteLatch
     Error: <stable reason>                       disabled
     Warnings (N) ▸
       <dns/udp/conflict/all-direct/desktop overlap>  disabled
-    Enable system-wide coverage…
-    Disable system-wide coverage…
+    System-wide coverage (TUN)                   checkbox (D51)
+    Unavailable: <fixed reason>                  disabled (only when blocked)
   UDP ▸
     UDP: <mode>[ · route <direct|proxied|blocked>]  disabled; route word only while TUN is confirmed on
     Off — no UDP proxy                             radio
@@ -1518,12 +1703,14 @@ RouteLatch
   Approved rules (N) ▸
     <rule> ▸                                     (newest first)
       Remove
-      Details                                    disabled
+      Convert to domain suffix | Convert to exact domain   (disabled for ip/cidr)
+      Details ▸                                   submenu (id, kind, operand, note, added)
     Page 2/m ▸ …                                 (nested; page 3 inside page 2, …)
     Add rule… (Terminal menu)
   Pool ▸
     <summary>                                    disabled
-    Auto select (radio) | <pinned exit>
+    Auto select                                  radio
+    Pinned: none | Pinned: <short id>            radio (disabled while none)
     Healthy (N) ▸                                pages, best delay first
     Reachable · delay checked (N) ▸              pages, best delay first
     Untested (N) ▸                               pages
@@ -1535,11 +1722,19 @@ RouteLatch
     Test selected exit | Test first 20 usable    job (a sidecar exit needs a target)
     Add/import… (Terminal menu)
   Desktop proxy ▸
-    <status>                                     disabled
+    Desktop proxy: <state>                       disabled
+    Desktop proxy (system settings)              checkbox (unchecked→set، checked→restore)
     Refresh status
-    Set/Re-apply desktop proxy
-    Restore previous desktop proxy
-    Clear desktop proxy (disable system proxy)
+    Restore previous settings…
+    Clear without restoring…
+  Env proxy ▸
+    Env proxy: <mode> · <applied|not applied>    disabled
+    Follow desktop proxy                         radio
+    Always on                                    radio
+    Off                                          radio
+    Refresh status
+    Files (N) ▸                                  per file: managed|drift|missing|unmanaged · scope · path
+    Unavailable: <fixed reason>                  disabled (only when blocked)
   Diagnostics ▸
     Run doctor                                   job
     Doctor results ▸
@@ -1550,13 +1745,13 @@ RouteLatch
     Back up state now                            job
     Restore backup… (CLI)                        disabled hint
   Settings ▸
-    Start at login: On/Off                       checkmark
+    Start at login: On/Off                       checkbox
     <config summary>                             disabled
     <data paths>                                 disabled
   Advanced ▸
     Restart engine
     Terminal menu…
-    Restart warning: <reason>                   disabled (applied, not cleared, or unknown)
+    Restart warning: <reason>                    disabled (applied, not cleared, or unknown)
   Last action: <short result>                    disabled
   Quit ▸
     Quit RouteLatch
@@ -1564,19 +1759,40 @@ RouteLatch
     Quit and keep desktop proxy
 ```
 
+**آیکن tray (D50).** آیکن ۲۲px از سه لایهٔ مستقل ساخته می‌شود و هر لایه از یک
+token سرویس می‌آید، نه از محاسبهٔ محلی: بدنه در `ready` رنگ mode است
+(targeted `#2f81f7`، all-proxy `#a371f7`، all-direct `#6e7681`؛ mode ناشناخته/خالی
+رنگ targeted را نگه می‌دارد) و در حالت‌های غیر ready رنگ چرخهٔ عمر
+(starting/loading `#8b949e`، stopped `#d29922`، restarting `#39c5cf`،
+unavailable `#f85149`)، پس restarting فیروزه‌ای با all-proxy بنفش اشتباه نمی‌شود.
+بج پایین-راست همان TUN است (on سبز `#2ea043`، error نارنجی `#db6d28` با `!`،
+pending آبی `#58a6ff`، off حلقهٔ توخالی؛ token غایب اثری ندارد). بج بالا-راست
+پروکسی دسکتاپ است (on توپر `#f0f6fc`، off حلقهٔ `#8b949e`، conflict/read-error
+نارنجی `#db6d28` با `!`، unknown بدون بج) و بج بالا-چپ هشدار pool (`#c88a04`،
+D48) جای خود را حفظ می‌کند. tooltip بعد از هدر status بخش‌های ثابت
+`· TUN <on|off|error|pending>` (فقط وقتی سرویس TUN را گزارش کرده)،
+`· desktop <on|off|conflict|unknown>` و — فقط
+وقتی env معلوم است — `· env <on|off>` را دارد؛ env بج گرافیکی ندارد چون سه جای
+بج ثابت‌اند. هیچ بخش tooltip مقدار فایل، مقصد یا hostname ندارد (D21) و کل
+tooltip با `SanitizeHeader` به ۱۲۰ rune بریده می‌شود.
+
 **Coverage (R16-F).** زیرمنوی Coverage فقط نمای `status.tun` و دو op
 `tun.enable`/`tun.disable` است؛ هیچ state، route، helper یا setup مستقلی در tray
 نیست. state/desired/helper/DNS/UDP/آخرین خطای امن و warningهای TUN نمایش داده
-می‌شوند و «Enable/Disable system-wide coverage…» هر دو با همان کلیک صریح
-اجرا می‌شوند (enable تغییر پوشش کل host و disable کاهش پوشش است؛ D33). Enable فقط با engine
-Ready، mode غیر stopped، helper `installed` و وقتی coverage در on/starting/
-stopping نیست فعال است و برای retry در off/error/unavailable باز می‌ماند؛
-Disable در هر mode از جمله stopped فعال است مگر اینکه coverage قطعاً off و
-desired=false باشد. آیتم غیرقابل‌اجرا با دلیل کوتاه disabled می‌شود، نه حذف.
+می‌شوند. به‌جای دو آیتم جدا، یک checkbox با کلید `coverage.toggle` و متن
+`System-wide coverage (TUN)` وجود دارد (D51): unchecked کلیکش `tun.enable` و
+checked کلیکش `tun.disable` را می‌فرستد؛ هر دو با همان کلیک صریح اجرا می‌شوند
+(enable تغییر پوشش کل host و disable کاهش پوشش است؛ D33). کلیدهای قبلی
+`coverage.enable`/`coverage.disable` حذف شده‌اند و دیگر بخشی از قرارداد نیستند.
+Enable فقط با engine Ready، mode غیر stopped، helper `installed` و وقتی coverage در
+on/starting/stopping نیست فعال است و برای retry در off/error/unavailable باز
+می‌ماند؛ Disable در هر mode از جمله stopped فعال است مگر اینکه coverage قطعاً off
+و desired=false باشد. آیتم غیرقابل‌اجرا با ردیف `coverage.reason` و دلیل کوتاه
+disabled می‌شود، نه حذف یا checkbox جعلی.
 `tun setup|uninstall` در tray آیتم ندارند (فقط CLI/`Terminal menu`). labelها
 هیچ مقصد/URL/credential ندارند و interface فقط با شکل نام مجاز نمایش داده
-می‌شود. آیکن، TUN active/error/desired-off را جدا از حالت‌های engine نشان
-می‌دهد (§۱۰.۲، D29).
+می‌شود. آیکن، TUN active/error/desired-off را به‌صورت بج پایین-راست جدا از
+حالت‌های engine نشان می‌دهد (§۱۰.۲، D29، D50).
 
 **UDP (D45).** زیرمنوی ریشهٔ `UDP` (کلید گره `udp`) سطح کنترل مستقل pilot است و
 فقط نمای `status` و op `udp.mode` را مصرف می‌کند؛ هیچ سیاست، route، شمارنده یا
@@ -1602,6 +1818,31 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 غیرصفر باشد ` · 1 flow closed` / ` · N flows closed` (برای N>1) و/یا
 ` · N pending closed` اضافه می‌شود؛ هیچ
 مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
+
+**Env proxy (D49).** زیرمنوی ریشهٔ `Env proxy` (کلید گره `envproxy`) بین
+`Desktop proxy` و `Diagnostics` قرار می‌گیرد و فقط نمای `env.status` و op
+`env.set` را مصرف می‌کند؛ هیچ حالت، مقدار یا فایل مستقلی در tray نیست. خط وضعیت
+(کلید `envproxy.status`) متن `Env proxy: <mode> · <applied|not applied>` است
+(`<mode>` همان `mode` payload و یکی از سه حالت است؛ خواندن ناموفق متن جدا دارد)؛
+خطای خواندن
+`Env proxy: status read failed` و حالت اول `Env proxy: loading…` است. سه رادیوی
+انحصاری با کلیدهای `envproxy.mode.auto`، `envproxy.mode.on` و
+`envproxy.mode.off` و متن‌های `Follow desktop proxy`، `Always on` و `Off` هر کدام
+`ActionEnvSet` را با `Target.ProxyEnvMode` (enum، نه پارس label) به `env.set`
+می‌فرستند و روی mode فعلی check می‌شوند (D51). `envproxy.refresh` فقط
+`env.status` را می‌خواند و نتیجه در Last action به شکل
+`Env proxy: <mode> · applied|not applied` (یا `· drift` وقتی فایلی drift دارد)
+گزارش می‌شود. زیرمنوی `envproxy.files` با عنوان `Files (N)` هر فایل را
+`managed|drift|missing|unmanaged · <scope> · <path>` نشان می‌دهد و notice سرویس
+یک ردیف `envproxy.notice` است؛ هیچ محتوا/مقدار/secretی نمایش داده نمی‌شود و
+مسیرها sanitize می‌شوند. تا پایان یک job و در حالت‌های
+loading/starting/unavailable/restarting آیتم‌ها disabled و یک ردیف
+`envproxy.mode.reason` با `Unavailable: <fixed reason>` نمایش داده می‌شود؛ در
+`stopped` تغییر preference مجاز است و برای start بعدی persist می‌شود (چون listener
+باز نیست، apply همان لحظه انجام نمی‌شود و فقط فایل‌های همین state که قبلاً apply
+شده‌اند revert می‌شوند). `env.set` یکی از jobهاست، پس تا پایان آن actionهای تغییردهندهٔ
+دیگر disabled می‌مانند. این زیرمنو هیچ ادعای پوشش برای پروسهٔ در حال اجرا نمی‌کند
+(§۴.۹).
 
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،
 `Targeted · no usable exit · retrying` (یا `All proxy · …` در D48؛ وقتی
@@ -1659,7 +1900,15 @@ pending)» جداگانه، تک‌کلیکی و مستقل است و `proposals
 `status.diagnostics.enabled=false` باشد، Accept/Reject/Recheck غیرفعال‌اند
 (engine پیشنهاد جدیدی نمی‌سازد و این opها به diag نیاز دارند)؛ نمایش و
 Clear decided/expired باز می‌مانند. `Details` یک rule شامل ID کوتاه، kind، operand، note
-sanitize‌شده و added_at است. زیرمنوهای خالی یک آیتم disabled با متن
+sanitize‌شده و added_at است. برای ruleهای دامنه، بین Remove و Details یک آیتم
+تبدیل هست (D51): `domain` → «Convert to domain suffix» (کلید
+`<rule>.convert-suffix`) و `domain_suffix` → «Convert to exact domain» (کلید
+`<rule>.convert-exact`) که `ActionRuleSetKind` و `rules.set-kind` را با
+`Target.RuleKind` صدا می‌زند؛ برای `ip`/`cidr` به‌جای آن یک ردیف disabled
+`<rule>.convert.reason` با متن «an IP/CIDR rule keeps its kind» می‌آید. نتیجه در
+Last action/notification به شکل `Rule converted to a domain suffix` یا
+`Rule converted to an exact domain` و در صورت نیاز ` · N flows closed` است و
+operand/مقصد در آن نیست (D21). زیرمنوهای خالی یک آیتم disabled با متن
 `No …` و در صورت لزوم اشاره به `Terminal menu` دارند، نه یک منوی خالی. `Doctor results` هر check را به‌صورت `[ok|warn|error] name: detail` کوتاه
 نشان می‌دهد؛ `Warnings` از `status` می‌آید؛ `Environment` چهار مقدار
 `OpEnv` (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`) را نمایش می‌دهد؛
@@ -1667,9 +1916,16 @@ sanitize‌شده و added_at است. زیرمنوهای خالی یک آیتم 
 را می‌آورد و `data paths` از `config path` می‌آید. `Show log path` فقط مسیر
 sanitize‌شده را notification می‌کند. `Start at login` با data-dir سفارشی یا
 `conflict=service` غیرفعال و با دلیل نمایش داده می‌شود؛ تغییر آن فقط از طریق
-همان `autostart.Manager` و با اقدام صریح کاربر است. `Desktop proxy` فقط وقتی
-`supported=true` است actionهای Set/Restore/Refresh را فعال می‌کند؛ در محیط
-پشتیبانی‌نشده فقط status و دلیل نمایش داده می‌شود. `Clear desktop proxy` در هر
+همان `autostart.Manager` و با اقدام صریح کاربر است. `Desktop proxy` یک checkbox
+با کلید `desktop.toggle` و متن `Desktop proxy (system settings)` است (D51):
+unchecked (applied/cleared نیست) کلیکش `desktop.set` و checked کلیکش
+`desktop.restore` را می‌فرستد. کلید قبلی `desktop.set` به‌عنوان **کلید منو** حذف
+شده است؛ op `desktop.set` همچنان برای action (set) استفاده می‌شود. این toggle فقط
+وقتی `supported=true` و engine Ready با listener باز است (set) یا status معلوم
+است (restore) فعال می‌شود؛ در stopped سمت set غیرفعال است ولی Restore/Clear باز
+می‌مانند. در محیط پشتیبانی‌نشده یا status نامعلوم فقط status و دلیل نمایش داده
+می‌شود. `Restore previous settings…` و `Clear without restoring…` همان دو
+action صریح قبلی‌اند. «Clear without restoring…» در هر
 حالت پشتیبانی‌شده با status معلوم فعال است: بدون marker قبلی، با سرویس stopped و
 حتی وقتی پروکسی از قبل clear/disabled است؛ فقط پلتفرم پشتیبانی‌نشده یا status
 نامعلوم/ناخوانا آن را با دلیل غیرفعال می‌کند. متن حالت status پس از clear
@@ -1682,6 +1938,8 @@ sanitize‌شده را notification می‌کند. `Start at login` با data-di
 | Mode: targeted/all-proxy/all-direct | `mode` با همان مقدار | نه |
 | Stop listening | `mode=stopped` | نه |
 | UDP mode: off/on-block/on-fallback | `udp.mode` با همان mode | نه |
+| Coverage toggle (unchecked→checked) | `tun.enable` | بله |
+| Coverage toggle (checked→unchecked) | `tun.disable` | بله |
 | Restart engine | pipe `restart-engine` به supervisor | بله (انتظار readiness) |
 | Proposal Accept (route) | `proposals.accept` | نه |
 | Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` | نه |
@@ -1691,6 +1949,7 @@ sanitize‌شده را notification می‌کند. `Start at login` با data-di
 | Clear decided/expired | `proposals.clear` | نه |
 | Clear all proposals (including pending) | `proposals.clear_all` | نه |
 | Rule Remove | `rules.remove` | نه |
+| Rule Convert to domain suffix / exact domain | `rules.set-kind` با `rule_kind=domain_suffix|domain` | نه |
 | Pool Auto/Pin | `pool.select` با `auto` یا id | نه |
 | Pool Remove | `pool.remove` | نه |
 | Pool Refresh all | `pool.refresh` با `all=true` | بله |
@@ -1698,9 +1957,12 @@ sanitize‌شده را notification می‌کند. `Start at login` با data-di
 | Pool Check all exits | `pool.scan` با cursor تا `next=-1` | بله |
 | Pool Re-rank | `pool.rerank` | نه |
 | Desktop Refresh status | `desktop.status` | نه |
-| Desktop Set/Re-apply | `desktop.set` | بله |
-| Desktop Restore | `desktop.restore` | بله |
-| Desktop Clear | `desktop.clear` | بله |
+| Desktop checkbox (unchecked→checked) | `desktop.set` | بله |
+| Desktop checkbox (checked→unchecked) | `desktop.restore` | بله |
+| Desktop Restore previous settings | `desktop.restore` | بله |
+| Desktop Clear without restoring | `desktop.clear` | بله |
+| Env mode: auto/on/off | `env.set` با همان mode | بله |
+| Env Refresh status | `env.status` | نه |
 | Back up now | `backup` | بله |
 | Run doctor | `doctor` | بله |
 | Start at login | `autostart.Manager.Status/Enable/Disable` محلی | بله (محلی) |
@@ -1734,15 +1996,18 @@ restore، stop/restart و TUN هم تک‌کلیکی‌اند. منوی huh در
 **jobها و refresh.** حداکثر یک job طولانی هم‌زمان اجرا می‌شود؛ تا پایان آن،
 actionهای تغییردهنده disabled‌اند و ریشه یک آیتم «Job: … running» نشان می‌دهد.
 jobهای تعریف‌شده: pool refresh/test/scan، proposal recheck، desktop set/restore/clear،
-backup، doctor، restart و autostart toggle. job «Check all exits» نام خود را با
+env set، backup، doctor، restart و autostart toggle. job «Check all exits» نام خود را با
 پیشرفت («pool check x/y») به‌روز می‌کند و فقط وقتی `next=-1` شد یا batch پیشرفت
 نکرد تمام می‌شود؛ توقف بدون هیچ probe یا صفحهٔ تماماً canceled موفقیت گزارش
 نمی‌شود. status هر ۲ ثانیه و لیست‌ها هر ۱۵
 ثانیه (و بلافاصله پس از action) refresh می‌شوند؛ فراخوانی status/list یک
 deadline کوتاه (۱–۲ ثانیه) دارد، در goroutine جدا اجرا می‌شود و tick بعدی را
 بلوکه نمی‌کند؛ تغییرها با fingerprint مقایسه می‌شوند تا rebuild بی‌مورد رخ
-ندهد. desktop/autostart به‌صورت دوره‌ای گران
-هستند و فقط در شروع، پس از action و هنگام Quit تازه می‌شوند. handler هرگز
+ندهد. وضعیت پروکسی دسکتاپ و محیط سیستم با یک cadence مستقل هر ۲۰ ثانیه
+(`RunnerOptions.ProxyInterval`) دوباره خوانده می‌شوند تا تغییر دستی/برنامهٔ دیگر
+دیده شود؛ خطای این خواندن فقط همان لایه را unknown می‌کند و engine را unavailable
+نمی‌سازد. autostart به‌صورت دوره‌ای گران است و فقط در شروع، پس از action و
+هنگام Quit تازه می‌شود. handler هرگز
 منتظر این فراخوانی‌ها نمی‌ماند. اگر socket در دسترس نباشد یا status/list با
 deadline پاسخ ندهد، منو «Engine unavailable; retrying…» نشان می‌دهد،
 لیست‌های پویا را پاک می‌کند و actionهای مدیریتی را غیرفعال نگه می‌دارد تا
@@ -1759,9 +2024,9 @@ slot مستقل و coalescing مستقل است تا نتیجهٔ job یا rate 
 `listeners_open=false`). tray هدر «Stopped · listeners closed» نشان می‌دهد و
 actionهای pool/probe/rules mutation و proposalها را غیرفعال می‌کند (diagnostics
 و probe در stopped اجرا نمی‌شوند)؛ read-onlyها مثل status/rules list باز می‌مانند.
-`Set/Re-apply desktop proxy` در stopped غیرفعال است (listenerی نیست که آدرسش
-اعمال شود)؛ `Restore` و `Clear` مجاز و برای پاک‌کردن/غیرفعال‌کردن یک setting قدیمی
-مفیدند. اگر
+`Set/Re-apply desktop proxy` — سمت set همان checkbox دسکتاپ — در stopped
+غیرفعال است (listenerی نیست که آدرسش اعمال شود)؛ `Restore` و `Clear` مجاز و
+برای پاک‌کردن/غیرفعال‌کردن یک setting قدیمی مفیدند. اگر
 `resume_requires_restart=true` باشد، mode تغییر تا **Restart engine** غیرفعال
 است و پس از restart و readiness، tray دوباره mode را فعال می‌کند و
 «Stopped · choose a mode to resume» نشان می‌دهد. اگر `false` باشد (process تازه
@@ -2114,7 +2379,8 @@ probe می‌کند: نبود StatusNotifier host → `unsupported`/exit `7` ب�
 instance پیش‌فرض را مدیریت می‌کند: هر سه فرمان با `--data-dir` با exit `2` رد
 می‌شوند و برای data-dir سفارشی `service install --data-dir` مسیر درست است. اگر managed
 service unit وجود داشته باشد، `enable` برای جلوگیری از دو supervisor هم‌زمان
-exit `6` می‌دهد. نصب بسته هیچ فایل autostart نمی‌سازد.
+exit `6` می‌دهد. نصب بسته هیچ فایل autostart یا unit نمی‌سازد؛ تنها فایل دسکتاپ
+بسته همان menu entry است (D52، §۰).
 
 **`service install|uninstall|status`.** فقط Linux با systemd user manager. `install`
 unit را در base config **همان user manager** می‌نویسد:
@@ -2242,7 +2508,8 @@ rollback نصب و سیاست restart با هم ناسازگار نشوند؛ sy
 R15-H)** ورودی hint منوی tray فقط `routelatch desktop proxy restore` را پیشنهاد
 می‌دهد (notification) و هیچ تنظیم دسکتاپ یا state را تغییر نمی‌دهد؛ restore خودکار
 یا مخفی وجود ندارد. **R15 (D28؛ controller در R15-B پیاده‌شده، اتصال واقعی tray در R15-D2)** این hint را با
-actionهای واقعی `Set/Re-apply` و `Restore` (هر دو با کلیک صریح؛ D33) و
+actionهای واقعی `desktop.set`/`desktop.restore` (checkbox دسکتاپ و Restore؛ هر دو
+با کلیک صریح؛ D33/D51) و
 Quit با گزینه‌های `Restore and quit`/`Keep` جایگزین می‌کند؛ Quit همچنان
 خودکار restore نمی‌کند.
 
@@ -2360,8 +2627,10 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 فیلدهای config/status، opهای management و seam تزریق‌شدنی)، سرویس جداگانهٔ R16-C
 (`internal/tun` و `__tun-service`)، اتصال engine در R16-D (`start/stop`، ماندگاری،
 adoption و bypass ترافیک خود RouteLatch) و سطح CLI در R16-E (`tun status|on|off`
-و `tun setup|uninstall` privileged) پیاده شده‌اند. tray Coverage (منو،
-`tun.enable`/`tun.disable` با کلیک صریح (D33) و آیکن active/error/desired-off)
+و `tun setup|uninstall` privileged) پیاده شده‌اند. tray Coverage (checkbox
+`coverage.toggle`،
+`tun.enable`/`tun.disable` با کلیک صریح (D33) و بج پایین-راست
+active/error/desired-off (D50))
 در R16-F پیاده شده است. R16-G منطق privileged setup/uninstall را تکمیل کرده
 است: کپی root-owned باینری از `/proc/self/exe`، tmpfiles.d برای بازسازی
 `/run/routelatch-tun` پس از boot، سخت‌گیری mode/owner، readiness واقعی socket

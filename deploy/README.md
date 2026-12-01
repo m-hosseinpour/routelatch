@@ -33,14 +33,16 @@ would see its main process exit immediately.
 No normal proxy mode needs root, TUN, a firewall change or a system-wide proxy
 setting. Listeners remain loopback-only under the documented policy. The
 post-v1 TUN coverage layer (D29/R16) is opt-in, uses a separate privileged
-helper installed by `sudo routelatch tun setup`, and is not part of v1.1.0; the
-package still ships no unit, helper or maintainer script.
+helper installed by `sudo routelatch tun setup`, and is not part of the v1.1.0
+and earlier assets; the package still ships no unit, helper or maintainer
+script.
 
 ## Optional TUN coverage helper
 
 TUN coverage is a system-wide layer over the existing modes, implemented in this
-source revision but not in the published v1.1.0 assets. It needs Linux ≥5.7,
-systemd and `/dev/net/tun`. The privileged helper is the only root component and
+source revision and shipped opt-in since v1.2.0 (it is absent from the v1.1.0
+and earlier assets). It needs Linux ≥5.7, systemd and `/dev/net/tun`. The
+privileged helper is the only root component and
 receives only `CAP_NET_ADMIN`; the engine, tray and CLI stay non-root.
 
 ```sh
@@ -150,8 +152,9 @@ listeners open. The unit is data only: `Type=simple`,
 `Restart=on-failure`, `RestartSec=2s`,
 `RestartPreventExitStatus=1 4 6 7 9 10`, `KillSignal=SIGTERM`,
 `KillMode=mixed`, `TimeoutStopSec=20s`, `WantedBy=default.target`. It has no
-`User=`/`Group=`, no proxy environment and no hardening that would hide the
-user's config/state or direct egress.
+`User=`/`Group=`, no proxy-environment lines of its own (the opt-in `env`
+feature manages the user environment separately) and no hardening that would
+hide the user's config/state or direct egress.
 
 - `install` is idempotent. It does not rewrite a matching unit; it refuses a
   differing unit without `--force` (exit `6`).
@@ -201,6 +204,42 @@ systemd restart does not loop on them. Fix the cause (stop the foreign listener,
 free the port, repair or restore the state), then
 `systemctl --user reset-failed routelatch.service` and start again.
 
+## Proxy environment for new processes
+
+`routelatch env status|on|off|auto` manages the standard proxy variables for
+new processes (D49). The engine writes
+`~/.config/environment.d/90-routelatch-proxy.conf`,
+`~/.config/routelatch/env.sh` and a guarded block in the existing shell rc
+files, and calls `systemctl --user set-environment` as a best effort. The exact
+files, values and modes are in "Proxy environment for apps" in `README.md`.
+
+- **With the opt-in service or autostart:** on a clean stop or shutdown the
+  engine reverts the environment, so a new login does not inherit a proxy that
+  points at a dead listener; the next start applies the saved mode again. A
+  crash cannot run that revert, so the files can outlive the process;
+  restarting the app or service applies the current values again. `routelatch
+  env off` needs the service running, because the bare `env` command is a
+  management operation and exits `3` when no service is available. Keep `auto`
+  when the environment should follow the desktop proxy. `on` keeps it applied
+  whenever the service has open listeners, which is the useful choice on a VPS
+  without a desktop session.
+- **When it takes effect:** `environment.d` is read when the user's systemd
+  manager starts (a new login), and a shell block only by a new terminal. The
+  `systemctl --user set-environment` call covers user units started after it,
+  but not an already-running unit, terminal or application. Restart the
+  affected unit or open a new terminal; an already-running program keeps its
+  environment. Only the desktop proxy can cover applications that read system
+  settings.
+- **On a VPS with no desktop proxy:** `auto` has nothing to follow and stays
+  off, so choose `routelatch env on`. `env status` shows the files and any
+  drift. `routelatch env off` restores the values that existed before RouteLatch
+  applied, removes everything RouteLatch wrote (a value changed by hand in the
+  meantime is kept and only reported by name), and belongs in the uninstall
+  steps below while the service is still running.
+
+The files belong to the user, not to a data directory: two independent
+instances share them and the last one to apply wins.
+
 ## Uninstall
 
 Restore the optional desktop proxy **before** removing the binary. This restore
@@ -209,6 +248,7 @@ not a running service.
 
 ```sh
 routelatch desktop proxy restore
+routelatch env off              # only if the proxy environment was applied
 routelatch service uninstall    # only if you installed the opt-in service
 routelatch autostart disable    # only if you enabled login autostart
 rm -f "$HOME/.local/bin/rlch"

@@ -11,7 +11,9 @@ scripts download and publish nothing (the release workflow only downloads the
 pinned sing-box archives described below).
 
 **Runtime model (D26, shipped from this revision):** packages built from this
-revision contain **no systemd unit, autostart entry or maintainer script**.
+revision contain **no systemd unit, autostart entry or maintainer script**;
+their one desktop file is the application-menu launcher described under
+"Package layout" (it is not an autostart entry).
 Plain `routelatch run` starts the detached app/tray, returns after readiness and
 survives closing the terminal; `routelatch run --headless` is the foreground
 mode for terminals, SSH, containers and services. `routelatch autostart ...`
@@ -30,8 +32,9 @@ command creates the root-owned `routelatch-tun.service`/`.socket` units,
 `/etc/routelatch/tun.json`, a `/etc/tmpfiles.d/routelatch-tun.conf` entry and a
 root-owned helper copy under `/usr/libexec/routelatch/`. The tarball, `.deb` and
 RPM still contain no unit, tmpfiles entry, helper or maintainer script; the
-package checks reject such payload. The helper is not part of the published
-v1.1.0 assets. `tun uninstall` removes only the helper files it owns and leaves
+package checks reject such payload. The helper is not part of the v1.1.0 and
+earlier assets (it shipped opt-in from v1.2.0). `tun uninstall` removes only the
+helper files it owns and leaves
 rules, pool data, config, state and backups intact. See `README.md` and
 `deploy/README.md` for prerequisites, the fail-open window and independent
 recovery (the engine must be running for `tun off`; uninstall and
@@ -83,6 +86,9 @@ routelatch-<version>-linux-<arch>/
   bin/routelatch
   bin/rlch                              short command symlink -> routelatch
   bin/sing-box                          optional: separate GPL-3.0 sidecar (pinned v1.14.4)
+  share/applications/routelatch.desktop desktop menu entry (not autostart)
+  share/icons/hicolor/scalable/apps/routelatch.svg
+                                        icon named by the menu entry
   share/doc/routelatch/README.md        what RouteLatch is; quick start; limits
   share/doc/routelatch/INSTALL.md       this file
   share/doc/routelatch/SERVICE.md       app/tray, autostart, opt-in service and migration
@@ -99,9 +105,11 @@ routelatch-<version>-linux-<arch>/
 ```
 
 There is no `share/routelatch/systemd/`, no autostart entry and no maintainer
-script in the tarball.
+script in the tarball. `share/applications/routelatch.desktop` is a menu
+launcher for `routelatch run`, not a login/autostart file.
 
-and `dist/packages/SHA256SUMS` plus, for each architecture,
+`scripts/package.sh` also writes `dist/packages/SHA256SUMS` plus, for each
+architecture,
 `routelatch-<version>-linux-<arch>.tar.gz`,
 `routelatch_<package-version>_<debian-arch>.deb` and
 `routelatch-<rpm-arch>.spec`. Tarballs keep Go/CPU architecture names. The
@@ -119,13 +127,19 @@ The `.deb` payload maps the tarball root onto `/usr`:
 /usr/bin/routelatch
 /usr/bin/rlch                             symlink -> routelatch (short command)
 /usr/bin/sing-box                         optional sidecar, amd64/arm64 only
+/usr/share/applications/routelatch.desktop
+                                          desktop menu entry (not autostart)
+/usr/share/icons/hicolor/scalable/apps/routelatch.svg
+                                          icon named by the entry
 /usr/share/doc/routelatch/...             same documents as the tarball
 ```
 
 There is no `/usr/lib/systemd/user` or `/usr/share/routelatch/systemd` payload.
 The `.deb` has no `postinst`, `preinst`, `prerm` or `postrm`: it does not enable
 a service, create an autostart entry, change a desktop proxy setting or touch
-user configuration. Control metadata is `Package: routelatch`, the shared
+user configuration. Its only desktop integration is the menu entry and icon
+above, which launch `routelatch run` when the user picks them; they are not
+autostart files and are not run on login. Control metadata is `Package: routelatch`, the shared
 package version, the target architecture, `Depends: ca-certificates` (the
 static binary uses the host CA bundle for TLS) and a description;
 `scripts/check-package.sh` asserts these and rejects any unit/autostart path.
@@ -160,6 +174,9 @@ standard RPM paths:
 ```
 /usr/bin/routelatch
 /usr/bin/rlch                               symlink -> routelatch (short command)
+/usr/share/applications/routelatch.desktop  desktop menu entry (not autostart)
+/usr/share/icons/hicolor/scalable/apps/routelatch.svg
+                                            icon named by the entry
 /usr/share/licenses/routelatch/LICENSE      Apache-2.0 text
 /usr/share/licenses/routelatch/NOTICE       project attribution
 /usr/share/doc/routelatch/...               all other documents (README, INSTALL,
@@ -169,7 +186,8 @@ standard RPM paths:
 /usr/share/doc/routelatch/SINGBOX-INFO      optional sidecar provenance
 ```
 
-There is no unit or autostart entry in `%files`. There are no
+There is no unit or autostart entry in `%files`, and the only `.desktop` file is
+the menu entry in `/usr/share/applications`. There are no
 `%pre`/`%post`/`%preun`/`%postun` scriptlets, no `systemctl` call and no
 desktop/user setting change: installing an RPM does not enable a service. The
 opt-in unit is created only by `routelatch service install`. The sidecar, when
@@ -212,7 +230,26 @@ cd routelatch-<version>-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 # short command; the same relative link is inside newer tarballs as bin/rlch
 ln -sf routelatch "$HOME/.local/bin/rlch"
+
+# optional: per-user desktop menu entry and its icon. The shipped entry runs
+# /usr/bin/routelatch, so rewrite Exec for this user-only install.
+install -Dm644 share/applications/routelatch.desktop \
+  "$HOME/.local/share/applications/routelatch.desktop"
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/routelatch run|" \
+  "$HOME/.local/share/applications/routelatch.desktop"
+install -Dm644 share/icons/hicolor/scalable/apps/routelatch.svg \
+  "$HOME/.local/share/icons/hicolor/scalable/apps/routelatch.svg"
 ```
+
+The tarball ships the menu entry under `share/applications` with
+`Exec=/usr/bin/routelatch run`. A `~/.local/bin` install must rewrite that line
+as above; a build that provides `routelatch desktop entry install` writes the
+same per-user entry with the absolute binary path automatically (it manages
+only the entry file, so the separate icon install step is still needed). This
+is a launcher the user picks from the application menu: it is **not** an
+autostart file and nothing runs at login. Some desktops cache the icon theme or
+menu database; log out/in or run `update-desktop-database` if the entry does not
+appear immediately.
 
 For a tarball install, `~/.local/bin` must be on `PATH` for the `routelatch`
 and `rlch` commands to resolve. Or install the local Debian package (unsigned;
@@ -222,10 +259,12 @@ verify `SHA256SUMS` first):
 sudo apt install ./routelatch_<debian-version>_amd64.deb
 ```
 
-The `.deb` installs `/usr/bin/routelatch`, its `/usr/bin/rlch` symlink and the
-documents under `/usr/share/doc/routelatch/`. On `amd64` and `arm64` it also
-installs the `/usr/bin/sing-box` sidecar described above. It does **not** ship a
-systemd unit or start/enable anything.
+The `.deb` installs `/usr/bin/routelatch`, its `/usr/bin/rlch` symlink, the
+desktop menu entry with its icon under `/usr/share/applications` and
+`/usr/share/icons/hicolor/scalable/apps/`, and the documents under
+`/usr/share/doc/routelatch/`. On `amd64` and `arm64` it also installs the
+`/usr/bin/sing-box` sidecar described above. It does **not** ship a systemd unit
+or an autostart entry, and does not start or enable anything.
 
 After installation nothing is running. Choose how to start it:
 
@@ -256,8 +295,11 @@ and use the package manager:
 
 ```sh
 routelatch desktop proxy restore
+routelatch env off               # only if the proxy environment was applied
 routelatch service uninstall     # only if installed
 routelatch autostart disable     # only if enabled
+rm -f "$HOME/.local/share/applications/routelatch.desktop"          # tarball install
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/routelatch.svg"
 sudo apt remove routelatch       # or: sudo rpm -e routelatch
 ```
 
@@ -426,8 +468,12 @@ scripts); compares the exact payload file set, the `0755 root:root` binary mode
 and the `0644` document mode against the documented layout; requires `bin/rlch`
 in the tarball and `/usr/bin/rlch` in the `.deb` to be relative symlinks to
 `routelatch`; compares `/usr/bin/routelatch` and an optional `/usr/bin/sing-box` byte-for-byte
-with the dist binaries; and rejects any `.service`, `.desktop`, `/systemd/` or
-`/autostart/` path (the package ships no unit/autostart entry). For the RPM spec
+with the dist binaries; requires the menu entry and icon at their installed
+paths, the entry's `Exec=/usr/bin/routelatch run` and `Terminal=false`, no
+`NoDisplay`, and an icon path that matches `Icon=`; and rejects any `.service`,
+any `.desktop` other than `share/applications/routelatch.desktop` (including an
+autostart entry), or any `/systemd/` or `/autostart/` path (the package ships no
+unit/autostart entry). For the RPM spec
 it checks the version/architecture/name/release/license/`Requires`/`Source0`
 fields, the BUILD-INFO stamp comments, the pinned source digest against the
 actual tarball, the `%files` install layout (licenses under `licenses/`, other
@@ -543,11 +589,11 @@ in `docs/licensing.md`. When the sidecar is included, the same notices also carr
 the GPL-3.0 text, the verbatim upstream `LICENSE` with its added naming clause,
 and the written source offer; it does not change RouteLatch's Apache-2.0 license.
 
-The v0.1.0 release published two tarballs; `v0.1.1`, `v0.1.2`, `v0.1.3`,
-`v1.0.0`, `v1.0.1` and `v1.1.0` each published all 17 assets (four tarballs,
-four `.deb` files, four RPM specs, four binary RPMs and `SHA256SUMS`). From D27
-those assets are built and published by the `Release` workflow described above;
-`v1.0.1` is the first release produced that way and `v1.1.0` is the latest.
+The v0.1.0 release published two tarballs; `v0.1.1` through `v1.8.0` each
+published all 17 assets (four tarballs, four `.deb` files, four RPM specs, four
+binary RPMs and `SHA256SUMS`). From D27 those assets are built and published by
+the `Release` workflow described above; `v1.0.1` is the first release produced
+that way and `v1.8.0` is the latest public release.
 Building a package locally still does not publish it: do not release, tag, push
 or upload new artifacts without the authorization described in `AGENTS.md`.
 `PACKAGE-NOTES` in a local tarball/deb says it is a local build for that reason;

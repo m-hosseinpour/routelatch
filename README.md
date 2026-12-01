@@ -62,6 +62,12 @@ RouteLatch never silently falls back to direct for approved traffic.
 - Opt-in GNOME/KDE desktop-proxy integration with an ownership-aware restore,
   plus a Clear action that disables the system proxy without losing the restore
   point.
+- Opt-in proxy environment for **new** processes: `HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY` and `NO_PROXY` (both cases) written to the user's systemd and
+  shell environment, with `auto`/`on`/`off` and the same values as
+  `routelatch env`. Already-running programs are not affected.
+- A desktop menu entry in the packages and tarball, plus
+  `routelatch desktop entry install|status|remove` for a user-only install.
 - A CLI, `--json` output on every command, a small interactive menu, a tray
   control surface for the running app and documented exit codes.
 
@@ -218,6 +224,100 @@ as `UDP mode: <mode>` in `Last action` and the notification, with
 `· 1 flow closed` / `· N flows closed` and/or `· N pending closed` only when
 non-zero.
 
+## Proxy environment for apps
+
+RouteLatch can also write the standard proxy variables into the user's
+environment, so a new program uses the pool without `routelatch exec` and
+without changing the desktop proxy setting. The values are the ones
+`routelatch env` prints for `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and
+`NO_PROXY`, written in both upper and lower case and built by the same code.
+The proxy URL is the loopback HTTP listener and `NO_PROXY` is the fixed
+loopback/private list, so the values contain no secret.
+
+```sh
+routelatch env status     # mode, applied state, managed files and drift
+routelatch env on         # apply and keep it on
+routelatch env auto       # follow the desktop proxy (default)
+routelatch env off        # revert everything RouteLatch wrote
+```
+
+`routelatch env` with no subcommand is unchanged: it still prints the four
+variables for one child process.
+
+The mode is one three-state switch:
+
+| Mode | Behaviour |
+| --- | --- |
+| `auto` (default) | Applies while RouteLatch's desktop proxy is applied and not cleared, and reverts when it is restored or cleared. |
+| `on` | Applies whenever a traffic listener is running. |
+| `off` | Removes the managed files, restores any user-manager values that existed before RouteLatch applied, and clears the rest. |
+
+A saved `on` or `off` is explicit: a later desktop-proxy transition never
+overrides it, and `auto` is the only mode that follows the desktop. In every
+mode the files are written only while a traffic listener is running, so a
+stopped engine does not point new processes at a closed port.
+
+The managed state is two files, one guarded block and a best-effort call:
+
+- `~/.config/environment.d/90-routelatch-proxy.conf` — read by the user's
+  systemd manager when the session starts, so user units started afterwards
+  see the values.
+- `~/.config/routelatch/env.sh` — sourced by new shells.
+- A marker-delimited block in the user's existing `.zshrc`, `.bashrc`,
+  `.bash_profile` and `.profile` that sources `env.sh`. Missing rc files are
+  not created; `.profile` is created only as the fallback when none of the four
+  exists.
+- `systemctl --user set-environment` — makes the values available to user units
+  started after the call. Before the first set, the previous values of any of
+  these eight names and the exact values this instance wrote are saved in a
+  private `0600` restore point under the instance state directory, so a revert
+  restores the old values instead of blanking them. A value you change by hand
+  while the feature is active is left untouched on revert and only reported by
+  name. A missing `systemctl` or user bus is reported as a notice, not a routing
+  failure; the files still serve new login shells.
+
+Only **new processes** read these variables. An already-running program keeps
+the environment it was started with, and RouteLatch cannot change it. Use
+`routelatch exec` for a single new child; applications that read the system
+setting are covered by the desktop proxy instead. Changing the desktop proxy or
+the mode does not touch a running process either.
+
+RouteLatch writes only files that carry its marker and replaces each managed
+file atomically. A write failure undoes everything that call already wrote, so
+the files are never left half-applied. A symlinked whole file (`env.sh` or the
+`environment.d` drop-in) is refused at preflight, because revert removes that
+file rather than its target; rc files may stay symlinked because only the
+guarded block is edited there. A path without the marker is never overwritten:
+`env status` reports it, the saved mode still changes, and no file is written
+until the path is moved or removed. `env off` removes the two managed files and
+the guarded block, restores the saved user-manager values, leaves the rest of
+each rc file byte-identical, and is the one command that removes every file and
+variable the feature wrote. On a clean stop or shutdown, the engine reverts the
+environment that its own state recorded applying, so new processes are never
+pointed at a dead listener; the next start applies the saved mode again. A crash
+cannot run that revert, so the files can outlive the process; restarting the app
+or service applies the current values again. `routelatch env off` needs the
+service running: without a service, the bare `env` command is a management
+operation and exits `3`.
+
+After upgrading to a build with this feature, the first start uses the default
+`auto` mode: if a desktop-proxy marker is already applied, RouteLatch writes the
+managed environment files and rc block without asking for a new confirmation.
+
+The managed files belong to the user's home, not to a data directory. Two
+independent engines with different `--data-dir` values therefore share one set
+of files: the last instance to apply wins, a stop by that instance reverts it
+for both, and the other instance shows drift in `env status`. The restore point
+also lives in each instance's data directory, so a second instance can capture
+the first instance's listener values as its "previous" environment; reverting
+from that second instance may therefore need a new apply or restart to reach
+the intended values. Run the proxy environment from one instance only.
+
+The tray has an `Env proxy` submenu with the derived status
+(`Env proxy: <mode> · applied` / `not applied`), three radio choices
+`Follow desktop proxy`, `Always on` and `Off`, and a read-only managed-file view.
+It never claims coverage for a process that was already running.
+
 ## Install
 
 The current published release, `v1.8.0`, has 17 unsigned assets on the
@@ -231,7 +331,8 @@ release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 
 `v1.8.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
-install no systemd unit, autostart entry or maintainer script. `v1.1.0` added
+install no systemd unit, autostart entry or maintainer script (they do install
+a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
 the tray control surface, the additive `status.resume_requires_restart` field
 and the tray-driven engine restart; `v1.2.0` added opt-in TUN coverage; `v1.2.1`
 added the R-28 fail-closed status warning; `v1.3.0` runs tray menu actions on
@@ -285,6 +386,31 @@ The last command creates `rlch`, a short alias for `routelatch`. The
 `v1.0.0`–`v1.8.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
+A tarball built from this revision also ships
+`share/applications/routelatch.desktop`, a desktop menu entry that runs
+`routelatch run` (it is not an autostart file), plus the icon it names under
+`share/icons/hicolor/scalable/apps/`. The shipped `Exec` points at
+`/usr/bin/routelatch`, so a `~/.local/bin` install rewrites it:
+
+```sh
+install -Dm644 share/applications/routelatch.desktop \
+  "$HOME/.local/share/applications/routelatch.desktop"
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/routelatch run|" \
+  "$HOME/.local/share/applications/routelatch.desktop"
+install -Dm644 share/icons/hicolor/scalable/apps/routelatch.svg \
+  "$HOME/.local/share/icons/hicolor/scalable/apps/routelatch.svg"
+```
+
+A build that provides `routelatch desktop entry install` writes the same
+per-user entry with the absolute path of the current binary; the separate icon
+step above still applies, because the command manages only the entry file.
+`desktop entry status` reports the path and whether RouteLatch manages it, and
+`desktop entry remove` deletes only that managed file. The entry starts
+`routelatch run`, so on GNOME without a StatusNotifier extension, or in a
+session with no tray host, it exits `7` with `tray_unavailable` and points at
+`run --headless`; the entry installs nothing and starts nothing at login. See
+[packaging/README.md](packaging/README.md) for icon/menu cache notes.
+
 Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
@@ -296,9 +422,12 @@ sudo rpm -i routelatch-1.8.0-1.x86_64.rpm
 Packages install `/usr/bin/routelatch` and its documents under
 `/usr/share/doc/routelatch/` (the RPM keeps `LICENSE` and `NOTICE` in
 `/usr/share/licenses/routelatch/`). A package built from this revision also
-installs `/usr/bin/rlch` as a symlink to the main binary. It ships no systemd
-unit, autostart entry or maintainer script; the package does not start or enable
-anything.
+installs `/usr/bin/rlch` as a symlink to the main binary, and a desktop menu
+entry at `/usr/share/applications/routelatch.desktop` with its icon at
+`/usr/share/icons/hicolor/scalable/apps/routelatch.svg`. The entry runs
+`/usr/bin/routelatch run`; it is a launcher, not an autostart file. The package
+ships no systemd unit, autostart entry or maintainer script; it does not start
+or enable anything.
 
 ## Runtime model in this revision
 
@@ -347,8 +476,9 @@ routing/pool policy of its own. The menu is in English in this release.
 | Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/first 20, and remove. Imports stay in the Terminal menu. |
-| Desktop proxy | Status and refresh, plus Set/Re-apply, Restore and Clear (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
-| Diagnostics | Run doctor, doctor results, warnings, the log path, and the proxy environment. |
+| Desktop proxy | Status and refresh, a `Desktop proxy (system settings)` checkbox (unchecked applies, checked restores), plus `Restore previous settings…` and `Clear without restoring…` (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
+| Env proxy | Derived status (`Env proxy: <mode> · applied\|not applied`), three single-click radios `Follow desktop proxy` / `Always on` / `Off`, a Refresh status item, and the read-only managed-file view. The files carry no value and the submenu never claims coverage for an already-running process. |
+| Diagnostics | Run doctor, doctor results, warnings, the log path, and the launcher proxy environment (the values `routelatch env` prints). |
 | Data | Back up state now (the backup is written under the data directory). Restore and arbitrary paths stay in the CLI. |
 | Settings | Start at login on/off via the XDG autostart entry, and a read-only config/path summary. |
 | Advanced | Restart engine, and Terminal menu. |
@@ -370,6 +500,27 @@ input (adding a rule, importing a pool, diagnose, `config set`, restoring a
 backup) stay in the CLI; `Terminal menu…` opens that menu in `konsole`,
 `gnome-terminal` or `xterm`, or shows the exact manual command when none is
 installed.
+
+#### Status icon
+
+The 22px tray icon carries four independent signals — the mode-coloured body
+and three badges — so a healthy engine, an active overlay and a broken pool are
+not confused:
+
+| Layer | Meaning |
+| --- | --- |
+| Body colour | Routing mode while the engine is ready: blue `targeted`, purple `all-proxy`, grey `all-direct`. The inner mark is the lifecycle: grey `starting`/`loading`, amber `stopped`, cyan `restarting`, red `unavailable`. The transient colours are deliberately distinct from the ready-mode colours. |
+| Top-left badge | Amber `!` while the pool has no usable exit. It is separate from the engine artwork because the engine itself is healthy. |
+| Top-right badge | Desktop proxy: filled for applied, a hollow ring for off, orange `!` for a conflict or a failed read, and no badge when the state is unknown or the desktop is unsupported. A thin dark halo behind the badge keeps every state legible on every body colour, including all-direct grey. |
+| Bottom-right badge | TUN coverage: filled green for on, orange `!` for an error, a blue mark while starting/stopping, a hollow ring for off, and no badge when the engine does not report TUN. |
+
+The tooltip repeats the same facts as fixed words, for example
+`Targeted · 3 usable · 2 open · TUN off · desktop on · env off`; it never
+contains a destination hostname or a file path. The desktop-proxy read is
+refreshed every 20 seconds, separately from the 2-second status poll and the
+15-second list poll, so a manual or third-party change appears in the icon and
+menu without restarting anything. A failed read shows the conflict badge and
+does not mark the engine unavailable.
 
 Limits: the tray needs a StatusNotifier host, so GNOME without an extension and
 SSH/no-display sessions still use `--headless`. Linux Wayland and GNOME were not
@@ -519,7 +670,10 @@ only for amd64/arm64.
 
 Every command below is written as `routelatch`. A build from this revision also
 installs `rlch` as a shorter name for the same program and options; use whichever
-you prefer.
+you prefer. `list` and `remove` accept the short aliases `ls` and `rm` in every
+noun (`rules ls`, `rules rm <id>`, `pool ls`, `pool rm <id>`, `proposals ls`).
+The aliases are input-only: help pages, the JSON envelope and messages keep the
+canonical names, and no alias has a help page of its own.
 
 1. Start RouteLatch. On a desktop, plain `run` starts the app/tray, returns once
    it is ready and keeps running after the terminal closes; use the tray icon to
@@ -559,12 +713,19 @@ you prefer.
    routelatch rules add --kind domain_suffix example.com
    routelatch rules add --kind domain_suffix githubusercontent.com
    routelatch rules list
+   routelatch rules set-kind <rule-id> suffix   # exact domain -> domain suffix
+   routelatch rules set-kind <rule-id> exact
    ```
 
    A rule has no port and covers all ports. An executable that resolves a name
    itself and connects to the IP is matched by IP, not by the domain rule.
    `rules list` shows the newest rule first, the same order as `state.json` and
-   the tray. A suffix rule may name a provider-controlled private Public Suffix
+   the tray. `rules set-kind` converts a `domain` rule to `domain_suffix` or
+   back in place: it keeps the rule's id, note, origin and added time, refuses a
+   conversion that would duplicate another rule, and closes connections that the
+   new kind no longer matches. IP and CIDR rules keep their kind. The tray offers
+   the same conversion as `Convert to domain suffix` / `Convert to exact domain`.
+   A suffix rule may name a provider-controlled private Public Suffix
    List namespace such as `githubusercontent.com`, which covers every subdomain
    of that namespace. Many private PSL entries are shared registries
    (`github.io` user pages, `cloudfront.net` distributions, `s3.amazonaws.com`
@@ -587,7 +748,8 @@ you prefer.
 
    `routelatch env` prints the four proxy variables for manual wiring. Programs
    can also be configured with HTTP proxy `http://127.0.0.1:8317` and SOCKS5
-   proxy `127.0.0.1:8318`.
+   proxy `127.0.0.1:8318`. To give new processes the variables automatically,
+   see [Proxy environment for apps](#proxy-environment-for-apps).
 
 6. Optionally point the desktop proxy at the listeners:
 
@@ -605,8 +767,8 @@ you prefer.
    values, so `restore` undoes the proxy completely and returns only the edited
    keys to what you had set by hand. A change of desktop environment or
    listener addresses still needs `restore` first. Disabling the proxy without
-   losing those values is `Clear desktop proxy` in the tray menu; it is not a
-   CLI verb.
+   losing those values is `Clear without restoring…` in the tray menu; it is not
+   a CLI verb.
 
 Check health and configuration with `routelatch status`, `routelatch doctor`,
 `routelatch pool list` and `routelatch config get`. `routelatch help` prints the
@@ -678,11 +840,13 @@ other software.
 ## What it does not cover
 
 - **No device-wide capture by default.** Only traffic sent to RouteLatch's
-  listeners is affected unless you opt in to TUN coverage. Programs that ignore
-  `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`, or that were started outside
-  `routelatch exec`, are not routed. The opt-in TUN helper (D29/R16) is
-  available in v1.2.0+ via `sudo routelatch tun setup`; v1.1.0 and earlier
-  assets do not contain it.
+  listeners is affected unless you opt in to TUN coverage. A program reaches
+  those listeners only if it uses the system proxy setting, was started by
+  `routelatch exec`, or started after the managed proxy environment was applied;
+  a program that ignores `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` is not routed,
+  and neither is one that was already running before the environment was
+  written. The opt-in TUN helper (D29/R16) is available since v1.2.0 via
+  `sudo routelatch tun setup`; v1.1.0 and earlier assets do not contain it.
 - **UDP pilot is on by default (`on-block`) and accepted with limits.** `udp_mode`
   has three values and defaults to `on-block`: `on-block` serves non-DNS UDP through the
   engine and blocks or drops it when the pool, exit, pin or payload limit cannot

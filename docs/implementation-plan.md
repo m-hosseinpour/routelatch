@@ -270,6 +270,7 @@ R15 (سطح کنترل tray) یک capability پس از v1 است که در بخ�
 | A16 | R15، سطح کنترل tray: نگاشت actionها، اجرای تک‌کلیکی (D33)، pagination، حالت unavailable/stopped، sanitize/D21، restart و Quit/restore؛ check نهایی در R15-H |
 | A17 | R16، پوشش TUN: helper/setup، dual-stack، TCP→router/pool، sniffing، DNS مستقیم/UDP غیرDNS طبق `udp_mode` (محدودیت‌ها در `on-block`)، fail-closed، persistence، tray/icon، D21؛ check نهایی در R16-A/H و `contracts.md §۱۰.۸` |
 | A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) همچنان design-only و شروع‌نشده است |
+| A19 | R25 (D49–D53): env سه‌حالتی/فایل‌های managed/اتمیک و تراکنشی/revert روی stop/restore point `0600` و رد symlink؛ آیکن سه‌لایه + halo و بازخوانی ۲۰s؛ radio/checkbox و `rules.set-kind` (D13)؛ آلیاس‌ها؛ desktop entry در tarball/`.deb`/RPM و user-level؛ D21. checkها و محدودیت‌های واقعی در بخش R25 ثبت شده‌اند |
 | A14 | **مجوز/ممیزی/بسته (R3+R8):** Apache-2.0، ممیزی ۶۸ ماژول، بستهٔ release با checksum و source offer؛ طبق تصمیم کاربر بررسی رسمی نام لازم نیست، ایمیل committer قابل‌انتشار است، و push مجاز است — ./release-readiness.md |
 
 DNS-through-pool (D30/R16-I-1) عمداً معیار A جدا ندارد؛ تحقیق آن انجام شده ولی
@@ -291,14 +292,15 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۱-۳۰): `v1.8.0` منتشر شد — batch R22–R24 (پوشش صادق probe و
-hysteria2، نگهبان صفر-usable و هشدار ماندگار tray، clear-all پیشنهادها و help کامل
-هر فرمان).** تگ annotated `v1.8.0` (شیء `b54e56e5…`) روی commit `0dbe35f`؛ CI `main`
-روی همان commit (run `46500497264`) سبز؛ `Release` (run `46501326257`) موفق و Release
-عمومی id `463882232` با ۱۷ دارایی شامل `SHA256SUMS`. جزئیات دامنه، checkها و
-محدودیت‌های runtime-آزمون‌نشده در بخش‌های R22–R24 و بخش v1.8.0 در
-`docs/release-readiness.md` آمده‌اند. **تنها کار باز بعدی R16-I-1 (DNS، design-only و
-شروع‌نشده) است.**
+**کار جاری (۲۰۲۶-۱۲-۰۱): batch R25 پیاده و تست شد، دو دور یافتهٔ بازبینی مستقل روی
+همان درخت رفع شد و بازبین verdict نهایی `Ready` داد — محیط پروکسی مدیریت‌شده برای
+پروسه‌های جدید (D49)، آیکن چندلایهٔ tray و بازخوانی ۲۰ثانیه‌ای پروکسی دسکتاپ
+(D50)، یکدستی radio/checkbox و تبدیل kind هر rule (D51)، desktop entry در
+بسته/تاربال (D52) و آلیاس‌های `ls`/`rm` (D53).** تغییرها تا لحظهٔ ثبت این خط
+روی درخت جاری‌اند؛ کد مرجع است و README/deploy/docs با آن هم‌سو شده‌اند. انتشار
+(minor) طبق دروازه‌های `AGENTS.md` پس از commit و CI سبز انجام می‌شود؛ تا آن لحظه
+`v1.8.0` آخرین ریلیز عمومی است. تنها کار باز طراحی همچنان R16-I-1 (DNS،
+design-only) است.
 
 **R16-J-6 (۲۰۲۶-۱۱-۳۰) — پذیرش A18 انجام شد؛ A18 با محدودیت‌های
 مستند پذیرفته شد و R16-J کامل است.** روی درخت محصول `be630ef` + تست‌های همان واحد (بعداً `ca4b174`؛ تست/شاهد؛ بدون تغییر کد
@@ -615,6 +617,91 @@ namespaceهای بخش private PSL با قانون `domain_suffix` صریح مج
   fixture تست، بدون assertion وابسته). دامنه/limits/checkها در بخش v1.8.0 در
   `docs/release-readiness.md` است. تنها کار باز بعدی R16-I-1 (DNS، design-only)
   است.
+
+### R25 — محیط پروکسی سیستم، آیکن وضعیت چندلایه، set-kind، desktop entry و آلیاس‌ها (D49–D53؛ ۲۰۲۶-۱۲-۰۱؛ پیاده و تست‌شده؛ بازبینی مستقل `Ready`؛ انتشار pending)
+
+**وضعیت واحد: پیاده‌سازی و تست شد؛ دو دور یافتهٔ بازبینی مستقل اعمال شد و بازبین
+verdict نهایی `Ready` داد؛ انتشار انجام نشده است.**
+پنج تصمیم ۲۰۲۶-۱۲-۰۱ (D49–D53) در چهار واحد مستقل اجرا شدند و همهٔ تغییرها
+uncommitted روی درخت جاری‌اند. کد مرجع است؛ این بخش فقط دامنه، شاهد check و
+محدودیت‌ها را ثبت می‌کند. `v1.8.0` همچنان آخرین ریلیز عمومی است.
+
+- **تصمیم‌ها:** D49 محیط پروکسی سه‌حالتی برای پروسه‌های جدید؛ D50 آیکن سه‌بجی و
+  بازخوانی ۲۰ثانیه‌ای پروکسی دسکتاپ؛ D51 یکدستی radio/checkbox و `rules.set-kind`؛
+  D52 menu entry در بسته/تاربال و `desktop entry`؛ D53 آلیاس‌های `ls`/`rm`.
+- **محیط پروکسی (D49؛ `internal/platform/proxyenv.go`، `internal/control/ops_env.go`):**
+  مالک دو فایل کامل (`~/.config/environment.d/90-routelatch-proxy.conf` و
+  `~/.config/routelatch/env.sh`) و یک بلوک marker‌دار در `.zshrc`/`.bashrc`/
+  `.bash_profile`/`.profile` است؛ `env.sh` غیرمالک overwrite نمی‌شود، فایل‌ها
+  اتمیک و با حفظ mode نوشته می‌شوند، و هر شکست نوشتن کل apply همان تماس را
+  برمی‌گرداند (فایل تازه حذف/فایل قبلی بازگردانده می‌شود)؛ `applied_at` فقط پس از
+  موفقیت کامل ثبت می‌شود. فایل کامل symlink‌شده در preflight با `conflict` رد
+  می‌شود تا apply/revert متقارن بمانند؛ rc symlink فقط بلوک را عوض می‌کند.
+  فراخوانی `systemctl --user set-environment` فقط best-effort است و پیش از اولین
+  set، `show-environment` خوانده و مقادیر قبلی هشت کلید موجود در یک restore point
+  `0600` زیر state dir ذخیره می‌شوند؛ revert همان‌ها را بازمی‌گرداند و فقط کلیدهای
+  بدون مقدار قبلی را unset می‌کند. revert بدون restore point هیچ تماسی با user
+  manager ندارد؛ نبود systemctl/user bus = notice، نه خطای مسیریابی. `auto`
+  دنباله‌روی marker پروکسی دسکتاپ است و `on`/`off` صریح با گذار دسکتاپ بازنویسی
+  نمی‌شود؛ `stopped`/shutdown فقط چیزی را برمی‌گرداند که همین state ثبت apply
+  کرده و `on`/`auto` در start دوباره اعمال می‌شود. CLI `env status|on|off|auto` (بدون
+  زیرفرمان، `env` قبلی دست‌نخورده) و زیرمنوی `Env proxy` در tray با سه رادیو،
+  refresh و فهرست فایل‌ها. مقادیر از همان `BuildProxyEnvironment` می‌آیند
+  (HTTP listener، `NO_PROXY` ثابت، بدون secret) و در دو حالت بزرگ/کوچک نوشته
+  می‌شوند.
+- **بسته‌بندی (D52؛ `packaging/routelatch.desktop`، `packaging/routelatch.svg`،
+  `scripts/package.sh`، `scripts/check-package.sh`):** tarball
+  `share/applications/routelatch.desktop` + `share/icons/hicolor/scalable/apps/`
+  و `.deb`/RPM همان دو مسیر زیر `/usr/share/...` را دارند؛ entry
+  `Type=Application`، `Exec=/usr/bin/routelatch run`، `Terminal=false`، بدون
+  `NoDisplay` است. checker فقط همین دو مسیر را می‌پذیرد و هر `.desktop`/autostart
+  دیگر یا unit را رد می‌کند.
+- **rules/آلیاس/desktop entry (D51، D52، D53؛ `internal/control`،
+  `cmd/routelatch`، `internal/desktopentry`):** op `rules.set-kind` با `{id, kind}`
+  نوع `domain`↔`domain_suffix` را در جای خود عوض می‌کند (ID/Note/Origin/AddedAt
+  حفظ، normalize/validate مثل rule تازه، duplicate رد، اتصال‌های متعارض طبق D13
+  بسته)؛ معادل CLI `rules set-kind <id> <exact|suffix>` و آیتم‌های Convert در tray
+  (برای ip/cidr غیرفعال با دلیل). آلیاس‌های `ls`/`rm` فقط در dispatch ورودی نرمال
+  می‌شوند، صفحهٔ help جدا ندارند و نام canonical در help/JSON/پیام‌ها می‌ماند.
+  `desktop entry install|status|remove` فقط فایل `applications/routelatch.desktop`
+  را با marker و مسیر مطلق باینری فعلی می‌سازد/می‌شناسد/حذف می‌کند (آیکن جداگانه
+  نصب می‌شود، idempotent، فایل غیرمالک overwrite نمی‌شود).
+- **tray (D50، D51؛ `internal/app/tray.go`، `internal/trayui/{backend,menu,runner}.go`):**
+  آیکن ۲۲px چهار سیگنال مستقل دارد: رنگ بدنه در ready همان mode (targeted آبی،
+  all-proxy بنفش، all-direct خاکستری) و رنگ چرخهٔ عمر در حالت‌های گذرا/خرابی؛ بج
+  بالا-چپ هشدار pool، بالا-راست پروکسی دسکتاپ (on توپر، off حلقه، conflict/failed
+  نارنجی `!`، unknown بدون بج) و پایین-راست TUN (on سبز، error نارنجی، pending آبی،
+  off حلقه). tooltip و ردیف ریشهٔ منو همین‌ها را با واژه‌های ثابت می‌گویند و hostname/
+  مسیر ندارند. پروکسی دسکتاپ هر ۲۰s جدا از poll ۲sای status و ۱۵sای listها
+  بازخوانی می‌شود و خطای خواندن engine را unavailable نمی‌کند. همهٔ محورهای
+  انحصاری radio و toggleهای مستقل checkbox رندر می‌شوند.
+- **checkهای اجراشده (به گزارش واحدهای پیاده‌سازی):** env: `gofmt`، build، vet،
+  test سبز و `-race` روی control+platform سبز؛ اجرای اول flake شناخته‌شدهٔ
+  session-bus در `internal/app` را دید و در rerun سبز شد. **دور رفع یافته‌های
+  بازبینی (۲۰۲۶-۱۲-۰۱):** restore point `0600` و restore/unset درست، apply
+  تراکنشی، رد symlink فایل کامل، fallback `XDG_CONFIG_HOME` نسبی، halo بج
+  دسکتاپ و تست‌های جدید platform/control/app اضافه شدند و دوباره `gofmt`، build،
+  vet، test و `-race` روی سه بستهٔ touched اجرا شد. packaging: `bash -n`،
+  `desktop-file-validate`، `xmllint`، `ARCHES=amd64 scripts/package.sh` و
+  `check-package.sh` PASS، `SHA256SUMS` بازتولیدپذیر؛ در آن worker `rpmbuild`/`go`
+  نبود، پس RPM باینری ساخته نشد و از باینری‌های stamped موجود استفاده شد.
+  rules/aliases/desktop-entry: `gofmt`، build، vet، test سبز. tray: `gofmt`،
+  build، vet، test سبز و `-race` روی trayui+app سبز؛ یک flake نامرتبط
+  TempDir-cleanup در `internal/app` یک‌بار دیده و بازتولید نشد. **دور دوم رفع
+  یافته‌ها (۲۰۲۶-۱۲-۰۱):** rollback روی شکست persist، restore point اتمیک
+  (temp+rename، JSON خراب = غایب)، احترام به کلید دست‌کاری‌شده در revert و اصلاح
+  متن قرارداد/README؛ `gofmt`/build/vet/test و `-race` سبز. یک اجرای کامل در پایان
+  تست timing-sensitive `TestUDPFlowSweepAndAssociationCloseReleaseFlows` در
+  `internal/frontend` را زیر بار دید؛ آن بسته در این batch دست‌نخورده است، ۲۱
+  اجرای مجزا و اجرای کامل بعدی سبز شدند. **بازبینی مستقل:** دو دور رفع + تأیید
+  نهایی؛ verdict نهایی `Ready` با یک finding متنی که همان‌جا اعمال شد.
+- **محدودیت‌های ثبت‌شده (نه PASS بی‌صدا):** env هرگز روی login/systemd session
+  واقعی اعمال نشد (فقط تست‌های HOME/runner جعلی)؛ جفت‌شدن end-to-end پروکسی
+  دسکتاپ→env روی این ماشین آزمون نشد؛ runtime تری در برابر status notifier زنده
+  اجرا نشد؛ بازبینی مستقل و انتشار pending است؛ و فایل‌های env per-user‌اند نه
+  per-data-dir، پس دو instance مستقل آن‌ها را شریک‌اند — آخرین apply برنده است،
+  revert/stop یکی برای دیگری هم اثر دارد و instance دیگر drift نشان می‌دهد (در
+  README بخش «Proxy environment for apps» و `deploy/README.md` مستند شد).
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -2869,13 +2956,15 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
-2. وضعیت مرجع (۲۰۲۶-۱۱-۳۰): **`v1.8.0` آخرین ریلیز عمومی است و R1–R15 و
+2. وضعیت مرجع (۲۰۲۶-۱۲-۰۱): **`v1.8.0` آخرین ریلیز عمومی است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1 تنها کار باز R16 و design-only/شروع‌نشده است؛ هیچ کار باز v1 نمانده
    است. batch پس از `v1.7.0` (R22–R24) پیاده/تست و پس از بازبینی مستقل با
-   `v1.8.0` (minor) منتشر شد؛ R21 با `v1.7.0` منتشر شد. تنها کار باز بعدی
-   R16-I-1 است.**
+   `v1.8.0` (minor) منتشر شد؛ R21 با `v1.7.0` منتشر شد. batch R25 (D49–D53)
+   روی درخت جاری پیاده/تست شده ولی **بازبینی مستقل و انتشار آن pending است**؛
+   اولین قدم باز است: بازبینی مستقل R25، سپس تصمیم انتشار minor. تنها کار باز
+   طراحی بعدی R16-I-1 است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
@@ -2982,7 +3071,11 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    PASS با محدودیت‌های مستند پذیرفت؛ **R16-J کامل و A18 Accepted with limits است
    و هیچ کار باز v1 نمانده است؛ تنها کار باز R16، R16-I-1 (design-only، نیازمند
    تصمیم جدا) است.** `v1.5.0`، `v1.5.1`، `v1.6.0`، `v1.7.0` و `v1.8.0` منتشر
-   شدند؛ batch R22–R24 با `v1.8.0` (minor) منتشر شد.
+   شدند؛ batch R22–R24 با `v1.8.0` (minor) منتشر شد؛ batch R25 (D49–D53) پیاده و
+   تست شده، یافته‌های بازبینی مستقل آن رفع شده، و **در انتظار بازبینی مجدد و
+   انتشار (minor) است**. محدودیت‌های ثبت‌شده در بخش R25 (env بدون login/systemd
+   واقعی، تری بدون notifier زنده، نبود rpmbuild در worker و caveat چند-instance)
+   همچنان پابرجایند.
    موارد آزمون‌نشده (Wayland/GNOME،
    اسکرین‌شات، desktop set/restore، autostart، proposal accept/recheck/clear،
    pool remove/test، runtime غیر-amd64، Login/autostart و service

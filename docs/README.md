@@ -100,6 +100,29 @@ foreground/unit قدیمی دارند. حالت اپ به `pidfd_open` مجاز 
 (Linux ≥5.3 و مسدودنشده با seccomp)؛ در غیر این صورت `run` با `unsupported`/`7`
 و دلیل `pidfd_unavailable` متوقف می‌شود و `--headless`/سرویس opt-in جایگزین است.
 
+**محیط پروکسی، آیکن چندلایه و سطح‌های تازهٔ R25 (D49–D53، ۲۰۲۶-۱۲-۰۱؛ پیاده و
+تست‌شده، یافته‌های بازبینی رفع‌شده، بازبینی مجدد و انتشار pending):** `routelatch env status|on|off|auto`
+یک محیط پروکسی سه‌حالتی برای **پروسه‌های جدید** می‌نویسد
+(`~/.config/environment.d/90-routelatch-proxy.conf`، `~/.config/routelatch/env.sh`،
+بلوک marker‌دار در rcهای موجود و `systemctl --user set-environment`؛ فقط envهای
+استاندارد با همان مقدار `routelatch env`، بدون secret) و با `stopped`/shutdown
+برمی‌گردد؛ `auto` دنباله‌روی پروکسی دسکتاپ است. آیکن tray چهار سیگنال دارد: رنگ
+بدنه mode، بج بالا-چپ هشدار pool، بالا-راست پروکسی دسکتاپ و پایین-راست TUN، با
+tooltip متنی و بازخوانی پروکسی دسکتاپ هر ۲۰ ثانیه؛ همهٔ محورهای انحصاری radio و toggleهای
+مستقل checkbox شده‌اند (D50/D51). هر rule نوع `domain`/`domain_suffix` با
+`rules set-kind <id> <exact|suffix>` یا آیتم Convert در جای خود تبدیل می‌شود
+(ID/Note/Origin/AddedAt حفظ، duplicate رد)؛ `ls`/`rm` آلیاس ورودی `list`/`remove`
+هستند و نام canonical در help/JSON می‌ماند (D53). بسته‌ها و tarball یک menu entry
+(نه autostart) در `share/applications` با آیکن نصب می‌کنند و
+`desktop entry install|status|remove` نسخهٔ کاربری را با مسیر مطلق باینری می‌سازد
+(D52). apply تراکنشی/rollback، رد symlink فایل کامل و restore point `0600` مقادیر
+قبلی user manager هم در همین دور رفع شدند. مستند کاربر در `README.md` بخش «Proxy
+environment for apps»، `deploy/README.md` و `packaging/README.md` است؛ جزئیات
+واحدها/checkها/limits در R25 پلن و بخش R25 در
+`release-readiness.md`. **محدودیت‌های باز:** اعمال env روی login/systemd واقعی و
+جفت‌شدن end-to-end پروکسی دسکتاپ→env آزمون نشده، runtime تری با status notifier
+زنده اجرا نشده، و فایل‌های env per-user (نه per-data-dir) بین دو instance مشترک‌اند.**
+
 | سند | مرجع اصلی برای |
 | --- | --- |
 | [نیازمندی‌ها](requirements.md) | تصمیم‌های کاربر، رفتار محصول و معیارهای پذیرش |
