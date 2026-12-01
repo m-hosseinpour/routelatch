@@ -33,9 +33,12 @@ evidence is in "v1.8.0 — pool availability guard and durable alerts
 (2026-11-30)" below. **v1.9.0** added the managed proxy environment, the layered
 tray status and the desktop menu entry (D49–D53, 2026-12-01); **v1.10.0**
 adds the compatible CLI aliases and value prefixes (D54), **v1.10.1**
-refreshes the tray artwork to a compact rounded-square route, and **v1.10.2**,
-the current public release, uses the application icon itself in the tray.
-Their sections below record the review, checks and publication gates.
+refreshes the tray artwork to a compact rounded-square route, and **v1.10.2**
+uses the application icon itself in the tray. **v1.11.0** added the grouped
+terminal/VPS menu (D55; its evidence is in the implementation plan's
+terminal/VPS record), and **v1.12.0**, the current public release, keeps
+unrelated tray actions usable while a long job runs (D56). The sections below
+record the review, checks and publication gates.
 The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
@@ -67,6 +70,59 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## Tray actions during long jobs (released v1.12.0, 2026-12-01)
+
+Minor release `v1.12.0` from `v1.11.0`: the tray menu no longer disables
+unrelated actions while a long job runs (D56), committed as `b4862cb` on
+`main`.
+
+- **Scope:** a running job now blocks only the single long-job slot and its own
+  resource state: pool edits during a pool check, proposal decisions during a
+  recheck, desktop/env actions of the same job. Mode, approved rules, UDP,
+  proposal decisions on unrelated jobs and other short actions stay usable
+  during pool checks, source refreshes, backups and doctor runs. Restart,
+  quit-with-restore and TUN enable/disable stay exclusive because they own the
+  engine or host-wide coverage. A manual pool probe resolves the current policy
+  version at dial time, so a mode change in the middle of a scan does not turn
+  the remaining probes into stale cancelations; the dial fence still rejects a
+  removed exit or revalidates a dial crossing a route-changing commit. Stop
+  listening interrupts a probe job, and a truncated `pool test` is reported as
+  stopped early instead of finished.
+- **What changed for users:** changing the mode (including Stop listening),
+  editing rules, switching UDP or deciding proposals no longer waits for a
+  multi-minute "Check all exits" or a backup to finish. A second long job still
+  waits, and the running job's own state stays protected.
+- **Artifact impact:** the Go binary carries the behaviour change; no
+  dependency, config/state schema, protocol, packaging file or the 17-asset
+  layout changed. Release notes come from the annotated tag message.
+- **Checks run (working tree, 2026-12-01):** `gofmt -l internal cmd` clean;
+  `go build ./...` and `go vet ./...` green with the pinned Xray overlay;
+  `go test -count=1 ./...` green (acceptance 140.192 s; trayui 1.649 s;
+  probes 0.959 s); `go test -race` on `internal/trayui`, `internal/probes` and
+  `internal/control` green; `-count=5` on the same three packages green. The new
+  control-level test drives the real `fencedPool`/`pool.Dialer`/probes engine,
+  changes mode inside a scan page, and was confirmed to fail under the previous
+  stale-version condition and pass with the fix. No live tray/desktop click run
+  is recorded for this batch.
+- **Independent review:** two read-only rounds. The first returned
+  `Ready with findings` with two important items (Stop listening could silently
+  abort a probe job while a truncated pool test claimed "finished"; the Env
+  contract paragraph contradicted the slot rule) and several nits; all were
+  fixed. The second round was `Ready with findings` with no Blocking or
+  Important findings; the two remaining documentation nits were corrected
+  before the commit.
+- **Limits:** only one long job runs at a time, so a second job (doctor,
+  backup, desktop/env set, another pool job) still waits for the current one.
+  An all-canceled scan page may report `Failed: canceled` rather than
+  `Interrupted` if it finishes before the stop handler cancels it; it never
+  claims a completed check. The recheck mode gate (D37) is evaluated when the
+  recheck starts.
+- **Publication gates:** met for `v1.12.0`. CI on `main` (run `46709726547`),
+  CI on the tag (run `46711978930`) and `Release` (run `46711978806`) all
+  succeeded; the annotated tag `v1.12.0` (object `0b308dfd…`) publishes public
+  Release id `465210133` (not draft, not prerelease) with the 17 assets
+  including `SHA256SUMS`. No new remote or publication destination was added.
 
 ## Tray icon matches the application icon (released v1.10.2, 2026-12-01)
 
