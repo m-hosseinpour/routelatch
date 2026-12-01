@@ -129,7 +129,12 @@ Prerequisites and scope:
   applied; that is honest status, not a failure. ECH, QUIC and other protocols
   without a visible TLS/HTTP name can only be matched by IP/CIDR rules; for a
   served UDP flow, only a complete ECH-free QUIC Initial supplies a domain.
-  System DNS is not changed.
+  Direct UDP (targeted-mode unapproved destinations, `all-direct`,
+  `on-fallback`, and `off`) keeps one NAT mapping per application source
+  socket, so STUN/ICE peers can reach the port STUN reported; this is what
+  WebRTC/Jitsi media needs. UDP sent through a pool exit is one flow per
+  destination and cannot promise the exit's own full-cone mapping. System DNS
+  is not changed.
 - With the engine gone, TUN and its routes stay and TCP connections fail closed
   instead of falling back to direct. UDP follows `udp_mode` as above. A crash or
   restart of the TUN service itself opens a short fail-open window; a permanent

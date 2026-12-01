@@ -75,8 +75,36 @@ type UDPSelector interface {
 // UDPDirectDialer opens one direct, connected UDP socket. The production
 // implementation resolves locally (D15) and binds through the egress
 // controller so TUN mode stays outside the tunnel (§10.6).
+//
+// The connected path is still used for loopback and for explicit SOCKS
+// clients that sent a domain header, but an IP destination on the TUN path
+// uses UDPAssociationDialer when the dialer supports it (see below).
 type UDPDirectDialer interface {
 	DialUDP(ctx context.Context, dst contract.Destination) (net.Conn, error)
+}
+
+// UDPDirectSession is one unconnected direct UDP socket shared by every direct
+// flow of a SOCKS association. One association corresponds to one source
+// socket of the TUN client, so sharing the socket preserves endpoint-
+// independent NAT mapping: STUN sees the same public port that the peer and
+// the JVB later use (docs/contracts.md §11.4). A per-destination connected
+// socket would allocate a new mapping per destination and break ICE.
+//
+// Send takes a resolved IP destination; Receive reports the source so the
+// association can route the datagram to the matching flow, or forward it to
+// the pinned client when the peer address is new (a peer-reflexive ICE
+// candidate). Session owns no policy, registry entry or persisted state.
+type UDPDirectSession interface {
+	Send(dst contract.Destination, payload []byte, deadline time.Time) error
+	Receive(buf []byte, deadline time.Time) (int, contract.Destination, error)
+	Close() error
+}
+
+// UDPAssociationDialer is the optional full-cone direct path. A dialer that
+// does not implement it keeps the connected per-flow behavior, which is
+// correct for loopback and domain headers but not for ICE.
+type UDPAssociationDialer interface {
+	OpenUDPAssociation(ctx context.Context, ipv6 bool) (UDPDirectSession, error)
 }
 
 // UDPCounterSink accepts the engine-owned UDP counters the frontend classifies.
@@ -174,6 +202,12 @@ type udpAssociation struct {
 	closed        bool
 	relayPort     uint16
 	selfPortAdded bool
+
+	// directMu guards the lazily opened full-cone sessions. There is at most
+	// one per address family: a process has one NAT mapping per source socket
+	// and family, so every direct IP flow of this association shares it.
+	directMu sync.Mutex
+	direct   [2]UDPDirectSession
 }
 
 // associate is the WithAssociateHandle callback. It answers 0x07 in off mode
@@ -448,6 +482,149 @@ func (a *udpAssociation) client() *net.UDPAddr {
 	return &net.UDPAddr{IP: append(net.IP(nil), a.clientAddr.IP...), Port: a.clientAddr.Port}
 }
 
+// directSessionFor returns the association's shared direct session for dst,
+// opening it on first use. It reports false when the connected per-flow path
+// must be kept: a loopback destination (the egress bind must not apply), a
+// domain header (the SOCKS exchange keeps its domain), or a dialer without the
+// full-cone extension.
+func (a *udpAssociation) directSessionFor(ctx context.Context, dst contract.Destination) (UDPDirectSession, bool, error) {
+	dialer, ok := a.f.opts.UDPDirect.(UDPAssociationDialer)
+	if !ok || dst.Kind != contract.DestIP || dst.Addr.IsLoopback() {
+		return nil, false, nil
+	}
+	ipv6 := dst.Addr.Is6()
+	index := 0
+	if ipv6 {
+		index = 1
+	}
+
+	a.directMu.Lock()
+	defer a.directMu.Unlock()
+	if a.direct[index] != nil {
+		return a.direct[index], true, nil
+	}
+	a.mu.Lock()
+	closed := a.closed
+	a.mu.Unlock()
+	if closed {
+		return nil, false, errors.New("udp association is closed")
+	}
+	session, err := dialer.OpenUDPAssociation(ctx, ipv6)
+	if err != nil {
+		return nil, false, err
+	}
+	if session == nil {
+		return nil, false, errors.New("direct UDP association returned no session")
+	}
+	// A close that raced the open must not leave a reader and socket behind.
+	a.mu.Lock()
+	closed = a.closed
+	a.mu.Unlock()
+	if closed {
+		_ = session.Close()
+		return nil, false, errors.New("udp association is closed")
+	}
+	a.direct[index] = session
+	go a.serveDirect(session)
+	return session, true, nil
+}
+
+// serveDirect reads replies from the shared socket. Every datagram is routed
+// back to the client with its real source as the SOCKS header. A reply from a
+// known flow uses that flow's policy head (a domain for an explicit SOCKS
+// client); an unknown source is a peer-reflexive ICE candidate and is still
+// delivered, which is what makes the shared socket a full-cone mapping.
+func (a *udpAssociation) serveDirect(session UDPDirectSession) {
+	defer a.dropDirectSession(session)
+	buf := make([]byte, 64<<10)
+	for {
+		n, src, err := session.Receive(buf, time.Time{})
+		if err != nil {
+			return
+		}
+		if n <= 0 {
+			continue
+		}
+		a.deliverDirect(src, buf[:n])
+	}
+}
+
+// dropDirectSession clears a session whose reader stopped so a later flow of
+// the same association opens a fresh socket instead of reusing a dead one.
+// closeDirectSessions already removed and closed it on association close; the
+// slot check makes the two owners idempotent.
+func (a *udpAssociation) dropDirectSession(session UDPDirectSession) {
+	a.directMu.Lock()
+	removed := false
+	for i, candidate := range a.direct {
+		if candidate == session {
+			a.direct[i] = nil
+			removed = true
+		}
+	}
+	a.directMu.Unlock()
+	if removed {
+		_ = session.Close()
+	}
+}
+
+func (a *udpAssociation) deliverDirect(src contract.Destination, payload []byte) {
+	a.mu.Lock()
+	closed := a.closed
+	fl := a.flows[contract.UDPFlowKey{Association: a.id, Header: src}]
+	if fl != nil {
+		fl.mu.Lock()
+		// A datagram on the shared mapping belongs to a shared direct flow.
+		// A pool flow or a flow that has not committed its route must not
+		// bypass the "some shared direct flow is still live" gate below.
+		keep := !fl.closed && fl.route == udpRouteDirectShared
+		fl.mu.Unlock()
+		if !keep {
+			fl = nil
+		}
+	}
+	liveShared := false
+	if fl == nil && !closed {
+		// A peer-reflexive source is not a flow, but it is only meaningful
+		// while this association still carries a live shared direct flow. A
+		// sweep that closed every such flow must not keep delivering replies
+		// on the old mapping.
+		for _, candidate := range a.flows {
+			candidate.mu.Lock()
+			live := !candidate.closed && candidate.route == udpRouteDirectShared
+			candidate.mu.Unlock()
+			if live {
+				liveShared = true
+				break
+			}
+		}
+	}
+	a.mu.Unlock()
+	if closed || (fl == nil && !liveShared) {
+		return
+	}
+	header := src
+	if fl != nil {
+		fl.touch()
+		header = fl.head
+	}
+	a.reply(header, payload)
+}
+
+// closeDirectSessions closes the shared sockets of this association. It is
+// called after the association is marked closed; the readers exit on Close.
+func (a *udpAssociation) closeDirectSessions() {
+	a.directMu.Lock()
+	sessions := a.direct
+	a.direct = [2]UDPDirectSession{}
+	a.directMu.Unlock()
+	for _, session := range sessions {
+		if session != nil {
+			_ = session.Close()
+		}
+	}
+}
+
 // serve reads client datagrams until the relay closes.
 func (a *udpAssociation) serve() {
 	buf := make([]byte, 64<<10)
@@ -523,6 +700,7 @@ func (a *udpAssociation) close() int {
 
 	a.cancel()
 	_ = a.relay.Close()
+	a.closeDirectSessions()
 	for _, fl := range flows {
 		fl.close()
 	}
@@ -531,8 +709,10 @@ func (a *udpAssociation) close() int {
 }
 
 // reply writes one SOCKS5 UDP response datagram to the pinned client source.
-// The reply header repeats the dial destination the client sent the datagram
-// to, never a sniffed policy domain.
+// For a known flow the header is that flow's policy head (the dial destination
+// the client sent to, or its domain for an explicit SOCKS client); a
+// peer-reflexive reply carries its real source address. A sniffed policy domain
+// is never used as a header.
 func (a *udpAssociation) reply(header contract.Destination, payload []byte) {
 	client := a.client()
 	if client == nil {
@@ -647,7 +827,16 @@ const (
 	udpRouteNone udpRoute = iota
 	udpRoutePool
 	udpRouteDirect
+	// udpRouteDirectShared is a direct IP flow carried by the association's
+	// shared unconnected socket. It exists so the route owner can be cleared
+	// on close/mode switch without closing a socket other flows still use.
+	udpRouteDirectShared
 )
+
+// isDirect reports whether route is one of the two direct variants.
+func (r udpRoute) isDirect() bool {
+	return r == udpRouteDirect || r == udpRouteDirectShared
+}
 
 type udpFlow struct {
 	a    *udpAssociation
@@ -674,6 +863,7 @@ type udpFlow struct {
 	handle     contract.ConnHandle
 	engineFlow engineUDPFlow
 	eb         net.Conn
+	ds         UDPDirectSession
 	gen        uint64
 	stopWatch  func() bool
 	failCh     chan uint64
@@ -707,8 +897,8 @@ func (fl *udpFlow) enqueue(payload []byte) {
 		if closed {
 			return
 		}
-		switch route {
-		case udpRouteDirect:
+		switch {
+		case route.isDirect():
 			fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
 		default:
 			fl.f.count(contract.UDPCounterBlockedPool, 1)
@@ -739,9 +929,9 @@ func (fl *udpFlow) markFallback() {
 func udpRoutePermitted(mode contract.UDPMode, route udpRoute, fallback bool) bool {
 	switch mode {
 	case contract.UDPModeOnFallback:
-		return route == udpRoutePool || route == udpRouteDirect
+		return route == udpRoutePool || route.isDirect()
 	case contract.UDPModeOnBlock:
-		return route == udpRoutePool || (route == udpRouteDirect && !fallback)
+		return route == udpRoutePool || (route.isDirect() && !fallback)
 	}
 	return false
 }
@@ -940,7 +1130,9 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 		handle     contract.ConnHandle
 		engineFlow engineUDPFlow
 		eb         net.Conn
+		ds         UDPDirectSession
 		exit       contract.ExitID
+		err        error
 	)
 
 	switch dec.Route {
@@ -968,14 +1160,13 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 				// concurrent sweep closes this flow mid-admit instead of
 				// keeping a route the new mode forbids.
 				fl.markFallback()
-				eb, err = fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
+				route, eb, ds, err = fl.openDirect(fl.ctx)
 				if err != nil {
 					if fl.ctx.Err() == nil {
 						fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
 					}
 					return false
 				}
-				route = udpRouteDirect
 				fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
 				fl.f.warn(contract.UDPWarningDirectFallback)
 			} else {
@@ -985,14 +1176,13 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 			}
 		}
 	case contract.RouteDirect:
-		conn, err := fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
+		route, eb, ds, err = fl.openDirect(fl.ctx)
 		if err != nil {
 			if fl.ctx.Err() == nil {
 				fl.f.count(contract.UDPCounterBlockedDirectRejected, uint64(len(pending)))
 			}
 			return false
 		}
-		eb, route = conn, udpRouteDirect
 	default:
 		return false
 	}
@@ -1034,12 +1224,31 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 	fl.handle = handle
 	fl.engineFlow = engineFlow
 	fl.eb = eb
+	fl.ds = ds
 	fl.gen++
 	gen := fl.gen
 	fl.mu.Unlock()
 	fl.watch(handle)
-	fl.startReader(gen)
+	if route == udpRouteDirect {
+		fl.startReader(gen)
+	}
 	return true
+}
+
+// openDirect opens one direct route for this flow. A non-loopback IP target
+// uses the association's shared full-cone session when the dialer supports it;
+// a domain header or loopback target keeps the connected per-flow socket.
+func (fl *udpFlow) openDirect(ctx context.Context) (udpRoute, net.Conn, UDPDirectSession, error) {
+	if session, shared, err := fl.a.directSessionFor(ctx, fl.head); err != nil {
+		return udpRouteNone, nil, nil, err
+	} else if shared {
+		return udpRouteDirectShared, nil, session, nil
+	}
+	conn, err := fl.f.opts.UDPDirect.DialUDP(ctx, fl.head)
+	if err != nil {
+		return udpRouteNone, nil, nil, err
+	}
+	return udpRouteDirect, conn, nil, nil
 }
 
 // send writes one datagram on the current route. It returns false when the
@@ -1059,13 +1268,15 @@ func (fl *udpFlow) send(datagram []byte) bool {
 func (fl *udpFlow) sendWith(datagram []byte, counted bool) bool {
 	fl.mu.Lock()
 	closed, route := fl.closed, fl.route
-	engineFlow, conn := fl.engineFlow, fl.eb
+	engineFlow, conn, session := fl.engineFlow, fl.eb, fl.ds
 	fallback := fl.fallback
 	fl.mu.Unlock()
 	if closed || route == udpRouteNone {
 		return false
 	}
-	if (route == udpRoutePool && engineFlow == nil) || (route == udpRouteDirect && conn == nil) {
+	if (route == udpRoutePool && engineFlow == nil) ||
+		(route == udpRouteDirect && conn == nil) ||
+		(route == udpRouteDirectShared && session == nil) {
 		return false
 	}
 	fl.touch()
@@ -1095,7 +1306,7 @@ func (fl *udpFlow) sendWith(datagram []byte, counted bool) bool {
 		fl.f.countPoolRefusal(err, 1)
 		fl.f.warn(contract.UDPWarningBlocked)
 		return !poolFlowFatal(err)
-	case udpRouteDirect:
+	case udpRouteDirect, udpRouteDirectShared:
 		if fallback && len(datagram) > pooledPayloadCap(fl.head) {
 			// §11.8 bounds the on-fallback oversize attempt by the direct
 			// path's MTU. It is dropped here (the socket would reject it on a
@@ -1106,10 +1317,16 @@ func (fl *udpFlow) sendWith(datagram []byte, counted bool) bool {
 			}
 			return false
 		}
-		if err := conn.SetWriteDeadline(time.Now().Add(contractDirectSendDeadline)); err != nil {
-			return false
+		var err error
+		if route == udpRouteDirectShared {
+			err = session.Send(fl.head, datagram, time.Now().Add(contractDirectSendDeadline))
+		} else {
+			if derr := conn.SetWriteDeadline(time.Now().Add(contractDirectSendDeadline)); derr != nil {
+				return false
+			}
+			_, err = conn.Write(datagram)
 		}
-		if _, err := conn.Write(datagram); err != nil {
+		if err != nil {
 			if fl.ctx.Err() == nil && !counted {
 				fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
 			}
@@ -1135,7 +1352,7 @@ func (fl *udpFlow) migrateDirect() error {
 		fl.mu.Unlock()
 		return errors.New("udp flow is closed")
 	}
-	if fl.route == udpRouteDirect {
+	if fl.route.isDirect() {
 		fl.mu.Unlock()
 		return nil
 	}
@@ -1154,7 +1371,7 @@ func (fl *udpFlow) migrateDirect() error {
 	if stopWatch != nil {
 		stopWatch()
 	}
-	conn, err := fl.f.opts.UDPDirect.DialUDP(fl.ctx, fl.head)
+	route, conn, session, err := fl.openDirect(fl.ctx)
 	if err != nil {
 		if fl.ctx.Err() == nil {
 			fl.f.count(contract.UDPCounterBlockedDirectRejected, 1)
@@ -1163,19 +1380,22 @@ func (fl *udpFlow) migrateDirect() error {
 	}
 
 	fl.mu.Lock()
-	if fl.closed || fl.ctx.Err() != nil || !udpRoutePermitted(fl.f.udpModeValue(), udpRouteDirect, true) {
+	if fl.closed || fl.ctx.Err() != nil || !udpRoutePermitted(fl.f.udpModeValue(), route, true) {
 		// An external close or a mode switch won the race while the direct
 		// socket was dialed. Do not resurrect the flow on a route the current
 		// mode forbids: close the new socket and let the close stand.
 		fl.mu.Unlock()
-		_ = conn.Close()
+		if conn != nil {
+			_ = conn.Close()
+		}
 		return errors.New("udp flow closed or switched during fallback")
 	}
 	dec := fl.decision
 	dec.Route = contract.RouteDirect
 	dec.Reason = UDPDirectFallbackReason
-	fl.route = udpRouteDirect
+	fl.route = route
 	fl.eb = conn
+	fl.ds = session
 	fl.engineFlow = nil
 	fl.decision = dec
 	fl.fallback = true
@@ -1192,7 +1412,9 @@ func (fl *udpFlow) migrateDirect() error {
 		handle.SetExit("")
 	}
 	fl.watch(handle)
-	fl.startReader(gen)
+	if route == udpRouteDirect {
+		fl.startReader(gen)
+	}
 	fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
 	fl.f.warn(contract.UDPWarningDirectFallback)
 	return nil
@@ -1279,7 +1501,7 @@ func (fl *udpFlow) close() {
 		handle, flow, conn := fl.handle, fl.engineFlow, fl.eb
 		fl.closed = true
 		fl.route = udpRouteNone
-		fl.handle, fl.engineFlow, fl.eb = nil, nil, nil
+		fl.handle, fl.engineFlow, fl.eb, fl.ds = nil, nil, nil, nil
 		fl.mu.Unlock()
 		if stop != nil {
 			stop()

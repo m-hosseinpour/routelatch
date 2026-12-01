@@ -292,22 +292,23 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۲-۰۱): R29/D57 (مدیریت healthy بدون سقف و بازبینی egress)
-پیاده‌سازی/تست/مستندات و بازبینی مستقل دو دور (verdict نهایی `Ready`) انجام شد و
-با `v1.13.0` (minor) منتشر شد؛ `v1.13.0` آخرین ریلیز عمومی است.** پیش از آن، R28/D56 (پاسخ‌گویی منوی tray در طول job) با `v1.12.0`
-(minor) منتشر شد. پیش از آن، batch
-ترمینال/VPS (منوی گروه‌بندی‌شده با فیلتر تایپی، انتخاب شناسه از فهرست‌های زنده،
-جدول‌های انسانی و مسیر لاگ) با `v1.11.0` (minor) منتشر شده بود.
-در دو گام: `v1.10.1` بدنه/مسیر فشرده را منتشر کرد و پس از بازخورد کاربر،
-`v1.10.2` همان آیکن برنامه (`packaging/routelatch.svg`) را بدون تغییر شکل در tray
-گذاشت (رندر ۸× برای لبه‌های نرم، حالت فقط با رنگ بدنه، بدون نشان‌های داخلی)؛
-رنگ‌ها، بج‌ها، منو و رفتار تغییر نکردند. تأیید ظاهری کاربر (شامل پوشیده‌شدن گرهٔ
-بالای مسیر زیر بج دسکتاپ) همان روز؛ CI `main` (run `46601858074`)، CI تگ
-(`46602508136`) و `Release` (`46602508127`) سبز بودند و Release عمومی id
-`464445768` با ۱۷ دارایی منتشر شد. `v1.10.2` در آن تاریخ آخرین ریلیز عمومی بود.
-**قدم بعدی:** R29 (بخش R29) — بازبینی مستقل، رفع یافته‌ها و انتشار در صورت سبزی
-دروازه‌ها؛ پس از آن R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده) و R16-I-1 (DNS،
-design-only) همچنان تصمیم‌محور و باز هستند.
+**کار جاری (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
+جیتسی/WebRTC زیر TUN).** `v1.13.0` آخرین ریلیز عمومی است. علت ریشه‌ای: مسیر
+direct برای هر destination یک سوکت connected باز می‌کرد، پس mapping NAT برای
+یک source socket endpoint-dependent می‌شد و پاسخ peer به پورتی که STUN دیده بود
+(peer-reflexive) دور ریخته می‌شد. اصلاح: یک سوکت unconnected مشترک
+per-association/per-family برای مقصد IP غیرloopback؛ مسیر pool بدون تغییر.
+شاهد unit: `TestUDPSharedDirectOneSessionPerAssociation`,
+`TestUDPSharedDirectDeliversPeerReflexiveSource`,
+`TestDirectUDPAssociationCarriesPeerSource` سبز. شاهد gated در container
+دورانداختنی (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`): `TestTunEngineUDPMatrix`
+PASS با subtest جدید `on-block/direct-peer-reflexive` (reply از
+`198.51.104.2:9996` که client هرگز به آن نفرستاده به app رسید)؛ همان subtest
+با غیرفعال‌کردن موقت `directSessionFor` در کپی آزمایشی FAIL (timeout) شد، پس
+تست واقعاً رگرسیون را می‌گیرد. `go test ./internal/frontend ./internal/control
+./internal/egress` سبز. **قدم بعدی:** بازبینی مستقل و رفع یافته‌ها؛ سپس commit و
+در صورت سبزی دروازه‌ها انتشار patch. R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده)
+و R16-I-1 (DNS، design-only) همچنان تصمیم‌محور و باز هستند.
 
 **مدیریت healthy و بازبینی egress (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R29/D57؛ پیاده‌سازی/تست انجام، بازبینی مستقل در انتظار).** هیچ سقف healthy وجود ندارد؛ با target، sweep خودکار egress-only است، healthyهای قدیمی‌تر از ۱۵ دقیقه بازبینی می‌شوند، مسیر سریع ۳۰s حداکثر ۴ egress probe اضافه می‌کند و دو شکست غیرقابل‌انتساب healthy را به unknown (نه cooling) می‌برد. بدون target همان transport می‌ماند. پاسخ auto select: healthy-first از همان رکوردهای usable. جزئیات، checkها و محدودیت‌ها در R29.
 
@@ -1009,6 +1010,74 @@ draft/prerelease).
   `docs/release-readiness.md` ثبت شدند. R27 (تصمیم‌محور) و R16-I-1 (DNS،
   design-only) همچنان باز هستند.
 
+### R30 — full-cone مسیر direct UDP برای STUN/ICE (۲۰۲۶-۱۲-۰۲؛ درخواست کاربر: صدای جیتسی زیر TUN)
+
+**وضعیت واحد: پیاده‌سازی، تست، رفع یافته‌ها و بازبینی مستقل انجام شد (دور تأیید
+نهایی `Ready`)؛ آمادهٔ commit/انتشار patch؛ منتشرنشده.**
+گزارش کاربر: در جلسهٔ آنلاین Jitsi زیر TUN صدا نمی‌آمد (مشکوک به UDP/QUIC) و
+سایت در rules نبود. پیکربندی بررسی‌شده: mode=`targeted`، rules فقط
+domain/domain_suffix (بدون IP/CIDR)، `udp_mode=on-block`، helper نصب‌شده.
+بنابراین هم TCP و هم UDP آن سایت در ماتریس targeted **direct** بودند؛ pool در این
+شکایت دخالت نداشت و رفع باید روی مسیر direct باشد.
+
+- **علت ریشه‌ای (source-inspected + runtime-verified):** `directUDPDialer` برای
+  هر flow یک سوکت **connected** باز می‌کرد. NAT آن سوکت برای هر destination
+  mapping جدا می‌دهد (endpoint-dependent/symmetric)؛ STUN پورت mapping مربوط به
+  سرور STUN را گزارش می‌کرد و پاسخ peer (peer-reflexive، از source دیگری) توسط
+  سوکت connected دور ریخته می‌شد. همین رفتار ICE را می‌شکست. این با الزام
+  endpoint-independent mapping در RFC 8445/ICE سازگار نیست.
+- **اصلاح:** `UDPDirectSession`/`UDPAssociationDialer` اختیاری؛
+  `udpAssociation` حداکثر یک سوکت unconnected برای IPv4 و یکی برای IPv6 نگه
+  می‌دارد و همهٔ flowهای direct با header IP غیرloopback همان association از آن
+  استفاده می‌کنند. reader پاسخ را با source واقعی به client می‌فرستد (peer-
+  reflexive هم)، فقط تا وقتی حداقل یک flow زندهٔ shared direct روی association
+  باشد. domain header در SOCKS صریح و loopback همان مسیر connected قبلی را
+  دارند. egress bind با `egress.Controller.Bind` در زمان ساخت سوکت اعمال می‌شود.
+  مسیر pool تغییر نکرد (per-destination؛ full-cone سمت exit تضمین نمی‌شود).
+- **تست/شاهد:** `internal/frontend/udp_shared_test.go` (یک session برای دو
+  destination؛ reply از peer-reflexive؛ on-fallback admit و Send→shared؛ gate
+  در برابر header یک flow pool؛ reader خطا سوکت مرده را دور می‌ریزد)،
+  `internal/control/udp_direct_assoc_test.go` (سوکت production + source ناشناس +
+  IPv6 loopback)، و subtest جدید
+  `TestTunEngineUDPMatrix/on-block/direct-peer-reflexive` در container
+  privileged/isolated: reply از `198.51.104.2:9996` (که app هرگز به آن
+  نفرستاده) به app رسید. کنترل منفی: با برگرداندن موقت
+  `directSessionFor` به مسیر قدیمی، همان subtest با timeout FAIL شد. کل ماتریس
+  gated PASS (۱۰.۰۹s)؛ تست‌های frontend/control/egress و `-race` سبز.
+- **بازبینی مستقل (دور ۱):** verdict `Ready with findings`، بدون یافتهٔ Blocking.
+  Important 1: lookup هدر قبل از gate، یک flow زندهٔ pool یا flow
+  هنوز-admit‌نشده را «known» می‌گرفت و می‌توانست پاسخ shared را پس از بسته‌شدن
+  آخرین flow shared تحویل دهد؛ رفع: فقط `udpRouteDirectShared` زنده معتبر است،
+  وگرنه gate یک flow زندهٔ shared لازم دارد (تست
+  `TestUDPSharedGateNotBypassedByPoolHeader`). Important 2: مسیر
+  on-fallback→shared و gate فاقد تست بود؛ رفع: `TestUDPOnFallbackUsesSharedSession`
+  (شکست admit)، `TestUDPOnFallbackSendFailureMigratesToSharedSession` (شکست
+  Send→migrateDirect) و تست gate. nit 3: جملهٔ «full-cone تضمین نمی‌شود» با
+  مسیر direct جدید
+  متناقض بود؛ به «فقط مسیر pool» محدود شد (code comment و contract). nit 5:
+  reader خطاخورده slot را پاک نمی‌کرد؛ `dropDirectSession` اضافه و با
+  `TestUDPSharedReaderExitReopensSession` پوشش داده شد. nit 4 (سوکت shared
+  ساخته‌شده قبل از TUN تا بسته‌شدن association rebind نمی‌شود) به‌عنوان محدودیت
+  مستند شد (همان semantics already-dialed sockets؛ بدون bypass/loop). IPv6
+  production session با `TestDirectUDPAssociationIPv6` پوشش داده شد. **دور
+  تأیید نهایی همان بازبین: verdict `Ready`؛ همهٔ پنج یافته resolved؛ بدون ریسک
+  مادی تازه.** تست Send→migrate با overlay موقت (غیرفعال‌کردن `migrateDirect` یا
+  حذف `fl.ds = session`) FAIL می‌شود، پس مسیر migration را واقعاً می‌گیرد.
+- **محدودیت/پیامد:** سوکت shared یک mapping per-association است، پس هر پاسخ
+  اینترنتی به آن پورت (full-cone) به app می‌رسد؛ این همان رفتار NAT معمول و
+  لازمهٔ ICE است، ولی سطح تماس UDP را نسبت به connected بیشتر می‌کند. تحویل
+  پاسخ فقط وقتی است که source به یک flow زندهٔ shared direct تعلق داشته باشد
+  یا association حداقل یک flow زندهٔ shared direct داشته باشد؛ header یک flow
+  pool یا flow هنوز-admit‌نشده این gate را دور نمی‌زند (D13). reader خطا خورده
+  slot را پاک می‌کند تا flow بعدی سوکت مرده را استفاده نکند. سوکت shared که پیش
+  از TUN ساخته شده تا بسته‌شدن association دوباره bind نمی‌شود (همان semantics
+  already-dialed sockets)؛ policy bypass/loop ندارد ولی flowهای بعدی همان
+  association تا آن زمان یک hop اضافه دارند. مسیر pool و exitهای غیرfull-cone
+  همچنان می‌توانند ICE را نشکنند؛ `udp_mode=off` یا direct (targeted) مسیر
+  full-cone است.
+- **قدم بعد:** commit، push، CI سبز روی main، تگ annotated `v1.13.1` و انتشار
+  patch؛ سپس ثبت run IDها و بررسی مجدد صدا در جلسهٔ واقعی کاربر.
+
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
 **وضعیت واحد: انجام و منتشر شد (۲۰۲۶-۱۱-۲۸).** پیاده‌سازی در `fad271f` (کد و
@@ -1186,7 +1255,7 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 still design-only and not started; releases v1.5.0–v1.8.0 published)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 still design-only and not started; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**

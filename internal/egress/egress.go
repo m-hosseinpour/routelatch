@@ -102,6 +102,18 @@ func (c *Controller) Control(network, address string, raw syscall.RawConn) error
 	if ip.IsLoopback() {
 		return nil
 	}
+	return c.Bind(raw)
+}
+
+// Bind applies the coverage interface to an already-checked socket. It is used
+// by Control and by long-lived unconnected UDP sockets (the full-cone direct
+// relay), where the destination is not known when the socket is created. A
+// loopback-only socket must not call it: binding would take loopback traffic
+// off the host.
+func (c *Controller) Bind(raw syscall.RawConn) error {
+	if !c.active.Load() {
+		return nil
+	}
 	c.mu.RLock()
 	iface := c.iface
 	c.mu.RUnlock()

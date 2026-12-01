@@ -95,9 +95,10 @@ type UDPAssociationID uint64
 // UDPFlowKey identifies one UDP flow: the association it arrived on and the
 // normalized SOCKS UDP header destination, whose Port is the flow port. A
 // sniffed domain never enters this key, so several IPs under one domain are
-// separate flows and full-cone behavior is not promised. The key is held in
-// memory only and must never reach a log, status payload or persisted file
-// (D21, docs/contracts.md §11.4).
+// separate flows; the pool path does not promise full-cone behavior, while the
+// direct path keeps one association-wide mapping (docs/contracts.md §11.4). The
+// key is held in memory only and must never reach a log, status payload or
+// persisted file (D21, docs/contracts.md §11.4).
 type UDPFlowKey struct {
 	Association UDPAssociationID
 	Header      Destination

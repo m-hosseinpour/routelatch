@@ -295,6 +295,7 @@ type testStack struct {
 	udpEngine   *testUDPEngine
 	udpSelector *testUDPSelector
 	udpDirect   *testUDPDirect
+	udpAssoc    *testUDPAssocDialer
 	udpCounters *testUDPCounters
 	warnMu      sync.Mutex
 	udpWarnings []contract.UDPWarning
@@ -332,6 +333,10 @@ func newStack(t *testing.T, mutate func(*testStack)) *testStack {
 	if mutate != nil {
 		mutate(s)
 	}
+	var udpDirect UDPDirectDialer = s.udpDirect
+	if s.udpAssoc != nil {
+		udpDirect = s.udpAssoc
+	}
 	f, err := New(Options{
 		Router:            s.router,
 		Pool:              s.pool,
@@ -342,7 +347,7 @@ func newStack(t *testing.T, mutate func(*testStack)) *testStack {
 		UDPMode:           func() contract.UDPMode { return s.udpMode },
 		UDPEngine:         s.udpEngine,
 		UDPSelector:       s.udpSelector,
-		UDPDirect:         s.udpDirect,
+		UDPDirect:         udpDirect,
 		NewSniffer:        s.udpSniff,
 		UDPCounters:       s.udpCounters,
 		ReportUDPWarning:  s.addWarning,

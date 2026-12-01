@@ -3545,7 +3545,8 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   هدر هم key و هم policy/dial است. هر flow یک `ConnHandle` با
   `ConnKind=socks5_udp` و `Destination` (policy) داخلی registry است؛
   destination در status عمومی/state/log نمی‌رود (D21). چند IP زیر یک domain
-  flowهای جدا دارند (full-cone تضمین نمی‌شود).
+  flowهای جدا دارند؛ مسیر pool full-cone را تضمین نمی‌کند، ولی مسیر direct
+  mapping مشترک association را دارد (§۱۱.۴).
 - **خطا پس از پذیرش:** پاسخ UDP ASSOCIATE یک‌بار داده می‌شود؛ بعد از آن هیچ
   reply/SOCKS code دیگری ممکن نیست. در `on-block` هر محدودیت drop + counter
   `blocked_*` + warning `udp_blocked` می‌شود؛ در `on-fallback` direct fallback
@@ -3553,9 +3554,22 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   قبلاً پاسخ داده. `0x07`/kind `unsupported` فقط پیش از
   پذیرش و وقتی مسیر کل UDP فعال نیست (mode=`off`، helper/engine skew، stopped)
   ساخته می‌شود.
-- **direct:** سوکت UDP per-flow، resolve محلی مجاز (D15 direct)، در حالت TUN
-  bind به interface فیزیکی (§۱۰.۶)، loopback مستثنا. مسیر direct در `off` و
-  fallback/engine-down هم همین است.
+- **direct:** برای مقصد IP غیرloopback یک سوکت unconnected مشترک per-association
+  و per-family نگه داشته می‌شود (حداکثر دو سوکت: IPv4/IPv6). همهٔ flowهای direct
+  همان association از همان سوکت با `WriteTo` می‌فرستند تا mapping NAT برای یک
+  source socket **endpoint-independent** بماند؛ این همان چیزی است که STUN/ICE
+  (WebRTC/Jitsi) لازم دارد. پاسخ از هر source، از جمله peer-reflexive که client
+  هرگز به آن نفرستاده، با همان source به client برمی‌گردد؛ ولی فقط تا وقتی این
+  association حداقل یک flow زندهٔ `direct` مشترک دارد. برای header دامنه در
+  SOCKS صریح و مقصد loopback مسیر connected per-flow قبلی می‌ماند (loopback از
+  egress bind مستثناست). resolve محلی مجاز (D15 direct) و در حالت TUN bind به
+  interface فیزیکی (§۱۰.۶). مسیر direct در `off` و fallback/engine-down هم همین
+  است. مسیر pool همچنان flow مجزا برای هر destination دارد؛ full-cone سمت exit
+  تضمین نمی‌شود (به exit وابسته است). سوکت direct مشترکی که پیش از فعال‌شدن
+  پوشش TUN ساخته شده دوباره bind نمی‌شود و تا بسته‌شدن همان association استفاده
+  می‌شود (همان semantics «already-dialed sockets are unaffected» در §۱۰.۶)؛ این
+  یک hop اضافه/تغییر mapping موقت است، نه policy bypass یا loop، و association
+  بعدی دوباره bind می‌شود.
 - **bypass egress:** همهٔ UDP egress engine — direct، سوکت relay خروجی SOCKS5
   و transportهای UDP — در حالت TUN باید به interface فیزیکی bind شوند؛
   شمارندهٔ loop در acceptance صفر می‌ماند (§۱۰.۶).
@@ -3710,7 +3724,10 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   به ازای هر association، ۵۱۲ association به ازای هر TCP peer (بدون سقف per-IP
   که مسیر TUN را throttle کند)، idle ۱۲۰ ثانیه، کش capability ۲۵۶ entry/۳۰
   دقیقه (کلید exit+port؛ فقط شاهد قطعی capability). overflow با drop و
-  شمارندهٔ بدون مقصد مدیریت می‌شود.
+  شمارندهٔ بدون مقصد مدیریت می‌شود. سوکت direct مشترک (§۱۱.۴) حداکثر دو عدد
+  per-association (IPv4/IPv6) است و با بسته‌شدن association بسته می‌شود؛
+  تعدادش از سقف associationها و peerها بیشتر نمی‌شود و پاسخ‌های peer-reflexive
+  سقف/شمارندهٔ جدا ندارند.
 - **سمت TUN کران‌دار شد (R16-J-3):** stack pin‌شده map منبع‌محور بدون سقف global،
   queue ۱۰۲۴/flow و idle ۳۰۰s داشت که `IdleTimeout` آن خوانده نمی‌شد
   (`udp_fullcone.go`، `handler.go`). patch overlay سقف ۱۰۲۴ flow، queue ۶۴ و

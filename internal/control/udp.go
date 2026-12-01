@@ -2,9 +2,11 @@ package control
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -65,6 +67,81 @@ func (d *directUDPDialer) DialUDP(ctx context.Context, dst contract.Destination)
 	// only to the on-fallback oversize attempt, which the frontend enforces.
 	return conn, nil
 }
+
+// OpenUDPAssociation opens the unconnected socket a TUN association uses for
+// every direct IP flow of one source socket. One socket per (association,
+// family) keeps the NAT mapping endpoint-independent, which STUN/ICE need
+// (docs/contracts.md §11.4). The egress bind is applied at creation because
+// the destination is not known yet; the frontend only selects this path for
+// non-loopback IP targets.
+func (d *directUDPDialer) OpenUDPAssociation(ctx context.Context, ipv6 bool) (frontend.UDPDirectSession, error) {
+	network, address := "udp4", "0.0.0.0:0"
+	if ipv6 {
+		network, address = "udp6", "[::]:0"
+	}
+	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+		if d.bypass != nil {
+			return d.bypass.Bind(c)
+		}
+		return nil
+	}}
+	packet, err := lc.ListenPacket(ctx, network, address)
+	if err != nil {
+		return nil, &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathDirect, Op: "direct.udp",
+			Message: "the direct UDP association socket could not be opened",
+		}
+	}
+	conn, ok := packet.(*net.UDPConn)
+	if !ok {
+		_ = packet.Close()
+		return nil, &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathDirect, Op: "direct.udp",
+			Message: "the direct UDP association is not a UDP socket",
+		}
+	}
+	return &directUDPSession{conn: conn}, nil
+}
+
+// directUDPSession carries the shared full-cone socket. Writes are serialized
+// so concurrent flows cannot interleave their write deadlines.
+type directUDPSession struct {
+	mu   sync.Mutex
+	conn *net.UDPConn
+}
+
+func (s *directUDPSession) Send(dst contract.Destination, payload []byte, deadline time.Time) error {
+	if dst.Kind != contract.DestIP || !dst.Addr.IsValid() {
+		return errors.New("direct UDP association needs an IP destination")
+	}
+	addr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(dst.Addr.Unmap(), dst.Port))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.conn.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	_, err := s.conn.WriteToUDP(payload, addr)
+	return err
+}
+
+func (s *directUDPSession) Receive(buf []byte, deadline time.Time) (int, contract.Destination, error) {
+	if !deadline.IsZero() {
+		_ = s.conn.SetReadDeadline(deadline)
+	}
+	n, addr, err := s.conn.ReadFromUDP(buf)
+	if err != nil {
+		return 0, contract.Destination{}, err
+	}
+	ip, ok := netip.AddrFromSlice(addr.IP)
+	if !ok || addr.Port <= 0 || addr.Port > 65535 {
+		return 0, contract.Destination{}, errors.New("direct UDP association reply has an invalid source")
+	}
+	return n, contract.Destination{
+		Kind: contract.DestIP, Addr: ip.Unmap(), Port: uint16(addr.Port),
+	}, nil
+}
+
+func (s *directUDPSession) Close() error { return s.conn.Close() }
 
 // ---- service hooks for R16-J-4 (config/status) ----
 

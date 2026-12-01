@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -66,6 +67,7 @@ type testUDPFlow struct {
 	sent     [][]byte
 	payload  int
 	counters UDPCounterSink
+	sendErr  error
 	closed   chan struct{}
 	once     sync.Once
 }
@@ -75,6 +77,9 @@ func newTestUDPFlow(payload int) *testUDPFlow {
 }
 
 func (f *testUDPFlow) Send(datagram []byte, _ time.Time) error {
+	if f.sendErr != nil {
+		return f.sendErr
+	}
 	if f.payload > 0 && len(datagram) > f.payload {
 		// Mirror the production engine: an over-cap pool datagram is counted
 		// once when the engine refuses it.
@@ -202,6 +207,95 @@ func (d *testUDPDirect) destinations() []contract.Destination {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return append([]contract.Destination(nil), d.calls...)
+}
+
+// testUDPAssocDialer is the full-cone direct dialer used by the shared-session
+// tests. It records connected fallback dials and opens real unconnected IPv4
+// sockets so the frontend's reader can deliver replies from any source.
+type testUDPAssocDialer struct {
+	mu       sync.Mutex
+	dials    []contract.Destination
+	sessions []*testUDPAssocSession
+	err      error
+}
+
+func (d *testUDPAssocDialer) DialUDP(_ context.Context, dst contract.Destination) (net.Conn, error) {
+	d.mu.Lock()
+	d.dials = append(d.dials, dst)
+	err := d.err
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return nil, errors.New("connected direct path is not used by this test")
+}
+
+func (d *testUDPAssocDialer) OpenUDPAssociation(_ context.Context, ipv6 bool) (UDPDirectSession, error) {
+	if ipv6 {
+		return nil, errors.New("IPv6 is not used by this test")
+	}
+	d.mu.Lock()
+	err := d.err
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	conn, lerr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	if lerr != nil {
+		return nil, lerr
+	}
+	session := &testUDPAssocSession{conn: conn}
+	d.mu.Lock()
+	d.sessions = append(d.sessions, session)
+	d.mu.Unlock()
+	return session, nil
+}
+
+func (d *testUDPAssocDialer) sessionList() []*testUDPAssocSession {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]*testUDPAssocSession(nil), d.sessions...)
+}
+
+func (d *testUDPAssocDialer) connectedDials() []contract.Destination {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]contract.Destination(nil), d.dials...)
+}
+
+type testUDPAssocSession struct {
+	conn *net.UDPConn
+}
+
+func (s *testUDPAssocSession) Send(dst contract.Destination, payload []byte, deadline time.Time) error {
+	if dst.Kind != contract.DestIP {
+		return errors.New("test association needs an IP destination")
+	}
+	_ = s.conn.SetWriteDeadline(deadline)
+	_, err := s.conn.WriteToUDP(payload, net.UDPAddrFromAddrPort(
+		netip.AddrPortFrom(dst.Addr, dst.Port)))
+	return err
+}
+
+func (s *testUDPAssocSession) Receive(buf []byte, deadline time.Time) (int, contract.Destination, error) {
+	if !deadline.IsZero() {
+		_ = s.conn.SetReadDeadline(deadline)
+	}
+	n, addr, err := s.conn.ReadFromUDP(buf)
+	if err != nil {
+		return 0, contract.Destination{}, err
+	}
+	ip, ok := netip.AddrFromSlice(addr.IP)
+	if !ok {
+		return 0, contract.Destination{}, errors.New("invalid reply source")
+	}
+	return n, contract.Destination{Kind: contract.DestIP, Addr: ip.Unmap(), Port: uint16(addr.Port)}, nil
+}
+
+func (s *testUDPAssocSession) Close() error { return s.conn.Close() }
+
+func (s *testUDPAssocSession) port() int {
+	return s.conn.LocalAddr().(*net.UDPAddr).Port
 }
 
 type testUDPCounters struct {

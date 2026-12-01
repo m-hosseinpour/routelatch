@@ -467,7 +467,13 @@ mode/rule TCP را دنبال می‌کند و هر محدودیت pool/exit/pin
 proxy را خاموش می‌کند و TUN همهٔ UDP غیرDNS را مستقیم می‌فرستد (SOCKS صریح
 `0x07`). دامنهٔ تأییدشده (IP/CIDR یا QUIC sniff در engine؛ v1/v2/draft29) در
 `on-*` از pool و مقصد غیرتأییدشده در targeted مستقیم می‌رود (all-proxy همه از
-pool، all-direct همه مستقیم). از R16-J-3 سرویس TUN UDP را sniff نمی‌کند: patch
+pool، all-direct همه مستقیم). **مسیر direct از ۲۰۲۶-۱۲-۰۲ endpoint-independent
+است:** هر association حداکثر یک سوکت unconnected برای هر family دارد و همهٔ
+flowهای IP غیرloopback همان association از آن می‌فرستند/می‌خوانند؛ پاسخ از هر
+source (peer-reflexive) به client برمی‌گردد. این برای STUN/ICE (WebRTC/Jitsi)
+لازم است: با سوکت connected per-destination، mapping هر destination جدا می‌شد و
+پاسخ peer به پورت STUN دور ریخته می‌شد. مسیر pool همچنان per-destination است و
+full-cone سمت exit را تضمین نمی‌کند. از R16-J-3 سرویس TUN UDP را sniff نمی‌کند: patch
 dispatcher مسیر UDP را از sniff کنار می‌گذارد (TCP `http,tls` بدون تغییر) و
 انتظار ~۲۰۰ms حذف شده است؛ دامنه از payload در engine استخراج می‌شود. دامنه فقط
 هویت سیاست است و dial target همان IP datagram می‌ماند.

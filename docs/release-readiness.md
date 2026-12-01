@@ -73,6 +73,53 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
+## TUN direct UDP media fix (release v1.13.1, 2026-12-02)
+
+Patch release `v1.13.1` from `v1.13.0`: direct UDP under TUN now keeps one
+endpoint-independent NAT mapping per UDP association and address family. The
+user report was Jitsi audio not arriving in TUN mode, in `targeted` mode, on a
+site that was not in the rules (so both its TCP and UDP were direct).
+
+- **Scope:** before this change the direct path opened a connected UDP socket
+  per destination. Each destination therefore received a different NAT mapping
+  (endpoint-dependent/symmetric), while ICE/STUN expects the mapping STUN saw
+  to remain valid for the peer. A peer-reflexive reply from a different source
+  was dropped. The fix adds an optional `UDPDirectSession` /
+  `UDPAssociationDialer`; each association lazily opens at most one unconnected
+  socket per family (IPv4/IPv6) and all direct non-loopback IP flows send and
+  receive through it. Replies from known flows use their policy head; replies
+  from a new source are delivered with their real source while at least one
+  live shared direct flow exists. Loopback and explicit-SOCKS domain targets
+  keep the connected path. The pool path is unchanged and does not promise
+  full-cone at the exit. The egress device bind is applied when the shared
+  socket is created; the socket is closed with the association, cleared when
+  its reader exits, and a socket created before TUN activation is not rebound
+  (documented as an already-dialed-socket limitation, no bypass or loop).
+- **Review:** round 1 verdict `Ready with findings`: one Important gate defect
+  (a live pool flow or not-yet-admitted flow could be credited with a shared
+  reply after the last shared direct flow closed), one test-coverage gap
+  (`migrateDirect`→shared and the drop gate), one stale "full-cone not
+  promised" sentence, one documented pre-TUN rebind limitation, and a dead
+  cached session on reader exit. All five were resolved (gate restricted to a
+  live `udpRouteDirectShared` flow; new admit/Send-migration/gate/reader-exit
+  tests; pool-scoped wording; documented limitation; `dropDirectSession`). The
+  same reviewer's final round returned **`Ready`** with no material finding.
+  Residual limits: the frontend's IPv6 shared-flow selection is covered only by
+  source symmetry plus the production `udp6` session test, and real NAT/ICE and
+  the user's Jitsi session were not exercised in this environment.
+- **Checks:** implementer `gofmt` clean; `go vet ./...` clean; `go test
+  -count=1 ./...` green (acceptance 126.601s); `go test -race
+  ./internal/frontend ./internal/control` green. Gated TUN matrix in a
+  privileged disposable container (`RL_TUN_TEST=1`,
+  `RL_TUN_ISOLATED_NETNS=1`): `TestTunEngineUDPMatrix` PASS (10.08s) including
+  the new `on-block/direct-peer-reflexive` subtest (a reply from
+  `198.51.104.2:9996`, an address the app never contacted, reached the app).
+  Negative controls with temporary overlays: forcing the old direct path made
+  the subtest fail with i/o timeout; the old delivery gate made the pool-header
+  gate test fail; removing `dropDirectSession` made the reader-exit test fail.
+- **Publication gates:** to be recorded after the CI run, tag push and release
+  workflow for `v1.13.1`.
+
 ## Pool health maintenance and fast replacement (released v1.13.0, 2026-12-01)
 
 Minor release `v1.13.0` from `v1.12.0`: the automatic health cycle is

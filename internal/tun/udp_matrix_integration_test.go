@@ -56,6 +56,10 @@ const (
 	matrixV6         = "2001:db8:51:100::2"
 	matrixV6Addr     = "[" + matrixV6 + "]:9999"
 	matrixApproved   = "approved.invalid"
+	// The full-cone probe uses an unapproved IP so targeted mode sends it
+	// direct, and a reply source the client never contacted.
+	matrixFullConeAddr   = "198.51.104.2:9997"
+	matrixPeerSourceAddr = "198.51.104.2:9996"
 )
 
 // ---- fixture process helpers ----
@@ -84,6 +88,7 @@ func TestTunMatrixUDPSink(t *testing.T) {
 		t.Fatalf("sink log: %v", err)
 	}
 	defer f.Close()
+	replyFrom := os.Getenv("RL_TUN_SINK_REPLY_FROM")
 	var mu sync.Mutex
 	write := func(line string) {
 		mu.Lock()
@@ -101,7 +106,7 @@ func TestTunMatrixUDPSink(t *testing.T) {
 		go func(c net.PacketConn) {
 			buf := make([]byte, 4096)
 			for {
-				n, _, err := c.ReadFrom(buf)
+				n, from, err := c.ReadFrom(buf)
 				if err != nil {
 					return
 				}
@@ -113,6 +118,25 @@ func TestTunMatrixUDPSink(t *testing.T) {
 				}
 				write(fmt.Sprintf("datagram tag=%s ns=%d len=%d sha=%s text=%s",
 					tag, time.Now().UnixNano(), n, hex.EncodeToString(sum[:]), text))
+				// A full-cone check: answer from an address the client never
+				// contacted. A per-destination connected socket drops this
+				// reply; a shared association socket delivers it.
+				if replyFrom != "" && strings.HasPrefix(text, "fc:") {
+					local, lerr := net.ResolveUDPAddr("udp", replyFrom)
+					if lerr != nil {
+						continue
+					}
+					remote, ok := from.(*net.UDPAddr)
+					if !ok {
+						continue
+					}
+					reply, derr := net.DialUDP("udp", local, remote)
+					if derr != nil {
+						continue
+					}
+					_, _ = reply.Write([]byte("fc:reply"))
+					_ = reply.Close()
+				}
 			}
 		}(conn)
 	}
@@ -311,6 +335,7 @@ func setupUDPMatrixPeer(t *testing.T) *udpMatrixPeer {
 		{Tag: "A", Addr: matrixFlowAddr},
 		{Tag: "ADNS", Addr: matrixDNSAddr},
 		{Tag: "ADOMAIN", Addr: matrixDomainAddr},
+		{Tag: "A2", Addr: matrixFullConeAddr},
 		{Tag: "A6", Addr: matrixV6Addr},
 		{Tag: "B", Addr: matrixRedirectIP + ":9999"},
 	}
@@ -319,8 +344,9 @@ func setupUDPMatrixPeer(t *testing.T) *udpMatrixPeer {
 		t.Fatal(err)
 	}
 	p.sink = startFixtureProcess(t, p.ns, exe, p.logPath, map[string]string{
-		"RL_TUN_SINK_ADDRS": string(raw),
-		"RL_TUN_SINK_LOG":   p.logPath + ".datagrams",
+		"RL_TUN_SINK_ADDRS":      string(raw),
+		"RL_TUN_SINK_LOG":        p.logPath + ".datagrams",
+		"RL_TUN_SINK_REPLY_FROM": matrixPeerSourceAddr,
 	}, "^TestTunMatrixUDPSink$")
 	p.waitFor(t, "listening", 5*time.Second)
 
@@ -932,6 +958,43 @@ func TestTunEngineUDPMatrix(t *testing.T) {
 		peer.waitSink(t, "B", "ob-v6", 3*time.Second)
 		peer.assertSinkAbsent(t, "A6", "ob-v6", 250*time.Millisecond)
 		t.Logf("approved IPv6 UDP target was carried through the pool exit (redirect to sink B)")
+	})
+	t.Run("on-block/direct-peer-reflexive", func(t *testing.T) {
+		// WebRTC sends STUN and media from one source socket to several
+		// destinations and expects the peer to reach the mapping STUN saw. An
+		// unconnected app socket plus a reply from an address it never
+		// contacted exercises that endpoint-independent mapping end to end.
+		app, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+		if err != nil {
+			t.Fatalf("app socket: %v", err)
+		}
+		defer app.Close()
+		_ = app.SetDeadline(time.Now().Add(3 * time.Second))
+		to, err := net.ResolveUDPAddr("udp", matrixFullConeAddr)
+		if err != nil {
+			t.Fatalf("resolve full-cone sink: %v", err)
+		}
+		if _, err := app.WriteToUDP([]byte("fc:probe"), to); err != nil {
+			t.Fatalf("send full-cone probe: %v", err)
+		}
+		peer.waitSink(t, "A2", "fc:probe", 3*time.Second)
+		buf := make([]byte, 2048)
+		n, from, err := app.ReadFromUDP(buf)
+		if err != nil {
+			t.Fatalf("no peer-reflexive reply through the shared mapping: %v", err)
+		}
+		if string(buf[:n]) != "fc:reply" {
+			t.Fatalf("peer-reflexive payload = %q, want fc:reply", buf[:n])
+		}
+		want, err := net.ResolveUDPAddr("udp", matrixPeerSourceAddr)
+		if err != nil {
+			t.Fatalf("resolve reply source: %v", err)
+		}
+		if from.String() != want.String() {
+			t.Fatalf("reply source = %s, want %s", from, want)
+		}
+		peer.assertSinkAbsent(t, "A", "fc:reply", 250*time.Millisecond)
+		t.Logf("peer-reflexive reply from %s reached the app on the STUN mapping", from)
 	})
 
 	// ---- on-block: engine kill drops, counts and never goes direct ----
