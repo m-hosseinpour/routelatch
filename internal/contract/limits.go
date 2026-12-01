@@ -63,9 +63,26 @@ const (
 	// It applies only to egress probes; it is never a read deadline on a user
 	// tunnel, so idle SSH/WebSocket sessions are not cut.
 	ProbeFirstByte = 8 * time.Second
-	// HealthProbeInterval is the automatic transport-probe rotation in
-	// targeted and all-proxy modes. It sends no destination traffic.
+	// HealthProbeInterval is the automatic health sweep in targeted and
+	// all-proxy modes. With an egress target the sweep is egress-first and may
+	// contact only the configured targets; without one it keeps the previous
+	// transport-only rotation.
 	HealthProbeInterval = 10 * time.Minute
+	// HealthReverifyInterval is the minimum age of the last positive egress
+	// sample before an already-healthy exit is checked again. Fresh positive
+	// evidence (a probe or real usage) resets the age.
+	HealthReverifyInterval = 15 * time.Minute
+	// HealthVerificationFailures is the number of consecutive automatic
+	// egress checks that produced no positive evidence before a healthy exit
+	// is demoted to unknown. It is deliberately not a cooling failure: a
+	// destination-side TLS/stream error is not exit-transport evidence. An
+	// attributable exit failure still cools through the existing rules.
+	HealthVerificationFailures = 2
+	// HealthUrgentBatch bounds one fast-replenish batch. Healthy has no cap:
+	// the periodic sweep continues promoting every probeable record and the
+	// 30s loop adds a small batch whenever a non-healthy record is available.
+	// It uses the shared health semaphore, so it cannot add concurrency.
+	HealthUrgentBatch = 4
 	// HealthCycleBudget bounds how long one rotation cycle starts new probes.
 	// Half the interval leaves a full ProbeTimeout for the last in-flight
 	// probe, so a slow cycle cannot overrun and stack the next one.

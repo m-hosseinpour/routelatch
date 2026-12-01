@@ -28,7 +28,23 @@ const (
 	// attempt uses the shared semaphore but can still stop before starting
 	// another chunk once a record is usable again.
 	guardianProbeChunk = 2
+	// healthUrgentBudget bounds one fast-replenish batch. It is deliberately
+	// shorter than the periodic sweep so the 30s loop stays responsive; work
+	// that does not fit is offered again next tick.
+	healthUrgentBudget = 20 * time.Second
+	// healthUrgentProbeTimeoutCap keeps one replenish probe short; the
+	// configured probe timeout may be larger.
+	healthUrgentProbeTimeoutCap = 5 * time.Second
 )
+
+// healthUrgentTimeout is the per-probe timeout for the fast-replenish path.
+func (s *Service) healthUrgentTimeout() time.Duration {
+	timeout := time.Duration(s.Snapshot().Config.Probes.TimeoutMS) * time.Millisecond
+	if timeout <= 0 || timeout > healthUrgentProbeTimeoutCap {
+		timeout = healthUrgentProbeTimeoutCap
+	}
+	return timeout
+}
 
 // guardianAlert is the memory-only zero-usable state. It is never persisted,
 // never changes policy and never closes a connection (docs/contracts.md §2.4,
@@ -299,10 +315,12 @@ func guardianRotate(batch []contract.ProbeRequest, offset int) []contract.ProbeR
 }
 
 // guardianRecoveryBatch builds one honest probe list for the whole probeable
-// pool. Cooling records come first because a successful transport probe clears
-// their cooldown. A sidecar protocol (hysteria2) is never TCP-probed: it is only
-// probed through a configured egress target, and with no target it is left
-// unprobed instead of being falsely cooled (docs/contracts.md §6.1, §6.2).
+// pool. Cooling records come first because a successful egress probe clears
+// their cooldown and can restore healthy directly. With a configured target
+// every probeable record gets one egress probe (targets rotate); without one
+// the previous transport sweep still finds a reachable endpoint. A sidecar
+// protocol (hysteria2) is never TCP-probed: with no target it is left unprobed
+// instead of being falsely cooled (docs/contracts.md §6.1, §6.2).
 func guardianRecoveryBatch(p *pool.Pool, snap contract.Snapshot) []contract.ProbeRequest {
 	var targets []contract.Destination
 	for _, raw := range snap.Config.Probes.Targets {
@@ -317,22 +335,22 @@ func guardianRecoveryBatch(p *pool.Pool, snap contract.Snapshot) []contract.Prob
 		return iCooling && !jCooling
 	})
 	batch := make([]contract.ProbeRequest, 0, len(records))
-	for _, rec := range records {
+	for i, rec := range records {
+		if !probes.Probeable(rec) {
+			continue
+		}
+		if len(targets) > 0 {
+			batch = append(batch, contract.ProbeRequest{
+				Kind: contract.ProbeEgress, Exit: contract.ExitID(rec.ID),
+				Destination: targets[i%len(targets)], Trigger: contract.TriggerRotate,
+				PolicyVersion: snap.State.PolicyVersion,
+			})
+			continue
+		}
 		if probes.TransportProbeable(rec) {
 			batch = append(batch, contract.ProbeRequest{
 				Kind: contract.ProbeTransport, Exit: contract.ExitID(rec.ID),
 				Trigger: contract.TriggerRotate,
-			})
-			continue
-		}
-		if !probes.Probeable(rec) || !rec.Protocol.RequiresSidecar() || len(targets) == 0 {
-			continue
-		}
-		for _, dst := range targets {
-			batch = append(batch, contract.ProbeRequest{
-				Kind: contract.ProbeEgress, Exit: contract.ExitID(rec.ID),
-				Destination: dst, Trigger: contract.TriggerRotate,
-				PolicyVersion: snap.State.PolicyVersion,
 			})
 		}
 	}

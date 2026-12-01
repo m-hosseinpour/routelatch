@@ -43,11 +43,16 @@ RouteLatch never silently falls back to direct for approved traffic.
   automatic exit (bounded, never a direct fallback, never from a manual pin).
 - Health keeps three separate signals: a measured endpoint delay, a "reachable"
   view for an exit whose TCP/TLS endpoint answers, and `healthy` only after an
-  egress proof. The automatic cycle covers unseen and least-recently checked
-  exits first, including records whose last probe produced no usable result, and
-  never TCP-probes a hysteria2 exit whose real endpoint is QUIC/UDP through the
-  sidecar. When no exit is usable, the app keeps sweeping the probeable pool and
-  retries at most once every 60 seconds instead of leaving the pool dead.
+  egress proof. With a configured probe target the automatic cycle is
+  egress-only: it keeps promoting every non-healthy exit (there is no healthy
+  cap), re-verifies healthy exits after 15 minutes, and never TCP-probes a
+  hysteria2 exit whose real endpoint is QUIC/UDP through the sidecar. Without a
+  target it keeps the endpoint-only transport cycle, so healthy can then come
+  only from real use. Two consecutive non-attributable egress checks demote
+  `healthy` to `unknown` (still usable, never a cooldown), and a 30-second fast
+  path adds up to four egress probes whenever a non-healthy exit exists. When no
+  exit is usable, the app keeps sweeping the probeable pool and retries at most
+  once every 60 seconds instead of leaving the pool dead.
 - A durable tray alert while `targeted` or `all-proxy` has no usable exit: an
   amber icon badge, a root menu row, and one persistent desktop notification,
   followed by a single recovery notification when an exit is available again.
@@ -560,7 +565,8 @@ These pool, clear and nested-paging controls shipped in `v1.4.0`.
 When `targeted` or `all-proxy` loses every usable exit, the app records the
 moment, immediately starts a sweep over the whole probeable pool, and then
 retries at most once every 60 seconds (cooling exits first, a rotating start, a
-30-second attempt, and a per-probe timeout of at most 5 seconds). It stops as
+30-second attempt, and a per-probe timeout of at most 5 seconds; a configured
+probe target makes recovery egress-first). It stops as
 soon as one exit is usable again and refreshes the automatic choice through the
 existing hysteresis. It never changes the mode, rules, policy version, listeners
 or running engine, never closes live connections, and never runs in `all-direct`
@@ -862,8 +868,9 @@ connection, and no hidden fallback listener exists.
   `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` so a pool check can
   prove real egress and mark an exit `healthy`. A probe completes a TLS
   handshake with the target name and system roots; it sends no HTTP request and
-  no body, and the name is resolved at the exit, not locally. Each scanned exit
-  therefore contacts those two endpoints. This is a documented, visible default,
+  no body, and the name is resolved at the exit, not locally. Each scanned or
+  re-verified exit therefore contacts those two endpoints; the same targets feed
+  the 15-minute rechecks and the fast promotion path. This is a documented, visible default,
   not a hidden third-party destination: `routelatch config set probes.targets=`
   removes both, and an explicitly empty list stays empty.
 - **Diagnostics propose, never apply.** Only eligible direct failures create

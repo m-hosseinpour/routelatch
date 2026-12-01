@@ -378,7 +378,10 @@ refused» تبدیل شود؛ فقط شواهد مثبت (بایت برگشتی)
 | `empty` | هیچ رکورد usable نیست (همه invalid/unsupported/cooling یا فهرست خالی) |
 
 usable = وضعیت `healthy` یا `unknown` و cooldown منقضی. رکورد cooling تا پایان cooldown
-قابل انتخاب نیست، مگر انتخاب دستی صریح.
+قابل انتخاب نیست، مگر انتخاب دستی صریح. `healthy` ادعای «آخرین شاهد مثبت egress» است:
+دو شکست پیاپی بازبینی خودکارِ غیرقابل‌انتساب (TLS/اولین بایت/EOF پیش از بایت) آن را به
+`unknown` برمی‌گرداند، نه `cooling`؛ رکورد usable می‌ماند و یک شاهد مثبت بعدی healthy را
+برمی‌گرداند (§۵.۳، §۶.۲؛ D57).
 
 **نگهبان صفر-usable (D48).** در `targeted`/`all-proxy` وقتی usable به صفر می‌رسد،
 سرویس یک `since` فقط-حافظه ثبت می‌کند و کل رکوردهای probeable را با batch cooling-first
@@ -748,7 +751,11 @@ drift نشان می‌دهد ولی `applied_at` را پاک نمی‌کند (ت
 
 `health` می‌تواند `transport_latency_ms` و `transport_success_at` را نیز داشته باشد
 (§۶.۲)؛ این دو فقط شاهد endpoint و مبنای نمایش تأخیر/گروه Reachableاند، نه ادعای
-health.
+health. دو فیلد additive دیگر (D57) `last_egress_success_at` (زمان آخرین شاهد مثبت
+egress؛ مبنای بازبینی ۱۵دقیقه‌ای، مستقل از موفقیت transport) و `egress_check_failures`
+(شمارندهٔ شکست‌های پیاپی بازبینی خودکار egress؛ با شاهد مثبت صفر می‌شود) هستند. این دو
+فیلد وضعیت schema را بالا نمی‌برند، با state قدیمی بدون کلید سازگارند و فقط در نوشتن
+بعدی ظاهر می‌شوند.
 
 فیلدهای secret (UUID/password، URL منبع) در همین فایل `0600` هستند و در هیچ خروجی
 CLI/JSON/لاگ بازتولید نمی‌شوند. `status` فهرست همیشه `dedupe_key` را کوتاه (۸ کاراکتر
@@ -1076,6 +1083,8 @@ exit جدا هستند. `RecordID` از `DedupeKey` مشتق می‌شود و ب
 | هر (به‌جز `invalid`) | `unsupported` | engine نتوانست رکورد را به exit بسازد؛ `StatusReason = engine_record_rejected` |
 | جدید | `invalid` | دادهٔ اتصال قابل نرمال‌سازی/اعتبارسنجی نیست |
 | `unknown` | `healthy` | شاهد مثبت egress: بایت برگشتی در استفادهٔ واقعی یا probe هدف‌دار |
+| `healthy` | `unknown` | دو شکست پیاپی بازبینی خودکار egress بدون شاهد مثبت و غیرقابل‌انتساب (TLS/اولین بایت/EOF)؛ usable می‌ماند و cooldown ندارد (D57) |
+| `unknown` | `unknown` | promotion ناموفق `egress_check_failures` را بالا می‌برد؛ با شاهد مثبت بعدی صفر و به `healthy` می‌رود |
 | `unknown`/`healthy` | `cooling` | خطای transport قابل انتساب؛ `cooldown_until` تنظیم می‌شود |
 | `cooling` | `unknown` | probe transport موفق؛ cooldown برداشته می‌شود ولی healthy ادعا نمی‌شود |
 | `cooling` | `healthy` | شاهد مثبت egress؛ شمارندهٔ شکست صفر |
@@ -1275,7 +1284,9 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 بدنه یا دادهٔ برنامه فرستاده نمی‌شود. scheme ناشناخته، پورت ۰، target بدشکل و IP
 نامشخص رد می‌شوند. hostname بدون resolve محلی به exit داده می‌شود؛ RouteLatch فقط
 نام سرور exit را برای dial خودش resolve می‌کند. بدون target، scan/rotation فقط
-شاهد transport و گروه Reachable می‌سازد و Healthy از شواهد استفادهٔ واقعی می‌آید.
+شاهد transport و گروه Reachable می‌سازد و Healthy از شواهد استفادهٔ واقعی می‌آید؛
+پس بدون target هیچ promotion خودکار healthy وجود ندارد و تعداد healthy قابل‌ساخت
+خودکار نیست. با target، sweep خودکار egress-only است (پایین، D57).
 
 پیکربندی پیش‌فرض دو target فعال دارد: `tls://cloudflare.com:443` و
 `tls://www.gstatic.com:443`. این‌ها مقصد ثالث پیش‌فرض، اما مستند و قابل‌حذف‌اند؛
@@ -1286,6 +1297,27 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 هرگز مقصد ثالث اختراع نمی‌کند» را آگاهانه به «مقصد پیش‌فرض مستند، قابل‌مشاهده،
 فقط handshake و قابل‌حذف» تغییر می‌دهد.
 
+**مدیریت healthy بدون سقف (D57).** هیچ سقف/رزرو عددی برای healthy وجود ندارد: هر exit
+با شاهد مثبت egress در healthy می‌ماند و sweep خودکار همهٔ رکوردهای probeable غیرhealthy
+را (در حد بودجهٔ هر چرخه) promote می‌کند. در هر تیک ۳۰ثانیه‌ای، اگر رکورد غیرhealthy
+وجود داشته باشد، مسیر سریع حداکثر ۴ egress probe با بودجهٔ ۲۰s و timeout
+`min(config, 5s)` اجرا می‌کند؛ یک exit حداکثر هر ۶۰s در این مسیر تلاش می‌شود و پس از
+دو شکست بازبینی، حداکثر هر ۱۵ دقیقه. این مسیر فقط با target و در targeted/all-proxy
+اجرا می‌شود و هیچ mode/rule/`PolicyVersion`/listener/engine/اتصال زنده‌ای را تغییر
+نمی‌دهد. تعریف `healthy`/`degraded`/`empty` و اولویت healthy در انتخاب خودکار
+دست‌نخورده است.
+
+**بازبینی و تنزل (D57).** تازگی با `LastEgressSuccessAt` سنجیده می‌شود، نه با موفقیت
+transport. healthyی که شاهد مثبت آن از ۱۵ دقیقه قدیمی‌تر است دوباره egress-probe می‌شود
+(در حد batch؛ pool بزرگ‌تر از batch قدیمی‌ترین‌ها را دور می‌زند و تازگی best-effort است).
+شکست خودکار egress با `tls_failure`، timeout اولین بایت یا `destination_unconfirmed`
+(EOF پیش از بایت) **قابل‌انتساب به exit نیست** و cooling نمی‌سازد؛ اما چون شاهد مثبت
+egress تولید نکرده، `egress_check_failures` را بالا می‌برد و پس از ۲ شکست پیاپی
+`healthy` را به `unknown` می‌برد. رکورد usable می‌ماند، cooldown ندارد و با یک شاهد
+مثبت بعدی healthy می‌شود. شکست قابل‌انتساب (exit_unreachable/handshake_rejected/timeout
+فاز dial) همچنان cooling می‌سازد. probe دستی/rerank با شکست غیرقابل‌انتساب تنزل
+نمی‌دهد؛ فقط مسیر خودکار rotation.
+
 **نسخهٔ سیاست probe دستی (D56).** probe دستی (`pool test`/`pool.scan` با trigger manual) exit را
 صریح pin می‌کند و نسخهٔ سیاست را هنگام dial از سیاست جاری می‌گیرد، نه از snapshot ابتدای صفحه؛
 بنابراین تغییر mode در میانهٔ یک scan بقیهٔ probeهای همان صفحه را stale/canceled نمی‌کند. fence
@@ -1294,14 +1326,17 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 سازگار/audit-only (مثل `pool select`) می‌تواند dial را نگه دارد. نتیجهٔ ردشده
 canceled/بدون‌شاهد می‌ماند. rotation و مسیرهای خودکار نسخهٔ batch خود را نگه می‌دارند.
 
-**ترتیب پوشش rotation (۲۰۲۶-۱۱-۳۰).** ترتیب batch علاوه بر شاهد اعمال‌شده، زمان
-آخرین تلاش واقعی probe را هم می‌بیند؛ این زمان فقط در حافظه نگه داشته می‌شود و با
-رکوردهای حذف‌شده هرس می‌شود. یک probe که شروع شده ولی نتیجهٔ آن canceled،
-غیرقابل‌انتساب یا unconfirmed است هیچ healthی نمی‌نویسد، ولی همچنان رکورد را از سر
-batch عقب می‌برد؛ بنابراین یک رکورد نمی‌تواند batch را برای همیشه اشغال کند. در
-انتخاب transport، رکورد `RequiresSidecar` (hysteria2) کنار گذاشته می‌شود و تنها
-اگر target تعریف شده باشد با egress پوشش می‌یابد. این ترتیب یک property زمان‌بندی
-است، نه شاهد سلامت یا مجوز cooling.
+**ترتیب پوشش sweep (۲۰۲۶-۱۱-۳۰؛ ترکیب egress در ۲۰۲۶-۱۲-۰۱).** با target، صف
+egress شامل healthyهای کهنه و همهٔ رکوردهای non-healthy است؛ healthy تازه کنار
+گذاشته می‌شود. ترتیب «بدون شاهد، سپس قدیمی‌ترین شاهد egress، سپس آخرین تلاش واقعی»
+است و هر request یک target چرخشی می‌گیرد، بنابراین promotion و بازبینی سهم یکسانی
+دارند و یک target خاص کل صف را نمی‌گیرد. بدون target، صف transport همان ترتیب قبلی
+(بدون شاهد، سپس قدیمی‌ترین شاهد/تلاش) را دارد و رکورد `RequiresSidecar`
+(hysteria2) کنار گذاشته می‌شود چون endpoint TCP صادقانه ندارد. زمان آخرین تلاش
+فقط در حافظه نگه داشته می‌شود و با رکوردهای حذف‌شده هرس می‌شود. یک probe که شروع شده
+ولی نتیجهٔ آن canceled است هیچ healthی نمی‌نویسد ولی همچنان رکورد را از سر batch عقب
+می‌برد؛ نتیجهٔ غیرقابل‌انتساب در حالت خودکار egress همان `egress_check_failures` را
+بالا می‌برد (بالا). این ترتیب یک property زمان‌بندی است، نه شاهد سلامت یا مجوز cooling.
 
 ### ۶.۲ انتساب شواهد
 
@@ -1312,9 +1347,15 @@ batch عقب می‌برد؛ بنابراین یک رکورد نمی‌توان�
   تأخیر واقعی exit از همین RTT می‌آید. شکست انتسابی transport شواهد endpoint قبلی
   را پاک می‌کند؛ موفقیت transport هرگز Healthy نمی‌سازد. برای egress، handshake
   کامل TLS معادل بایت برگشتی است؛ handshake دریافت‌شده اما ناموفق
-  (`tls_failure`) و timeout قابل انتساب به exit نیستند و health را تغییر نمی‌دهند.
+  (`tls_failure`) و timeout قابل انتساب به exit نیستند و cooling نمی‌سازند.
 - **منفی قابل انتساب:** `exit_unreachable`، `handshake_rejected` و `timeout` فاز dial.
   این‌ها cooling می‌سازند.
+- **بازبینی خودکار egress (D57):** `tls_failure`، timeout اولین بایت و
+  `destination_unconfirmed` (EOF پیش از بایت) در trigger خودکار rotation شاهد مثبت
+  تولید نمی‌کنند؛ `egress_check_failures` را بالا می‌برند و پس از ۲ شکست پیاپی
+  `healthy` را به `unknown` می‌برند، بدون cooldown و بدون خارج‌کردن از usable. شکست
+  قابل‌انتساب همان قاعدهٔ cooling را دارد. probe دستی/rerank و canceled/local_outage/
+  refused/DNS/internal این شمارنده را تغییر نمی‌دهند.
 - **نمونهٔ pre-byte یک CONNECT:** اگر exit پس از proof و پیش از اولین بایت مقصد تونل را
   ببندد، یک نمونهٔ شکست برای همان exit ثبت می‌شود (kind `destination_unconfirmed`) و
   cooling می‌سازد. این «exit نتوانست تونل را تا بایت اول نگه دارد» است، نه «مقصد
@@ -1336,8 +1377,8 @@ batch عقب می‌برد؛ بنابراین یک رکورد نمی‌توان�
 
 | حالت | probe خودکار | دستی |
 | --- | --- | --- |
-| هدفمند | transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure)؛ در usable=0 نگهبان D48 فوراً و سپس هر ۶۰s sweep می‌کند و تا recovery، rotation عادی اجرا نمی‌شود؛ egress فقط با trigger صریح/rerank | `diagnose`/`recheck` و `pool test` مجاز؛ `pool.scan` با trigger manual اجرا می‌شود و رکورد sidecar بدون target را `skipped` می‌شمارد |
-| همه از پروکسی | transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure)؛ همان نگهبان D48 در usable=0؛ egress فقط با trigger صریح/rerank | `pool test` و `pool.scan` (manual) مجاز؛ `diagnose`/`recheck` با `policy_denied` رد می‌شوند و پیشنهادی ساخته نمی‌شود |
+| هدفمند | با target: sweep egress خودکار (۱۰ دقیقه، حداکثر ۱۰۰، بازبینی ۱۵دقیقه‌ای، promotion بدون سقف) + مسیر سریع حداکثر ۴تایی در هر ۳۰s؛ بدون target: transport (startup + چرخهٔ ۱۰ دقیقه‌ای + after-failure). در usable=0 نگهبان D48 فوراً و سپس هر ۶۰s (با target egress-first) و تا recovery sweep عادی skip می‌شود. egress/rerank دستی همچنان مجاز | `diagnose`/`recheck` و `pool test` مجاز؛ `pool.scan` با trigger manual اجرا می‌شود و رکورد sidecar بدون target را `skipped` می‌شمارد |
+| همه از پروکسی | همان مسیر خودکار targeted (با target egress-first، بدون target transport، مسیر سریع و نگهبان D48) | `pool test` و `pool.scan` (manual) مجاز؛ `diagnose`/`recheck` با `policy_denied` رد می‌شوند و پیشنهادی ساخته نمی‌شود |
 | همه مستقیم | هیچ probe خودکار (نه pool، نه تشخیص، نه نگهبان D48)؛ health با تاریخ کهنه نمایش داده می‌شود | `pool test` و `pool.scan` با trigger دستی در همین حالت هم اجرا می‌شوند و هیچ سطح هشدار قابل‌نمایشی برای «ترافیک از pool می‌رود» وجود ندارد؛ تشخیص دستی و پیشنهاد ممنوع (`policy_denied`) |
 | متوقف | probe و worker و نگهبان وجود ندارد؛ listenerها بسته‌اند | management socket پاسخ می‌دهد: `status`/`rules list`/`pool list` exit `0` با `mode=stopped`؛ `env`/`exec` و `pool test` → exit `3`؛ خروج از stopped فقط با process جدید |
 
@@ -1384,15 +1425,18 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | حد اقامت | ۵ دقیقه | بین دو سوییچ |
 | deadline probe | ۲۰s کل، ۸s انتظار اولین بایت/handshake | dial ≤۱۰s + first byte ≤۸s |
 | سقف `pool test` | ۲۰ exit در هر فراخوانی | deadline سوکت متناسب با تعداد؛ partial مجاز |
-| batch چرخهٔ خودکار | ۱۰۰ exit | unseen-first، سپس قدیمی‌ترین شاهد و آخرین تلاش واقعی |
+| batch چرخهٔ خودکار | ۱۰۰ exit | با target egress-only و healthy تازه skip؛ بدون target transport؛ unseen/قدیمی‌ترین شاهد سپس آخرین تلاش |
 | بودجهٔ چرخهٔ خودکار | ۵ دقیقه | فقط شروع probe تازه را می‌بندد؛ باقی‌مانده دست‌نخورده برای چرخهٔ بعد |
 | هم‌زمانی چرخه | ۲ (همان healthSem) | استخر کارگر محدود؛ چرخه بعدی روی قبلی سوار نمی‌شود |
-| نگهبان usable=0 (D48) | sweep فوری، سپس حداکثر هر ۶۰s | فقط targeted/all-proxy؛ توقف بین chunk دوتایی به‌محض usable>0؛ تا recovery rotation عادی skip؛ انتخاب خودکار فقط روی recovery/bootstrap/exit فعلیِ نامعتبر تازه می‌شود، نه هر تیک |
+| بازبینی healthy | شاهد مثبت egress قدیمی‌تر از ۱۵ دقیقه | تازگی از `LastEgressSuccessAt`؛ در حد batch، قدیمی‌ترها اول (best-effort برای pool بزرگ) |
+| تنزل بازبینی | ۲ شکست پیاپی غیرقابل‌انتساب | `healthy` → `unknown` (نه cooling)؛ usable می‌ماند؛ شاهد مثبت بعدی healthy |
+| مسیر سریع replenish | هر ۳۰s، حداکثر ۴ egress، بودجهٔ ۲۰s | بدون سقف healthy؛ فقط با target و targeted/all-proxy؛ هر exit حداکثر هر ۶۰s و پس از ۲ شکست حداکثر هر ۱۵ دقیقه |
+| timeout مسیر سریع | min(config, ۵s) | پاسخ سریع؛ همان healthSem |
+| نگهبان usable=0 (D48) | sweep فوری، سپس حداکثر هر ۶۰s | فقط targeted/all-proxy؛ با target egress-first؛ توقف بین chunk دوتایی به‌محض usable>0؛ تا recovery rotation عادی skip؛ انتخاب خودکار فقط روی recovery/bootstrap/exit فعلیِ نامعتبر تازه می‌شود، نه هر تیک |
 | بودجهٔ تلاش نگهبان | ۳۰s | sweep کامل probeable، cooling-first با شروع چرخشی؛ باقی‌مانده در تلاش بعد |
 | timeout probe نگهبان | min(config, ۵s) | پاسخ سریع برای recovery؛ همان healthSem |
 | `pool.scan` | batch ۱۰۰ exit، بودجهٔ ۸ دقیقه در هر فراخوانی | cursor تا `next=-1`؛ deadline مدیریتی ۱۰ دقیقه؛ `skipped` برای رکورد غیرقابل‌تأیید |
-| سهم egress در batch | حداکثر نیمی، یک slot برای هر target | در cutoff با transport درهم می‌آید |
-| فاصلهٔ transport probe خودکار | ۱۰ دقیقه | فقط در targeted/all-proxy؛ بدون ترافیک مقصد |
+| فاصلهٔ sweep خودکار | ۱۰ دقیقه | فقط targeted/all-proxy؛ با target egress-only، بدون target transport |
 | هم‌زمانی probe | health ۲، diagnostic ۱، صف ۳۲ | سقف منابع |
 | نمونه/نگهداری | ۲۰۰ نمونه، ۷ روز (ring حافظه‌ای) | — |
 | پیشنهاد | ۳۰ روز (TTL حافظه؛ persist نمی‌شود) | — |
@@ -1400,9 +1444,10 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 **نگهداری نمونه.** تاریخ نمونه‌ها (۲۰۰ نمونه و ۷ روز برای هر exit) یک ring حافظه‌ای
 محدود در prober است و هرگز در `state.json` نوشته نمی‌شود. آنچه persist می‌شود خلاصهٔ
 `ExitHealth` است (وضعیت، EWMA، شمارنده‌ها، cooldown و آخرین kind)؛ پس از restart همان
-خلاصه بارگذاری می‌شود و نمونه‌های خام از دست می‌روند. سلامت پس از restart از probeهای
-transport و شواهد واقعی egress دوباره یاد گرفته می‌شود و هیچ healthyای از ring قدیمی
-ادعا نمی‌شود. `HealthSamplesPerExit` و `HealthRetention` همین ring را می‌بندند، نه فایل
+خلاصه بارگذاری می‌شود و نمونه‌های خام از دست می‌روند. سلامت پس از restart از sweep
+egress (با target) یا transport (بدون target) و شواهد واقعی دوباره یاد گرفته می‌شود و
+هیچ healthyای از ring قدیمی ادعا نمی‌شود. `last_egress_success_at` و
+`egress_check_failures` هم بخشی از همین خلاصهٔ persistشده‌اند. `HealthSamplesPerExit` و `HealthRetention` همین ring را می‌بندند، نه فایل
 state. پیشنهادها و شواهدشان هم فقط در حافظه‌اند: TTL ۳۰ روزه یک سقف حافظه برای سرویس
 زنده است و restart هیچ پیشنهاد یا شاهدی را بازنمی‌گرداند (D21).
 
@@ -1488,7 +1533,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
 | `rules set-kind <id> <exact\|suffix>` | `rule{...}, normalized, closed` | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
-| `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{...}}], counts, truncated` | 0، 3 | «pool» |
+| `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{exit,status,last_success_at,last_egress_success_at,last_failure_at,consecutive_failures,ewma_latency_ms,samples,egress_check_failures,transport_latency_ms,transport_success_at,cooldown_until,last_failure_kind}}], counts, truncated` | 0، 3 | «pool» |
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |

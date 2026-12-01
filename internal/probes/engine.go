@@ -104,6 +104,7 @@ type Engine struct {
 	cond       *sync.Cond
 	lastRotate time.Time
 	rotations  uint64
+	urgent     uint64
 	lastProbe  map[string]time.Time
 	inflight   map[string]bool
 	// attempts remembers when a health probe last actually started for an
@@ -424,24 +425,20 @@ func (e *Engine) CancelQueued(ctx context.Context) (int, error) {
 	return canceled, nil
 }
 
-// Rotate returns the next automatic transport batch when the interval elapsed.
-// Unseen and least-recently checked exits come first, so a newly imported item
-// is checked within one or two cycles and a large pool is covered round-robin
-// without a cursor that can skip records after a health change. It returns
-// nothing outside targeted/all-proxy modes, so all-direct and stopped never
-// generate background activity; it still prunes stale attempt ids there.
+// Rotate returns the next automatic health batch when the interval elapsed.
+// With configured egress targets it is egress-only: fresh healthy exits are
+// skipped, stale healthy exits and non-healthy candidates are ordered by oldest
+// positive evidence (then last attempt), so promotion and re-verification share
+// one fair round-robin without a cursor. Without a target it keeps the previous
+// transport rotation, which can prove reachability but never healthy. Unseen and
+// least-recently checked exits come first in both paths. It returns nothing
+// outside targeted/all-proxy modes, so all-direct and stopped never generate
+// background activity; it still prunes stale attempt ids there.
 func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 	// Prune before the mode gate: manual pool test/scan also records attempts,
 	// so all-direct/stopped must not accumulate ids for records that left the
 	// pool even though rotation itself never runs there.
-	var (
-		records  []contract.Record
-		attempts map[contract.ExitID]time.Time
-	)
-	if e.opts.AllRecords != nil {
-		records = e.opts.AllRecords()
-		attempts = e.attemptTimes(records)
-	}
+	records, attempts := e.recordsAndAttempts()
 	mode := e.mode()
 	if mode != contract.ModeTargeted && mode != contract.ModeProxyAll {
 		return nil
@@ -454,10 +451,210 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 		e.mu.Unlock()
 		return nil
 	}
-	e.lastRotate = now
-	e.rotations++
-	rotation := e.rotations
+	rotation := e.rotations + 1
 	e.mu.Unlock()
+	targets := e.validTargets()
+	var batch []contract.ProbeRequest
+	if len(targets) > 0 {
+		candidates := e.egressCandidates(records, attempts, now, false)
+		batch = e.egressBatch(candidates, targets, rotation, e.opts.RotationBatch)
+	} else {
+		batch = e.transportBatch(records, attempts, e.opts.RotationBatch)
+	}
+	if len(batch) > 0 {
+		// Advance the sweep clock only when there was work. An empty sweep
+		// (every healthy exit is fresh) is re-evaluated on the next tick, so a
+		// newly imported record does not wait a full interval.
+		e.mu.Lock()
+		e.lastRotate = now
+		e.rotations = rotation
+		e.mu.Unlock()
+	}
+	return batch
+}
+
+// Replenish is the fast promotion path and has no healthy cap: whenever a
+// probeable record is not healthy, it returns a small egress batch immediately
+// instead of waiting for the next ten-minute sweep. Rotate keeps the larger
+// sweep and re-verifies stale healthy exits. A non-healthy record that was
+// attempted within the base cooldown is skipped so a permanently broken exit
+// cannot consume a replenish slot on every tick. It only runs in
+// targeted/all-proxy with at least one configured egress target; without a
+// target no automatic probe can create healthy evidence.
+func (e *Engine) Replenish(now time.Time) []contract.ProbeRequest {
+	records, attempts := e.recordsAndAttempts()
+	mode := e.mode()
+	if mode != contract.ModeTargeted && mode != contract.ModeProxyAll {
+		return nil
+	}
+	targets := e.validTargets()
+	if len(targets) == 0 || len(records) == 0 {
+		return nil
+	}
+	probeableCount, healthy := 0, 0
+	for _, rec := range records {
+		if !probeable(rec) {
+			continue
+		}
+		probeableCount++
+		if e.effectiveHealthy(rec) {
+			healthy++
+		}
+	}
+	if healthy >= probeableCount {
+		return nil
+	}
+	e.mu.Lock()
+	e.urgent++
+	seq := e.urgent
+	e.mu.Unlock()
+	candidates := e.egressCandidates(records, attempts, now, true)
+	ready := candidates[:0]
+	for _, candidate := range candidates {
+		id := contract.ExitID(candidate.rec.ID)
+		at := attempts[id]
+		if !at.IsZero() && now.Sub(at) < contract.ProbeCooldownBase {
+			continue
+		}
+		// A record that failed enough automatic egress checks is retried by
+		// the slower sweep first; the fast path backs off for the recheck
+		// interval instead of contacting the target through it every minute.
+		if e.opts.Health != nil {
+			if h, ok := e.opts.Health(id); ok && h.EgressCheckFailures >= contract.HealthVerificationFailures &&
+				!at.IsZero() && now.Sub(at) < contract.HealthReverifyInterval {
+				continue
+			}
+		}
+		ready = append(ready, candidate)
+	}
+	return e.egressBatch(ready, targets, seq, contract.HealthUrgentBatch)
+}
+
+func (e *Engine) recordsAndAttempts() ([]contract.Record, map[contract.ExitID]time.Time) {
+	if e.opts.AllRecords == nil {
+		return nil, nil
+	}
+	records := e.opts.AllRecords()
+	return records, e.attemptTimes(records)
+}
+
+func (e *Engine) validTargets() []contract.Destination {
+	targets := make([]contract.Destination, 0, len(e.opts.Targets))
+	for _, rawTarget := range e.opts.Targets {
+		if dst, ok := ParseTarget(rawTarget); ok {
+			targets = append(targets, dst)
+		}
+	}
+	return targets
+}
+
+// effectiveHealthy treats the health row as authoritative when it exists: an
+// expired cooling row or a demoted egress check is not healthy even when the
+// persisted record status has not been normalized yet.
+func (e *Engine) effectiveHealthy(rec contract.Record) bool {
+	id := contract.ExitID(rec.ID)
+	if e.opts.Health != nil {
+		if h, ok := e.opts.Health(id); ok {
+			return h.Status == contract.HealthHealthy
+		}
+	}
+	return rec.Status == contract.RecordHealthy
+}
+
+// egressCandidate is one exit due for an egress probe. last is its most recent
+// applicable evidence or attempt; zero means never seen and sorts first.
+type egressCandidate struct {
+	rec  contract.Record
+	last time.Time
+}
+
+// egressCandidates builds the fair egress queue. unstableOnly skips healthy
+// exits entirely (the urgent replenish path); otherwise a healthy exit is kept
+// only when its last positive egress sample is older than HealthReverifyInterval.
+func (e *Engine) egressCandidates(records []contract.Record, attempts map[contract.ExitID]time.Time, now time.Time, unstableOnly bool) []egressCandidate {
+	candidates := make([]egressCandidate, 0, len(records))
+	for _, rec := range records {
+		if !probeable(rec) {
+			continue
+		}
+		id := contract.ExitID(rec.ID)
+		var h contract.ExitHealth
+		if e.opts.Health != nil {
+			h, _ = e.opts.Health(id)
+		}
+		healthy := e.effectiveHealthy(rec)
+		if healthy {
+			if unstableOnly {
+				continue
+			}
+			if !h.LastEgressSuccessAt.IsZero() && now.Sub(h.LastEgressSuccessAt) < contract.HealthReverifyInterval {
+				continue
+			}
+		}
+		last := h.LastEgressSuccessAt
+		if !healthy && h.LastFailureAt.After(last) {
+			last = h.LastFailureAt
+		}
+		// An attempt that produced no applicable evidence still advances the
+		// record, so a non-attributable or canceled result cannot pin it to the
+		// front of every batch while later records are never reached.
+		if at := attempts[id]; at.After(last) {
+			last = at
+		}
+		candidates = append(candidates, egressCandidate{rec: rec, last: last})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		aSeen, bSeen := !a.last.IsZero(), !b.last.IsZero()
+		if aSeen != bSeen {
+			return !aSeen
+		}
+		if !a.last.Equal(b.last) {
+			return a.last.Before(b.last)
+		}
+		if a.rec.Order != b.rec.Order {
+			return a.rec.Order < b.rec.Order
+		}
+		return a.rec.ID < b.rec.ID
+	})
+	return candidates
+}
+
+// egressBatch turns candidates into one egress request each, rotating the
+// target so neither configured target monopolizes the queue. limit <= 0 means
+// the full rotation batch.
+func (e *Engine) egressBatch(candidates []egressCandidate, targets []contract.Destination, seq uint64, limit int) []contract.ProbeRequest {
+	if len(candidates) == 0 || len(targets) == 0 {
+		return nil
+	}
+	if limit <= 0 || limit > e.opts.RotationBatch {
+		limit = e.opts.RotationBatch
+	}
+	if limit > len(candidates) {
+		limit = len(candidates)
+	}
+	version := contract.PolicyVersion(0)
+	if e.opts.PolicyVersion != nil {
+		version = e.opts.PolicyVersion()
+	}
+	start := int(seq % uint64(len(targets)))
+	batch := make([]contract.ProbeRequest, 0, limit)
+	for i := 0; i < limit; i++ {
+		// Name the exit explicitly so a probe never moves the user's automatic
+		// selection through the shared DialPool selector.
+		batch = append(batch, contract.ProbeRequest{
+			Kind: contract.ProbeEgress, Trigger: contract.TriggerRotate,
+			Exit:          contract.ExitID(candidates[i].rec.ID),
+			Destination:   targets[(start+i)%len(targets)],
+			PolicyVersion: version,
+		})
+	}
+	return batch
+}
+
+// transportBatch is the no-target path. It measures only the exit endpoint;
+// its success is reachability evidence, never healthy (docs/contracts.md §6.2).
+func (e *Engine) transportBatch(records []contract.Record, attempts map[contract.ExitID]time.Time, limit int) []contract.ProbeRequest {
 	type candidate struct {
 		rec  contract.Record
 		last time.Time
@@ -476,9 +673,6 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 				}
 			}
 		}
-		// An attempt that produced no applicable evidence still advances the
-		// record, so a non-attributable or canceled result cannot pin it to the
-		// front of every batch while later records are never reached.
 		if at := attempts[contract.ExitID(rec.ID)]; at.After(last) {
 			last = at
 		}
@@ -498,36 +692,14 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 		}
 		return a.rec.ID < b.rec.ID
 	})
-
-	var batch []contract.ProbeRequest
-	validTargets := make([]contract.Destination, 0, len(e.opts.Targets))
-	for _, rawTarget := range e.opts.Targets {
-		if dst, ok := ParseTarget(rawTarget); ok {
-			validTargets = append(validTargets, dst)
-		}
+	if limit <= 0 {
+		limit = e.opts.RotationBatch
 	}
-	// Configured egress targets get one slot each per cycle, but egress may
-	// never take more than half the batch (and never the last transport slot).
-	// When targets outnumber the cap, the starting target rotates per cycle so
-	// none is starved.
-	egressSlots := len(validTargets)
-	if maxEgress := e.opts.RotationBatch / 2; egressSlots > maxEgress {
-		egressSlots = maxEgress
-	}
-	if egressSlots >= e.opts.RotationBatch {
-		egressSlots = e.opts.RotationBatch - 1
-	}
-	if egressSlots < 0 {
-		egressSlots = 0
-	}
-	transportLimit := e.opts.RotationBatch - egressSlots
-	if transportLimit < 1 {
-		transportLimit = 1
-	}
-	for i := 0; i < len(candidates) && len(batch) < transportLimit; i++ {
+	batch := make([]contract.ProbeRequest, 0, limit)
+	for i := 0; i < len(candidates) && len(batch) < limit; i++ {
 		// A sidecar protocol (hysteria2) is reached over QUIC/UDP; a TCP
 		// transport probe would falsely report it unreachable and cool it. Its
-		// honest automatic evidence is the egress probe below.
+		// honest automatic evidence is an egress probe.
 		if !transportProbeable(candidates[i].rec) {
 			continue
 		}
@@ -535,31 +707,6 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 			Kind: contract.ProbeTransport, Exit: contract.ExitID(candidates[i].rec.ID),
 			Trigger: contract.TriggerRotate,
 		})
-	}
-	// Egress rotation runs only when the user configured a target; RouteLatch
-	// never invents a third-party destination (§6.1).
-	if len(candidates) > 0 && len(validTargets) > 0 {
-		version := contract.PolicyVersion(0)
-		if e.opts.PolicyVersion != nil {
-			version = e.opts.PolicyVersion()
-		}
-		start := 0
-		if len(validTargets) > egressSlots {
-			start = int(rotation % uint64(len(validTargets)))
-		}
-		for i := 0; i < egressSlots; i++ {
-			if len(batch) >= e.opts.RotationBatch {
-				break
-			}
-			dst := validTargets[(start+i)%len(validTargets)]
-			// Name the exit explicitly so a probe never moves the user's
-			// automatic selection through the shared DialPool selector.
-			exit := contract.ExitID(candidates[i%len(candidates)].rec.ID)
-			batch = append(batch, contract.ProbeRequest{
-				Kind: contract.ProbeEgress, Trigger: contract.TriggerRotate, Exit: exit,
-				Destination: dst, PolicyVersion: version,
-			})
-		}
 	}
 	return batch
 }

@@ -140,6 +140,88 @@ func TestEWMAAndAttribution(t *testing.T) {
 	}
 }
 
+// TestEgressVerificationDemotesAfterTwoFailedChecks pins the new freshness
+// policy: a healthy exit keeps its claim through one failed automatic egress
+// check, is demoted to unknown (not cooling) after two, stays usable, and a
+// positive sample restores healthy. Manual probes never demote.
+func TestEgressVerificationDemotesAfterTwoFailedChecks(t *testing.T) {
+	now := t0()
+	st := &contract.State{Records: []contract.Record{record("x-a", 0, contract.RecordUnknown)}}
+	RecordUsage(st, "x-a", 120*time.Millisecond, now)
+	h := st.Health[0]
+	if h.Status != contract.HealthHealthy || !h.LastEgressSuccessAt.Equal(now) || h.EgressCheckFailures != 0 {
+		t.Fatalf("positive sample health = %+v", h)
+	}
+
+	failed := contract.ProbeResult{
+		Exit: "x-a", Kind: contract.ProbeEgress, Trigger: contract.TriggerRotate,
+		Outcome: contract.OutcomeTLSFailure, Failure: contract.TLSFailure,
+	}
+	ApplyProbe(st, failed, now.Add(time.Minute))
+	if st.Health[0].Status != contract.HealthHealthy || st.Health[0].EgressCheckFailures != 1 {
+		t.Fatalf("one failed check = %+v, want healthy with one failure", st.Health[0])
+	}
+	ApplyProbe(st, failed, now.Add(2*time.Minute))
+	h = st.Health[0]
+	if h.Status != contract.HealthUnknown || h.EgressCheckFailures != contract.HealthVerificationFailures {
+		t.Fatalf("two failed checks = %+v, want unknown at the threshold", h)
+	}
+	if !h.CooldownUntil.IsZero() || st.Records[0].Status != contract.RecordUnknown {
+		t.Fatalf("demotion created a cooldown: health=%+v record=%s", h, st.Records[0].Status)
+	}
+	if !Build(*st, now.Add(2*time.Minute)).Usable("x-a") {
+		t.Fatal("a demoted exit must stay usable and promotable")
+	}
+	ApplyProbe(st, failed, now.Add(3*time.Minute))
+	if st.Health[0].EgressCheckFailures != contract.HealthVerificationFailures {
+		t.Fatalf("failure counter exceeded the threshold: %+v", st.Health[0])
+	}
+
+	// A manual check may promote but never demotes.
+	st2 := &contract.State{Records: []contract.Record{record("x-b", 0, contract.RecordHealthy)}}
+	st2.Health = []contract.ExitHealth{{Exit: "x-b", Status: contract.HealthHealthy}}
+	for i := 0; i < 3; i++ {
+		ApplyProbe(st2, contract.ProbeResult{
+			Exit: "x-b", Kind: contract.ProbeEgress, Trigger: contract.TriggerManual,
+			Outcome: contract.OutcomeTLSFailure, Failure: contract.TLSFailure,
+		}, now.Add(time.Duration(i)*time.Minute))
+	}
+	if st2.Health[0].Status != contract.HealthHealthy || st2.Health[0].EgressCheckFailures != 0 {
+		t.Fatalf("manual checks changed health: %+v", st2.Health[0])
+	}
+
+	// An attributable egress failure still cools through the transport rules.
+	st3 := &contract.State{Records: []contract.Record{record("x-c", 0, contract.RecordHealthy)}}
+	st3.Health = []contract.ExitHealth{{Exit: "x-c", Status: contract.HealthHealthy}}
+	ApplyProbe(st3, contract.ProbeResult{
+		Exit: "x-c", Kind: contract.ProbeEgress, Trigger: contract.TriggerRotate,
+		Outcome: contract.OutcomeRefused, Failure: contract.ExitUnreachable,
+		Attribution: contract.ProbeAttributionExit,
+	}, now)
+	if st3.Health[0].Status != contract.HealthCooling || st3.Health[0].EgressCheckFailures != 0 {
+		t.Fatalf("attributable egress failure = %+v, want cooling", st3.Health[0])
+	}
+
+	// Transport success refreshes endpoint evidence but not egress freshness.
+	st4 := &contract.State{Records: []contract.Record{record("x-d", 0, contract.RecordUnknown)}}
+	ApplyProbe(st4, contract.ProbeResult{
+		Exit: "x-d", Kind: contract.ProbeTransport, Trigger: contract.TriggerRotate,
+		Outcome: contract.OutcomeSuccess,
+	}, now)
+	if !st4.Health[0].LastEgressSuccessAt.IsZero() || st4.Health[0].Status != contract.HealthUnknown {
+		t.Fatalf("transport success wrote egress freshness: %+v", st4.Health[0])
+	}
+
+	// A later positive egress sample restores healthy and clears the counter.
+	ApplyProbe(st, contract.ProbeResult{
+		Exit: "x-a", Kind: contract.ProbeEgress, Trigger: contract.TriggerRotate,
+		Outcome: contract.OutcomeSuccess, BytesDown: 1, Attribution: contract.ProbeAttributionExit,
+	}, now.Add(4*time.Minute))
+	if st.Health[0].Status != contract.HealthHealthy || st.Health[0].EgressCheckFailures != 0 {
+		t.Fatalf("positive resample = %+v, want healthy", st.Health[0])
+	}
+}
+
 func selectorState(now time.Time) contract.State {
 	return contract.State{
 		Records: []contract.Record{

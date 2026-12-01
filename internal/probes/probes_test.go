@@ -1152,7 +1152,7 @@ func TestRotationPrefersUnseenThenOldestLastChecked(t *testing.T) {
 	}
 }
 
-func TestRotationBatchIsBoundedAndReservesEgressSlots(t *testing.T) {
+func TestRotationWithTargetIsEgressOnlyAndBounded(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	records := make([]contract.Record, 0, 200)
 	for i := 0; i < 200; i++ {
@@ -1168,33 +1168,30 @@ func TestRotationBatchIsBoundedAndReservesEgressSlots(t *testing.T) {
 	if len(batch) != contract.HealthProbeBatch {
 		t.Fatalf("batch = %d probes, want %d", len(batch), contract.HealthProbeBatch)
 	}
-	transports, egress := 0, 0
+	exits := map[contract.ExitID]bool{}
 	egressTargets := map[string]bool{}
 	for _, req := range batch {
-		switch req.Kind {
-		case contract.ProbeTransport:
-			transports++
-		case contract.ProbeEgress:
-			egress++
-			if req.Trigger != contract.TriggerRotate || req.Exit == "" {
-				t.Fatalf("egress probe = %+v, want rotate with an explicit exit", req)
-			}
-			if !req.Destination.TLS {
-				t.Fatalf("egress probe = %+v, lost tls:// marker", req)
-			}
-			egressTargets[req.Destination.Host] = true
+		if req.Kind != contract.ProbeEgress {
+			t.Fatalf("probe = %+v, want egress-only with a configured target", req)
 		}
-	}
-	if transports != contract.HealthProbeBatch-len(opts.Targets) || egress != len(opts.Targets) {
-		t.Fatalf("batch = %d transport + %d egress, want %d + %d",
-			transports, egress, contract.HealthProbeBatch-len(opts.Targets), len(opts.Targets))
+		if req.Trigger != contract.TriggerRotate || req.Exit == "" {
+			t.Fatalf("egress probe = %+v, want rotate with an explicit exit", req)
+		}
+		if !req.Destination.TLS {
+			t.Fatalf("egress probe = %+v, lost tls:// marker", req)
+		}
+		if exits[req.Exit] {
+			t.Fatalf("exit %s received two probes in one batch", req.Exit)
+		}
+		exits[req.Exit] = true
+		egressTargets[req.Destination.Host] = true
 	}
 	if !egressTargets["a.example.com"] || !egressTargets["b.example.com"] {
-		t.Fatalf("configured egress targets without a reserved slot: %v", egressTargets)
+		t.Fatalf("configured egress targets were not rotated across the batch: %v", egressTargets)
 	}
 }
 
-func TestRotationCapsEgressShareAndRotatesTargets(t *testing.T) {
+func TestRotationEgressUsesAllTargetsAndRotatesThem(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	records := make([]contract.Record, 0, 60)
 	for i := 0; i < 60; i++ {
@@ -1211,41 +1208,200 @@ func TestRotationCapsEgressShareAndRotatesTargets(t *testing.T) {
 	defer e.Close()
 
 	first := e.Rotate(now)
-	transports, egress := 0, map[string]bool{}
+	egress := map[string]bool{}
 	for _, req := range first {
-		switch req.Kind {
-		case contract.ProbeTransport:
-			transports++
-		case contract.ProbeEgress:
-			egress[req.Destination.Host] = true
+		if req.Kind != contract.ProbeEgress {
+			t.Fatalf("probe = %+v, want egress-only", req)
 		}
+		egress[req.Destination.Host] = true
 	}
-	if len(first) != contract.HealthProbeBatch {
-		t.Fatalf("batch = %d, want %d", len(first), contract.HealthProbeBatch)
+	if len(first) != len(records) {
+		t.Fatalf("batch = %d, want every candidate (%d)", len(first), len(records))
 	}
-	if transports < contract.HealthProbeBatch/2 || len(egress) > contract.HealthProbeBatch/2 {
-		t.Fatalf("egress starved endpoint rotation: %d transports, %d egress", transports, len(egress))
-	}
-	if len(egress) == 0 || len(egress) == len(targets) {
-		t.Fatalf("egress share = %d of %d targets, want a bounded subset", len(egress), len(targets))
+	if len(egress) != len(targets) {
+		t.Fatalf("egress used %d of %d targets, want all of them once", len(egress), len(targets))
 	}
 
 	second := e.Rotate(now.Add(contract.HealthProbeInterval))
-	secondTargets := map[string]bool{}
-	for _, req := range second {
+	if len(second) == 0 {
+		t.Fatal("second cycle produced no egress probes")
+	}
+	if first[0].Exit != second[0].Exit {
+		t.Fatalf("first candidate changed without new health evidence: %s -> %s", first[0].Exit, second[0].Exit)
+	}
+	if first[0].Destination.Host == second[0].Destination.Host {
+		t.Fatalf("target rotation is stuck on %s", first[0].Destination.Host)
+	}
+}
+
+func egressExits(batch []contract.ProbeRequest) []contract.ExitID {
+	out := make([]contract.ExitID, 0, len(batch))
+	for _, req := range batch {
 		if req.Kind == contract.ProbeEgress {
-			secondTargets[req.Destination.Host] = true
+			out = append(out, req.Exit)
 		}
 	}
-	rotated := false
-	for host := range secondTargets {
-		if !egress[host] {
-			rotated = true
-			break
+	return out
+}
+
+// TestRotateSkipsFreshHealthyAndReverifiesStale pins the freshness split: a
+// healthy exit with recent positive egress evidence is not re-probed, while a
+// stale healthy exit and an unknown exit share one fair queue (zero evidence
+// first, then oldest evidence).
+func TestRotateSkipsFreshHealthyAndReverifiesStale(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	records := []contract.Record{
+		rotationRecord("x-fresh", 0),
+		rotationRecord("x-stale", 1),
+		rotationRecord("x-unknown", 2),
+	}
+	healthByExit := map[contract.ExitID]contract.ExitHealth{
+		"x-fresh": {Exit: "x-fresh", Status: contract.HealthHealthy, LastEgressSuccessAt: now.Add(-5 * time.Minute)},
+		"x-stale": {Exit: "x-stale", Status: contract.HealthHealthy, LastEgressSuccessAt: now.Add(-20 * time.Minute)},
+	}
+	opts := baseOptions(records, nil)
+	opts.Clock = func() time.Time { return now }
+	opts.Health = func(id contract.ExitID) (contract.ExitHealth, bool) {
+		h, ok := healthByExit[id]
+		return h, ok
+	}
+	opts.Targets = []string{"tls://target.example.com:443"}
+	e := NewEngine(opts)
+	defer e.Close()
+
+	batch := e.Rotate(now)
+	for _, req := range batch {
+		if req.Kind != contract.ProbeEgress {
+			t.Fatalf("probe = %+v, want egress-only", req)
 		}
 	}
-	if !rotated {
-		t.Fatal("the same egress target subset ran twice; targets beyond the cap are starved")
+	got := egressExits(batch)
+	want := []contract.ExitID{"x-unknown", "x-stale"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("rotation exits = %v, want %v (fresh healthy skipped, oldest evidence first)", got, want)
+	}
+}
+
+// TestEmptySweepDoesNotConsumeTheInterval pins new-record latency: when every
+// healthy exit is fresh the sweep returns nothing and must not advance its
+// clock, so a record that becomes non-healthy a minute later is seen on the
+// next tick rather than after the full ten-minute interval.
+func TestEmptySweepDoesNotConsumeTheInterval(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	record := rotationRecord("x-a", 0)
+	healthByExit := map[contract.ExitID]contract.ExitHealth{
+		"x-a": {Exit: "x-a", Status: contract.HealthHealthy, LastEgressSuccessAt: now},
+	}
+	opts := baseOptions([]contract.Record{record}, nil)
+	opts.Clock = func() time.Time { return now }
+	opts.Health = func(id contract.ExitID) (contract.ExitHealth, bool) {
+		h, ok := healthByExit[id]
+		return h, ok
+	}
+	opts.Targets = []string{"tcp://target.example.com:9"}
+	e := NewEngine(opts)
+	defer e.Close()
+
+	if batch := e.Rotate(now); len(batch) != 0 {
+		t.Fatalf("fresh healthy sweep = %+v, want none", batch)
+	}
+	healthByExit["x-a"] = contract.ExitHealth{Exit: "x-a", Status: contract.HealthUnknown}
+	if batch := e.Rotate(now.Add(time.Minute)); len(batch) != 1 {
+		t.Fatalf("sweep after an empty batch = %d probes, want the newly non-healthy exit", len(batch))
+	}
+}
+
+// TestReplenishAddsEveryNonHealthyExitWithoutACap covers the fast path: any
+// non-healthy probeable exit is promoted in a bounded egress batch, healthy
+// exits stay healthy (no cap replaces them), a recent attempt is skipped until
+// the base cooldown, and the path is gated by mode and a configured target.
+func TestReplenishAddsEveryNonHealthyExitWithoutACap(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	records := make([]contract.Record, 0, 5)
+	for i := 0; i < 5; i++ {
+		records = append(records, rotationRecord("x-"+strconv.Itoa(i), i))
+	}
+	healthByExit := map[contract.ExitID]contract.ExitHealth{}
+	clockNow := now
+	newEngine := func(targets []string) *Engine {
+		opts := baseOptions(records, nil)
+		opts.Clock = func() time.Time { return clockNow }
+		opts.Health = func(id contract.ExitID) (contract.ExitHealth, bool) {
+			h, ok := healthByExit[id]
+			return h, ok
+		}
+		opts.Targets = targets
+		return NewEngine(opts)
+	}
+
+	e := newEngine([]string{"tcp://target.example.com:9"})
+	defer e.Close()
+	batch := e.Replenish(now)
+	if len(batch) != contract.HealthUrgentBatch {
+		t.Fatalf("replenish batch = %d, want %d", len(batch), contract.HealthUrgentBatch)
+	}
+	for _, req := range batch {
+		if req.Kind != contract.ProbeEgress || req.Trigger != contract.TriggerRotate || req.Exit == "" {
+			t.Fatalf("replenish request = %+v, want rotate egress with an exit", req)
+		}
+	}
+
+	for i := 0; i < 3; i++ {
+		id := contract.ExitID(records[i].ID)
+		healthByExit[id] = contract.ExitHealth{
+			Exit: id, Status: contract.HealthHealthy, LastEgressSuccessAt: now,
+		}
+	}
+	if batch := e.Replenish(now); len(batch) != 2 {
+		t.Fatalf("replenish with three healthy = %d probes, want the two remaining exits", len(batch))
+	}
+	for i := range records {
+		id := contract.ExitID(records[i].ID)
+		healthByExit[id] = contract.ExitHealth{
+			Exit: id, Status: contract.HealthHealthy, LastEgressSuccessAt: now,
+		}
+	}
+	if batch := e.Replenish(now); len(batch) != 0 {
+		t.Fatalf("replenish with every exit healthy = %d probes, want none", len(batch))
+	}
+	delete(healthByExit, contract.ExitID(records[0].ID))
+	e.recordAttempt(contract.ExitID(records[0].ID))
+	if batch := e.Replenish(now); len(batch) != 0 {
+		t.Fatalf("replenish retried a record inside the base cooldown: %d probes", len(batch))
+	}
+	clockNow = now.Add(contract.ProbeCooldownBase + time.Second)
+	if batch := e.Replenish(clockNow); len(batch) != 1 {
+		t.Fatalf("replenish after the base cooldown = %d probes, want the one non-healthy exit", len(batch))
+	}
+
+	// A record that already failed the demotion threshold is left to the slow
+	// sweep for the recheck interval instead of being hammered every minute.
+	repeated := contract.ExitID(records[0].ID)
+	healthByExit[repeated] = contract.ExitHealth{
+		Exit: repeated, Status: contract.HealthUnknown,
+		EgressCheckFailures: contract.HealthVerificationFailures,
+	}
+	e.recordAttempt(repeated)
+	clockNow = clockNow.Add(contract.ProbeCooldownBase + time.Second)
+	if batch := e.Replenish(clockNow); len(batch) != 0 {
+		t.Fatalf("replenish ignored the failed-check backoff: %d probes", len(batch))
+	}
+	clockNow = clockNow.Add(contract.HealthReverifyInterval)
+	if batch := e.Replenish(clockNow); len(batch) != 1 {
+		t.Fatalf("replenish after the failed-check backoff = %d probes, want one", len(batch))
+	}
+
+	noTarget := newEngine(nil)
+	defer noTarget.Close()
+	if batch := noTarget.Replenish(clockNow); len(batch) != 0 {
+		t.Fatalf("replenish without an egress target = %d probes, want none", len(batch))
+	}
+
+	direct := newEngine([]string{"tcp://target.example.com:9"})
+	defer direct.Close()
+	direct.opts.Mode = func() contract.Mode { return contract.ModeDirectAll }
+	if batch := direct.Replenish(clockNow); len(batch) != 0 {
+		t.Fatalf("replenish in all-direct = %d probes, want none", len(batch))
 	}
 }
 

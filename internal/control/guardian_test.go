@@ -572,6 +572,37 @@ func TestGuardianSidecarRecordsUseOnlyEgressTargets(t *testing.T) {
 	})
 }
 
+// TestGuardianRecoveryWithTargetUsesEgressForPlainExit pins the recovery
+// improvement: with a configured target, a plain exit is recovered through a
+// real egress probe (which can restore healthy) instead of only an endpoint
+// TCP connect.
+func TestGuardianRecoveryWithTargetUsesEgressForPlainExit(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := newGuardianClock(base)
+	target := "tcp://target.example.com:9"
+	cooling := guardianCooling("x-a", 2, base.Add(15*time.Minute))
+	svc := newGuardianService(t, clock, contract.ModeTargeted, []contract.Record{guardianRecord("x-a", 0)}, []contract.ExitHealth{cooling}, []string{target})
+	attachGuardianReranker(svc, clock)
+	fake := &fakeEgressPool{}
+	var tcpDials atomic.Int64
+	attachGuardianProber(t, svc, clock, []string{target}, func(ctx context.Context, network, address string) (net.Conn, error) {
+		tcpDials.Add(1)
+		return dialClosedPipe(ctx, network, address)
+	}, fake)
+
+	step := svc.guardianStep(context.Background())
+	if !step.Attempted || tcpDials.Load() != 0 || fake.calls.Load() != 1 {
+		t.Fatalf("recovery step = %+v tcp=%d egress=%d, want egress only", step, tcpDials.Load(), fake.calls.Load())
+	}
+	if step.Usable != 1 || step.Alert || !step.Reranked {
+		t.Fatalf("recovery step = %+v, want a usable, reranked pool", step)
+	}
+	counts := pool.Build(svc.Snapshot().State, clock.Now()).Counts()
+	if counts.Healthy != 1 || counts.Cooling != 0 {
+		t.Fatalf("recovered counts = %+v, want one healthy exit", counts)
+	}
+}
+
 func waitGuardianAttempt(t *testing.T, attempts <-chan struct{}) {
 	t.Helper()
 	select {
@@ -635,6 +666,51 @@ func TestProbeLoopGuardianRunsBeforeFirstTick(t *testing.T) {
 	clock.Advance(time.Second)
 	sendGuardianTick(t, ticks, clock.Now())
 	waitGuardianAttempt(t, attempts)
+}
+
+// TestProbeLoopReplenishesThinHealthySetWithEgress covers the fast path: when
+// the periodic sweep is not due and no exit is fresh healthy, the loop runs a
+// bounded egress batch immediately instead of waiting up to ten minutes.
+func TestProbeLoopReplenishesThinHealthySetWithEgress(t *testing.T) {
+	base := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	clock := newGuardianClock(base)
+	target := "tcp://target.example.com:9"
+	records := []contract.Record{guardianRecord("x-a", 0), guardianRecord("x-b", 1)}
+	svc := newGuardianService(t, clock, contract.ModeTargeted, records, nil, []string{target})
+	attachGuardianReranker(svc, clock)
+	fake := &fakeEgressPool{}
+	engine := attachGuardianProber(t, svc, clock, []string{target}, func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("the fast path must use egress, not a TCP transport probe")
+		return nil, nil
+	}, fake)
+
+	// Consume the periodic sweep gate before the loop starts, so the next tick
+	// sees no due rotation and exercises replenish instead.
+	if batch := engine.Rotate(base); len(batch) == 0 {
+		t.Fatal("expected a periodic egress batch")
+	}
+
+	ticks := make(chan time.Time)
+	svc.probeTicks = ticks
+	svc.startProbeLoop()
+	t.Cleanup(svc.stopProbeLoop)
+
+	sendGuardianTick(t, ticks, clock.Now())
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		snap := svc.Snapshot()
+		counts := pool.Build(snap.State, clock.Now()).Counts()
+		if counts.Healthy == len(records) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replenish did not promote both exits: counts=%+v calls=%d", counts, fake.calls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if fake.calls.Load() != int64(len(records)) {
+		t.Fatalf("egress dials = %d, want one per candidate", fake.calls.Load())
+	}
 }
 
 // TestProbeLoopGuardianStartupNoopOutsidePoolModes proves the startup step

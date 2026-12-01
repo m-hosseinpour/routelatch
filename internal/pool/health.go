@@ -67,20 +67,76 @@ func ApplyProbe(st *contract.State, res contract.ProbeResult, now time.Time) {
 			// kept as the exit's display delay and makes it "reachable".
 			recordTransportSuccess(st, res.Exit, latencyMS(res.Duration), now)
 		}
-	case contract.OutcomeUnconfirmed, contract.OutcomeCanceled:
-		// No evidence: neither cooling nor success.
+	case contract.OutcomeCanceled:
+		// Cancellation is no evidence: neither cooling nor success.
+		return
+	case contract.OutcomeUnconfirmed:
+		// A pre-byte EOF through the exit is not attributable to its transport,
+		// so it never cools. An automatic egress check still failed to produce
+		// the positive evidence a healthy claim needs; count it toward the
+		// unverified demotion threshold.
+		if automaticEgressCheck(res) && egressCheckFailure(res) {
+			recordEgressCheckFailure(st, res.Exit, now)
+		}
 		return
 	default:
-		if res.Failure == "" || res.Attribution != contract.ProbeAttributionExit || !IsTransportFailure(res.Failure) {
+		if res.Failure != "" && res.Attribution == contract.ProbeAttributionExit && IsTransportFailure(res.Failure) {
+			if res.Kind == contract.ProbeTransport {
+				// The latest endpoint probe failed; a previous endpoint success
+				// must not keep the exit displayed as reachable.
+				clearTransportSuccess(st, res.Exit)
+			}
+			recordFailure(st, res.Exit, res.Failure, now)
 			return
 		}
-		if res.Kind == contract.ProbeTransport {
-			// The latest endpoint probe failed; a previous endpoint success
-			// must not keep the exit displayed as reachable.
-			clearTransportSuccess(st, res.Exit)
+		if automaticEgressCheck(res) && egressCheckFailure(res) {
+			recordEgressCheckFailure(st, res.Exit, now)
 		}
-		recordFailure(st, res.Exit, res.Failure, now)
 	}
+}
+
+// automaticEgressCheck is the periodic verification path. Manual probes and
+// rerank stay diagnostic/passive: they may promote on success but never demote
+// a healthy exit on a non-attributable failure.
+func automaticEgressCheck(res contract.ProbeResult) bool {
+	return res.Kind == contract.ProbeEgress && res.Trigger == contract.TriggerRotate
+}
+
+// egressCheckFailure is the subset of non-attributable outcomes that proves no
+// egress sample was produced: a TLS failure, a first-byte/socket timeout, or a
+// pre-byte EOF. Destination refusals, DNS failures, canceled work, local
+// outages and internal/sidecar errors are deliberately excluded.
+func egressCheckFailure(res contract.ProbeResult) bool {
+	if res.Attribution == contract.ProbeAttributionLocalOutage {
+		return false
+	}
+	switch res.Failure {
+	case contract.TLSFailure, contract.Timeout, contract.DestinationUnconfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
+// recordEgressCheckFailure counts one automatic check without positive egress
+// evidence. A healthy exit becomes unknown at the threshold: it is still usable
+// and can be promoted again, but it is no longer claimed as healthy on stale
+// evidence. This never creates a cooldown.
+func recordEgressCheckFailure(st *contract.State, exit contract.ExitID, now time.Time) {
+	idx := healthIndex(st, exit)
+	if idx < 0 {
+		st.Health = append(st.Health, contract.ExitHealth{Exit: exit, Status: contract.HealthUnknown})
+		idx = len(st.Health) - 1
+	}
+	h := &st.Health[idx]
+	if h.EgressCheckFailures < contract.HealthVerificationFailures {
+		h.EgressCheckFailures++
+	}
+	if h.Status == contract.HealthHealthy && h.EgressCheckFailures >= contract.HealthVerificationFailures {
+		h.Status = contract.HealthUnknown
+		h.CooldownUntil = time.Time{}
+	}
+	syncRecordStatusAt(st, *h, now)
 }
 
 // RecordUsage records positive evidence from a real user connection: bytes
@@ -155,6 +211,8 @@ func recordSuccess(st *contract.State, exit contract.ExitID, latency int64, now 
 	h.CooldownUntil = time.Time{}
 	h.LastFailureKind = ""
 	if egress {
+		h.LastEgressSuccessAt = now
+		h.EgressCheckFailures = 0
 		h.Status = contract.HealthHealthy
 	} else if h.Status == contract.HealthCooling {
 		h.Status = contract.HealthUnknown
@@ -202,6 +260,7 @@ func recordFailure(st *contract.State, exit contract.ExitID, kind contract.Error
 	h.ConsecutiveFailures++
 	h.LastFailureAt = now
 	h.LastFailureKind = kind
+	h.EgressCheckFailures = 0
 	h.Status = contract.HealthCooling
 	h.CooldownUntil = now.Add(CooldownDuration(h.ConsecutiveFailures))
 	syncRecordStatusAt(st, *h, now)

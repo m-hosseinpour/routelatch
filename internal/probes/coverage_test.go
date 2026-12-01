@@ -242,9 +242,14 @@ func TestSidecarRotationUsesEgressOnlyAndNonSidecarStillCools(t *testing.T) {
 	opts := baseOptions(records, func(context.Context, string, string) (net.Conn, error) {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 	})
-	var egress []contract.ExitID
+	var egress atomic.Int64
 	opts.Pool = fakePool{fn: func(_ context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
-		egress = append(egress, req.Exit)
+		egress.Add(1)
+		if req.Exit == "x-vless" {
+			return contract.PoolDialResult{}, &contract.Failure{
+				Kind: contract.ExitUnreachable, Message: "the exit transport failed",
+			}
+		}
 		return contract.PoolDialResult{Conn: &stubConn{data: []byte{1}}, Exit: req.Exit}, nil
 	}}
 	opts.Targets = []string{"a.example.com:443"}
@@ -253,19 +258,17 @@ func TestSidecarRotationUsesEgressOnlyAndNonSidecarStillCools(t *testing.T) {
 	defer e.Close()
 
 	batch := e.Rotate(now)
-	for _, req := range batch {
-		if req.Kind == contract.ProbeTransport && req.Exit == "x-hy" {
-			t.Fatal("rotation scheduled a TCP transport probe for a hysteria2 exit")
-		}
-	}
 	foundEgress := false
 	for _, req := range batch {
-		if req.Kind == contract.ProbeEgress && req.Exit == "x-hy" {
+		if req.Kind != contract.ProbeEgress {
+			t.Fatalf("rotation with a target scheduled non-egress probe %+v", req)
+		}
+		if req.Exit == "x-hy" {
 			foundEgress = true
 		}
 	}
 	if !foundEgress {
-		t.Fatalf("rotation did not give the hysteria2 exit an egress slot: %+v", batch)
+		t.Fatalf("rotation did not give the hysteria2 exit an egress probe: %+v", batch)
 	}
 
 	state := contract.State{Records: append([]contract.Record(nil), records...)}
@@ -288,7 +291,7 @@ func TestSidecarRotationUsesEgressOnlyAndNonSidecarStillCools(t *testing.T) {
 	if counts.Healthy != 1 || counts.Cooling != 1 || counts.Unknown != 0 || counts.Usable != 1 {
 		t.Fatalf("counts = %+v, want one healthy sidecar and one cooling exit", counts)
 	}
-	if len(egress) == 0 {
+	if egress.Load() == 0 {
 		t.Fatal("no egress dial reached the pool")
 	}
 }

@@ -151,6 +151,16 @@ type ExitHealth struct {
 	ConsecutiveFailures int          `json:"consecutive_failures"`
 	EWMALatencyMS       int64        `json:"ewma_latency_ms"`
 	Samples             int          `json:"samples"`
+	// LastEgressSuccessAt is the last positive egress sample (a probe that
+	// returned bytes/handshake or a real user connection). The periodic
+	// re-verification age is measured from this value; a transport success
+	// never sets it, so endpoint reachability cannot keep "healthy" fresh.
+	LastEgressSuccessAt time.Time `json:"last_egress_success_at,omitzero"`
+	// EgressCheckFailures counts consecutive automatic egress checks without
+	// positive evidence. At contract.HealthVerificationFailures a healthy exit
+	// is demoted to unknown (never cooling) because no positive egress claim is
+	// left; a positive egress sample resets the counter.
+	EgressCheckFailures int `json:"egress_check_failures,omitempty"`
 	// TransportLatencyMS is the last successful endpoint TCP/TLS round trip.
 	// It is endpoint evidence only: it never promotes an exit to healthy and
 	// is shown as the exit's measured delay (docs/contracts.md §6.2, §7.3).

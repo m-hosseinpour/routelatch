@@ -697,8 +697,21 @@ func (s *Service) startProbeLoop() {
 				if step.Alert {
 					continue
 				}
-				reqs := s.prober.Rotate(s.now())
+				now := s.now()
+				reqs := s.prober.Rotate(now)
 				if len(reqs) == 0 {
+					// No sweep is due. If any probeable exit is not healthy,
+					// promote a bounded batch now instead of waiting for the
+					// next 10-minute sweep. Healthy has no cap: existing
+					// healthy exits are never replaced to make room.
+					reqs = s.prober.Replenish(now)
+					if len(reqs) == 0 {
+						continue
+					}
+					result := s.prober.RunBatchBounded(ctx, reqs, healthUrgentBudget, s.healthUrgentTimeout())
+					s.applyMeasurements(ctx, result.Measurements)
+					s.logger.Logf(levelInfo, "probes.replenish",
+						"started=%d remaining=%d", result.Started, result.Remaining)
 					continue
 				}
 				result := s.prober.RunBatch(ctx, reqs)

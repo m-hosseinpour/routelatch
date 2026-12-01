@@ -183,17 +183,12 @@ func TestRotationSkipsUndialableRecords(t *testing.T) {
 	defer e.Close()
 
 	batch := e.Rotate(now)
-	if got := transportExits(batch); len(got) != len(want) {
-		t.Fatalf("rotation transports = %v, want only the dialable records %v", got, want)
+	if len(batch) != len(want) {
+		t.Fatalf("rotation = %d probes (%+v), want only the dialable records %v", len(batch), batch, want)
 	}
-	for i, exit := range transportExits(batch) {
-		if exit != want[i] {
-			t.Fatalf("rotation transports = %v, want %v", transportExits(batch), want)
-		}
-	}
-	for _, req := range batch {
-		if req.Kind == contract.ProbeEgress && req.Exit != want[0] {
-			t.Fatalf("egress exit = %s, want a dialable record", req.Exit)
+	for i, req := range batch {
+		if req.Kind != contract.ProbeEgress || req.Exit != want[i] {
+			t.Fatalf("rotation[%d] = %+v, want egress for %s", i, req, want[i])
 		}
 	}
 }

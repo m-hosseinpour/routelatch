@@ -292,8 +292,10 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۲-۰۱): R28/D56 (پاسخ‌گویی منوی tray در طول job) با `v1.12.0`
-(minor) منتشر شد؛ `v1.12.0` آخرین ریلیز عمومی است.** پیش از آن، batch
+**کار جاری (۲۰۲۶-۱۲-۰۱): R29/D57 (مدیریت healthy بدون سقف و بازبینی egress)
+پیاده‌سازی/تست/مستندات شد و در انتظار بازبینی مستقل و انتشار است؛ `v1.12.0` آخرین
+ریلیز عمومی است.** پیش از آن، R28/D56 (پاسخ‌گویی منوی tray در طول job) با `v1.12.0`
+(minor) منتشر شد. پیش از آن، batch
 ترمینال/VPS (منوی گروه‌بندی‌شده با فیلتر تایپی، انتخاب شناسه از فهرست‌های زنده،
 جدول‌های انسانی و مسیر لاگ) با `v1.11.0` (minor) منتشر شده بود.
 در دو گام: `v1.10.1` بدنه/مسیر فشرده را منتشر کرد و پس از بازخورد کاربر،
@@ -302,9 +304,12 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 رنگ‌ها، بج‌ها، منو و رفتار تغییر نکردند. تأیید ظاهری کاربر (شامل پوشیده‌شدن گرهٔ
 بالای مسیر زیر بج دسکتاپ) همان روز؛ CI `main` (run `46601858074`)، CI تگ
 (`46602508136`) و `Release` (`46602508127`) سبز بودند و Release عمومی id
-`464445768` با ۱۷ دارایی منتشر شد. `v1.10.2` در آن تاریخ آخرین ریلیز عمومی بود. قدم بعدی
-طراحی: تصمیم کاربر روی R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده)؛ R16-I-1 (DNS،
-design-only) همچنان باز است.
+`464445768` با ۱۷ دارایی منتشر شد. `v1.10.2` در آن تاریخ آخرین ریلیز عمومی بود.
+**قدم بعدی:** R29 (بخش R29) — بازبینی مستقل، رفع یافته‌ها و انتشار در صورت سبزی
+دروازه‌ها؛ پس از آن R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده) و R16-I-1 (DNS،
+design-only) همچنان تصمیم‌محور و باز هستند.
+
+**مدیریت healthy و بازبینی egress (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R29/D57؛ پیاده‌سازی/تست انجام، بازبینی مستقل در انتظار).** هیچ سقف healthy وجود ندارد؛ با target، sweep خودکار egress-only است، healthyهای قدیمی‌تر از ۱۵ دقیقه بازبینی می‌شوند، مسیر سریع ۳۰s حداکثر ۴ egress probe اضافه می‌کند و دو شکست غیرقابل‌انتساب healthy را به unknown (نه cooling) می‌برد. بدون target همان transport می‌ماند. پاسخ auto select: healthy-first از همان رکوردهای usable. جزئیات، checkها و محدودیت‌ها در R29.
 
 **پاسخ‌گویی منوی tray در طول job (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R28/D56؛ انجام و با `v1.12.0` منتشر شد).** در طول «Check/Test all exits» و کارهای طولانی دیگر، mode، rules، UDP، تصمیم‌های proposal و actionهای کوتاه بی‌ارتباط فعال می‌مانند؛ فقط job دوم و دامنهٔ همان job (و jobهای انحصاری restart/quit+restore/TUN) بسته‌اند. probe دستی نسخهٔ سیاست را هنگام dial می‌گیرد، Stop listening یک probe job را interrupted می‌کند و `pool test` ناقص «stopped early» گزارش می‌شود. جزئیات، checkها و شواهد انتشار در بخش R28.
 
@@ -908,6 +913,67 @@ draft/prerelease).
   `46711978930` و `Release` `46711978806` سبز؛ Release عمومی id `465210133`
   با ۱۷ دارایی از جمله `SHA256SUMS`، بدون draft/prerelease. سند
   `release-readiness.md` بخش v1.12.0 را دارد.
+
+### R29 — مدیریت healthy بدون سقف و بازبینی egress (D57؛ پیاده‌سازی/تست ۲۰۲۶-۱۲-۰۱؛ بازبینی مستقل و انتشار در انتظار)
+
+**وضعیت واحد: پیاده‌سازی، تست و مستندات انجام شد؛ بازبینی مستقل هنوز اجرا نشده و
+batch منتشر نشده است.** این batch رفتار سلامت و زمان‌بندی probe را تغییر می‌دهد
+(user-facing) و طبق سیاست `AGENTS.md` نامزد یک minor (از `v1.12.0`) است، مشروط به
+گذراندن دروازه‌های review/CI/ریلیز.
+
+- **درخواست کاربر (۲۰۲۶-۱۲-۰۱):** سیاست pool باید همیشه تعداد خوبی healthy نگه دارد؛
+  چرخهٔ دوره‌ای فقط «در دسترس بودن خود exit» را می‌سنجد و جایگزین‌ها دیر پیدا می‌شوند؛
+  اگر healthy خالی شود باید سریع جایگزین پیدا شود؛ و سؤال «auto select از کجا انتخاب
+  می‌شود، آیا از همان healthyها؟».
+- **پاسخ سؤال:** بله. `internal/pool/select.go` فقط رکوردهای usable (healthy یا
+  unknown و غیر cooling) را رتبه‌بندی می‌کند؛ healthy پیش از unknown، سپس EWMA
+  صعودی و ترتیب کاربر، با hysteresis D16. پین دستی از رتبه‌بندی عبور می‌کند. کد
+  انتخاب تغییر نکرد.
+- **تصمیم کاربر:** D57 — هیچ سقفی برای healthy (هر چه هست بماند و اضافه شود)؛ بازبینی
+  egress هر ۱۵ دقیقه؛ تنزل healthy→unknown پس از ۲ شکست غیرقابل‌انتساب؛ مسیر سریع
+  promotion به‌جای انتظار برای sweep. حد «۳» فقط به‌عنوان پیشنهاد اولیه مطرح شد و با
+  پاسخ «حدی نداشته باشد» کنار گذاشته شد.
+- **کد:** `internal/contract/limits.go` (`HealthReverifyInterval=15m`،
+  `HealthVerificationFailures=2`، `HealthUrgentBatch=4`)؛ `internal/contract/pool.go`
+  (`last_egress_success_at`، `egress_check_failures`)؛ `internal/pool/health.go`
+  (شمارنده/تنزل/ریست بدون cooling)؛ `internal/probes/engine.go` (با target صف
+  egress-only برای healthy کهنه + همهٔ non-healthy، `Replenish` سریع، target چرخشی،
+  backoff ۶۰s/۱۵m؛ بدون target همان transport)؛ `internal/control/service.go`
+  (ترتیب guardian → sweep → replenish و بودجه/timeout مسیر سریع)؛
+  `internal/control/guardian.go` (recovery با target egress-first). فایل‌های
+  ranking/selection دست‌نخورده‌اند.
+- **رفتار نتیجه:** healthy سقف ندارد؛ sweep با target همهٔ کاندیدهای غیرhealthy را
+  promote می‌کند و healthyهای قدیمی‌تر از ۱۵ دقیقه را بازبینی می‌کند؛ مسیر سریع هر
+  ۳۰s تا ۴ egress probe اضافه می‌کند و هر exit را حداکثر هر ۶۰s (پس از ۲ شکست هر
+  ۱۵m) دوباره امتحان می‌کند؛ شکست غیرقابل‌انتساب (TLS/اولین بایت/EOF) cooling
+  نمی‌سازد ولی healthy را پس از ۲ بار به unknown می‌برد؛ شکست قابل‌انتساب مثل قبل
+  cooling است. بدون target هیچ promotion خودکار healthy وجود ندارد و healthy فقط از
+  استفادهٔ واقعی می‌آید.
+- **تست:** `internal/pool/pool_test.go`
+  (`TestEgressVerificationDemotesAfterTwoFailedChecks`: آستانه، عدم cooling،
+  usable ماندن، ریست با موفقیت، عدم تنزل با probe دستی، cooling قابل‌انتساب،
+  transport بدون egress freshness)؛ `internal/probes/probes_test.go`
+  (`TestRotateSkipsFreshHealthyAndReverifiesStale`،
+  `TestEmptySweepDoesNotConsumeTheInterval`،
+  `TestReplenishAddsEveryNonHealthyExitWithoutACap` شامل ۶۰s/۱۵m backoff،
+  به‌روزرسانی تست‌های rotation/target/sidecar)؛
+  `internal/control/guardian_test.go`
+  (`TestProbeLoopReplenishesThinHealthySetWithEgress`،
+  `TestGuardianRecoveryWithTargetUsesEgressForPlainExit`)؛ تست‌های قبلی rotation
+  برای ترکیب egress-only بازنویسی شدند.
+- **checkهای اجراشده:** `gofmt -l` تمیز؛ `go build ./...`؛ `go vet ./...`؛
+  `go test -count=1 ./...` سبز (acceptance ۱۳۷٫۶۰۸s؛ probes ۰٫۹۸۵s؛ control
+  ۳٫۲۲۲s)؛ `go test -count=1 -race ./internal/pool ./internal/probes
+  ./internal/control` سبز؛ `-count=3` روی probes/control سبز. (Go 1.27.4،
+  `GOTOOLCHAIN=local`، overlay پین‌شده.)
+- **محدودیت‌های ثبت‌شده:** تازگی/بازبینی ۱۵دقیقه‌ای برای pool بزرگ‌تر از batch
+  ۱۰۰تایی best-effort است و قدیمی‌ترین‌ها اول می‌آیند؛ قطعی target می‌تواند چند
+  healthy را پس از دو بازبینی موقتاً به unknown ببرد (ترافیک همچنان usable است)؛
+  افزایش تماس هر exit با targetهای پیش‌فرض D41 یک پیامد حریم خصوصی/هزینهٔ پذیرفته‌شده
+  است؛ آزمون شبکهٔ واقعی انجام نشد.
+- **قدم بعد:** بازبینی مستقل read-only روی کل change (کد/تست/مستندات)؛ رفع یافته‌ها
+  و دور تأیید مطابق `AGENTS.md`؛ سپس commit/push و در صورت سبزبودن CI تگ/ریلیز
+  minor (`v1.13.0`). اگر reviewer یافتهٔ مادی باقی گذاشت، انتشار متوقف می‌شود.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
