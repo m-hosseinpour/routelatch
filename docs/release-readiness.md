@@ -28,11 +28,12 @@ the UDP pilot accepted with limits in R16-J-6; the pilot is on by default
 the previous one. **v1.5.1** is its patch for a fallback-flow mode-switch
 race. **v1.6.0** added the UDP control surface from the CLI, tray and
 interactive menu. **v1.7.0** added suffix rules for private Public Suffix List
-namespaces. **v1.8.0**, the current public release, adds the pool availability
-guard and durable alerts; its evidence is in "v1.8.0 — pool availability guard
-and durable alerts (2026-11-30)" below. **R25** (D49–D53, 2026-12-01) is
-implemented and tested but has **no release yet**; its section below records the
-pending independent review and publication gates. The v1.0.1
+namespaces. **v1.8.0** added the pool availability guard and durable alerts; its
+evidence is in "v1.8.0 — pool availability guard and durable alerts
+(2026-11-30)" below. **v1.9.0**, the current public release, adds the managed
+proxy environment, the layered tray status and the desktop menu entry
+(D49–D53, 2026-12-01); its section below records the review, checks and the
+publication gates. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -111,12 +112,11 @@ data-format change.
   `expire_timeout=0`, real panel badge rendering, the real TUN helper, a real
   sing-box/QUIC hysteria2 exit and real public pool exits.
 
-## R25 — proxy environment, layered tray icon, rule conversion and the desktop menu entry (release pending, 2026-12-01)
+## R25 — proxy environment, layered tray icon, rule conversion and the desktop menu entry (released v1.9.0, 2026-12-01)
 
-Minor release from `v1.8.0` (the next minor tag; the version and release id are
-**pending** because no tag or release exists yet): R25 implements D49–D53. It is
-one batch with four implementation units and a documentation unit, and the
-change is currently uncommitted in the working tree.
+Minor release `v1.9.0` from `v1.8.0`: R25 implements D49–D53. It is one batch
+with four implementation units and a documentation unit, committed as `53e825d`
+(code) and `4a15628` (documentation) on `main`.
 
 - **Scope:** a managed proxy environment for new processes (D49); a layered
   tray status icon (mode-coloured body plus three badges) with a 20-second
@@ -174,11 +174,14 @@ change is currently uncommitted in the working tree.
   runtime was not exercised against a live status-notifier host. The managed
   files belong to the user, not a data directory, so two independent instances
   share them, the last apply wins and one instance's stop reverts it for both.
-  Independent review and publication are still pending.
-- **Publication gates:** not met yet. Independent review, a green CI run on the
-  tagged commit, reproducible artifacts with checksums, updated notes and
-  notices, and the annotated `v*` tag are all pending; no CI run id, tag object
-  or release id is recorded for this batch.
+  Independent review closed `Ready` after two fix rounds; publication completed.
+- **Publication gates:** met for `v1.9.0`. Independent review (two fix rounds,
+  final `Ready`), CI on `main` (`4a15628`, run `46542350651`), CI on the tag
+  (run `46544599501`) and `Release` (run `46544599535`) all succeeded; the
+  annotated tag `v1.9.0` (object `88e21b70…`) publishes public Release id
+  `464114791` (not draft, not prerelease) with the unchanged 17 assets,
+  including `SHA256SUMS`, and the two new desktop files inside every tarball,
+  `.deb` and RPM.
 
 ## v1.7.0 — suffix rules for private PSL namespaces (2026-11-30)
 
