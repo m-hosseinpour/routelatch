@@ -31,9 +31,11 @@ interactive menu. **v1.7.0** added suffix rules for private Public Suffix List
 namespaces. **v1.8.0** added the pool availability guard and durable alerts; its
 evidence is in "v1.8.0 — pool availability guard and durable alerts
 (2026-11-30)" below. **v1.9.0** added the managed proxy environment, the layered
-tray status and the desktop menu entry (D49–D53, 2026-12-01); **v1.10.0**, the
-current public release, adds the compatible CLI aliases and value prefixes
-(D54). Their sections below record the review, checks and publication gates.
+tray status and the desktop menu entry (D49–D53, 2026-12-01); **v1.10.0**
+adds the compatible CLI aliases and value prefixes (D54), and **v1.10.1**,
+the current public release, refreshes the tray icon to the application's
+rounded-square route mark. Their sections below record the review, checks
+and publication gates.
 The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
@@ -65,6 +67,47 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## Tray icon refresh (released v1.10.1, 2026-12-01)
+
+Patch release `v1.10.1` from `v1.10.0`: the tray artwork now uses the same
+rounded-square body and two-stop route mark as the application/desktop-entry
+icon, committed as `a50f87a` on `main`.
+
+- **Scope:** the 22px StatusNotifier body changed from a filled circle with a
+  centre dot to a 22px rounded square (5px radius) matching
+  `packaging/routelatch.svg`; the ready mark is a compact two-stop route. The
+  route is confined to the lower-left/centre so the fixed pool (top-left),
+  desktop-proxy (top-right) and TUN (bottom-right) badges never sit on it.
+  Mode/lifecycle colours, badge colours and positions, tooltip/menu behaviour
+  and all non-ready marks are unchanged; `restarting` moved one pixel left so
+  the desktop badge no longer covers its right dot.
+- **What changed for users:** the tray icon now matches the launcher icon's
+  shape and route motif instead of a plain circle; no control, state, routing
+  or notification behaviour changed.
+- **Artifact impact:** the Go binary carries the new artwork; no packaging
+  file, dependency, config/state schema, persisted data or the 17-asset layout
+  changed. The desktop-entry SVG is unchanged.
+- **Checks run (working tree, 2026-12-01):** `gofmt -l internal cmd` clean;
+  `go build ./...`, `go vet ./...` and `go test -count=1 ./...` green with the
+  pinned Xray overlay (27 packages with tests plus one without;
+  `internal/acceptance` 128.4 s). The new
+  `TestTrayStatusIconBodyAndReadyMark` asserts the rounded corners and that no
+  white ready pixel lies under any badge; the existing state/layer collision
+  and badge-contrast tests stayed green. Visual inspection used 12x renders of
+  ready (three modes), starting/stopped/restarting/unavailable and the badge
+  combinations; no live panel run is recorded for this batch.
+- **Limits:** the icon remains 22px pixel art (one pixmap), so a HiDPI host may
+  scale it; the existing hollow-ring badges remain pixel-stepped. This batch
+  does not install the per-user desktop-entry icon for package-less installs;
+  `desktop entry install` still writes the `.desktop` file only.
+- **Publication gates:** met for `v1.10.1`. CI on `main` (run `46596043468`),
+  CI on the tag (run `46597238761`) and `Release` (run `46597238729`) all
+  succeeded; the annotated tag `v1.10.1` (object `b6adcf70…`) publishes public
+  Release id `464412067` (not draft, not prerelease) with the unchanged 17
+  assets including `SHA256SUMS`. No independent review was required for this
+  presentation-only change; the visual result was approved by the project
+  owner on 2026-12-01.
 
 ## R26 — compatible CLI aliases and value prefixes (released v1.10.0, 2026-12-01)
 
