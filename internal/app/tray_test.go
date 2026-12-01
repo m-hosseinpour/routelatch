@@ -163,6 +163,38 @@ func TestTrayStatusIconDistinguishesStates(t *testing.T) {
 	}
 }
 
+// The body is the same rounded-square mark as the application icon rather than
+// a plain circle, and the ready route stays clear of the three fixed badge
+// corners so a badge never lands on the artwork.
+func TestTrayStatusIconBodyAndReadyMark(t *testing.T) {
+	img := trayStatusIcon(trayui.Tray{Icon: "ready"}).(*image.RGBA)
+	for _, p := range []image.Point{{11, 0}, {0, 11}, {21, 11}, {11, 21}} {
+		if _, _, _, a := img.At(p.X, p.Y).RGBA(); a != 0xffff {
+			t.Fatalf("edge %v is not body: alpha=%d", p, a)
+		}
+	}
+	for _, p := range []image.Point{{0, 0}, {1, 1}, {21, 0}, {0, 21}, {21, 21}} {
+		if _, _, _, a := img.At(p.X, p.Y).RGBA(); a != 0 {
+			t.Fatalf("corner %v is filled, want a rounded corner", p)
+		}
+	}
+	// White ready artwork must not sit under the pool, desktop or TUN badge.
+	for y := 0; y < 22; y++ {
+		for x := 0; x < 22; x++ {
+			r, g, b, a := img.At(x, y).RGBA()
+			if a == 0 || r != 0xffff || g != 0xffff || b != 0xffff {
+				continue
+			}
+			for _, c := range []image.Point{{5, 5}, {17, 5}, {17, 17}} {
+				dx, dy := x-c.X, y-c.Y
+				if dx*dx+dy*dy <= 16 {
+					t.Fatalf("ready mark pixel (%d,%d) sits under badge %v", x, y, c)
+				}
+			}
+		}
+	}
+}
+
 func TestTrayStatusIconPoolAlertBadgeKeepsEngineArt(t *testing.T) {
 	plain := trayStatusIcon(trayui.Tray{Icon: "ready"})
 	alert := trayStatusIcon(trayui.Tray{Icon: "ready", PoolAlert: true})

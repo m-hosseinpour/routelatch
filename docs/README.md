@@ -108,7 +108,7 @@ foreground/unit قدیمی دارند. حالت اپ به `pidfd_open` مجاز 
 بلوک marker‌دار در rcهای موجود و `systemctl --user set-environment`؛ فقط envهای
 استاندارد با همان مقدار `routelatch env`، بدون secret) و با `stopped`/shutdown
 برمی‌گردد؛ `auto` دنباله‌روی پروکسی دسکتاپ است. آیکن tray چهار سیگنال دارد: رنگ
-بدنه mode، بج بالا-چپ هشدار pool، بالا-راست پروکسی دسکتاپ و پایین-راست TUN، با
+بدنهٔ مربع گردگوشه با نشان مسیر دو-ایستگاهی، بج بالا-چپ هشدار pool، بالا-راست پروکسی دسکتاپ و پایین-راست TUN، با
 tooltip متنی و بازخوانی پروکسی دسکتاپ هر ۲۰ ثانیه؛ همهٔ محورهای انحصاری radio و toggleهای
 مستقل checkbox شده‌اند (D50/D51). هر rule نوع `domain`/`domain_suffix` با
 `rules set-kind <id> <exact|suffix>` یا آیتم Convert در جای خود تبدیل می‌شود
