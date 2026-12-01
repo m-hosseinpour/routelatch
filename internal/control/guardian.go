@@ -149,7 +149,7 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	if !a.active() {
 		a.since = now
 	}
-	batch := guardianRecoveryBatch(p, snap)
+	batch := s.guardianRecoveryBatch(p, snap)
 	if len(batch) == 0 || s.prober == nil {
 		// An empty pool or one with only invalid/unsupported records has
 		// nothing honest to probe, but the user still needs the alert.
@@ -201,7 +201,7 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	}
 
 	a.lastAttempt = afterNow
-	if len(guardianRecoveryBatch(afterPool, after)) > 0 && s.prober != nil {
+	if len(s.guardianRecoveryBatch(afterPool, after)) > 0 && s.prober != nil {
 		a.retrying = true
 		if !a.nextRetry.After(afterNow) {
 			// The attempt overran its own cadence; allow the next tick to retry.
@@ -318,14 +318,19 @@ func guardianRotate(batch []contract.ProbeRequest, offset int) []contract.ProbeR
 // pool. Cooling records come first because a successful egress probe clears
 // their cooldown and can restore healthy directly. With a configured target
 // every probeable record gets one egress probe (targets rotate); without one
-// the previous transport sweep still finds a reachable endpoint. A sidecar
-// protocol (hysteria2) is never TCP-probed: with no target it is left unprobed
-// instead of being falsely cooled (docs/contracts.md §6.1, §6.2).
-func guardianRecoveryBatch(p *pool.Pool, snap contract.Snapshot) []contract.ProbeRequest {
+// the previous transport sweep still finds a reachable endpoint. The target
+// list is the prober's startup set, not the live config: the running engine
+// rejects an automatic egress probe for a target it was not built with, so a
+// live config change must not make this last-resort recovery silently no-op. A
+// sidecar protocol (hysteria2) is never TCP-probed: with no target it is left
+// unprobed instead of being falsely cooled (docs/contracts.md §6.1, §6.2).
+func (s *Service) guardianRecoveryBatch(p *pool.Pool, snap contract.Snapshot) []contract.ProbeRequest {
 	var targets []contract.Destination
-	for _, raw := range snap.Config.Probes.Targets {
-		if dst, ok := probes.ParseTarget(raw); ok {
-			targets = append(targets, dst)
+	if s.prober != nil {
+		for _, raw := range s.prober.Targets() {
+			if dst, ok := probes.ParseTarget(raw); ok {
+				targets = append(targets, dst)
+			}
 		}
 	}
 	records := append([]contract.Record(nil), p.Records()...)

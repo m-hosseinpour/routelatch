@@ -1405,6 +1405,59 @@ func TestReplenishAddsEveryNonHealthyExitWithoutACap(t *testing.T) {
 	}
 }
 
+// TestReplenishSkipsCoolingAndRecoversWhenHealthyEmpty covers the fast-path
+// guards: an active cooldown is owned by the sweep/guardian and is not re-probed
+// every minute, while an empty healthy set deliberately bypasses the 15-minute
+// failed-check backoff so recovery keeps the 60-second cadence.
+func TestReplenishSkipsCoolingAndRecoversWhenHealthyEmpty(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	records := []contract.Record{rotationRecord("x-a", 0), rotationRecord("x-b", 1)}
+	healthByExit := map[contract.ExitID]contract.ExitHealth{}
+	clockNow := now
+	opts := baseOptions(records, nil)
+	opts.Clock = func() time.Time { return clockNow }
+	opts.Health = func(id contract.ExitID) (contract.ExitHealth, bool) {
+		h, ok := healthByExit[id]
+		return h, ok
+	}
+	opts.Targets = []string{"tcp://target.example.com:9"}
+	e := NewEngine(opts)
+	defer e.Close()
+
+	healthByExit["x-b"] = contract.ExitHealth{Exit: "x-b", Status: contract.HealthHealthy, LastEgressSuccessAt: now}
+	healthByExit["x-a"] = contract.ExitHealth{
+		Exit: "x-a", Status: contract.HealthCooling, ConsecutiveFailures: 2,
+		CooldownUntil: now.Add(10 * time.Minute),
+	}
+	if batch := e.Replenish(now); len(batch) != 0 {
+		t.Fatalf("replenish probed an actively cooling exit: %d requests", len(batch))
+	}
+
+	healthByExit["x-a"] = contract.ExitHealth{
+		Exit: "x-a", Status: contract.HealthCooling, ConsecutiveFailures: 2,
+		CooldownUntil: now.Add(-time.Second),
+	}
+	if batch := e.Replenish(now); len(batch) != 1 {
+		t.Fatalf("replenish skipped an expired cooldown: %d requests, want 1", len(batch))
+	}
+
+	// Both exits are now demoted/unknown with the failed-check threshold and a
+	// recent attempt. With healthy empty, the 15m backoff must not block the
+	// 60s retry; with one healthy exit present, it must.
+	healthByExit["x-a"] = contract.ExitHealth{Exit: "x-a", Status: contract.HealthUnknown, EgressCheckFailures: 2}
+	healthByExit["x-b"] = contract.ExitHealth{Exit: "x-b", Status: contract.HealthUnknown, EgressCheckFailures: 2}
+	e.recordAttempt("x-a")
+	e.recordAttempt("x-b")
+	clockNow = now.Add(contract.ProbeCooldownBase + time.Second)
+	if batch := e.Replenish(clockNow); len(batch) != 2 {
+		t.Fatalf("replenish with healthy empty = %d requests, want both retries", len(batch))
+	}
+	healthByExit["x-b"] = contract.ExitHealth{Exit: "x-b", Status: contract.HealthHealthy, LastEgressSuccessAt: clockNow}
+	if batch := e.Replenish(clockNow); len(batch) != 0 {
+		t.Fatalf("replenish ignored the failed-check backoff while healthy exists: %d requests", len(batch))
+	}
+}
+
 func TestRotationDoesNotStarveUnseenRecords(t *testing.T) {
 	start := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	const total = 150

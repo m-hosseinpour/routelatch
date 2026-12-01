@@ -139,7 +139,10 @@ endpoint را لمس می‌کند، پس موفقیت آن `TransportLatencyMS`
 egress شامل healthy کهنه (بازبینی ۱۵دقیقه‌ای) و همهٔ رکوردهای غیرhealthy است و
 healthy تازه کنار گذاشته می‌شود؛ بدون target، صف transport همان رفتار قبلی را دارد.
 مسیر سریع ۳۰ثانیه‌ای وقتی رکورد غیرhealthy وجود دارد حداکثر ۴ egress probe اضافه
-می‌کند تا promotion منتظر چرخهٔ ۱۰ دقیقه‌ای نماند.
+می‌کند تا promotion منتظر چرخهٔ ۱۰ دقیقه‌ای نماند؛ cooling دارای cooldown فعال را
+به sweep/نگهبان واگذار می‌کند و backoff ۱۵دقیقه‌ای پس از دو شکست را وقتی healthy صفر
+است اعمال نمی‌کند. نگهبان recovery از targetهای startup prober استفاده می‌کند تا با
+config زندهٔ تغییرکرده probeی خارج از allow-list نسازد.
 
 **هدف اثبات egress (D41).** `host:port` و `tcp://host:port` منتظر اولین بایت
 downlink می‌مانند؛ `tls://host:port` یک handshake کامل با SNI=host و rootهای سیستم

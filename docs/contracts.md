@@ -394,6 +394,9 @@ timeout هر probe `min(config, 5s)`، هم‌زمانی از همان healthSem
 انتخاب خودکار فعلی (bootstrap)، یا نامعتبر/غیرقابل‌استفاده‌شدن exit خودکار فعلی؛
 تیک عادی و پایدار انتخاب را تغییر نمی‌دهد. رکورد sidecar بدون target در sweep
 TCP-probe نمی‌شود و اگر هیچ رکوردی probeable نباشد alert بدون retry می‌ماند.
+با target، این نگهبان egress-first است و از targetهای startup همان prober استفاده
+می‌کند؛ تغییر زندهٔ `probes.targets` تا restart به prober نمی‌رسد و نباید باعث ساخت
+probeی شود که engine آن را رد کند (D57).
 
 ### ۲.۵ ماتریس تصمیم
 
@@ -1302,7 +1305,9 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 را (در حد بودجهٔ هر چرخه) promote می‌کند. در هر تیک ۳۰ثانیه‌ای، اگر رکورد غیرhealthy
 وجود داشته باشد، مسیر سریع حداکثر ۴ egress probe با بودجهٔ ۲۰s و timeout
 `min(config, 5s)` اجرا می‌کند؛ یک exit حداکثر هر ۶۰s در این مسیر تلاش می‌شود و پس از
-دو شکست بازبینی، حداکثر هر ۱۵ دقیقه. این مسیر فقط با target و در targeted/all-proxy
+دو شکست بازبینی، حداکثر هر ۱۵ دقیقه. این backoff فقط وقتی healthy>0 است؛ با
+healthy=0 تلاش ۶۰s ادامه دارد تا recovery به تعویق نیفتد. رکورد coolingِ دارای
+cooldown فعال در مسیر سریع کنار گذاشته می‌شود و به sweep/نگهبان می‌ماند. این مسیر فقط با target و در targeted/all-proxy
 اجرا می‌شود و هیچ mode/rule/`PolicyVersion`/listener/engine/اتصال زنده‌ای را تغییر
 نمی‌دهد. تعریف `healthy`/`degraded`/`empty` و اولویت healthy در انتخاب خودکار
 دست‌نخورده است.
@@ -1430,7 +1435,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | هم‌زمانی چرخه | ۲ (همان healthSem) | استخر کارگر محدود؛ چرخه بعدی روی قبلی سوار نمی‌شود |
 | بازبینی healthy | شاهد مثبت egress قدیمی‌تر از ۱۵ دقیقه | تازگی از `LastEgressSuccessAt`؛ در حد batch، قدیمی‌ترها اول (best-effort برای pool بزرگ) |
 | تنزل بازبینی | ۲ شکست پیاپی غیرقابل‌انتساب | `healthy` → `unknown` (نه cooling)؛ usable می‌ماند؛ شاهد مثبت بعدی healthy |
-| مسیر سریع replenish | هر ۳۰s، حداکثر ۴ egress، بودجهٔ ۲۰s | بدون سقف healthy؛ فقط با target و targeted/all-proxy؛ هر exit حداکثر هر ۶۰s و پس از ۲ شکست حداکثر هر ۱۵ دقیقه |
+| مسیر سریع replenish | هر ۳۰s، حداکثر ۴ egress، بودجهٔ ۲۰s | بدون سقف healthy؛ فقط با target و targeted/all-proxy؛ cooling با cooldown فعال skip؛ هر exit حداکثر هر ۶۰s و پس از ۲ شکست حداکثر هر ۱۵ دقیقه (مگر healthy=0) |
 | timeout مسیر سریع | min(config, ۵s) | پاسخ سریع؛ همان healthSem |
 | نگهبان usable=0 (D48) | sweep فوری، سپس حداکثر هر ۶۰s | فقط targeted/all-proxy؛ با target egress-first؛ توقف بین chunk دوتایی به‌محض usable>0؛ تا recovery rotation عادی skip؛ انتخاب خودکار فقط روی recovery/bootstrap/exit فعلیِ نامعتبر تازه می‌شود، نه هر تیک |
 | بودجهٔ تلاش نگهبان | ۳۰s | sweep کامل probeable، cooling-first با شروع چرخشی؛ باقی‌مانده در تلاش بعد |

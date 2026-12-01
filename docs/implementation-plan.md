@@ -293,8 +293,9 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
 **کار جاری (۲۰۲۶-۱۲-۰۱): R29/D57 (مدیریت healthy بدون سقف و بازبینی egress)
-پیاده‌سازی/تست/مستندات شد و در انتظار بازبینی مستقل و انتشار است؛ `v1.12.0` آخرین
-ریلیز عمومی است.** پیش از آن، R28/D56 (پاسخ‌گویی منوی tray در طول job) با `v1.12.0`
+پیاده‌سازی/تست/مستندات و بازبینی مستقل دور ۱ (`Ready with findings`) انجام شد؛
+رفع یافته‌ها و دور تأیید در جریان است و انتشار پس از آن انجام می‌شود؛ `v1.12.0`
+آخرین ریلیز عمومی است.** پیش از آن، R28/D56 (پاسخ‌گویی منوی tray در طول job) با `v1.12.0`
 (minor) منتشر شد. پیش از آن، batch
 ترمینال/VPS (منوی گروه‌بندی‌شده با فیلتر تایپی، انتخاب شناسه از فهرست‌های زنده،
 جدول‌های انسانی و مسیر لاگ) با `v1.11.0` (minor) منتشر شده بود.
@@ -914,12 +915,13 @@ draft/prerelease).
   با ۱۷ دارایی از جمله `SHA256SUMS`، بدون draft/prerelease. سند
   `release-readiness.md` بخش v1.12.0 را دارد.
 
-### R29 — مدیریت healthy بدون سقف و بازبینی egress (D57؛ پیاده‌سازی/تست ۲۰۲۶-۱۲-۰۱؛ بازبینی مستقل و انتشار در انتظار)
+### R29 — مدیریت healthy بدون سقف و بازبینی egress (D57؛ پیاده‌سازی/تست ۲۰۲۶-۱۲-۰۱؛ بازبینی مستقل دور ۱ `Ready with findings`؛ رفع یافته‌ها و دور تأیید در جریان)
 
-**وضعیت واحد: پیاده‌سازی، تست و مستندات انجام شد؛ بازبینی مستقل هنوز اجرا نشده و
-batch منتشر نشده است.** این batch رفتار سلامت و زمان‌بندی probe را تغییر می‌دهد
-(user-facing) و طبق سیاست `AGENTS.md` نامزد یک minor (از `v1.12.0`) است، مشروط به
-گذراندن دروازه‌های review/CI/ریلیز.
+**وضعیت واحد: پیاده‌سازی، تست و مستندات انجام شد؛ بازبینی مستقل دور ۱ با verdict
+`Ready with findings` انجام شد و رفع یافته‌ها/دور تأیید در جریان است. batch هنوز
+منتشر نشده.** این batch رفتار سلامت و زمان‌بندی probe را تغییر می‌دهد (user-facing)
+و طبق سیاست `AGENTS.md` نامزد یک minor (از `v1.12.0`) است، مشروط به گذراندن
+دروازه‌های review/CI/ریلیز.
 
 - **درخواست کاربر (۲۰۲۶-۱۲-۰۱):** سیاست pool باید همیشه تعداد خوبی healthy نگه دارد؛
   چرخهٔ دوره‌ای فقط «در دسترس بودن خود exit» را می‌سنجد و جایگزین‌ها دیر پیدا می‌شوند؛
@@ -938,32 +940,41 @@ batch منتشر نشده است.** این batch رفتار سلامت و زما
   (`last_egress_success_at`، `egress_check_failures`)؛ `internal/pool/health.go`
   (شمارنده/تنزل/ریست بدون cooling)؛ `internal/probes/engine.go` (با target صف
   egress-only برای healthy کهنه + همهٔ non-healthy، `Replenish` سریع، target چرخشی،
-  backoff ۶۰s/۱۵m؛ بدون target همان transport)؛ `internal/control/service.go`
-  (ترتیب guardian → sweep → replenish و بودجه/timeout مسیر سریع)؛
-  `internal/control/guardian.go` (recovery با target egress-first). فایل‌های
+  backoff ۶۰s/۱۵m، skip cooling با cooldown فعال و لغو backoff ۱۵m وقتی healthy=0؛
+  `Engine.Targets` برای مرز startup؛ بدون target همان transport)؛
+  `internal/control/service.go` (ترتیب guardian → sweep → replenish و
+  بودجه/timeout مسیر سریع)؛ `internal/control/guardian.go` (recovery با target
+  egress-first با targetهای startup prober). `internal/probes/measure.go` یک
+  لغو داخلی read را Canceled می‌کند (نه unconfirmed). فایل‌های
   ranking/selection دست‌نخورده‌اند.
 - **رفتار نتیجه:** healthy سقف ندارد؛ sweep با target همهٔ کاندیدهای غیرhealthy را
   promote می‌کند و healthyهای قدیمی‌تر از ۱۵ دقیقه را بازبینی می‌کند؛ مسیر سریع هر
   ۳۰s تا ۴ egress probe اضافه می‌کند و هر exit را حداکثر هر ۶۰s (پس از ۲ شکست هر
-  ۱۵m) دوباره امتحان می‌کند؛ شکست غیرقابل‌انتساب (TLS/اولین بایت/EOF) cooling
+  ۱۵m، مگر وقتی healthy صفر است) دوباره امتحان می‌کند؛ cooling با cooldown فعال را
+  به sweep/نگهبان واگذار می‌کند؛ شکست غیرقابل‌انتساب (TLS/اولین بایت/EOF) cooling
   نمی‌سازد ولی healthy را پس از ۲ بار به unknown می‌برد؛ شکست قابل‌انتساب مثل قبل
   cooling است. بدون target هیچ promotion خودکار healthy وجود ندارد و healthy فقط از
   استفادهٔ واقعی می‌آید.
 - **تست:** `internal/pool/pool_test.go`
   (`TestEgressVerificationDemotesAfterTwoFailedChecks`: آستانه، عدم cooling،
   usable ماندن، ریست با موفقیت، عدم تنزل با probe دستی، cooling قابل‌انتساب،
-  transport بدون egress freshness)؛ `internal/probes/probes_test.go`
+  transport بدون egress freshness؛ `TestAutomaticEgressCheckFailureClassification`:
+  timeout/unconfirmed/local-outage/refused/DNS/internal/canceled)؛
+  `internal/probes/probes_test.go`
   (`TestRotateSkipsFreshHealthyAndReverifiesStale`،
   `TestEmptySweepDoesNotConsumeTheInterval`،
   `TestReplenishAddsEveryNonHealthyExitWithoutACap` شامل ۶۰s/۱۵m backoff،
-  به‌روزرسانی تست‌های rotation/target/sidecar)؛
+  `TestReplenishSkipsCoolingAndRecoversWhenHealthyEmpty`، به‌روزرسانی تست‌های
+  rotation/target/sidecar)؛ `internal/probes/batch_test.go`
+  (assert شدن Canceled برای read لغوشدهٔ egress)؛
   `internal/control/guardian_test.go`
   (`TestProbeLoopReplenishesThinHealthySetWithEgress`،
-  `TestGuardianRecoveryWithTargetUsesEgressForPlainExit`)؛ تست‌های قبلی rotation
+  `TestGuardianRecoveryWithTargetUsesEgressForPlainExit`،
+  `TestGuardianRecoveryUsesProberTargetsNotLiveConfig`)؛ تست‌های قبلی rotation
   برای ترکیب egress-only بازنویسی شدند.
 - **checkهای اجراشده:** `gofmt -l` تمیز؛ `go build ./...`؛ `go vet ./...`؛
-  `go test -count=1 ./...` سبز (acceptance ۱۳۷٫۶۰۸s؛ probes ۰٫۹۸۵s؛ control
-  ۳٫۲۲۲s)؛ `go test -count=1 -race ./internal/pool ./internal/probes
+  `go test -count=1 ./...` سبز (acceptance ۱۳۴٫۴۸۲s؛ probes ۱٫۰۳۸s؛ control
+  ۳٫۱۱۷s)؛ `go test -count=1 -race ./internal/pool ./internal/probes
   ./internal/control` سبز؛ `-count=3` روی probes/control سبز. (Go 1.27.4،
   `GOTOOLCHAIN=local`، overlay پین‌شده.)
 - **محدودیت‌های ثبت‌شده:** تازگی/بازبینی ۱۵دقیقه‌ای برای pool بزرگ‌تر از batch
@@ -971,9 +982,20 @@ batch منتشر نشده است.** این batch رفتار سلامت و زما
   healthy را پس از دو بازبینی موقتاً به unknown ببرد (ترافیک همچنان usable است)؛
   افزایش تماس هر exit با targetهای پیش‌فرض D41 یک پیامد حریم خصوصی/هزینهٔ پذیرفته‌شده
   است؛ آزمون شبکهٔ واقعی انجام نشد.
-- **قدم بعد:** بازبینی مستقل read-only روی کل change (کد/تست/مستندات)؛ رفع یافته‌ها
-  و دور تأیید مطابق `AGENTS.md`؛ سپس commit/push و در صورت سبزبودن CI تگ/ریلیز
-  minor (`v1.13.0`). اگر reviewer یافتهٔ مادی باقی گذاشت، انتشار متوقف می‌شود.
+- **بازبینی مستقل (دور ۱):** verdict `Ready with findings`؛ هیچ یافتهٔ Blocking
+  نبود. دو یافتهٔ Important و سه nit:
+  (۱) مسیر سریع cooling با cooldown فعال را هر ۶۰s دوباره probe می‌کرد و cooldown را
+  تمدید می‌کرد — رفع: cooling فعال در `Replenish` skip می‌شود و به sweep/نگهبان
+  می‌ماند؛ backoff ۱۵m پس از ۲ شکست فقط وقتی healthy>0 است و با healthy=0 تلاش ۶۰s
+  ادامه دارد.
+  (۲) نگهبان recovery از config زندهٔ targetها استفاده می‌کرد ولی prober فقط
+  targetهای startup را می‌شناسد — رفع: `Engine.Targets` و استفادهٔ
+  `guardianRecoveryBatch` از همان مجموعه؛ تست mismatch اضافه شد.
+  nitها: read لغوشدهٔ egress به‌جای unconfirmed اکنون Canceled است (تست assert شد)؛
+  کامنت/ماک کهنهٔ تست sidecar و کامنت‌های interleave اصلاح شدند. تست‌های classification
+  و cooling/healthy=0 اضافه شدند. **دور تأیید همان reviewer در جریان است.**
+- **قدم بعد:** دور تأیید reviewer روی رفع‌ها؛ سپس commit/push و در صورت سبزبودن CI
+  تگ/ریلیز minor (`v1.13.0`). اگر reviewer یافتهٔ مادی باقی گذاشت، انتشار متوقف می‌شود.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 

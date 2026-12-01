@@ -508,6 +508,12 @@ func TestRotationCycleCancelClosesEgressRead(t *testing.T) {
 		if result.Started != 1 {
 			t.Fatalf("started = %d, want the in-flight egress probe", result.Started)
 		}
+		if len(result.Measurements) != 1 {
+			t.Fatalf("measurements = %d, want the canceled probe", len(result.Measurements))
+		}
+		if got := result.Measurements[0].Result; got.Outcome != contract.OutcomeCanceled || got.Failure != contract.Canceled {
+			t.Fatalf("canceled read = %s/%s attribution=%q, want canceled/canceled", got.Outcome, got.Failure, got.Attribution)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("RunBatch waited for the first-byte deadline after cancellation")
 	}

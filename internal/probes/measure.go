@@ -80,7 +80,7 @@ func (e *Engine) measureTransport(ctx context.Context, req contract.ProbeRequest
 			if errors.Is(err, context.DeadlineExceeded) {
 				m.Result.Outcome, m.Result.Failure = contract.OutcomeTimeout, contract.Timeout
 			}
-			if errors.Is(err, context.Canceled) {
+			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 				m.Result.Outcome, m.Result.Failure = contract.OutcomeCanceled, contract.Canceled
 			}
 			m.Result.Duration = e.opts.Clock().Sub(start)
@@ -206,6 +206,14 @@ func (e *Engine) measureEgress(ctx context.Context, req contract.ProbeRequest, s
 		m.Phase = PhaseNone
 		return m
 	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// Our own cancellation closed the stream; a closed-conn read must not
+		// look like a destination-side unconfirmed result.
+		m.Result.Outcome = contract.OutcomeCanceled
+		m.Result.Failure = contract.Canceled
+		m.Attributable = false
+		return m
+	}
 	var netErr net.Error
 	switch {
 	case readErr == nil || errors.Is(readErr, io.EOF):
@@ -249,6 +257,11 @@ func (e *Engine) measureEgressTLS(ctx context.Context, m Measurement, conn net.C
 		m.Phase = PhaseNone
 		m.Result.Outcome = contract.OutcomeSuccess
 		m.Attributable = true
+		return m
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		m.Result.Outcome = contract.OutcomeCanceled
+		m.Result.Failure = contract.Canceled
 		return m
 	}
 	var netErr net.Error

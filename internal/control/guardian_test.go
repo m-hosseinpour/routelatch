@@ -603,6 +603,33 @@ func TestGuardianRecoveryWithTargetUsesEgressForPlainExit(t *testing.T) {
 	}
 }
 
+// TestGuardianRecoveryUsesProberTargetsNotLiveConfig pins the startup-target
+// boundary: a live config change does not reach the running prober, so the
+// guardian must use the prober's target set. Otherwise it builds egress probes
+// the engine rejects and last-resort recovery silently no-ops until restart.
+func TestGuardianRecoveryUsesProberTargetsNotLiveConfig(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := newGuardianClock(base)
+	cooling := guardianCooling("x-a", 2, base.Add(15*time.Minute))
+	svc := newGuardianService(t, clock, contract.ModeTargeted, []contract.Record{guardianRecord("x-a", 0)}, []contract.ExitHealth{cooling}, []string{"tcp://live.example.com:9"})
+	attachGuardianReranker(svc, clock)
+	fake := &fakeEgressPool{}
+	var tcpDials atomic.Int64
+	attachGuardianProber(t, svc, clock, nil, func(ctx context.Context, network, address string) (net.Conn, error) {
+		tcpDials.Add(1)
+		return dialClosedPipe(ctx, network, address)
+	}, fake)
+
+	step := svc.guardianStep(context.Background())
+	if !step.Attempted || tcpDials.Load() != 1 || fake.calls.Load() != 0 {
+		t.Fatalf("recovery step = %+v tcp=%d egress=%d, want the prober's (empty) transport path",
+			step, tcpDials.Load(), fake.calls.Load())
+	}
+	if step.Usable != 1 || step.Alert {
+		t.Fatalf("recovery step = %+v, want the transport probe to restore usability", step)
+	}
+}
+
 func waitGuardianAttempt(t *testing.T, attempts <-chan struct{}) {
 	t.Helper()
 	select {

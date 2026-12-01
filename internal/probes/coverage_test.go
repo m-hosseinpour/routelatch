@@ -228,9 +228,9 @@ func TestSidecarTransportProbeIsRejectedWithoutCooling(t *testing.T) {
 }
 
 // TestSidecarRotationUsesEgressOnlyAndNonSidecarStillCools covers the rotation
-// split: the sidecar record gets an egress slot and no TCP transport slot, a
-// healthy hysteria2 exit stays usable, and a plain VLESS exit on a closed TCP
-// port still cools.
+// split: both records get egress probes and no TCP transport probe, a healthy
+// hysteria2 exit stays usable, and a plain VLESS exit whose egress dial is
+// unreachable still cools through the attributable failure.
 func TestSidecarRotationUsesEgressOnlyAndNonSidecarStillCools(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	hy := sidecarRecord("x-hy", 0)
@@ -240,7 +240,8 @@ func TestSidecarRotationUsesEgressOnlyAndNonSidecarStillCools(t *testing.T) {
 	records := []contract.Record{hy, vless}
 
 	opts := baseOptions(records, func(context.Context, string, string) (net.Conn, error) {
-		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		t.Fatal("rotation dialed TCP while an egress target is configured")
+		return nil, nil
 	})
 	var egress atomic.Int64
 	opts.Pool = fakePool{fn: func(_ context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {

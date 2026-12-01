@@ -476,11 +476,13 @@ func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
 // Replenish is the fast promotion path and has no healthy cap: whenever a
 // probeable record is not healthy, it returns a small egress batch immediately
 // instead of waiting for the next ten-minute sweep. Rotate keeps the larger
-// sweep and re-verifies stale healthy exits. A non-healthy record that was
-// attempted within the base cooldown is skipped so a permanently broken exit
-// cannot consume a replenish slot on every tick. It only runs in
-// targeted/all-proxy with at least one configured egress target; without a
-// target no automatic probe can create healthy evidence.
+// sweep and re-verifies stale healthy exits. A record with an active cooling
+// cooldown is left to the sweep or the zero-usable guardian, and a record that
+// already failed the verification threshold backs off while healthy exits
+// exist; when healthy is empty the 60s cadence continues so recovery is not
+// delayed by that backoff. It only runs in targeted/all-proxy with at least one
+// configured egress target; without a target no automatic probe can create
+// healthy evidence.
 func (e *Engine) Replenish(now time.Time) []contract.ProbeRequest {
 	records, attempts := e.recordsAndAttempts()
 	mode := e.mode()
@@ -510,19 +512,29 @@ func (e *Engine) Replenish(now time.Time) []contract.ProbeRequest {
 	e.mu.Unlock()
 	candidates := e.egressCandidates(records, attempts, now, true)
 	ready := candidates[:0]
+	empty := healthy == 0
 	for _, candidate := range candidates {
 		id := contract.ExitID(candidate.rec.ID)
 		at := attempts[id]
 		if !at.IsZero() && now.Sub(at) < contract.ProbeCooldownBase {
 			continue
 		}
-		// A record that failed enough automatic egress checks is retried by
-		// the slower sweep first; the fast path backs off for the recheck
-		// interval instead of contacting the target through it every minute.
 		if e.opts.Health != nil {
-			if h, ok := e.opts.Health(id); ok && h.EgressCheckFailures >= contract.HealthVerificationFailures &&
-				!at.IsZero() && now.Sub(at) < contract.HealthReverifyInterval {
-				continue
+			if h, ok := e.opts.Health(id); ok {
+				// An active cooldown is owned by the sweep and the zero-usable
+				// guardian; re-probing it every minute would extend the
+				// cooldown and contact the target through a dead exit.
+				if h.Status == contract.HealthCooling && h.CooldownUntil.After(now) {
+					continue
+				}
+				// A record that failed enough automatic egress checks is
+				// retried by the slower sweep first while another healthy
+				// exit exists. With healthy empty, recovery outranks the
+				// backoff and the 60s cadence above still applies.
+				if !empty && h.EgressCheckFailures >= contract.HealthVerificationFailures &&
+					!at.IsZero() && now.Sub(at) < contract.HealthReverifyInterval {
+					continue
+				}
 			}
 		}
 		ready = append(ready, candidate)
@@ -714,9 +726,10 @@ func (e *Engine) transportBatch(records []contract.Record, attempts map[contract
 // RunBatch runs one rotation batch with at most the health semaphore's
 // concurrency. The cycle budget bounds how long new probes are started: work
 // that cannot fit leaves its record untouched for the next rotation instead of
-// stacking a second cycle. Egress and transport slots are interleaved so a
-// cutoff reduces both. Results are aggregated and reported by the caller in one
-// step; per-cycle state is owned by its single writer.
+// stacking a second cycle. Automatic Rotate batches are single-kind; a caller
+// that mixes kinds is ordered egress-first so a cutoff cannot starve one side.
+// Results are aggregated and reported by the caller in one step; per-cycle
+// state is owned by its single writer.
 func (e *Engine) RunBatch(ctx context.Context, reqs []contract.ProbeRequest) BatchResult {
 	return e.runBatch(ctx, reqs, e.opts.RotationBudget, e.batchTimeout())
 }
@@ -832,9 +845,9 @@ func (e *Engine) batchTimeout() time.Duration {
 	return timeout
 }
 
-// batchOrder interleaves reserved egress probes with transports, starting with
-// egress. A budget cutoff then reduces both kinds instead of starving transports
-// behind a long target list while still giving every target its first slot.
+// batchOrder interleaves egress probes with transports, starting with egress.
+// Automatic batches no longer mix the two, but a caller-built mixed batch still
+// has both kinds reached before a cutoff can starve one side.
 func batchOrder(reqs []contract.ProbeRequest) []int {
 	egress := make([]int, 0, len(reqs))
 	transports := make([]int, 0, len(reqs))
@@ -859,6 +872,15 @@ func batchOrder(reqs []contract.ProbeRequest) []int {
 
 // Retention exposes the bounded sample store for status/rerank consumers.
 func (e *Engine) Retention() *Retention { return e.retention }
+
+// Targets returns the egress targets this engine validates automatic probes
+// against. It is a copy of the startup set: a live `probes.targets` change does
+// not reach the running prober until a restart, so callers that build automatic
+// probes (the availability guardian) must use the same set or the engine will
+// reject their requests.
+func (e *Engine) Targets() []string {
+	return append([]string(nil), e.opts.Targets...)
+}
 
 func canceledFailure(op string) *contract.Failure {
 	return &contract.Failure{

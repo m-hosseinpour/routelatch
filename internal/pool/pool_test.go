@@ -140,6 +140,47 @@ func TestEWMAAndAttribution(t *testing.T) {
 	}
 }
 
+// TestAutomaticEgressCheckFailureClassification pins which non-attributable
+// outcomes count toward the demotion threshold. Local outages, destination
+// refusals, DNS/internal errors and cancellation are evidence about something
+// other than "this exit carried no egress", so they must not count.
+func TestAutomaticEgressCheckFailureClassification(t *testing.T) {
+	now := t0()
+	cases := []struct {
+		name string
+		res  contract.ProbeResult
+		want int
+	}{
+		{"tls failure", contract.ProbeResult{Outcome: contract.OutcomeTLSFailure, Failure: contract.TLSFailure}, 1},
+		{"first-byte timeout", contract.ProbeResult{Outcome: contract.OutcomeTimeout, Failure: contract.Timeout}, 1},
+		{"pre-byte eof", contract.ProbeResult{Outcome: contract.OutcomeUnconfirmed, Failure: contract.DestinationUnconfirmed}, 1},
+		{"local outage", contract.ProbeResult{Outcome: contract.OutcomeTimeout, Failure: contract.Timeout, Attribution: contract.ProbeAttributionLocalOutage}, 0},
+		{"destination refused", contract.ProbeResult{Outcome: contract.OutcomeRefused, Failure: contract.DestinationRefused}, 0},
+		{"dns failure", contract.ProbeResult{Outcome: contract.OutcomeDNSFailure, Failure: contract.DNSFailure}, 0},
+		{"internal", contract.ProbeResult{Outcome: contract.OutcomeRejected, Failure: contract.Internal}, 0},
+		{"canceled", contract.ProbeResult{Outcome: contract.OutcomeCanceled, Failure: contract.Canceled}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &contract.State{Records: []contract.Record{record("x-a", 0, contract.RecordHealthy)}}
+			st.Health = []contract.ExitHealth{{
+				Exit: "x-a", Status: contract.HealthHealthy,
+				LastEgressSuccessAt: now.Add(-time.Minute),
+			}}
+			res := tc.res
+			res.Exit, res.Kind, res.Trigger = "x-a", contract.ProbeEgress, contract.TriggerRotate
+			ApplyProbe(st, res, now)
+			if got := st.Health[0].EgressCheckFailures; got != tc.want {
+				t.Fatalf("egress_check_failures = %d, want %d for %s/%s (attribution %q)",
+					got, tc.want, res.Outcome, res.Failure, res.Attribution)
+			}
+			if st.Health[0].Status != contract.HealthHealthy {
+				t.Fatalf("status = %s after one check, want healthy", st.Health[0].Status)
+			}
+		})
+	}
+}
+
 // TestEgressVerificationDemotesAfterTwoFailedChecks pins the new freshness
 // policy: a healthy exit keeps its claim through one failed automatic egress
 // check, is demoted to unknown (not cooling) after two, stays usable, and a
