@@ -696,6 +696,25 @@ func TestPoolScanJobDoesNotClaimSuccessOnZeroProgress(t *testing.T) {
 	}
 }
 
+func TestPoolTestTruncatedIsNotReportedAsFinished(t *testing.T) {
+	fx := newFixture()
+	fx.poolTestTruncated = true
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTestFirst20, Target{}); err != nil {
+		t.Fatalf("pool test trigger: %v", err)
+	}
+	waitFor(t, "pool test job", func() bool { return s.ctl.View().Job == nil })
+	got := s.ctl.View().LastAction
+	if !strings.Contains(got, "stopped early") || strings.Contains(got, "Pool test finished") {
+		t.Fatalf("last action = %q, want an incomplete result, not a finished test", got)
+	}
+	notes := s.notifier.all()
+	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Body, "stopped early") {
+		t.Fatalf("notifications = %+v, want the incomplete result", notes)
+	}
+}
+
 func poolLastRequest(t *testing.T, s *controllerSetup, op string) control.Request {
 	t.Helper()
 	reqs := s.caller.requests()

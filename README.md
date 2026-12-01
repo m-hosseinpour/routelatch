@@ -211,19 +211,19 @@ proxy, SOCKS `UDP ASSOCIATE` is refused with `0x07`, and TUN sends non-DNS UDP
 direct. `on-block` (the default) never falls back to direct, while
 `on-fallback` does so with a fixed warning.
 
-The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus
-`· route direct|proxied|blocked` only while TUN is confirmed on) and three
-single-click radios, `Off — no UDP proxy`,
-`On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`.
-The radio follows the configured mode. The choices are disabled while another
-job runs or while the engine is loading, starting, unavailable or restarting,
-and a fixed reason explains when the engine does not report `status.tun` or the
-configured mode is unknown. In `stopped` mode the persisted preference can
-still be changed for the next start. The interactive `routelatch menu` has
-`UDP status` and `UDP mode` entries with the same three choices. Results appear
-as `UDP mode: <mode>` in `Last action` and the notification, with
-`· 1 flow closed` / `· N flows closed` and/or `· N pending closed` only when
-non-zero.
+The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus `· route
+direct|proxied|blocked` only while TUN is confirmed on) and three single-click
+radios, `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On —
+direct fallback (on-fallback)`. The radio follows the configured mode. The
+choices stay clickable while an unrelated job runs; they are disabled during
+an exclusive job (restart, quit-and-restore, TUN on/off) or while the engine
+is loading, starting, unavailable or restarting, and a fixed reason explains
+when the engine does not report `status.tun` or the configured mode is
+unknown. In `stopped` mode the persisted preference can still be changed for
+the next start. The interactive `routelatch menu` has `UDP status` and `UDP
+mode` entries with the same three choices. Results appear as `UDP mode:
+<mode>` in `Last action` and the notification, with `· 1 flow closed` / `· N
+flows closed` and/or `· N pending closed` only when non-zero.
 
 ## Proxy environment for apps
 
@@ -489,18 +489,25 @@ routing/pool policy of its own. The menu is in English in this release.
 Every action runs on the single click that selects it (D33). There is no
 `Confirm: …` / `Cancel` step and no pending-action expiry, because the
 StatusNotifier host closes the menu on the first click and a second step would
-force the user to reopen and navigate the menu again. The explicit click is the
-user's decision; the menu uses clear labels for consequences and reports the
-result in a notification and `Last action`. A plain Quit is not offered while
-the desktop proxy is applied (and not cleared) or unknown: the menu shows the
-explicit
-restore-and-quit and keep-and-quit choices instead, and reads
-`desktop.status` fresh before a plain-quit click. Mutating actions stay
-disabled while a job runs. Operations that need typed
-input (adding a rule, importing a pool, diagnose, `config set`, restoring a
-backup) stay in the CLI; `Terminal menu…` opens that menu in `konsole`,
-`gnome-terminal` or `xterm`, or shows the exact manual command when none is
-installed.
+force the user to reopen and navigate the menu again. The explicit click is
+the user's decision; the menu uses clear labels for consequences and reports
+the result in a notification and `Last action`. A plain Quit is not offered
+while the desktop proxy is applied (and not cleared) or unknown: the menu
+shows the explicit restore-and-quit and keep-and-quit choices instead, and
+reads `desktop.status` fresh before a plain-quit click. A running job does not
+freeze the whole menu: a second long job stays disabled, and only actions that
+share the job's own state are held back (pool edits during a pool check,
+proposal decisions during a recheck, every mutation during a restart or TUN
+transition). Changing the mode, a rule or the UDP setting while a pool check
+or backup runs is therefore possible; a manual pool probe resolves the current
+policy version at dial time so the mode change does not invalidate the rest of
+the scan, while the dial fence still rejects a removed exit or a route-changing
+commit crossing that dial. Stop listening closes the probe engine, so it
+interrupts a running probe job and the job reports `Interrupted` (or a
+`Pool test stopped early` result) instead of a completed check. Operations that need typed input (adding a rule, importing a
+pool, diagnose, `config set`, restoring a backup) stay in the CLI;
+`Terminal menu…` opens that menu in `konsole`, `gnome-terminal` or `xterm`, or
+shows the exact manual command when none is installed.
 
 #### Status icon
 
@@ -532,15 +539,17 @@ disabled while the engine is unavailable or stopped. Dynamic labels are
 sanitized and bounded, and notifications/logs carry counts, modes, short IDs
 and paths, never destination hostnames, share URLs or credentials.
 
-`Check all exits` is a job: it walks the usable pool in stable pool order with a
-cursor, shows progress in the job name, and keeps other mutating actions disabled
-until it finishes, so a large pool can take several minutes. The scan order is
-the stored pool order; best-first applies only to the displayed Healthy and
-Reachable groups. A hysteria2 exit is reached over QUIC/UDP through the sidecar
-and has no honest TCP endpoint to test, so without a configured egress target it
-is reported as unverified rather than checked or cooled. The job result reads
-`Pool checked (T of N exits; K unverified: no egress target)`; if no exit could
-be verified it reports a failure instead of claiming a completed check. An exit
+`Check all exits` is a job: it walks the usable pool in stable pool order with
+a cursor, shows progress in the job name, and keeps other long jobs and pool
+edits disabled until it finishes, so a large pool can take several minutes.
+Mode, rules, UDP and proposal decisions stay usable while it runs. The scan
+order is the stored pool order; best-first applies only to the displayed
+Healthy and Reachable groups. A hysteria2 exit is reached over QUIC/UDP
+through the sidecar and has no honest TCP endpoint to test, so without a
+configured egress target it is reported as unverified rather than checked or
+cooled. The job result reads `Pool checked (T of N exits; K unverified: no
+egress target)`; if no exit could be verified it reports a failure instead of
+claiming a completed check. An exit
 label shows the last measured TCP/TLS round trip (`· N ms`) or `· delay —`; the
 `Reachable` group means its endpoint answered but egress is not proven. Nesting
 one `Page n/m` menu per page keeps navigation inside the open menu but makes the

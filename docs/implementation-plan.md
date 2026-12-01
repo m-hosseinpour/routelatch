@@ -305,6 +305,8 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 طراحی: تصمیم کاربر روی R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده)؛ R16-I-1 (DNS،
 design-only) همچنان باز است.
 
+**پاسخ‌گویی منوی tray در طول job (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R28/D56؛ در جریان).** انتظار کاربر این است که در طول «Check/Test all exits» و کارهای طولانی دیگر، mode و actionهای بی‌ارتباط فعال بمانند. پیاده‌سازی و checkهای محلی انجام شد (ماتریس دامنه در tray، قاعدهٔ واحد `jobBlocksLocked`، و نسخهٔ سیاست probe دستی)؛ بازبینی مستقل و انتشار در ادامه. جزئیات/فایل‌ها/checkها در بخش R28.
+
 **ترمینال/VPS UX (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ انجام شد؛ D55).** منوی تعاملی از
 یک فهرست تخت ۴۰آیتمی به دو سطح تبدیل شد: صفحهٔ اصلی `Status`، گروه‌ها و
 `Quit`؛ هر گروه فرمان‌های خودش را با `← Back` دارد. فیلتر از اولین کلید فعال
@@ -852,6 +854,52 @@ id `464114791` با ۱۷ دارایی.
 - **وابستگی/مجوز:** تصمیم کاربر روی ترکیب A–D، سپس implementation + بازبینی
   مستقل. اگر فقط D انتخاب شود patch است؛ A/B/C رفتار را عوض می‌کنند و minor.
 
+### R28 — پاسخ‌گویی منوی tray در طول job (D56؛ شروع ۲۰۲۶-۱۲-۰۱)
+
+**وضعیت: پیاده‌سازی و checkهای محلی انجام شد؛ بازبینی مستقل و انتشار در جریان.**
+
+- **درخواست کاربر (۲۰۲۶-۱۲-۰۱):** هنگام «Check all exits»/«Test all exits» کل منوی
+  tray disable می‌شد و تغییر mode ممکن نبود؛ همین مشکل برای کارهای دیگر هم وجود
+  داشت. خواسته: actionهای بی‌ارتباط در طول job فعال بمانند، نه فقط mode.
+- **تصمیم و مرز:** D56 در `docs/requirements.md`؛ `contracts.md §۷.۳` (UDP/Env/
+  Pool/Proposals/D33/بند jobها) و `§۶.۱` (نسخهٔ سیاست probe دستی) به‌روز شدند؛
+  `README` (UDP، اجرای تک‌کلیکی، Check all exits) و `D33`/`D35` با ارجاع به D56
+  بازنگری شدند. یک job همچنان slot تکی دارد؛ jobهای انحصاری restart،
+  quit+restore و TUN enable/disable همهٔ mutationها را می‌بندند.
+- **کد:** `internal/trayui/action.go` جدول `jobDomain`/`actionDomain` و
+  `exclusiveJob`؛ `controller.go` قاعدهٔ واحد `jobBlocksLocked` در
+  `allowedLocked` و reason rows (TUN/UDP/Env)؛ `internal/probes/measure.go` probe
+  دستی (trigger manual با exit pin) نسخهٔ سیاست را هنگام dial از سیاست جاری
+  می‌گیرد تا تغییر mode در میانهٔ scan بقیهٔ probeهای همان صفحه را canceled نکند
+  (fence همچنان exit حذف/unusable‌شده را رد می‌کند و dialی را که از commit
+  مسیرعوض‌کننده عبور کند revalidate می‌کند؛ commit سازگار/audit-only می‌تواند
+  dial را نگه دارد).
+- **تست:** `internal/trayui/job_scope_test.go` (ماتریس دامنه/انحصار، click
+  path، Stop-during-job و پوشش کامل دامنهٔ actionهای تغییردهنده)،
+  `internal/control/pool_scan_policy_test.go` (fencedPool واقعی: تغییر mode در
+  میانهٔ یک page، موفقیت هر دو egress probe و health)، به‌روزرسانی
+  `controller_test.go`، `pool_menu_test.go`، `env_menu_test.go`،
+  `trayui_test.go` و `udp_menu_test.go`، و `internal/probes/probes_test.go`
+  (manual=current version، rotation=batch version).
+- **checkهای اجراشده:** `gofmt -l` روی فایل‌های تغییرکرده خالی؛ `go build ./...`
+  و `go vet ./...` با overlay پین‌شده سبز؛ `go test -count=1 ./...` سبز
+  (acceptance ۱۴۰٫۱۹۲s؛ trayui ۱٫۶۴۹s، probes ۰٫۹۵۹s)؛ `go test -race` روی `internal/trayui`،
+  `internal/probes` و `internal/control` سبز؛ `-count=5` روی همین سه پکیج سبز.
+  تست جدید control با شرط قدیمی probe (`version == 0`) بازتولید و fail شد و با
+  شرط جدید سبز است.
+- **بازبینی مستقل (دور ۱):** verdict `Ready with findings`؛ دو یافتهٔ مهم
+  (Stop listening می‌توانست job وابسته به probe را بی‌صدا abort کند و نتیجهٔ
+  truncated «finished» گزارش می‌شد؛ متن Env در contract خلاف رفتار بود) و
+  nitهای fence/opMu/تست end-to-end/کامل‌بودن دامنه. رفع شد: `probeJob` +
+  `jobEndedByStop` + `interruptProbeJob`، پیام «Pool test stopped early»،
+  اصلاح متن Env/fence/opMu، تست control با fencedPool واقعی و تست کامل‌بودن
+  دامنهٔ actionها. **دور ۲: verdict `Ready with findings`؛ هیچ یافتهٔ Blocking یا
+  Important نماند** و دو nit مستندات (جملهٔ fence در همین پلن و reconcile خط
+  full-suite) پیش از commit اصلاح شدند؛ یک edge غیرمادی (صفحهٔ تماماً canceled
+  ممکن است `Failed: canceled` بدهد نه `Interrupted`) ثبت شد.
+- **انتشار:** پس از commit/push و CI سبز، batch release (minor؛ رفتار
+  کاربر-محور تغییر کرده است).
+
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
 **وضعیت واحد: انجام و منتشر شد (۲۰۲۶-۱۱-۲۸).** پیاده‌سازی در `fad271f` (کد و
@@ -967,7 +1015,7 @@ Quit ساده با desktop proxy applied/unknown پیشنهاد نمی‌شود 
 برای قطع desktop proxy نمایش داده می‌شود، یک Quit سادهٔ کهنه پس از خواندن تازه
 با پیام «restore or keep» (یا «keep» وقتی restore در دسترس نیست) رد می‌شود، تا
 پایان job actionهای تغییردهنده disabled
-می‌مانند، و نتیجهٔ هر action با notification/«Last action» گزارش می‌شود.
+می‌مانند (این بند در ۲۰۲۶-۱۲-۰۱ با D56 بازنگری شد)، و نتیجهٔ هر action با notification/«Last action» گزارش می‌شود.
 **checkها:** `go build ./...` و `go vet ./...` سبز؛ `go test -count=1 ./...` سبز
 (trayui 1.466s، acceptance 125.823s، app 19.842s)؛ `go test -race ./internal/trayui` و
 `-count=5` trayui سبز؛ تست `TestQuitRestoreFailureDoesNotQuit` با

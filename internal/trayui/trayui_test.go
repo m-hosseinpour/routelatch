@@ -163,6 +163,9 @@ type fixture struct {
 	// scanSkipped adds the Skipped count a fixture pool.scan page reports, so a
 	// test can check that unverifiable exits are never claimed as checked.
 	scanSkipped int
+	// poolTestTruncated makes the fixture pool.test report an incomplete batch,
+	// so the tray's result text can be checked.
+	poolTestTruncated bool
 	// clearResult overrides the desktop.clear response when set, so tests can
 	// cover the service's no-op/user-modified outcomes.
 	clearResult *control.DesktopData
@@ -459,7 +462,7 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 	case control.OpPoolRemove:
 		return ok(control.PoolRemoveData{Removed: contract.RecordID(req.ID), Closed: 0})
 	case control.OpPoolTest:
-		return ok(control.PoolTestData{Results: []control.ProbeTestResult{{Exit: contract.ExitID(req.ID), Outcome: contract.OutcomeSuccess}}})
+		return ok(control.PoolTestData{Results: []control.ProbeTestResult{{Exit: contract.ExitID(req.ID), Outcome: contract.OutcomeSuccess}}, Truncated: fx.poolTestTruncated})
 	case control.OpPoolScan:
 		limit := req.Limit
 		if limit <= 0 || limit > contract.PoolScanBatch {

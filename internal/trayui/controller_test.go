@@ -62,20 +62,34 @@ func TestOneJobAtATimeAndNoDuplicateRequests(t *testing.T) {
 	if n, _ := findNode(view.Root, "job"); !strings.Contains(n.Label, "pool refresh") || n.Enabled {
 		t.Fatalf("job node = %+v", n)
 	}
-	if n, _ := findNode(view.Root, "mode.targeted"); n.Enabled {
-		t.Fatal("mode action enabled while a job runs")
+	// A pool job owns the pool domain, not the whole menu: mode and rules stay
+	// usable while the long refresh runs (D56).
+	if n, _ := findNode(view.Root, "mode.targeted"); !n.Enabled {
+		t.Fatal("mode action disabled while a pool job runs")
 	}
 	if _, err := s.ctl.Trigger(ctx, ActionPoolRefresh, Target{}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("second job = %v, want ErrBusy", err)
 	}
-	if _, err := s.ctl.Trigger(ctx, ActionRuleRemove, Target{RuleID: "r-003"}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("mutation during job = %v, want ErrBusy", err)
+	if _, err := s.ctl.Trigger(ctx, ActionPoolSelectAuto, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("pool mutation during a pool job = %v, want ErrBusy", err)
+	}
+	if _, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second job during a job = %v, want ErrBusy", err)
+	}
+	if res, err := s.ctl.Trigger(ctx, ActionModeAllProxy, Target{}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("mode change during a pool job = %+v, %v", res, err)
+	}
+	if res, err := s.ctl.Trigger(ctx, ActionRuleRemove, Target{RuleID: "r-003"}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("rule mutation during a pool job = %+v, %v", res, err)
 	}
 	if s.caller.countOp(control.OpPoolRefresh) != 1 {
 		t.Fatalf("pool refresh requests = %d, want 1", s.caller.countOp(control.OpPoolRefresh))
 	}
-	if s.caller.countOp(control.OpRulesRemove) != 0 {
-		t.Fatal("blocked mutation reached the socket")
+	if got := s.caller.countOp(control.OpMode); got != 1 {
+		t.Fatalf("mode requests = %d, want 1", got)
+	}
+	if got := s.caller.countOp(control.OpRulesRemove); got != 1 {
+		t.Fatalf("rules.remove requests = %d, want 1", got)
 	}
 	// A read-only desktop refresh is still allowed while a job runs.
 	if _, err := s.ctl.Trigger(ctx, ActionDesktopRefresh, Target{}); err != nil {

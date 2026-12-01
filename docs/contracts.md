@@ -1286,6 +1286,14 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 هرگز مقصد ثالث اختراع نمی‌کند» را آگاهانه به «مقصد پیش‌فرض مستند، قابل‌مشاهده،
 فقط handshake و قابل‌حذف» تغییر می‌دهد.
 
+**نسخهٔ سیاست probe دستی (D56).** probe دستی (`pool test`/`pool.scan` با trigger manual) exit را
+صریح pin می‌کند و نسخهٔ سیاست را هنگام dial از سیاست جاری می‌گیرد، نه از snapshot ابتدای صفحه؛
+بنابراین تغییر mode در میانهٔ یک scan بقیهٔ probeهای همان صفحه را stale/canceled نمی‌کند. fence
+همچنان برقرار است: exit حذف یا unusableشده (invalidated با نوشتن سیاست، نه cooling سلامت)
+رد می‌شود و dialی که از یک commit مسیرعوض‌کننده عبور کند revalidate می‌شود؛ commit
+سازگار/audit-only (مثل `pool select`) می‌تواند dial را نگه دارد. نتیجهٔ ردشده
+canceled/بدون‌شاهد می‌ماند. rotation و مسیرهای خودکار نسخهٔ batch خود را نگه می‌دارند.
+
 **ترتیب پوشش rotation (۲۰۲۶-۱۱-۳۰).** ترتیب batch علاوه بر شاهد اعمال‌شده، زمان
 آخرین تلاش واقعی probe را هم می‌بیند؛ این زمان فقط در حافظه نگه داشته می‌شود و با
 رکوردهای حذف‌شده هرس می‌شود. یک probe که شروع شده ولی نتیجهٔ آن canceled،
@@ -1859,8 +1867,8 @@ state مستقلی در tray نیست. خط وضعیت (کلید `udp.status`) �
 `udp.mode.on-fallback` و متن‌های `Off — no UDP proxy`،
 `On — block pool limits (on-block)` و `On — direct fallback (on-fallback)` هر
 کدام `ActionUDPMode` را با `Target.UDPMode` (enum، نه پارس label) به op
-`udp.mode` می‌فرستند؛ رادیو روی `status.udp_mode` فعلی است. تا پایان یک job
-(همان `ErrBusy`/R17) و در حالت‌های loading/starting/unavailable/restarting
+`udp.mode` می‌فرستند؛ رادیو روی `status.udp_mode` فعلی است. در طول jobهای بی‌ارتباط (pool/backup/doctor/desktop/env) آیتم‌ها فعال می‌مانند و فقط تا پایان jobهای
+انحصاری (restart، quit+restore و TUN) و در حالت‌های loading/starting/unavailable/restarting
 آیتم‌ها disabled‌اند. در `stopped` تغییر preference مجاز است، چون برای start بعدی
 persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mode` ناشناخته باشد،
 آیتم‌ها disabled و یک ردیف `udp.mode.reason` با متن ثابت
@@ -1889,13 +1897,14 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 گزارش می‌شود. زیرمنوی `envproxy.files` با عنوان `Files (N)` هر فایل را
 `managed|drift|missing|unmanaged · <scope> · <path>` نشان می‌دهد و notice سرویس
 یک ردیف `envproxy.notice` است؛ هیچ محتوا/مقدار/secretی نمایش داده نمی‌شود و
-مسیرها sanitize می‌شوند. تا پایان یک job و در حالت‌های
-loading/starting/unavailable/restarting آیتم‌ها disabled و یک ردیف
+مسیرها sanitize می‌شوند. چون `env.set` خودش job است، رادیوها در طول هر job
+(و در حالت‌های loading/starting/unavailable/restarting) disabled و یک ردیف
 `envproxy.mode.reason` با `Unavailable: <fixed reason>` نمایش داده می‌شود؛ در
 `stopped` تغییر preference مجاز است و برای start بعدی persist می‌شود (چون listener
 باز نیست، apply همان لحظه انجام نمی‌شود و فقط فایل‌های همین state که قبلاً apply
-شده‌اند revert می‌شوند). `env.set` یکی از jobهاست، پس تا پایان آن actionهای تغییردهندهٔ
-دیگر disabled می‌مانند. این زیرمنو هیچ ادعای پوشش برای پروسهٔ در حال اجرا نمی‌کند
+شده‌اند revert می‌شوند). slot تکی jobها در طول هر job بسته است، پس `env.set` هم
+در طول یک job دیگر قابل شروع نیست؛ actionهای بی‌ارتباط آن job (مثل mode/rules) اما
+فعال می‌مانند (D56). این زیرمنو هیچ ادعای پوشش برای پروسهٔ در حال اجرا نمی‌کند
 (§۴.۹).
 
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،
@@ -1916,7 +1925,10 @@ loading/starting/unavailable/restarting آیتم‌ها disabled و یک ردی�
 Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر صعودی مرتب
 می‌شوند و ردیف بدون اندازه‌گیری آخر می‌آید؛ هر exit برچسب `· N ms` یا `· delay —`
 دارد. Reachable یعنی endpoint شاهد دارد ولی egress اثبات نشده و Healthy نیست (D36).
-«Check all exits» یک job است و تا پایان آن actionهای تغییردهنده غیرفعال می‌مانند؛
+«Check all exits» یک job است و تا پایان آن فقط jobهای دیگر و actionهای دامنهٔ pool غیرفعال می‌مانند؛
+actionهای بی‌ارتباط مثل mode و rules فعال‌اند (D56)؛ «Test selected/first 20» هم یک job است؛
+اگر batch ناقص (`truncated`) برگردد نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
+Stop listening هر job وابسته به probe engine را interrupted می‌کند و نتیجه را کامل اعلام نمی‌کند.
 برخلاف «Test first 20 usable» (همان سقف `MaxPoolTestExits`) کل pool قابل‌dial را با
 cursor به ترتیب پایدار pool (همان order کاربر از `pool.Build`، نه بهترین‌تأخیر)
 پوشش می‌دهد. مرتب‌سازی best-first فقط در گروه‌های نمایشی Healthy/Reachable است.
@@ -1948,7 +1960,7 @@ notification ماندگار و نتیجهٔ jobها دو slot کران‌دار 
 pending)» جداگانه، تک‌کلیکی و مستقل است و `proposals.clear_all` را صدا می‌زند: همهٔ
 رکوردهای پیشنهاد از جمله pending حذف می‌شوند، retention دور زده می‌شود و قوانین
 تأییدشده/مسیریابی دست‌نخورده می‌مانند. نتیجه در Last action/notification به شکل
-`Cleared N proposals` گزارش می‌شود و در jobها/حالت loading/unavailable/stopped غیرفعال است.
+`Cleared N proposals` گزارش می‌شود و در jobهای proposal (recheck)، jobهای انحصاری و حالت loading/unavailable/stopped غیرفعال است (D56).
 `N` در «Proposals (N)» تعداد pending است؛ decided/expired زیر
 «Show decided» و در صورت زیادبودن با همان صفحه‌بندی ۲۰آیتمی تودرتو می‌آیند. اگر
 `status.diagnostics.enabled=false` باشد، Accept/Reject/Recheck غیرفعال‌اند
@@ -2041,14 +2053,16 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 کرد و کلیک صریح روی label را همان تصمیم کاربر دانست. خروجی هر action/job با
 notification و «Last action» گزارش می‌شود. guardهای واقعی حفظ می‌شوند: Quit ساده
 وقتی desktop proxy applied (و cleared نیست) یا unknown است پیشنهاد نمی‌شود و به
-restore/keep صریح تبدیل می‌شود؛ تا پایان یک job، actionهای تغییردهنده disabled
-می‌مانند؛ و هیچ
+restore/keep صریح تبدیل می‌شود؛ تا پایان یک job فقط slot jobها و دامنهٔ همان job غیرفعال است (D56)؛ و هیچ
 actionی بدون کلیک یا از روی label اجرا نمی‌شود. حذف rule/exit، clear proposals،
 restore، stop/restart و TUN هم تک‌کلیکی‌اند. منوی huh در CLI قاعدهٔ مستقل خود را
 دارد و پیش‌فرض «نه» آن دست‌نخورده است.
 
-**jobها و refresh.** حداکثر یک job طولانی هم‌زمان اجرا می‌شود؛ تا پایان آن،
-actionهای تغییردهنده disabled‌اند و ریشه یک آیتم «Job: … running» نشان می‌دهد.
+**jobها و refresh.** حداکثر یک job طولانی هم‌زمان اجرا می‌شود؛ تا پایان آن فقط jobهای دیگر (slot) و
+actionهای هم‌دامنهٔ همان job غیرفعال‌اند و ریشه یک آیتم «Job: … running» نشان می‌دهد. mode، rules،
+UDP، تصمیم‌های proposal و actionهای کوتاه بی‌ارتباط فعال می‌مانند؛ jobهای انحصاری restart،
+quit+restore و TUN همهٔ actionهای تغییردهنده را می‌بندند و probe دستی نسخهٔ سیاست را هنگام dial از
+سیاست جاری می‌گیرد (D56).
 jobهای تعریف‌شده: pool refresh/test/scan، proposal recheck، desktop set/restore/clear،
 env set، backup، doctor، restart و autostart toggle. job «Check all exits» نام خود را با
 پیشرفت («pool check x/y») به‌روز می‌کند و فقط وقتی `next=-1` شد یا batch پیشرفت

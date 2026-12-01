@@ -214,7 +214,38 @@ func TestUDPModeResultLabelUsesSingularFlow(t *testing.T) {
 func TestUDPMenuGating(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("job running", func(t *testing.T) {
+	t.Run("exclusive job running", func(t *testing.T) {
+		// A TUN transition holds the service mutation lock and owns the
+		// host-wide coverage, so the UDP switch stays disabled (D56).
+		s := newSetup(t, newFixture(), nil)
+		entered, release := s.caller.gateOn(control.OpTunEnable)
+		if _, err := s.ctl.Trigger(ctx, ActionTunEnable, Target{}); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		view := s.ctl.View()
+		for _, key := range []string{"udp.mode.off", "udp.mode.on-block", "udp.mode.on-fallback"} {
+			if n := udpMenuItem(t, view.Root, key); n.Enabled {
+				t.Fatalf("%s enabled while an exclusive job runs", key)
+			}
+		}
+		reason := udpMenuItem(t, view.Root, "udp.mode.reason")
+		if !strings.Contains(reason.Label, "another job is running") {
+			t.Fatalf("reason = %q", reason.Label)
+		}
+		if _, err := s.ctl.Trigger(ctx, ActionUDPMode, Target{UDPMode: contract.UDPModeOff}); !errors.Is(err, ErrBusy) {
+			t.Fatalf("udp mode during an exclusive job = %v, want ErrBusy", err)
+		}
+		if s.caller.countOp(control.OpUDPMode) != 0 {
+			t.Fatal("a blocked udp.mode reached the socket")
+		}
+		release()
+		waitFor(t, "job completion", func() bool { return s.ctl.View().Job == nil })
+	})
+
+	t.Run("unrelated job running", func(t *testing.T) {
+		// A backup job reads and copies state; the UDP radio is unrelated and
+		// must stay clickable while it runs (D56).
 		s := newSetup(t, newFixture(), nil)
 		entered, release := s.caller.gateOn(control.OpBackup)
 		if _, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); err != nil {
@@ -223,19 +254,18 @@ func TestUDPMenuGating(t *testing.T) {
 		<-entered
 		view := s.ctl.View()
 		for _, key := range []string{"udp.mode.off", "udp.mode.on-block", "udp.mode.on-fallback"} {
-			if n := udpMenuItem(t, view.Root, key); n.Enabled {
-				t.Fatalf("%s enabled while a job runs", key)
+			if n := udpMenuItem(t, view.Root, key); !n.Enabled {
+				t.Fatalf("%s disabled while an unrelated job runs", key)
 			}
 		}
-		reason := udpMenuItem(t, view.Root, "udp.mode.reason")
-		if !strings.Contains(reason.Label, "another job is running") {
-			t.Fatalf("reason = %q", reason.Label)
+		if _, ok := findNode(view.Root, "udp.mode.reason"); ok {
+			t.Fatal("udp reason row shown for an unrelated job")
 		}
-		if _, err := s.ctl.Trigger(ctx, ActionUDPMode, Target{UDPMode: contract.UDPModeOff}); !errors.Is(err, ErrBusy) {
-			t.Fatalf("udp mode during a job = %v, want ErrBusy", err)
+		if res, err := s.ctl.Trigger(ctx, ActionUDPMode, Target{UDPMode: contract.UDPModeOff}); err != nil || res.Status != ResultCompleted {
+			t.Fatalf("udp mode during an unrelated job = %+v, %v", res, err)
 		}
-		if s.caller.countOp(control.OpUDPMode) != 0 {
-			t.Fatal("a blocked udp.mode reached the socket")
+		if got := s.caller.countOp(control.OpUDPMode); got != 1 {
+			t.Fatalf("udp.mode requests = %d, want 1", got)
 		}
 		release()
 		waitFor(t, "job completion", func() bool { return s.ctl.View().Job == nil })

@@ -316,6 +316,84 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 	}
 }
 
+// jobDomain groups actions that mutate the same state. A running job keeps its
+// own domain disabled so a probe does not race a pool edit, while unrelated
+// menu items stay usable (docs/contracts.md §7.3).
+type jobDomain int
+
+const (
+	domainNone jobDomain = iota
+	domainEngine
+	domainMode
+	domainCoverage
+	domainUDP
+	domainProposals
+	domainRules
+	domainPool
+	domainDesktop
+	domainEnv
+	domainData
+	domainDiagnostics
+	domainSettings
+)
+
+// actionDomain classifies one action by the state it mutates. Read-only and
+// local actions have no domain and are never blocked by a running job.
+func actionDomain(a Action) jobDomain {
+	switch a {
+	case ActionRestartEngine, ActionQuitRestoreDesktop:
+		return domainEngine
+	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening:
+		return domainMode
+	case ActionTunEnable, ActionTunDisable:
+		return domainCoverage
+	case ActionUDPMode:
+		return domainUDP
+	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck,
+		ActionProposalsClear, ActionProposalsClearAll:
+		return domainProposals
+	case ActionRuleRemove, ActionRuleSetKind:
+		return domainRules
+	case ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh,
+		ActionPoolRerank, ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan:
+		return domainPool
+	case ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear:
+		return domainDesktop
+	case ActionEnvSet:
+		return domainEnv
+	case ActionBackup:
+		return domainData
+	case ActionDoctor:
+		return domainDiagnostics
+	case ActionAutostartToggle:
+		return domainSettings
+	default:
+		return domainNone
+	}
+}
+
+// exclusiveJob reports whether a job owns the engine or the host-wide
+// coverage while it runs. Restart and quit-with-restore own the process, and a
+// TUN transition owns host coverage and holds the service mutation lock; those
+// operations must not let another mutation interleave. A plain pool/backup job
+// owns only its own domain.
+func exclusiveJob(a Action) bool {
+	d := actionDomain(a)
+	return d == domainEngine || d == domainCoverage
+}
+
+// probeJob reports whether a job depends on the live probe engine. Stopping
+// listening closes that engine, so such a job ends as interrupted instead of
+// reporting a completed check.
+func probeJob(a Action) bool {
+	switch a {
+	case ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan, ActionProposalRecheck:
+		return true
+	default:
+		return false
+	}
+}
+
 // jobName returns the contract's job label. The empty string means the action
 // runs synchronously. Restart and quit-with-restore are jobs for different
 // reasons (event wait, two operations) but use the same single-job slot.

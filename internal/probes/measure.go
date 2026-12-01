@@ -150,7 +150,12 @@ func (e *Engine) measureEgress(ctx context.Context, req contract.ProbeRequest, s
 		return m
 	}
 	version := req.PolicyVersion
-	if version == 0 && e.opts.PolicyVersion != nil {
+	// A manual probe pins its exit and is not a user connection. Resolving the
+	// policy version here (after the semaphore, immediately before the dial)
+	// keeps a mode change from invalidating the rest of a long manual scan that
+	// was started under the previous version. The dial still passes the fence,
+	// so a removed exit or a commit during this probe is reported, not retried.
+	if e.opts.PolicyVersion != nil && (version == 0 || req.Trigger == contract.TriggerManual) {
 		version = e.opts.PolicyVersion()
 	}
 	m.Phase = PhaseDial

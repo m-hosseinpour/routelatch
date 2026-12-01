@@ -267,6 +267,62 @@ func TestTransportTLSFailureCools(t *testing.T) {
 	}
 }
 
+func TestManualEgressProbeResolvesCurrentPolicyVersion(t *testing.T) {
+	records := []contract.Record{rec("x-a", contract.TransportRaw, contract.SecurityNone)}
+	dst := contract.Destination{Kind: contract.DestDomain, Host: "target.example.com", Port: 443}
+	newEngine := func(got *contract.PolicyVersion) *Engine {
+		opts := baseOptions(records, nil)
+		opts.PolicyVersion = func() contract.PolicyVersion { return 9 }
+		opts.Targets = []string{"target.example.com:443"}
+		opts.FirstByte = 50 * time.Millisecond
+		opts.Pool = fakePool{fn: func(_ context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+			*got = req.PolicyVersion
+			client, server := net.Pipe()
+			go func() { _, _ = server.Write([]byte("x")); server.Close() }()
+			return contract.PoolDialResult{Conn: client, Exit: "x-a", Proof: contract.ProofAccepted}, nil
+		}}
+		return NewEngine(opts)
+	}
+
+	// A manual scan started under version 3 must not pin the old version: a
+	// mode change while it runs leaves the remaining probes valid.
+	var seen contract.PolicyVersion
+	e := newEngine(&seen)
+	defer e.Close()
+	m, err := e.RunMeasurement(context.Background(), contract.ProbeRequest{
+		Kind: contract.ProbeEgress, Exit: "x-a", Trigger: contract.TriggerManual,
+		Destination: dst, PolicyVersion: 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Result.Outcome != contract.OutcomeSuccess {
+		t.Fatalf("manual probe = %+v, want success", m.Result)
+	}
+	if seen != 9 {
+		t.Fatalf("manual probe used policy version %d, want the current 9", seen)
+	}
+
+	// Automatic rotation keeps its explicit fence version so a batch is not
+	// silently re-based on a policy it was not built against.
+	var rotation contract.PolicyVersion
+	e2 := newEngine(&rotation)
+	defer e2.Close()
+	e2.opts.Pool = fakePool{fn: func(_ context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+		rotation = req.PolicyVersion
+		return contract.PoolDialResult{}, errors.New("exit unreachable")
+	}}
+	if _, err := e2.RunMeasurement(context.Background(), contract.ProbeRequest{
+		Kind: contract.ProbeEgress, Exit: "x-a", Trigger: contract.TriggerRotate,
+		Destination: dst, PolicyVersion: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rotation != 3 {
+		t.Fatalf("rotation probe used policy version %d, want the batch version 3", rotation)
+	}
+}
+
 func TestEgressProbeFirstByte(t *testing.T) {
 	records := []contract.Record{rec("x-a", contract.TransportRaw, contract.SecurityNone)}
 	dst := contract.Destination{Kind: contract.DestDomain, Host: "target.example.com", Port: 443}

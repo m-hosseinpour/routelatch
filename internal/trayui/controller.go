@@ -375,11 +375,30 @@ func (c *Controller) dispatch(ctx context.Context, action Action, target Target)
 	return c.runSync(ctx, action, target)
 }
 
+// jobBlocksLocked is the one rule behind both the disabled menu item and a
+// rejected click while a job runs. The single job slot keeps every other job
+// disabled; a running job also keeps its own domain disabled. Unrelated short
+// actions stay available, so a long probe no longer freezes mode changes,
+// rules or proposals. Jobs that own the engine or host-wide coverage block
+// every mutation instead of interleaving with it.
+func (c *Controller) jobBlocksLocked(action Action) bool {
+	if c.job == nil {
+		return false
+	}
+	if _, isJob := jobName(action); isJob {
+		return true
+	}
+	if exclusiveJob(c.job.action) {
+		return true
+	}
+	domain := actionDomain(c.job.action)
+	return domain != domainNone && domain == actionDomain(action)
+}
+
 // allowedLocked is the one availability rule used by both the menu builder and
 // Trigger, so a disabled item and a rejected click cannot disagree.
 func (c *Controller) allowedLocked(action Action, target Target) error {
 	engine := c.engineLocked()
-	busy := c.job != nil
 
 	switch action {
 	case ActionTerminalMenu, ActionShowLogPath:
@@ -400,7 +419,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		}
 		return nil
 	case ActionQuitRestoreDesktop:
-		if busy {
+		if c.jobBlocksLocked(action) {
 			return ErrBusy
 		}
 		if engine == EngineLoading || engine == EngineUnavailable || engine == EngineRestarting || engine == EngineStarting {
@@ -411,7 +430,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		}
 		return nil
 	case ActionRestartEngine:
-		if busy {
+		if c.jobBlocksLocked(action) {
 			return ErrBusy
 		}
 		if engine != EngineReady && engine != EngineStopped {
@@ -419,7 +438,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		}
 		return nil
 	case ActionAutostartToggle:
-		if busy {
+		if c.jobBlocksLocked(action) {
 			return ErrBusy
 		}
 		if c.autostartDisabledLocked() != "" {
@@ -448,7 +467,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 	if action == ActionEnvRefresh {
 		return nil
 	}
-	if busy {
+	if c.jobBlocksLocked(action) {
 		return ErrBusy
 	}
 	if engine == EngineStopped {
@@ -581,7 +600,7 @@ func (c *Controller) desktopClearBlockedReasonLocked() string {
 // TUN view, a usable helper and no coverage already active or in transition;
 // disabling is always allowed except when it is a proven no-op.
 func (c *Controller) tunActionBlockedReasonLocked(action Action) string {
-	if c.job != nil {
+	if c.jobBlocksLocked(action) {
 		return "another job is running"
 	}
 	switch c.snap.Engine {
@@ -640,7 +659,7 @@ func (c *Controller) tunActionBlockedReasonLocked(action Action) string {
 // an answer from this engine; while the engine is stopped it is still a
 // preference change that persists for the next start.
 func (c *Controller) udpModeBlockedReasonLocked() string {
-	if c.job != nil {
+	if c.jobBlocksLocked(ActionUDPMode) {
 		return "another job is running"
 	}
 	switch c.snap.Engine {
@@ -666,7 +685,7 @@ func (c *Controller) udpModeBlockedReasonLocked() string {
 // a rejected click. The preference is independent of mode and desktop state,
 // and stays changeable while stopped: it is persisted for the next start.
 func (c *Controller) envModeBlockedReasonLocked() string {
-	if c.job != nil {
+	if c.jobBlocksLocked(ActionEnvSet) {
 		return "another job is running"
 	}
 	switch c.snap.Engine {
@@ -733,6 +752,15 @@ func (c *Controller) runJob(j *job) {
 	c.finishJob(j, message, err)
 }
 
+// jobEndedByStop reports whether a probe job ended because listening was
+// stopped. The service closes the probe engine as part of that mode change, so
+// the job's error is a stopped/canceled request, not probe evidence.
+func jobEndedByStop(err error) bool {
+	var envErr *EnvelopeError
+	return errors.As(err, &envErr) &&
+		(envErr.Kind == contract.Stopped || envErr.Kind == contract.Canceled)
+}
+
 func (c *Controller) finishJob(j *job, message string, err error) {
 	c.mu.Lock()
 	if c.job != j {
@@ -741,6 +769,11 @@ func (c *Controller) finishJob(j *job, message string, err error) {
 	}
 	interrupted := j.Interrupted
 	if err != nil && (errors.Is(err, context.Canceled) || j.ctx.Err() != nil) {
+		interrupted = true
+	}
+	if probeJob(j.action) && jobEndedByStop(err) {
+		// Stopping listening closes the probe engine; the job did not fail on
+		// its own evidence and must not report a completed check.
 		interrupted = true
 	}
 	c.job = nil
@@ -772,6 +805,19 @@ func (c *Controller) interruptLocked() {
 	c.job.Interrupted = true
 	c.job.cancel()
 	c.lastAction = "Interrupted"
+}
+
+// interruptProbeJob ends a running probe job after listening was stopped. The
+// job cannot continue: the service closed the probe engine as part of the mode
+// change. Other job kinds are independent and keep running.
+func (c *Controller) interruptProbeJob() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.job == nil || !probeJob(c.job.action) {
+		return
+	}
+	c.job.Interrupted = true
+	c.job.cancel()
 }
 
 // HandleEvent applies the supervisor ordering signals. It never blocks on the
@@ -975,6 +1021,12 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 	if err != nil {
 		return c.failSync(action, err)
 	}
+	if action == ActionStopListening {
+		// The service closed the probe engine while committing this mode; a
+		// running probe job can no longer finish and must say so instead of
+		// waiting for its own timeout or claiming a completed check.
+		c.interruptProbeJob()
+	}
 	message := ""
 	switch action {
 	case ActionDesktopRefresh:
@@ -1153,6 +1205,11 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		var data control.PoolTestData
 		if err := decodeData(env, &data); err != nil {
 			return "", err
+		}
+		if data.Truncated {
+			// A canceled or timed-out probe leaves the batch incomplete. Say
+			// that instead of reporting a finished test with fewer rows.
+			return fmt.Sprintf("Pool test stopped early (%d results; some probes were canceled or timed out)", len(data.Results)), nil
 		}
 		return fmt.Sprintf("Pool test finished (%d results)", len(data.Results)), nil
 	case ActionProposalRecheck:
