@@ -3,17 +3,66 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"routelatch/internal/contract"
 	"routelatch/internal/control"
 )
 
+// modeValues and udpModeValues are the documented canonical values in help
+// order. A unique prefix is accepted at the command line only (D54); control
+// always receives the canonical value, never the prefix.
+var (
+	modeValues = []string{
+		string(contract.ModeTargeted), string(contract.ModeProxyAll),
+		string(contract.ModeDirectAll), string(contract.ModeStopped),
+	}
+	udpModeValues = []string{
+		string(contract.UDPModeOff), string(contract.UDPModeOnBlock), string(contract.UDPModeOnFallback),
+	}
+)
+
+// resolvePrefixValue expands a unique case-sensitive prefix to its canonical
+// value. An exact match wins even when it also prefixes another value. An
+// ambiguous prefix is a usage error that lists the candidates; an unknown value
+// is returned unchanged so the command's existing validation answers it.
+func resolvePrefixValue(label, value string, canonical []string) (string, error) {
+	// An empty value is not a prefix of every value; pass it through so the
+	// command's existing validation keeps reporting its own message.
+	if value == "" {
+		return value, nil
+	}
+	for _, candidate := range canonical {
+		if value == candidate {
+			return candidate, nil
+		}
+	}
+	var matches []string
+	for _, candidate := range canonical {
+		if strings.HasPrefix(candidate, value) {
+			matches = append(matches, candidate)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return value, nil
+	case 1:
+		return matches[0], nil
+	default:
+		return "", usageErr(fmt.Sprintf("ambiguous %s value %q; matches %s", label, value, strings.Join(matches, ", ")))
+	}
+}
+
 func (c *cli) mode(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.localFailure("mode", usageErr("mode needs one of targeted, all-proxy, all-direct, stopped"))
 	}
-	return c.call(ctx, control.Request{Op: control.OpMode, Mode: args[0]})
+	value, err := resolvePrefixValue("mode", args[0], modeValues)
+	if err != nil {
+		return c.localFailure("mode", err)
+	}
+	return c.call(ctx, control.Request{Op: control.OpMode, Mode: value})
 }
 
 func (c *cli) rules(ctx context.Context, args []string) int {
@@ -221,7 +270,11 @@ func (c *cli) udpCmd(ctx context.Context, args []string) int {
 		if len(args) != 2 {
 			return c.localFailure("udp mode", usageErr("udp mode needs on-block, on-fallback or off"))
 		}
-		return c.call(ctx, control.Request{Op: control.OpUDPMode, Mode: args[1]})
+		value, err := resolvePrefixValue("udp mode", args[1], udpModeValues)
+		if err != nil {
+			return c.localFailure("udp mode", err)
+		}
+		return c.call(ctx, control.Request{Op: control.OpUDPMode, Mode: value})
 	case "help", "--help", "-h":
 		c.printHelp("udp")
 		return int(contract.ExitOK)

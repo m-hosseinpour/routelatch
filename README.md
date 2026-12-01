@@ -675,6 +675,13 @@ noun (`rules ls`, `rules rm <id>`, `pool ls`, `pool rm <id>`, `proposals ls`).
 The aliases are input-only: help pages, the JSON envelope and messages keep the
 canonical names, and no alias has a help page of its own.
 
+`routelatch version` can also be spelled `-v` or `--version` at the command
+position, and `status`/`diagnose` accept the top-level aliases `st`/`diag`.
+`mode` and `udp mode` accept any unique prefix of their values (`t`, `all-p`,
+`all-d`, `s`; `of`, `on-b`, `on-f`). An ambiguous prefix such as `a` or `on-` is
+a usage error (exit `2`) that lists the candidates; the canonical value is what
+reaches the service.
+
 1. Start RouteLatch. On a desktop, plain `run` starts the app/tray, returns once
    it is ready and keeps running after the terminal closes; use the tray icon to
    Quit. In a terminal/SSH session use the foreground engine, where Ctrl-C stops

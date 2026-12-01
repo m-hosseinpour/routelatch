@@ -53,14 +53,17 @@ var helpEntries = []helpEntry{
 		path:    "version",
 		summary: "show build version, commit and date",
 		usage:   []string{"routelatch [--json] version"},
+		alias:   "-v, --version",
 		notes: []string{
 			"Takes no arguments or flags. Works without a service, socket or data directory; an unstamped build reports 'dev (unstamped build)'.",
+			"-v and --version are accepted as top-level aliases of version; they take no arguments either.",
 		},
 	},
 	{
 		path:    "status",
 		summary: "show mode, listeners, pool and connections",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] status"},
+		alias:   "st",
 		notes: []string{
 			"Takes no arguments or flags. Prints mode, selected exit, readiness, listeners, pool counts and connection counts. Exits 3 when RouteLatch is not running.",
 		},
@@ -74,6 +77,7 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"targeted sends only approved destinations through the pool and everything else direct; all-proxy sends everything except the documented local-network exception through the pool; all-direct is an explicit no-pool choice and keeps the listener available.",
+			"Unique prefixes are accepted: t (targeted), all-p (all-proxy), all-d (all-direct), s (stopped). An ambiguous prefix is a usage error (exit 2) that lists the candidates.",
 			"stopped closes the listeners and live connections; leaving stopped mode requires a restart. A mode change closes conflicting live and pending connections, including idle pooled and hijacked CONNECT channels.",
 		},
 	},
@@ -169,6 +173,7 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"off disables UDP proxying; on-block proxies UDP while the pool allows it and blocks otherwise; on-fallback proxies UDP and falls back to direct when the pool cannot carry it.",
+			"Unique prefixes are accepted: of (off), on-b (on-block), on-f (on-fallback). An ambiguous prefix is a usage error (exit 2) that lists the candidates.",
 		},
 	},
 	{
@@ -319,6 +324,7 @@ var helpEntries = []helpEntry{
 		path:    "diagnose",
 		summary: "bounded direct diagnosis of one host:port",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] diagnose [--direct] [--pool] <host:port>"},
+		alias:   "diag",
 		args: []helpField{
 			{"<host:port>", "required: the destination to diagnose"},
 		},
@@ -778,6 +784,7 @@ func (c *cli) usage() {
 		fmt.Fprintf(&b, "  %-25s %s\n", entry.path, entry.summary)
 	}
 	b.WriteString("\nGlobal flags: --json (or -json) prints one Envelope; --data-dir DIR selects an instance.\n")
+	b.WriteString("Aliases: -v/--version = version; st = status; diag = diagnose. mode and udp mode accept unique value prefixes.\n")
 	b.WriteString("Every command accepts --json and prints one Envelope with schema_version 1.\n")
 	b.WriteString("Run 'routelatch help <command>' or 'routelatch <command> --help' for details.\n")
 	fmt.Fprint(c.stderr, b.String())

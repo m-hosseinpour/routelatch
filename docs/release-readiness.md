@@ -33,7 +33,8 @@ evidence is in "v1.8.0 — pool availability guard and durable alerts
 (2026-11-30)" below. **v1.9.0**, the current public release, adds the managed
 proxy environment, the layered tray status and the desktop menu entry
 (D49–D53, 2026-12-01); its section below records the review, checks and the
-publication gates. The v1.0.1
+publication gates. R26 (D54) is implemented in the working tree but not yet
+reviewed or released. The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -64,6 +65,41 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## R26 — compatible CLI aliases and value prefixes (pending release, 2026-12-01)
+
+Minor release from `v1.9.0`: R26 implements D54. It is one batch and no tag or
+release has been created yet.
+
+- **Scope:** `-v`/`--version` as top-level aliases of `version` with the same
+  human and JSON output, no extra arguments (`usage`/`2`) and the same
+  behaviour after global flags; input-only `st` → `status` and `diag` →
+  `diagnose` aliases resolved before dispatch and help; and unique
+  case-sensitive value prefixes for `mode` (`t`, `all-p`, `all-d`, `s`) and
+  `udp mode` (`of`, `on-b`, `on-f`). An ambiguous prefix (`a`, `all-`, `o`,
+  `on-`) is a usage error that lists the candidates.
+- **What changed for users:** the three input forms now work, and `help st`,
+  `help diag`, `help version`, `help mode` and `help udp mode` state the
+  accepted forms. Help pages, human output and the JSON `command` field keep
+  the canonical names; the CLI always sends the canonical mode value to the
+  service, so envelopes and state do not change. `-v` and `--version` are
+  recognized only at the command position, never as another command's flag.
+- **Artifact impact:** none. No packaging file, dependency, config/state
+  schema or persisted data changes; the 17-asset layout is unchanged.
+- **Checks run (working tree, 2026-12-01):** `gofmt -l internal cmd` clean;
+  `go build ./...`, `go vet ./...` and `go test -count=1 ./...` green (27
+  packages with tests plus one without; `internal/acceptance` 127.2 s). New
+  tests cover the version flags (human, `--json`, trailing argument, after
+  global flags, not a flag of another command), both command aliases at
+  dispatch and in help with canonical envelopes, every accepted prefix,
+  exact-value precedence, ambiguous prefixes naming all candidates with exit
+  `2`, unchanged unknown values, and canonical values reaching control.
+- **Limits:** prefixes are a CLI input convenience only; `config set udp_mode`
+  and the management surface still require exact values. The tests are
+  in-process and offline. No independent review has happened yet.
+- **Publication gates:** pending. A release still needs independent review, a
+  green CI run on the tagged commit and reproducible artifacts with checksums;
+  no run or release id exists yet.
 
 ## v1.8.0 — pool availability guard and durable alerts (2026-11-30)
 

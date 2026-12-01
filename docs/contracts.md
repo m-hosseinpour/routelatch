@@ -1466,16 +1466,16 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `run [--headless]` | پیش‌فرض: `pid, listeners, log, already_running?` یا `state/reason`؛ `--headless`: `listeners` در shutdown | 0، 1، 2، 4، 6، 7، 8، 9، 10، 12 | «شروع اپ (tray)» / «شروع headless» |
 | `autostart enable\|disable\|status` | `path, enabled, managed, tray_available, pidfd_available, conflict?` | 0، 1، 2، 6، 7 | — |
 | `service install\|uninstall\|status` | `unit, enabled, active, linger, managed, conflict?` | 0، 1، 2، 6، 7، 8، 9، 10، 12 | — |
-| `version` | `version, commit, build_date` | 0 | — |
+| `version` (`-v`/`--version`) | `version, commit, build_date` | 0 | — |
 | `help [command [subcommand]]` | — (صفحهٔ help روی stderr؛ `--json` آن را عوض نمی‌کند) | 0، 2 (هدف ناشناخته) | — |
-| `status` | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,cooling,active_exit,alert{active,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
-| `mode <mode>` | `mode, policy_version, closed{count,pending}, kept` | 0، 3، 6، 7 | «تغییر حالت» |
+| `status` (آلیاس `st`) | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,cooling,active_exit,alert{active,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
+| `mode <mode>` (prefix یکتا مجاز) | `mode, policy_version, closed{count,pending}, kept` | 0، 2، 3، 6، 7 | «تغییر حالت» |
 | `tun status` | `{tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings, udp_counters}`؛ counters بیرون از `tun` | 0، 1، 3 | «TUN coverage» |
 | `tun on` | همان `tun` | 0، 1، 3، 6، 7 | «TUN coverage» |
 | `tun off` | همان `tun` | 0، 1، 3، 6 | «TUN coverage» |
 | `tun setup\|uninstall` | `unit, socket_unit, config, binary, tmpfiles, changed, managed, removed?, allowed_uid?` | 0، 1، 2، 6، 7، 9 | — |
 | `udp status` | `udp_mode, tun_state, udp_desired, udp_state, udp_applied_route, udp_last{route,since,switches}, engine_down{since,until?,route,count}, udp_counters{...}, warnings`؛ پنج فیلد route-view فقط وقتی `tun_state=on` می‌آیند | 0، 2، 3 | «UDP status» |
-| `udp mode <on-block\|on-fallback\|off>` | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
+| `udp mode <on-block\|on-fallback\|off>` (prefix یکتا مجاز) | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
 | `rules list` | `rules[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست مقصدها» |
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
 | `rules set-kind <id> <exact\|suffix>` | `rule{...}, normalized, closed` | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
@@ -1488,7 +1488,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
-| `diagnose <host:port> [--direct\|--pool]` | `destination, kind, attempts[{outcome,duration_ms}], eligible, proposal_id?` | 0، 2، 3، 8، 11 | «تشخیص» |
+| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{outcome,duration_ms}], eligible, proposal_id?` | 0، 2، 3، 8، 11 | «تشخیص» |
 | `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared`؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
@@ -1547,6 +1547,19 @@ TUN-service در registry و usage ریشه ظاهر نمی‌شوند. این �
 `alias: ls` (یا `alias: rm`) نشان می‌دهد. آلیاس فقط برای همین سه noun تعریف شده
 است؛ `desktop` (با `entry remove`) و بقیهٔ nounها آلیاس نمی‌گیرند و نام ناشناخته
 مانند قبل خطا می‌دهد. `rlch` و exit codeها تغییر نمی‌کنند.
+
+**آلیاس‌های سطح‌بالا و prefix مقدارها (D54؛ ۲۰۲۶-۱۲-۰۱).** `-v` و `--version`
+فقط در موقعیت فرمان آلیاس `version` هستند: خروجی انسانی و envelope یکسان با
+`command: "version"`، بدون آرگومان اضافه (آرگومان trailing `usage`/`2` است)، پس از
+global flagها هم کار می‌کنند و برای هیچ فرمان دیگری flag محسوب نمی‌شوند. `st` →
+`status` و `diag` → `diagnose` نیز فقط توکن دقیق در موقعیت فرمان‌اند و پیش از help
+resolution نرمال می‌شوند، بنابراین `help st` صفحهٔ `status` را می‌دهد؛ نام canonical
+در help، خروجی انسانی و `command` envelope می‌ماند و آلیاس صفحهٔ جدا ندارد. مقدارهای
+`mode` و `udp mode` هر prefix یکتای **حساس به بزرگی/کوچکی حروف** را می‌پذیرند:
+`mode` = `t`، `all-p`، `all-d`، `s` و `udp mode` = `of`، `on-b`، `on-f`. تطابق کامل
+مقدم است، prefix مبهم (مثل `a`، `all-`، `o`، `on-`) با فهرست کاندیدها `usage`/`2`
+است، و مقدار ناشناخته مانند قبل به control می‌رود. CLI همیشه مقدار canonical را
+به control می‌فرستد، پس envelope، state و رفتار مسیریابی تغییر نمی‌کند.
 
 **فیلدهای additive وضعیت pool (D48).** `pool.active_exit` همیشه حاضر است: پین دستی
 اگر `selected_exit` مجموعه باشد، وگرنه انتخاب خودکار فعلی؛ پیش از اولین انتخاب

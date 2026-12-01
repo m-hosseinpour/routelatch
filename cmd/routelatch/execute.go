@@ -46,9 +46,18 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		c.usage()
 		return int(contract.ExitUsage)
 	}
-	// Short aliases are an input convenience only (D53): rewrite them before
+	// -v and --version are top-level aliases of version (D54). They are only
+	// recognized at the command position, so no other command's parser ever
+	// receives them as one of its own flags.
+	if rest[0] == "-v" || rest[0] == "--version" {
+		if len(rest) != 1 {
+			return c.localFailure("version", usageErr("version takes no arguments"))
+		}
+		return c.versionCommand()
+	}
+	// Short aliases are an input convenience only (D53/D54): rewrite them before
 	// help resolution and dispatch so every help page, human line and JSON
-	// envelope keeps the canonical subcommand name.
+	// envelope keeps the canonical name.
 	rest = normalizeAliases(rest)
 	// Explicit help must not need a service, socket or data directory, and
 	// --help must never reach a command parser as an invalid flag.
@@ -85,6 +94,14 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return c.dispatch(ctx, rest)
 }
 
+// topLevelAliases maps a short command word to its canonical name (D54). Only
+// the exact token at the command position is rewritten; a longer word that
+// merely starts with an alias stays unknown.
+var topLevelAliases = map[string]string{
+	"st":   "status",
+	"diag": "diagnose",
+}
+
 // commandAliases maps a noun's short subcommand to its canonical name (D53).
 // The canonical name stays in help, human output and the JSON envelope; only
 // the dispatch input is rewritten. A noun without the canonical subcommand gets
@@ -95,34 +112,45 @@ var commandAliases = map[string]map[string]string{
 	"proposals": {"ls": "list"},
 }
 
-// normalizeAliases rewrites a short subcommand at the command position. It also
-// accepts the help form, so 'help rules ls' resolves to the documented page;
-// aliases have no help pages of their own.
+// normalizeAliases rewrites a short command or subcommand at the command
+// position. It also accepts the help form, so 'help st' resolves to the status
+// page and 'help rules ls' to the documented page; aliases have no help pages
+// of their own.
 func normalizeAliases(args []string) []string {
-	if len(args) < 2 {
+	if len(args) == 0 {
 		return args
 	}
+	out := append([]string(nil), args...)
+	if canonical, ok := topLevelAliases[out[0]]; ok {
+		out[0] = canonical
+	} else if out[0] == "help" && len(out) > 1 {
+		if canonical, ok := topLevelAliases[out[1]]; ok {
+			out[1] = canonical
+		}
+	}
+	if len(out) < 2 {
+		return out
+	}
 	offsets := []int{0}
-	if args[0] == "help" {
+	if out[0] == "help" {
 		offsets = append(offsets, 1)
 	}
 	for _, offset := range offsets {
-		if offset+1 >= len(args) {
+		if offset+1 >= len(out) {
 			continue
 		}
-		aliases, ok := commandAliases[args[offset]]
+		aliases, ok := commandAliases[out[offset]]
 		if !ok {
 			continue
 		}
-		canonical, ok := aliases[args[offset+1]]
+		canonical, ok := aliases[out[offset+1]]
 		if !ok {
 			continue
 		}
-		out := append([]string(nil), args...)
 		out[offset+1] = canonical
 		return out
 	}
-	return args
+	return out
 }
 
 // parseGlobal removes --json and --data-dir from anywhere before a literal
