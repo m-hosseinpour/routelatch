@@ -36,9 +36,11 @@ adds the compatible CLI aliases and value prefixes (D54), **v1.10.1**
 refreshes the tray artwork to a compact rounded-square route, and **v1.10.2**
 uses the application icon itself in the tray. **v1.11.0** added the grouped
 terminal/VPS menu (D55; its evidence is in the implementation plan's
-terminal/VPS record), and **v1.12.0**, the current public release, keeps
-unrelated tray actions usable while a long job runs (D56). The sections below
-record the review, checks and publication gates.
+terminal/VPS record), **v1.12.0** keeps unrelated tray actions usable while a
+long job runs (D56), and **v1.13.0**, the current public release, makes the
+automatic health cycle egress-first and keeps promoting replacements without a
+healthy cap (D57). The sections below record the review, checks and publication
+gates.
 The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
@@ -70,6 +72,49 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## Pool health maintenance and fast replacement (released v1.13.0, 2026-12-01)
+
+Minor release `v1.13.0` from `v1.12.0`: the automatic health cycle is
+egress-first when a probe target is configured (D57), committed as `0e42b8a`
+plus the review fixes `1f18e67` and the review record `5df19be` on `main`.
+
+- **Scope:** with a target, the ten-minute sweep is egress-only and does not
+  probe fresh healthy exits; it re-verifies healthy exits after 15 minutes,
+  promotes every non-healthy exit without a healthy cap, and a 30-second
+  bounded path adds up to four egress probes whenever a non-healthy exit is
+  available. Two consecutive non-attributable egress checks demote `healthy`
+  to `unknown` (usable, never a cooldown); attributable failures still cool.
+  Active cooldowns are left to the sweep/guardian, and an empty healthy set
+  bypasses the 15-minute failed-check backoff. Without a target the previous
+  transport-only cycle and passive healthy evidence are unchanged. Guardian
+  recovery with a target is egress-first and uses the prober's startup target
+  set, so a live config change cannot make it build rejected probes. Automatic
+  selection is unchanged: usable `healthy` exits rank before `unknown`, then
+  EWMA and user order, with the existing hysteresis; a manual pin bypasses
+  ranking. New additive health fields are `last_egress_success_at` and
+  `egress_check_failures`; the state schema is unchanged.
+- **Review:** round 1 verdict `Ready with findings` found two Important issues
+  (the fast path re-probed active-cooling exits every 60 seconds; guardian
+  recovery used live targets the engine did not accept) and three nits. After
+  the fixes, the same reviewer's confirmation round returned **`Ready`** with no
+  material finding. Remaining nits are non-blocking: TLS/transport cancellation
+  tests are source-verified only, the README sentence is less precise than the
+  contract about the cooling/healthy-empty exception, and the 5-second fast-path
+  timeout is the D57 choice and is not independently calibrated.
+- **Checks:** implementer `gofmt`/`go vet` clean; `go test -count=1 ./...` green
+  (acceptance 134.482s); `-race` on `pool`/`probes`/`control` green;
+  `-count=3` on `probes`/`control` green. Reviewer repeated `gofmt`, `go vet`,
+  the affected tests, `-race` and the full suite (acceptance 131.830s) green.
+  No real-network/real-exit run was performed; probes were exercised against
+  fakes and the existing local test peers.
+- **Publication gates:** met for `v1.13.0`. CI on `main` run `46733884838`
+  succeeded; the annotated tag `v1.13.0` (object
+  `02c1bcd4fc028daf688fe87efdd27d1f04c7f56b`) points at `5df19be`; tag CI
+  `46735072370` and `Release` `46735072126` succeeded; the public release id
+  `465383476` has 17 assets including `SHA256SUMS`, is not a draft and is not a
+  prerelease. Docs-only follow-ups after the tag do not change the released
+  artifacts.
 
 ## Tray actions during long jobs (released v1.12.0, 2026-12-01)
 
