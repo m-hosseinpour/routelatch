@@ -30,11 +30,11 @@ race. **v1.6.0** added the UDP control surface from the CLI, tray and
 interactive menu. **v1.7.0** added suffix rules for private Public Suffix List
 namespaces. **v1.8.0** added the pool availability guard and durable alerts; its
 evidence is in "v1.8.0 — pool availability guard and durable alerts
-(2026-11-30)" below. **v1.9.0**, the current public release, adds the managed
-proxy environment, the layered tray status and the desktop menu entry
-(D49–D53, 2026-12-01); its section below records the review, checks and the
-publication gates. R26 (D54) is implemented in the working tree but not yet
-reviewed or released. The v1.0.1
+(2026-11-30)" below. **v1.9.0** added the managed proxy environment, the layered
+tray status and the desktop menu entry (D49–D53, 2026-12-01); **v1.10.0**, the
+current public release, adds the compatible CLI aliases and value prefixes
+(D54). Their sections below record the review, checks and publication gates.
+The v1.0.1
 evidence is in "v1.0.1 — first CI-built
 release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -66,10 +66,10 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
-## R26 — compatible CLI aliases and value prefixes (pending release, 2026-12-01)
+## R26 — compatible CLI aliases and value prefixes (released v1.10.0, 2026-12-01)
 
-Minor release from `v1.9.0`: R26 implements D54. It is one batch and no tag or
-release has been created yet.
+Minor release `v1.10.0` from `v1.9.0`: R26 implements D54, committed as
+`98ef899` on `main`.
 
 - **Scope:** `-v`/`--version` as top-level aliases of `version` with the same
   human and JSON output, no extra arguments (`usage`/`2`) and the same
@@ -96,10 +96,19 @@ release has been created yet.
   `2`, unchanged unknown values, and canonical values reaching control.
 - **Limits:** prefixes are a CLI input convenience only; `config set udp_mode`
   and the management surface still require exact values. The tests are
-  in-process and offline. No independent review has happened yet.
-- **Publication gates:** pending. A release still needs independent review, a
-  green CI run on the tagged commit and reproducible artifacts with checksums;
-  no run or release id exists yet.
+  in-process and offline. Independent review returned `Ready with findings`
+  (three nits: empty value reporting, an operand-position alias test, and the
+  `mode` row's exit column); all three were fixed. The first CI run on `main`
+  failed the Test step on the untouched `internal/app`
+  `TestManualRestartDoesNotConsumeAutomaticBudget` ("engine was not replaced"
+  after 8 s); it passed on rerun and in 15 local runs, so it is recorded as a
+  timing flake, not a regression of this batch.
+- **Publication gates:** met for `v1.10.0`. Independent review with the three
+  nits fixed, CI on `main` (`98ef899`, run `46587342003`, attempt 2), CI on the
+  tag (run `46588719710`) and `Release` (run `46588719688`) all succeeded; the
+  annotated tag `v1.10.0` (object `6c866311…`) publishes public Release id
+  `464361197` (not draft, not prerelease) with the unchanged 17 assets including
+  `SHA256SUMS`.
 
 ## v1.8.0 — pool availability guard and durable alerts (2026-11-30)
 
