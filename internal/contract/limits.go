@@ -38,6 +38,12 @@ const (
 	PoolDialDeadline = 10 * time.Second
 	// DirectDialDeadline bounds one direct dial.
 	DirectDialDeadline = 10 * time.Second
+	// DirectTLSStallWindow is how long a direct HTTPS tunnel may stay without a
+	// destination byte after the client's TLS record before the frontend
+	// submits a diagnostic candidate. It is an observation only: it never
+	// closes, delays or writes to the user's tunnel (docs/contracts.md §2.2,
+	// §3.5, D61).
+	DirectTLSStallWindow = 10 * time.Second
 	// LocalCloseDeadline is the acceptance bound for our own side of a mode
 	// switch: client conn closed, upstream conn closed, dial context canceled.
 	// Measured 2.4–3.0ms; the bound leaves an order of magnitude of headroom.

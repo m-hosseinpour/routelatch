@@ -721,6 +721,28 @@ func TestDirectTLSSuccessAndFailure(t *testing.T) {
 	}
 }
 
+func TestDirectTLSHandshakeTimeoutIsEligible(t *testing.T) {
+	opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
+		client, _ := net.Pipe()
+		return client, nil
+	})
+	opts.TLSHandshake = func(context.Context, net.Conn, *tls.Config) (net.Conn, error) {
+		return nil, context.DeadlineExceeded
+	}
+	e := NewEngine(opts)
+	defer e.Close()
+	m, err := e.RunMeasurement(context.Background(), contract.ProbeRequest{
+		Kind: contract.ProbeDirectTLS, Trigger: contract.TriggerFailure,
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: "example.com", Port: 443},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Result.Outcome != contract.OutcomeTimeout || m.Result.Failure != contract.Timeout || !m.Result.Eligible {
+		t.Fatalf("silent TLS handshake m=%+v", m)
+	}
+}
+
 func TestDirectFailureEligibility(t *testing.T) {
 	opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
 		return nil, syscall.ECONNREFUSED

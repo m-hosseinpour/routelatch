@@ -332,9 +332,19 @@ func (e *Engine) measureDirectTLS(ctx context.Context, req contract.ProbeRequest
 	m.Result.Duration = e.opts.Clock().Sub(start)
 	if err != nil {
 		m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSFailure, contract.TLSFailure
-		if errors.Is(err, context.DeadlineExceeded) {
+		var netErr net.Error
+		switch {
+		case errors.Is(err, context.Canceled):
+			m.Result.Outcome, m.Result.Failure = contract.OutcomeCanceled, contract.Canceled
+		case errors.Is(err, context.DeadlineExceeded),
+			errors.As(err, &netErr) && netErr.Timeout():
 			m.Result.Outcome, m.Result.Failure = contract.OutcomeTimeout, contract.Timeout
 		}
+		// A silent TLS handshake after a successful TCP connect is the same
+		// transport timeout kind as a dial timeout; a received TLS failure
+		// (alert, version, certificate) stays ineligible (docs/contracts.md
+		// §3.5, D61).
+		m.Result.Eligible = directEvidenceEligible(m.Result.Failure)
 		return e.attribute(ctx, m)
 	}
 	_ = tlsConn.Close()

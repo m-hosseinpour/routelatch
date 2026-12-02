@@ -103,11 +103,15 @@ func evidenceFor(dst contract.Destination, r contract.ProbeResult, clock func() 
 // noteFor describes the stage in controlled text. It never includes a URL,
 // header, query, body, cookie or anything from the original request.
 func noteFor(dst contract.Destination, ev contract.Evidence) string {
-	stage := "direct TCP"
-	if ev.ProbeKind == contract.ProbeDirectTLS {
-		stage = "direct TLS (SNI, full certificate verification)"
+	var note string
+	switch {
+	case ev.ProbeKind == contract.ProbeDirectTLS && ev.Kind == contract.EvidenceDirectTimeout:
+		note = "direct TLS handshake (SNI, full certificate verification) did not complete within the probe deadline"
+	case ev.ProbeKind == contract.ProbeDirectTLS:
+		note = "direct TLS (SNI, full certificate verification) probe reproduced " + string(ev.Kind)
+	default:
+		note = "direct TCP probe reproduced " + string(ev.Kind)
 	}
-	note := stage + " probe reproduced " + string(ev.Kind)
 	if dst.Kind == contract.DestIP {
 		note += "; IP literal: evidence covers the TCP stage only"
 	}

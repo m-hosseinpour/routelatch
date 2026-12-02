@@ -343,7 +343,10 @@ sweep حذف/refresh یک exit می‌تواند تونل زندهٔ همان ex
 پنجره با اولین بایت مقصد، پر شدن buffer، پایان بودجهٔ ۳ exit، بستن کلاینت/exit یا
 تغییر policy تمام می‌شود. مقصدی که عمداً ساکت می‌ماند، تونل را نامتعهد نگه می‌دارد
 (مثل تونل idle) و بایت‌هایی که دقایقی بعد از کلاینت می‌رسند همچنان قابل replay‌اند؛
-این محدودیت در R-15 ثبت است.
+این محدودیت در R-15 ثبت است. **استثنای D61 هیچ‌کدام از این‌ها را تغییر نمی‌دهد:**
+observer پنجره، فقط اولین write کلاینت را برای یک TLS record می‌بیند و اگر مقصد تا
+`DirectTLSStallWindow` بایتی نفرستد یک candidate تشخیصی ثبت می‌کند؛ نه deadline
+می‌گذارد، نه بایت buffer می‌کند و نه تونل را می‌بندد.
 
 **چرا «گیت first-byte» قبلی رد شده بود و این یکی نیست.** گیت قبلی منتظر بایت مقصد *پیش از
 `200`* می‌ماند و برای کلاینت‌های conforming قابل تحقق نیست؛ این نسخه منتظر همان بایت
@@ -597,7 +600,8 @@ timeout یا لغو وجود داشته باشد، kind خودش (`exit_unreacha
 | `PoolDialDeadline` | ۱۰s | فقط handshake مسدود adapter SOCKS5؛ مسیر core فاز dial قابل مشاهده ندارد (§۲.۱) |
 | `ConnectFailoverExits` | ۳ (۲ retry) | سقف تلاش exit در یک CONNECT پیش از اولین بایت مقصد؛ تصمیم مهندسی برای شواهد ۴۰–۵۰٪ خرابی exit |
 | `ConnectReplayBufferBytes` | ۶۴KiB | سقف بایت‌های کلاینت برای replay؛ رسیدن به سقف پنجره را می‌بندد و exit جاری را commit می‌کند |
-| `DirectDialDeadline` | ۱۰s | — |
+| `DirectDialDeadline` | ۱۰s | dial مستقیم |
+| `DirectTLSStallWindow` | ۱۰s | فقط مشاهدهٔ D61 برای تونل direct هاست‌نامهٔ HTTPS؛ بدون read/write deadline، بدون بستن یا buffer کردن تونل |
 | `ProbeTimeout` | ۲۰s | dial از exit ≤۱۰s + انتظار اولین بایت ≤۸s |
 | `ProbeFirstByte` | ۸s | فقط برای egress probe |
 | بستن سمت ما (`LocalCloseDeadline`) | **p99 ≤ ۵۰ms** | اندازه‌گیری ۲٫۴–۳٫۰ms |
@@ -624,10 +628,11 @@ probe استفاده شد.
 | شاهد | مجاز به ساخت پیشنهاد؟ |
 | --- | --- |
 | `connect_refused` روی direct | بله |
-| `timeout` روی direct | بله |
+| `timeout` روی direct (dial) | بله |
+| `timeout` در handshake TLS روی direct، پس از TCP موفق | بله — وقتی probe مستقل TLS همین سکوت را بازتولید کند (D61) |
 | `dns_failure` روی direct | بله |
 | هر خطای pool (همهٔ kindهای pool) | نه |
-| `tls_failure` (گواهی/handshake نامعتبر) | نه |
+| `tls_failure` (alert/گواهی/handshake نامعتبر یا ردشده) | نه |
 | HTTP status (۴۰۳/۴۵۱/۵۰۳…)، CAPTCHA، rate-limit، بدنه | نه — این‌ها اصلاً وارد تاکسونومی نمی‌شوند؛ forwarder آن‌ها را بایت‌به‌بایت عبور می‌دهد |
 | `canceled`، تغییر mode، `stopped`، EOF عادی | نه |
 | `internal`، و هر kind محلی/عملیاتی (`invalid_destination`، `policy_denied`، `source_fetch`، `import_invalid`، `state_*`، `peer_rejected`) | نه |
@@ -636,6 +641,15 @@ probe استفاده شد.
 سرویس زنده می‌ماند؛ پرچم در `prober` از همین جدول محاسبه می‌شود. پذیرش یک پیشنهاد
 `route` یک `Rule` با `Origin=user` می‌سازد و پذیرش یک پیشنهاد `unroute` همان قانون
 نام‌برده‌شده را پس از تأیید صریح حذف می‌کند؛ هیچ‌کدام بدون تصمیم کاربر رخ نمی‌دهد.
+
+**trigger روشن‌بودن TLS، شاهد نیست (D61).** یک تونل direct برای هاست‌نامهٔ پورت ۴۴۳
+که اولین write کلاینتش یک TLS record باشد و تا `DirectTLSStallWindow` هیچ بایتی از
+مقصد نگیرد، فقط یک candidate تشخیصی submit می‌کند؛ شاهد همان probe مستقل بعدی است
+(TCP، سپس TLS با SNI و verification کامل) و اگر probe پاسخ بگیرد هیچ پیشنهادی ساخته
+نمی‌شود. این trigger تونل را نمی‌بندد/عقب نمی‌اندازد و بایت ذخیره نمی‌کند. تشخیص
+دستی `diagnose` هم با همین قاعده یک timeout در handshake را eligible می‌بیند؛
+IP literal و پورت غیر ۴۴۳ شاهد TLS-stage ندارند و خارج می‌مانند. `tls_failure`،
+EOF عادی، لغو و هر پاسخ HTTP همچنان شاهد نیستند.
 
 ## ۴. state و config
 

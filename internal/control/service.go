@@ -528,15 +528,16 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	// dialer because ApplyProbe already records its positive evidence.
 	fe, err := frontend.New(frontend.Options{
 		Router: routerView{s: s}, Pool: &usagePool{svc: s, inner: s.pool}, Direct: s.direct, Registry: s.reg,
-		ReportExitFailure: s.recordTunnelFailure,
-		UDPMode:           s.currentUDPMode,
-		UDPEngine:         eng,
-		UDPSelector:       fenced,
-		UDPDirect:         udpDirect,
-		NewSniffer:        frontend.EngineSniffer,
-		UDPCounters:       eng.UDPCounters(),
-		ReportUDPWarning:  s.noteUDPWarning,
-		SelfPorts:         udpSelfPorts,
+		ReportExitFailure:    s.recordTunnelFailure,
+		ReportDirectTLSStall: s.reportDirectTLSStall,
+		UDPMode:              s.currentUDPMode,
+		UDPEngine:            eng,
+		UDPSelector:          fenced,
+		UDPDirect:            udpDirect,
+		NewSniffer:           frontend.EngineSniffer,
+		UDPCounters:          eng.UDPCounters(),
+		ReportUDPWarning:     s.noteUDPWarning,
+		SelfPorts:            udpSelfPorts,
 	})
 	if err != nil {
 		s.stopTunAfterListenerFailure(ctx)
@@ -1249,6 +1250,21 @@ func (d *diagnosticDialer) DialDirect(ctx context.Context, dst contract.Destinat
 		}
 	}
 	return conn, failure
+}
+
+// reportDirectTLSStall turns a silent direct TLS tunnel into a diagnostic
+// candidate. It is a trigger, not evidence: the manager's independent probe
+// decides whether the destination becomes a proposal, and a destination that
+// answers the probe produces nothing (docs/contracts.md §3.5, D61).
+func (s *Service) reportDirectTLSStall(dst contract.Destination) {
+	if s.diag == nil {
+		return
+	}
+	_, _ = s.diag.SubmitFailure(context.Background(), &contract.Failure{
+		Kind: contract.Timeout, Path: contract.PathDirect, Op: "direct.tls",
+		Destination: dst,
+		Message:     "the direct destination returned no byte after the TLS handshake started",
+	})
 }
 
 // directFailure classifies a raw direct dial error without echoing the address

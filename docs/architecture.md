@@ -170,7 +170,10 @@ resolve محلی به exit داده می‌شود. پیکربندی پیش‌ف�
 
 اهلیت فقط از سه شاهد مستقیم می‌آید: refused، timeout و DNS failure. HTTP status،
 CAPTCHA، rate-limit، گواهی نامعتبر، لغو، تغییر حالت، EOF و هر خطای مسیر pool شاهد
-نیستند. این جدول در `contracts.md §۳.۵` است و `ProbeResult.Eligible` تنها دروازهٔ
+نیستند. یک `timeout` در handshake TLS پس از TCP موفق هم شاهد `timeout` است، وقتی
+probe مستقل همان سکوت را بازتولید کند؛ trigger آن یک observer بدون deadline روی
+تونل direct هاست‌نامهٔ HTTPS است که تا ۱۰ ثانیه بایت مقصد نبیند و تونل را نمی‌بندد
+(D61). این جدول در `contracts.md §۳.۵` است و `ProbeResult.Eligible` تنها دروازهٔ
 ساخت پیشنهاد است. تشخیص خودکار و دستی فقط در targeted معنا دارد: در all-proxy
 مقایسهٔ مستقیم/پروکسی پنهان می‌شد و all-direct صریحاً حالت بدون پیشنهاد است، پس
 هر دو از eligibility و `diagnose`/`recheck` با `PolicyDenied` رد می‌شوند و هیچ

@@ -763,6 +763,33 @@ func TestRecheckOnlyInTargetedMode(t *testing.T) {
 	}
 }
 
+func TestManualTLSStallProducesProposal(t *testing.T) {
+	h := newHarness(t)
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Destination: req.Destination, StartedAt: time.Now(),
+			Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS {
+			res.Outcome = contract.OutcomeTimeout
+			res.Failure = contract.Timeout
+			res.Eligible = true
+		}
+		return res, nil
+	}
+	res, err := h.m.Diagnose(context.Background(), hostPort(t, "example.com:443"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Eligible || res.ProposalID == "" || h.store.count() != 1 {
+		t.Fatalf("TLS stall did not produce a proposal: %#v", res)
+	}
+	p := h.store.all()[0]
+	if p.Evidence[0].ProbeKind != contract.ProbeDirectTLS || !strings.Contains(p.Note, "did not complete within the probe deadline") {
+		t.Fatalf("TLS stall evidence = %#v note=%q", p.Evidence[0], p.Note)
+	}
+}
+
 func TestManualInvalidTLSProducesNoProposal(t *testing.T) {
 	h := newHarness(t)
 	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {

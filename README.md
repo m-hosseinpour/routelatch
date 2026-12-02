@@ -935,9 +935,13 @@ connection, and no hidden fallback listener exists.
   value until the service or app is restarted.
 - **Diagnostics propose, never apply.** Only eligible direct failures create
   proposals; the failed request is not replayed and no rule changes without your
-  confirmation. Diagnosis and proposals exist only in `targeted` mode:
-  `all-proxy` and `all-direct` create no proposals and reject `diagnose`/`recheck`
-  with `policy_denied`.
+  confirmation. An unapproved HTTPS hostname that accepts TCP but stays silent
+  through the TLS handshake for 10 seconds is submitted for the same independent
+  check without touching the running tunnel; when the probe reproduces the
+  silence, a proposal is created, while certificate, TLS-alert, HTTP-status and
+  EOF outcomes stay non-evidence. Diagnosis and proposals exist only in
+  `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject
+  `diagnose`/`recheck` with `policy_denied`.
 
 RouteLatch cannot make you anonymous, and it cannot protect traffic that never
 reaches its listeners or log data produced by your OS, resolver, firewall or

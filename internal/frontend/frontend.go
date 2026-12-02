@@ -90,6 +90,12 @@ type Options struct {
 	// service wires it to a health mutation; the frontend only reports, it
 	// never changes selection or retries a pin (docs/contracts.md §2.2, §6.2).
 	ReportExitFailure func(exit contract.ExitID, kind contract.ErrorKind)
+	// ReportDirectTLSStall reports an unapproved HTTPS hostname whose direct
+	// tunnel received the client's TLS record but no destination byte for the
+	// whole observation window. It is only a diagnostic trigger: the service
+	// queues an independent probe and the tunnel itself is never changed,
+	// delayed or closed (docs/contracts.md §3.5, D61).
+	ReportDirectTLSStall func(dst contract.Destination)
 	// NewID generates ConnIDs. The default is a per-process counter.
 	NewID func(contract.ConnKind) contract.ConnID
 	// Now supplies StartedAt. The default is time.Now.
@@ -460,6 +466,9 @@ func (f *Frontend) dial(ctx context.Context, dec contract.Decision, dst contract
 		if conn == nil {
 			return nil, "", "", false, newFailure(contract.Internal, contract.PathDirect,
 				"frontend.direct", "direct dial returned no connection")
+		}
+		if f.opts.ReportDirectTLSStall != nil && directTLSStallEligible(dst) {
+			conn = newDirectTLSStallWatch(conn, dst, f.opts.ReportDirectTLSStall, contract.DirectTLSStallWindow)
 		}
 		return conn, "", contract.ProofUnknown, false, nil
 	case contract.RouteRefuse:
