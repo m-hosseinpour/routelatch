@@ -128,7 +128,16 @@ func TestRealityPeer(t *testing.T) {
 	for key, values := range q {
 		wrongQuery[key] = append([]string(nil), values...)
 	}
-	wrongQuery.Set("pbk", "B"+publicKey[1:])
+	wrongBytes, err := base64.RawURLEncoding.DecodeString(publicKey)
+	if err != nil {
+		t.Fatalf("decode REALITY public key: %v", err)
+	}
+	wrongBytes[0] ^= 0x01
+	wrongPublicKey := base64.RawURLEncoding.EncodeToString(wrongBytes)
+	if wrongPublicKey == publicKey {
+		t.Fatal("the negative case did not change the REALITY public key")
+	}
+	wrongQuery.Set("pbk", wrongPublicKey)
 	wrongLink := url.URL{
 		Scheme:   "vless",
 		User:     url.User(uuid),

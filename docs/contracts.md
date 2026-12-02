@@ -1053,7 +1053,11 @@ point برای تلاش بعدی می‌ماند.
 `protocol`, `lower(server)`, `port`, `transport`, `security`, `sni`, `alpn` (مرتب)،
 `fingerprint`, `flow`, `path`, `host`, `grpc service`, `pinnedPeerCertSha256`,
 `verifyPeerCertByName`، canonical `xhttp extra` (کلیدها
-مرتب، مقدار خالی حذف)، و `auth = sha256(credential bytes)`. فیلدهای خالی/default قبل از
+مرتب، مقدار خالی حذف)، و `auth = sha256(credential bytes)`. فقط برای
+`security = reality`، `public_key`، `short_id` (lowercase) و `spider_x` هم
+هستند؛ `spider_x` خالی با پیش‌فرض core یعنی `/` یکسان هش می‌شود و برای
+رکوردهای غیر-REALITY این سه فیلد وارد key نمی‌شوند تا کلیدهای موجود تغییر نکنند.
+فیلدهای خالی/default قبل از
 hash حذف می‌شوند تا دو لینک معادل یک key بدهند. `server` در import به `Destination`
 نرمال می‌شود؛ نامعتبر → رکورد `invalid`.
 
@@ -1171,7 +1175,11 @@ ALPN صریح و `allowInsecure` پذیرفته نمی‌شود (`transport_unsu
 `reality_alpn_unsupported`/`insecure_tls_removed`). engine فقط
 `streamSettings.realitySettings` را از فیلدهای typed می‌سازد و هیچ fallback به
 plaintext یا `tlsSettings` ندارد؛ مسیر build/dial در `internal/engine/config.go`
-است.
+است. رکوردی که با verdict کهنهٔ `unsupported`/`reality_not_verified` در state
+ذخیره شده تا refresh بعدی همان status را نگه می‌دارد (state بازنویسی نمی‌شود)؛
+refresh دوباره آن را با قواعد بالا اعتبارسنجی می‌کند. REALITY روی `gRPC`/`XHTTP`
+فقط در سطح بارگذاری config هستهٔ pin‌شده تأیید شده است؛ سلول runtime موجود فقط
+`raw` را پوشش می‌دهد.
 
 **حذف‌شده و شمارش‌شده (بدون اجرا):** کلیدهای ریشه‌ای `routing`, `dns`, `api`, `env`,
 `inbounds`, `observatory`, `policy`, `stats`, `reverse`, `fakedns`, `log`؛ `mux` (v1

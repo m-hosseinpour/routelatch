@@ -1100,8 +1100,9 @@ domain/domain_suffix (بدون IP/CIDR)، `udp_mode=on-block`، helper نصب‌
 
 ### R31 — پشتیبانی REALITY (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ در حال انجام)
 
-**وضعیت واحد: پیاده‌سازی و تست محلی انجام شد؛ بازبینی مستقل و ثبت نهایی
-در حال انجام است.** این task یک تصمیم تازهٔ کاربر است: REALITY از مجموعهٔ
+**وضعیت واحد: پیاده‌سازی، تست، و دور ۱ بازبینی مستقل (`Ready with findings`)
+انجام شد؛ رفع یافته‌ها اعمال و دور تأیید در انتظار است.** این task یک تصمیم
+تازهٔ کاربر است: REALITY از مجموعهٔ
 «خارج از v1» بیرون آمد، ولی ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی
 h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch نیستند.
 
@@ -1134,14 +1135,33 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
   cell محلی جدید `TestRealityPeer` در `internal/acceptance` با سرور REALITY
   loopback (X25519، cover TLS محلی) که CONNECT را دقیقاً یک‌بار به مقصد می‌رساند
   و با pbk غلط هیچ داده‌ای به مقصد نمی‌فرستد.
-- **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛
+- **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛ `go vet ./...` با overlay
+  تمیز؛
   `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod
-  -mod=readonly -overlay=.build/xray-core/overlay.json -count=1 ./...` و
-  `go test -count=1 -v ./internal/acceptance/` (شامل R31) سبز؛ اجرای بدون
-  overlay فقط به‌خاطر patchهای TUN (پیش از این تغییر) build نمی‌شود.
-- **بازبینی مستقل/انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر
-  می‌دهد و در صورت تأیید گیت‌ها minor است. push/tag/release در این task خارج از
-  دامنه است.
+  -mod=readonly -overlay=.build/xray-core/overlay.json -count=1 ./...` سبز
+  (acceptance ~۱۲۸٫۴s)؛ `go test -count=1 -v ./internal/acceptance/` با overlay
+  سبز (~۱۲۸٫۹s؛ شامل `TestRealityPeer`)؛ `-race` روی imports/engine/pool/probes
+  سبز. اجرای بدون overlay فقط به‌خاطر patchهای TUN (پیش از این تغییر) build
+  نمی‌شود.
+- **محدودیت/پیامد:** رکورد قدیمی که پیش از این تغییر با status/reason کهنهٔ
+  `unsupported`/`reality_not_verified` ذخیره شده، تا refresh بعدی همان وضعیت را
+  نگه می‌دارد (state بازنویسی نمی‌شود)؛ refresh آن را با قواعد جدید دوباره
+  می‌سازد. PBK/SID/SPX جزئی از هویت‌اند، پس تغییر آن‌ها رکورد تازه می‌سازد.
+  REALITY روی `gRPC`/`XHTTP` فقط در سطح بارگذاری config هستهٔ pin‌شده تأیید شده
+  است؛ cell runtime فقط `raw` را پوشش می‌دهد. خروجی عمومی/provider واقعی REALITY
+  (مثل هر خروجی عمومی دیگر) در این task آزموده نشد.
+- **بازبینی مستقل (دور ۱):** verdict `Ready with findings`، بدون یافتهٔ
+  Blocking. Important 1: کلید غلط در تست منفی می‌توانست با احتمال ۱/۶۴ همان کلید
+  درست باشد و تست را red کند؛ رفع: decode/flip/re-encode با assert تفاوت.
+  Important 2: یک پروفایل v2rayN از نوع SOCKS5 با `streamSecurity=reality`
+  `unknown`/usable وارد می‌شد و engine بعداً quarantine می‌کرد؛ رفع: دروازهٔ
+  protocol (فقط VLESS/Trojan) در import. nit 3: فیلدهای REALITY روی پروفایل
+  غیر-REALITY وارد DedupeKey می‌شدند؛ رفع: projection فقط وقتی امنیت REALITY است
+  (کلید رکوردهای موجود تغییر نمی‌کند). nit 4: فهرست §۵.۱ قرارداد کهنه بود و
+  spiderX خالی با `/` یکسان هش نمی‌شد؛ رفع: فهرست به‌روز و default `/` در hash.
+  **دور تأیید همان بازبین در انتظار است.**
+- **انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر می‌دهد و در صورت
+  تأیید گیت‌ها minor است. push/tag/release در این task خارج از دامنه است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 

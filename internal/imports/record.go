@@ -237,6 +237,12 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 		return contract.RecordInvalid, ReasonInvalidPath
 	}
 	if n.security == contract.SecurityReality {
+		// Only the core-backed protocols use the REALITY stream; a SOCKS5
+		// profile that carries reality fields must not look usable before the
+		// engine quarantines it.
+		if n.protocol != contract.ProtocolVLESS && n.protocol != contract.ProtocolTrojan {
+			return contract.RecordUnsupported, ReasonUnsupportedSecurity
+		}
 		// The pinned core accepts REALITY only on raw (tcp), gRPC and XHTTP,
 		// and it carries its own handshake settings instead of tlsSettings.
 		switch n.transport {

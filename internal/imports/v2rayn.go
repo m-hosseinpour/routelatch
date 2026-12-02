@@ -274,9 +274,14 @@ func v2rayNProfile(m map[string]any, srcID contract.SourceID, order int, now tim
 			n.xhttp = mergeExtra(n.xhttp, extra)
 		}
 	}
-	n.publicKey = firstNonEmpty(n.publicKey, getString(m, "publicKey", "PublicKey"))
-	n.shortID = firstNonEmpty(n.shortID, getString(m, "shortId", "ShortId"))
-	n.spiderX = firstNonEmpty(n.spiderX, getString(m, "spiderX", "SpiderX"))
+	if n.security == contract.SecurityReality {
+		// REALITY metadata is only identity-bearing when REALITY is the
+		// selected security; a stray publicKey on a TLS profile must not
+		// change that record's identity.
+		n.publicKey = firstNonEmpty(n.publicKey, getString(m, "publicKey", "PublicKey"))
+		n.shortID = firstNonEmpty(n.shortID, getString(m, "shortId", "ShortId"))
+		n.spiderX = firstNonEmpty(n.spiderX, getString(m, "spiderX", "SpiderX"))
+	}
 	if n.insecure || truthy(getString(m, "allowInsecure", "AllowInsecure")) || boolValue(m["AllowInsecure"]) {
 		n.insecure = true
 	}
@@ -512,7 +517,7 @@ func applyStreamSettings(n *node, ss map[string]any, rej **rejection) {
 			n.verify = vn
 		}
 	}
-	if rs, ok := ss["realitySettings"].(map[string]any); ok {
+	if rs, ok := ss["realitySettings"].(map[string]any); ok && n.security == contract.SecurityReality {
 		n.sni = firstNonEmpty(n.sni, getString(rs, "serverName"))
 		n.fp = firstNonEmpty(n.fp, getString(rs, "fingerprint"))
 		n.publicKey = getString(rs, "publicKey")

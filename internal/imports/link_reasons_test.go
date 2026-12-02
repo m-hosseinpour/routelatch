@@ -88,6 +88,11 @@ func TestRealityLinkAcceptedWithFields(t *testing.T) {
 	if sparse.Status != contract.RecordUnknown || sparse.ShortID != "" || sparse.SpiderX != "" {
 		t.Fatalf("sparse reality: status=%s shortId=%q spiderX=%q", sparse.Status, sparse.ShortID, sparse.SpiderX)
 	}
+	// The core defaults an omitted spiderX to "/", so both shapes are the same
+	// handshake and must share one identity.
+	if withSlash := importOne(link(realityTestKey, "", "%2F")); withSlash.DedupeKey != sparse.DedupeKey {
+		t.Fatal("an omitted spiderX must hash like the core's / default")
+	}
 
 	for name, other := range map[string]contract.Record{
 		"public key": importOne(link(base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")), "ab12", "%2Fprobe")),

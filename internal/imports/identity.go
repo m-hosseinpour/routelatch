@@ -101,9 +101,19 @@ func DedupeKey(r contract.Record) string {
 		field("alpn", strings.Join(alpn, "\x1f"))
 	}
 	field("fingerprint", r.Fingerprint)
-	field("public_key", r.PublicKey)
-	field("short_id", strings.ToLower(r.ShortID))
-	field("spider_x", r.SpiderX)
+	if r.Security == contract.SecurityReality {
+		// REALITY handshake material is identity-bearing. An omitted spiderX
+		// and the core's "/" default are the same handshake, so they hash the
+		// same. Non-REALITY records never enter this branch, keeping their
+		// existing keys unchanged even if a legacy payload carried these fields.
+		field("public_key", r.PublicKey)
+		field("short_id", strings.ToLower(r.ShortID))
+		spiderX := r.SpiderX
+		if spiderX == "" {
+			spiderX = "/"
+		}
+		field("spider_x", spiderX)
+	}
 	field("flow", r.Flow)
 	field("path", r.Path)
 	field("host", strings.ToLower(r.Host))

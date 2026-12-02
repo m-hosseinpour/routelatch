@@ -417,6 +417,7 @@ func TestV2rayNMaliciousFixtures(t *testing.T) {
 		{"insecure", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"tls","allowInsecure":"true"}`, contract.RecordUnsupported, contract.ReasonInsecureTLSRemoved},
 		{"reality missing key", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"reality","publicKey":"x","shortId":"y"}`, contract.RecordInvalid, ReasonInvalidRealityKey},
 		{"reality ws transport", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"reality","network":"ws","realitySettings":{"publicKey":"` + realityTestKey + `","shortId":"ab","fingerprint":"chrome"}}`, contract.RecordUnsupported, ReasonUnsupportedTransport},
+		{"reality on socks5", `{"configType":4,"address":"127.0.0.1","port":1080,"id":"u","password":"p","streamSecurity":"reality","publicKey":"` + realityTestKey + `","shortId":"ab","fingerprint":"chrome"}`, contract.RecordUnsupported, ReasonUnsupportedSecurity},
 		{"mux dropped", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","mux":{"enabled":true}}`, contract.RecordUnknown, ""},
 		{"pinned insecure accepted", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"tls","allowInsecure":"true","pinnedPeerCertSha256":"` + pin + `"}`, contract.RecordUnknown, ""},
 	}
@@ -458,6 +459,36 @@ func TestV2rayNRealityAccepted(t *testing.T) {
 		r.Fingerprint != "chrome" || r.PublicKey != realityTestKey ||
 		r.ShortID != "ab12" || r.SpiderX != "/probe" {
 		t.Fatalf("reality fields: %+v", r)
+	}
+}
+
+// TestV2rayNNonRealityIgnoresRealityFields keeps a stray publicKey/shortId/
+// spiderX on a TLS profile from changing that record's identity or fields.
+func TestV2rayNNonRealityIgnoresRealityFields(t *testing.T) {
+	im := newTestImporter()
+	prefix := `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"tls","sni":"www.example.com"`
+	plain, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte("["+prefix+`}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := plain[0].DedupeKey
+	for name, item := range map[string]string{
+		"flat":   prefix + `,"publicKey":"` + realityTestKey + `","shortId":"ab12","spiderX":"/probe"}`,
+		"nested": prefix + `,"streamSettings":{"security":"tls","realitySettings":{"publicKey":"` + realityTestKey + `","shortId":"ab12","spiderX":"/probe"}}}`,
+	} {
+		recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte("["+item+"]"))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(recs) != 1 || recs[0].Security != contract.SecurityTLS {
+			t.Fatalf("%s: records=%d security=%s", name, len(recs), recs[0].Security)
+		}
+		if recs[0].PublicKey != "" || recs[0].ShortID != "" || recs[0].SpiderX != "" {
+			t.Fatalf("%s: stray REALITY fields were projected: %+v", name, recs[0])
+		}
+		if recs[0].DedupeKey != baseline {
+			t.Fatalf("%s: stray REALITY fields changed the dedupe key", name)
+		}
 	}
 }
 
