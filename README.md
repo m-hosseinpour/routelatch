@@ -11,22 +11,27 @@ delay, newest-first rules, an always-available desktop Clear and nested paging,
 `v1.5.0` added the **UDP pilot** (`udp_mode`), `v1.5.1` fixed its
 fallback-switch race, `v1.6.0` added full UDP controls in the CLI, tray and
 menu, `v1.7.0` added suffix rules for private Public Suffix List namespaces, and
-`v1.8.0` is the current release: when no exit is usable it keeps sweeping the
-probeable pool and retries at most once every 60 seconds, raises a durable tray
-and desktop alert until one is back, reports unverifiable sidecar exits in a
-pool check, probes hysteria2 only through its real QUIC/UDP endpoint, and adds
-complete per-command help plus `proposals clear --all`. The pilot is **on by
-default** (`on-block`), so upgrading from `v1.4.0` changes UDP behaviour: set
-`udp_mode=off` to restore the previous direct/`0x07` behaviour. Its limits are
-documented: provider-side filtering may block UDP (the real-pool sample carried
-nothing), XHTTP is unsupported and ECH or incomplete QUIC Initials are
-IP/CIDR-only. The published `v1.8.0` assets include one-rule coverage for private
-PSL namespaces such as `githubusercontent.com`; `v1.6.0` added the
-`routelatch udp` command and tray/menu UDP controls.
+`v1.8.0` added the pool availability guard: when no exit is usable it keeps
+sweeping the probeable pool and retries at most once every 60 seconds, raises a
+durable tray and desktop alert until one is back, reports unverifiable sidecar
+exits in a pool check, probes hysteria2 only through its real QUIC/UDP endpoint,
+and adds complete per-command help plus `proposals clear --all`. The pilot is
+**on by default** (`on-block`), so upgrading from `v1.4.0` changes UDP
+behaviour: set `udp_mode=off` to restore the previous direct/`0x07` behaviour.
+Its limits are documented: provider-side filtering may block UDP (the real-pool
+sample carried nothing), ECH or incomplete QUIC Initials are IP/CIDR-only, and
+XHTTP over h3/QUIC remains unsupported. The published `v1.8.0` assets include
+one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
+`v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
+releases added the managed proxy environment, tray/CLI and menu refinements,
+pool-health maintenance and the direct-UDP media fix. `v1.14.0` is the current
+release: it adds REALITY for VLESS/Trojan and Shadowsocks/VMess outbounds
+through the pinned core, with SS/VMess TCP-only in this batch.
 
-You import share links (VLESS, Trojan or SOCKS5), approve destinations by
-domain, domain suffix, IP or CIDR, and pick a mode. In the default `targeted`
-mode, approved destinations go through the pool and everything else stays
+You import share links (VLESS, Trojan, Shadowsocks, VMess, SOCKS5 or
+hysteria2), approve destinations by domain, domain suffix, IP or CIDR, and pick
+a mode. In the default `targeted` mode, approved destinations go through the
+pool and everything else stays
 direct. If no exit can serve an approved destination, the connection fails:
 RouteLatch never silently falls back to direct for approved traffic.
 

@@ -198,7 +198,8 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
    v1 همچنان no-UDP/QUIC است (`requirements.md` بخش «امنیت و موارد خارج از
    نسخهٔ اول» و `architecture.md §۳`)؛ pilot در source پذیرفته شده و در `v1.4.0`
    منتشر نشده بود؛ `v1.5.0` (minor) و patch `v1.5.1` آن را منتشر کردند؛
-   `v1.11.0`، `v1.12.0` و سپس `v1.13.0` منتشر شدند و `v1.13.0` آخرین ریلیز عمومی است.
+   `v1.11.0`، `v1.12.0`، `v1.13.0`، `v1.13.1` و `v1.14.0` منتشر شدند و
+   `v1.14.0` آخرین ریلیز عمومی است.
 3. **Android:** `VpnService`/foreground/per-app/protect/socket، VPN coexistence limits،
    یک Go runtime در artifact، policy مشترک و GUI بومی یا چندسکویی پس از تصمیم.
 4. **GUI:** مصرف management contract مشترک؛ انتخاب framework و سرمایه‌گذاری TUI
@@ -301,8 +302,8 @@ engine بلوک `streamSettings.realitySettings` را از رکورد می‌س�
 پارامترها را شامل می‌شود، و probe/pool دیگر REALITY را «unverified» نمی‌داند.
 ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی h3/QUIC همچنان خارج‌اند؛ هیچ
 مسیر plaintext، `allowInsecure` یا pin برای REALITY وجود ندارد. جزئیات check و
-بازبینی در R31 ثبت شده‌اند؛ قدم بعدی این batch انتشار اختیاری طبق گیت‌های
-`AGENTS.md` است (push/tag/release در این task انجام نشد).
+بازبینی در R31 ثبت شده‌اند؛ این batch همراه R32 با `v1.14.0` (minor) منتشر شد
+و گیت‌های انتشار در `docs/release-readiness.md` ثبت شده‌اند.
 
 **Shadowsocks و VMess (R32، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`).** این batch یک تصمیم
 تازهٔ کاربر است: `ss://` و `vmess://` از لینک، فهرست base64 و v2rayN نوع ۱/۳
@@ -328,10 +329,11 @@ imports/engine/pool/probes سبز. بازبینی دور اول `Not ready` (B1:
 در `vmess://` حذف می‌شد) و پس از رفع در `38c6259` دور تأیید `Ready with findings`
 با یک nit (کلید percent-encoded `plugin`) که رفع شد و دور سوم کوتاه `Ready`
 بود. SS2022 فقط تا config/handler/Start اثبات شده و handshake واقعی آن آزمون
-نشده است.
+نشده است. این batch همراه R31 با `v1.14.0` (minor) منتشر شد؛ CI `main`
+(`46825783753`)، CI تگ (`46826464029`) و `Release` (`46826464037`) سبز بودند.
 
 **کار جاری پیشین (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
-جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
+جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.14.0` آخرین ریلیز
 عمومی است. علت ریشه‌ای: مسیر
 direct برای هر destination یک سوکت connected باز می‌کرد، پس mapping NAT برای
 یک source socket endpoint-dependent می‌شد و پاسخ peer به پورتی که STUN دیده بود
@@ -1188,8 +1190,11 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
   **دور تأیید همان بازبین: verdict `Ready`، بدون یافتهٔ باقی‌مانده.** پیشنهاد
   غیرمسدودکنندهٔ همان دور (pin کردن gRPC/XHTTP REALITY در config) با یک تست
   engine جدا اعمال و در دور سوم کوتاه `Ready` تأیید شد.
-- **انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر می‌دهد و در صورت
-  تأیید گیت‌ها minor است. push/tag/release در این task خارج از دامنه است.
+- **انتشار:** این batch رفتار کاربر را تغییر می‌دهد، پس طبق معنای نسخه در
+  `AGENTS.md` یک **minor** از `v1.13.1` به `v1.14.0` است و همراه R32 منتشر شد.
+  CI `main` (`fd8057a`، run `46825783753`)، CI تگ (`46826464029`) و `Release`
+  (`46826464037`) سبز بودند؛ Release عمومی id `465916898` با ۱۷ دارایی شامل
+  `SHA256SUMS`، بدون draft/prerelease. جزئیات در `docs/release-readiness.md`.
 
 ### R32 — پشتیبانی Shadowsocks و VMess (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`)
 
@@ -1275,6 +1280,10 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   همان status را نگه می‌دارد. `outline=1`/`group=` روی `ss://` هم اکنون
   `shadowsocks_setting_unsupported` می‌گیرند (تغییر سازگاری عمدی). state schema
   bump نمی‌خواهد چون دو فیلد additive هستند.
+- **انتشار:** همراه R31 با `v1.14.0` (minor) منتشر شد؛ CI `main`
+  (`fd8057a`، run `46825783753`)، CI تگ (`46826464029`) و `Release`
+  (`46826464037`) سبز بودند و Release عمومی id `465916898` با ۱۷ دارایی شامل
+  `SHA256SUMS` ساخته شد. جزئیات در `docs/release-readiness.md`.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -3297,8 +3306,10 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 چندلایه، set-kind، desktop entry و آلیاس‌ها)، `v1.10.0` (آلیاس‌ها و prefix
 مقدارهای CLI)، `v1.10.1`/`v1.10.2` (آیکن tray؛ نسخهٔ نهایی همان آیکن برنامه) و
 `v1.11.0` (منوی ترمینال گروه‌بندی‌شده با فیلتر تایپی و جدول‌های انسانی)،
-`v1.12.0` (پاسخ‌گویی منوی tray در طول job؛ D56) و `v1.13.0` (مدیریت healthy
-بدون سقف و بازبینی egress؛ D57) منتشر شدند؛ `v1.13.0` آخرین ریلیز عمومی است؛
+`v1.12.0` (پاسخ‌گویی منوی tray در طول job؛ D56)، `v1.13.0` (مدیریت healthy
+بدون سقف و بازبینی egress؛ D57)، `v1.13.1` (full-cone مسیر direct UDP) و
+`v1.14.0` (REALITY برای VLESS/Trojan و Shadowsocks/VMess) منتشر شدند؛
+`v1.14.0` آخرین ریلیز عمومی است؛
 تنها کار باز بعدی R16-I-1 (DNS، design-only) و R27 (نیازمند تصمیم) است.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
@@ -3572,13 +3583,13 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 در طول job؛ D56) پیش‌تر با `v1.12.0` و R26 (آلیاس‌های CLI) با `v1.10.0` منتشر
 شده بود. وضعیت انتشار همه در بخش‌های R29/R28/R26 و «کار جاری» آمده است.
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
-بازبینی مستقل بسته شدند؛ push/tag/release آن‌ها در دامنهٔ task نبود. کار باز
+بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. کار باز
 تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
-2. وضعیت مرجع (۲۰۲۶-۱۲-۰۱): **`v1.13.0` آخرین ریلیز عمومی است و R1–R15 و
+2. وضعیت مرجع (۲۰۲۶-۱۲-۰۲): **`v1.14.0` آخرین ریلیز عمومی است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1 تنها کار باز R16 و design-only/شروع‌نشده است؛ هیچ کار باز v1 نمانده
@@ -3587,8 +3598,10 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    پس از دو دور رفع یافتهٔ بازبینی و verdict نهایی `Ready` با `v1.9.0` (minor)
    منتشر شد، batch R26 (D54؛ آلیاس‌های CLI) با `v1.10.0` (minor)، آیکن
    tray با `v1.10.1` و `v1.10.2` (patch)، batch ترمینال/VPS (D55) با
-   `v1.11.0` (minor)، R28 (D56؛ منوی tray در طول job) با `v1.12.0` (minor) و
-   R29 (D57؛ مدیریت healthy و بازبینی egress) با `v1.13.0` (minor).
+   `v1.11.0` (minor)، R28 (D56؛ منوی tray در طول job) با `v1.12.0` (minor)،
+   R29 (D57؛ مدیریت healthy و بازبینی egress) با `v1.13.0` (minor)، R30
+   (full-cone مسیر direct UDP) با `v1.13.1` (patch) و R31/R32 (REALITY و
+   Shadowsocks/VMess) با `v1.14.0` (minor).
    تنها کار باز طراحی R16-I-1 و R27 (نیازمند تصمیم) است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛

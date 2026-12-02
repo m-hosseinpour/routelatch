@@ -39,15 +39,15 @@ terminal/VPS menu (D55; its evidence is in the implementation plan's
 terminal/VPS record), **v1.12.0** keeps unrelated tray actions usable while a
 long job runs (D56), **v1.13.0** makes the
 automatic health cycle egress-first and keeps promoting replacements without a
-healthy cap (D57), and **v1.13.1**, the current public release, fixes direct UDP
-media under TUN by keeping one NAT mapping per association. The sections below
-record the review, checks and publication gates.
-The v1.0.1
-evidence is in "v1.0.1 — first CI-built
-release (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
+healthy cap (D57), **v1.13.1** fixes direct UDP media under TUN by keeping one
+NAT mapping per association, and **v1.14.0**, the current public release, adds
+REALITY for VLESS/Trojan outbounds and Shadowsocks/VMess outbounds through the
+pinned core. The sections below record the review, checks and publication
+gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
+(2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.8.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.14.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -73,6 +73,50 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## REALITY, Shadowsocks and VMess outbounds (released v1.14.0, 2026-12-02)
+
+Minor release `v1.14.0` from `v1.13.1`: R31 adds REALITY for VLESS/Trojan
+outbounds, and R32/D58 adds Shadowsocks and VMess outbounds on the pinned Xray
+core. The batch is `f782022`, `2693767`, `b236e94`, `0e2f315` (R31) and
+`e14cd0f`, `38c6259`, `68662b0`, `fd8057a` (R32) on `main`.
+
+- **Scope:** REALITY over `raw`, `gRPC` and `XHTTP`; `pbk`/`sid`/`spx` and
+  `fp`/`sni` are mapped from links and v2rayN profiles, malformed keys,
+  unsupported fingerprints, explicit ALPN, pin/verify and `allowInsecure` are
+  rejected, and the REALITY fields join the record identity. Shadowsocks
+  accepts SIP002 (base64 or SS2022 userinfo) and legacy base64 forms, only the
+  pinned core's AEAD/SS2022 methods, and rejects every plugin; VMess accepts
+  v2rayN base64 JSON, `alterId = 0`, and `auto`/`aes-128-gcm`/
+  `chacha20-poly1305` only. A bad record is quarantined per record and cannot
+  abort `Start`. The SS method and VMess cipher are typed record fields in the
+  dedupe key only for their own protocol, so existing record keys do not
+  change.
+- **Review:** R31 passed two read-only rounds ending `Ready`; R32's first round
+  was `Not ready` (SS2022 key validation; VMess pin/verify dropped), the fixes
+  are in `38c6259`, and the third round ended `Ready` after the
+  percent-encoded `plugin` nit was fixed.
+- **Checks (working tree, 2026-12-02):** implementer `gofmt` clean, `go vet`
+  clean with the pinned overlay, full overlay suite green (acceptance
+  130.468 s), separate offline acceptance green (130.088 s), and `-race` on
+  imports/engine/pool/probes green. Delivery repeated the overlay suite on
+  `fd8057a`: 27 packages with tests passed, exit 0 (`GOTOOLCHAIN=local go test
+  -modfile=.build/xray-core/overlay.mod -mod=readonly
+  -overlay=.build/xray-core/overlay.json -count=1 ./...`). Plain `./...` still
+  needs the overlay for the pre-existing `internal/tun` patches.
+- **Limits:** REALITY runtime is proven on `raw` only; `gRPC`/`XHTTP` are
+  verified at config load. SS2022 and VMess are proven through config load and
+  `Start`; SS2022 has no real handshake yet, AEAD Shadowsocks and VMess have
+  loopback acceptance cells, and no live third-party provider interop was
+  tested. SS/VMess UDP is not enabled in this batch. Records stored earlier as
+  `unsupported` keep that status until a source refresh reclassifies them.
+- **Publication gates:** met for `v1.14.0`. CI on `main` run `46825783753`
+  succeeded on `fd8057a`; the annotated tag `v1.14.0` (object
+  `29c8abaf5f17a59fae7df08aa780409fdb2575b1`) points at `fd8057a`; tag CI
+  `46826464029` and `Release` `46826464037` succeeded; the public release id
+  `465916898` has 17 assets including `SHA256SUMS`, is not a draft and is not a
+  prerelease. No dependency, packaging or state-schema change; no new remote or
+  publication destination.
 
 ## TUN direct UDP media fix (release v1.13.1, 2026-12-02)
 
