@@ -1530,8 +1530,12 @@ Pool/Proposal را) در طول هر job می‌بست. کاربر مدل کام
   (run `46888119786`) سبز؛ تگ annotated `v1.16.0` (object `5681b86c…`) روی
   `e129cd3`؛ CI تگ (run `46889127347`) و `Release` (run `46889127337`) سبز؛
   Release عمومی id `466337127` با ۱۷ دارایی، بدون draft/prerelease.
-  `SHA256SUMS` با digest دارایی‌های API مطابقت دارد. نصب/اجرای زندهٔ tray یا
-  سرویس در این واحد انجام نشد.
+  `SHA256SUMS` با digest دارایی‌های API مطابقت دارد. نصب محلی با مجوز صریح
+  کاربر انجام شد: باینری amd64 منتشرشده (`2f21f102…`) جای
+  `/usr/bin/routelatch` را گرفت، transient user unit با `systemctl --user`
+  restart شد و در ~۲ ثانیه ready بود؛ mode/listeners/TUN بدون تغییر ماندند
+  (جزئیات در `release-readiness.md`). تعامل زندهٔ منوی tray در این واحد انجام
+  نشد.
 
 ### رفع یافته‌های بازبینی batch R33/R34 (۲۰۲۶-۱۲-۰۲؛ فقط مستندات + یک بودجهٔ محدود؛ بازبینی مستقل همان batch)
 

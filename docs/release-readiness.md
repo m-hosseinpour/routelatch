@@ -119,9 +119,18 @@ Autostart stay usable during a pool check or another unrelated job.
   Release run `46889127337` are green. The public GitHub Release id `466337127`
   has 17 assets, no draft/prerelease, and its `SHA256SUMS` (sha256 `5205826d…`)
   matches every asset digest reported by the API; the amd64 tarball digest is
-  `3c002c31…`. No install or live tray/service run was performed on this
-  machine, so the service-side TUN+sidecar probe cancellation remains
-  source-inspected.
+  `3c002c31…`. The service-side TUN+sidecar probe cancellation remains
+  source-inspected; no live tray menu interaction was performed.
+- **Install on this machine (explicit user authorization, 2026-12-02):** the
+  published amd64 binary replaced `/usr/bin/routelatch` (sha256 `2f21f102…`,
+  reports v1.16.0 at `e129cd3`); the v1.15.0 binary (`aae9f6b8…`) was checksummed
+  and kept only for local rollback. The transient user app unit
+  `app-routelatch@…` was restarted with `systemctl --user` and served ready in
+  about two seconds. Before/after: mode `targeted`, policy version 277,
+  listeners `127.0.0.1:8317`/`8318`, TUN `on`/`proxied`/`on-block`, automatic
+  exit. The connection count reset (23→7) and the health snapshot drifted
+  slightly (167/76/0 → 166/75/1, one cooling), consistent with the restart and
+  normal probe timing; no unit, network, desktop or TUN setting was changed.
 
 ## Pool source recovery and VMess inert host (released v1.15.0, 2026-12-02)
 
