@@ -41,15 +41,17 @@ long job runs (D56), **v1.13.0** makes the
 automatic health cycle egress-first and keeps promoting replacements without a
 healthy cap (D57), **v1.13.1** fixes direct UDP media under TUN by keeping one
 NAT mapping per association, **v1.14.0** adds REALITY for VLESS/Trojan
-outbounds and Shadowsocks/VMess outbounds through the pinned core, and
-**v1.15.0**, the current public release, adds recoverable pool file sources and
-the inert VMess raw/tcp host rule. The sections below record the review, checks
-and publication
+outbounds and Shadowsocks/VMess outbounds through the pinned core,
+**v1.15.0** adds recoverable pool file sources and the inert VMess raw/tcp host
+rule, and **v1.16.0**, prepared by this batch, runs jobs in independent
+resource domains together so the Coverage, Env proxy, Desktop proxy, Backup,
+Doctor and Autostart actions stay usable during a pool check. The sections
+below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.14.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.16.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -75,6 +77,45 @@ old tag was deleted locally and on both remotes and **v1.0.1** was recreated on
 the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
+
+## Per-domain tray jobs (v1.16.0, 2026-12-02)
+
+Minor release `v1.16.0` from `v1.15.0`: R36 revises D56 so a tray job holds only
+its own resource domain. Jobs in independent domains run together, so the
+Coverage toggle, Env proxy radios, Desktop proxy actions, Backup, Doctor and
+Autostart stay usable during a pool check or another unrelated job.
+
+- **Original defect:** the Coverage toggle is itself a TUN job, and the previous
+  single-job-slot rule disabled every second job. "Check/Test all exits" therefore
+  greyed out Coverage (and Env/Desktop/Backup/Doctor/Autostart) even though those
+  actions do not touch the pool.
+- **New matrix:** one job per resource domain; a running job disables only its own
+  domain. The probe engine is shared, so a pool probe and a proposal recheck never
+  overlap. Restart and quit-with-restore are process jobs: they need an empty job
+  list and block every new mutation while they run. TUN enable/disable may start
+  beside unrelated non-exclusive jobs, but while it runs every new mutation waits.
+  The root shows one `Job: … running` row per job (`job` and `job.<action>`); the
+  single-job `View.Job` remains the oldest job and `View.Jobs` lists all.
+- **Honest limits:** the TUN transition holds the service `opMu` for its whole run
+  and can stop/start the sidecar; a hysteria2 probe in flight can be canceled and
+  is reported canceled/unverified, never checked. A failed status/list read still
+  interrupts all non-restart jobs. `Last action` is one field, so the last job
+  result wins; the bounded ordinary-notification slot may coalesce two completions.
+- **Tests:** full `internal/trayui` matrix for each job, coverage starting beside a
+  pool probe, the probe surviving the coverage transition, a second job rejected
+  during TUN, restart/quit-with-restore rejected during a job, job-row promotion
+  after the oldest job ends, and the existing Stop/recheck/restart tests.
+- **Checks (working tree on top of `fe07309`, 2026-12-02):** `gofmt -l
+  internal/trayui` clean; `git diff --check` clean; overlay `go vet ./...` clean;
+  full overlay suite green (acceptance 137.848 s, 27 packages); `-race
+  ./internal/trayui` green (15.248 s); `-count=5 ./internal/trayui` green.
+- **Independent review:** round 1 `Ready with findings` (one Important test gap and
+  four nits), fixes applied; round 2 `Ready with findings` (three documentation
+  corrections), fixed; round 3 final verdict **`Ready`** with no remaining
+  findings.
+- **Publication:** pending at the time this section was written; the follow-up
+  documentation commit records the push, CI run, annotated tag and 17-asset
+  release.
 
 ## Pool source recovery and VMess inert host (released v1.15.0, 2026-12-02)
 

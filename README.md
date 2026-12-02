@@ -489,6 +489,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s` (or `No usable exit — add or import an exit, or configure a probe target` when nothing is probeable), plus one desktop notification that stays until dismissed. When an exit is usable again, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
+| Coverage | Coverage state, helper/interface status and fixed warnings, plus one `System-wide coverage (TUN)` checkbox: unchecked enables coverage, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/first 20, and remove. Imports stay in the Terminal menu. |
@@ -510,14 +511,21 @@ the result in a notification and `Last action`. A plain Quit is not offered
 while the desktop proxy is applied (and not cleared) or unknown: the menu
 shows the explicit restore-and-quit and keep-and-quit choices instead, and
 reads `desktop.status` fresh before a plain-quit click. A running job does not
-freeze the whole menu: a second long job stays disabled, and only actions that
-share the job's own state are held back (pool edits during a pool check,
-proposal decisions during a recheck, every mutation during a restart or TUN
-transition). Changing the mode, a rule or the UDP setting while a pool check
-or backup runs is therefore possible; a manual pool probe resolves the current
+freeze the whole menu: each job holds only its own resource domain, jobs in
+independent domains run together, and the menu shows every running job. Pool
+edits wait for a pool check, proposal decisions wait for a recheck, and every
+new mutation waits during a restart, a quit-and-restore or a TUN transition.
+Changing the mode, a rule, the UDP setting, the coverage toggle, the env or
+desktop proxy, or starting a backup or doctor run while a pool check runs is
+therefore possible, and a backup and a doctor run can run beside each other.
+A second job in the same resource domain still waits for the first. Restart
+and quit-with-restore are process jobs: they cannot start while any other job
+runs, because that job's work would be invalidated. A manual pool probe resolves the current
 policy version at dial time so the mode change does not invalidate the rest of
 the scan, while the dial fence still rejects a removed exit or a route-changing
-commit crossing that dial. Stop listening closes the probe engine, so it
+commit crossing that dial. The probe engine is shared, so a pool check and a
+proposal recheck never run at the same time. Stop listening closes the probe
+engine, so it
 interrupts a running probe job and the job reports `Interrupted` (or a
 `Pool test stopped early` result) instead of a completed check. Operations that need typed input (adding a rule, importing a
 pool, diagnose, `config set`, restoring a backup) stay in the CLI;
@@ -555,9 +563,10 @@ sanitized and bounded, and notifications/logs carry counts, modes, short IDs
 and paths, never destination hostnames, share URLs or credentials.
 
 `Check all exits` is a job: it walks the usable pool in stable pool order with
-a cursor, shows progress in the job name, and keeps other long jobs and pool
-edits disabled until it finishes, so a large pool can take several minutes.
-Mode, rules, UDP and proposal decisions stay usable while it runs. The scan
+a cursor, shows progress in the job name, and keeps pool edits and the shared
+probe engine disabled until it finishes, so a large pool can take several
+minutes. Mode, rules, UDP, coverage, env/desktop, backup and proposal
+decisions stay usable while it runs. The scan
 order is the stored pool order; best-first applies only to the displayed
 Healthy and Reachable groups. A hysteria2 exit is reached over QUIC/UDP
 through the sidecar and has no honest TCP endpoint to test, so without a

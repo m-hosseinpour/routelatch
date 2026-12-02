@@ -42,7 +42,7 @@ func TestTrayActionsRunOnTheClick(t *testing.T) {
 	}
 }
 
-func TestOneJobAtATimeAndNoDuplicateRequests(t *testing.T) {
+func TestDomainJobsNoDuplicateRequests(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 	ctx := context.Background()
 	entered, release := s.caller.gateOn(control.OpPoolRefresh)
@@ -73,9 +73,11 @@ func TestOneJobAtATimeAndNoDuplicateRequests(t *testing.T) {
 	if _, err := s.ctl.Trigger(ctx, ActionPoolSelectAuto, Target{}); !errors.Is(err, ErrBusy) {
 		t.Fatalf("pool mutation during a pool job = %v, want ErrBusy", err)
 	}
-	if _, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("second job during a job = %v, want ErrBusy", err)
+	// Backup owns a different domain, so it runs beside the pool refresh.
+	if res, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); err != nil || res.Status != ResultJobStarted {
+		t.Fatalf("unrelated job beside a pool job = %+v, %v", res, err)
 	}
+	waitFor(t, "backup request", func() bool { return s.caller.countOp(control.OpBackup) == 1 })
 	if res, err := s.ctl.Trigger(ctx, ActionModeAllProxy, Target{}); err != nil || res.Status != ResultCompleted {
 		t.Fatalf("mode change during a pool job = %+v, %v", res, err)
 	}

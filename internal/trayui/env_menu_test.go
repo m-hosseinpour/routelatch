@@ -197,37 +197,85 @@ func TestEnvProxyRefreshAndFailure(t *testing.T) {
 	}
 }
 
-// TestEnvMenuGatingDuringJobs pins the env.set job slot: env.set is itself a
-// job, so the radios are disabled while any job runs even when that job's own
-// domain is unrelated. The reason row must name the slot, not a status error
-// (D56).
+// TestEnvMenuGatingDuringJobs pins the per-domain rule: env.set is its own job,
+// so it waits for an env.set already running and is blocked by an exclusive
+// transition, but an unrelated job (such as a backup) leaves the radios usable.
 func TestEnvMenuGatingDuringJobs(t *testing.T) {
 	ctx := context.Background()
-	s := newSetup(t, newFixture(), nil)
-	entered, release := s.caller.gateOn(control.OpBackup)
-	if _, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); err != nil {
-		t.Fatal(err)
-	}
-	<-entered
-	defer release()
-	view := s.ctl.View()
-	for _, mode := range contract.ProxyEnvModes() {
-		if n, _ := findNode(view.Root, "envproxy.mode."+string(mode)); n.Enabled {
-			t.Fatalf("env radio %s enabled while a job runs", mode)
+
+	t.Run("unrelated job", func(t *testing.T) {
+		s := newSetup(t, newFixture(), nil)
+		entered, release := s.caller.gateOn(control.OpBackup)
+		if _, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	reason, ok := findNode(view.Root, "envproxy.mode.reason")
-	if !ok || !strings.Contains(reason.Label, "another job is running") {
-		t.Fatalf("env reason = %+v, want the job-slot reason", reason)
-	}
-	if _, err := s.ctl.Trigger(ctx, ActionEnvSet, Target{ProxyEnvMode: contract.ProxyEnvOn}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("env.set during a job = %v, want ErrBusy", err)
-	}
-	if got := s.caller.countOp(control.OpEnvSet); got != 0 {
-		t.Fatalf("a blocked env.set reached the socket %d times", got)
-	}
-	release()
-	waitFor(t, "job completion", func() bool { return s.ctl.View().Job == nil })
+		<-entered
+		defer release()
+		view := s.ctl.View()
+		for _, mode := range contract.ProxyEnvModes() {
+			if n, _ := findNode(view.Root, "envproxy.mode."+string(mode)); !n.Enabled {
+				t.Fatalf("env radio %s disabled during an unrelated job", mode)
+			}
+		}
+		if _, ok := findNode(view.Root, "envproxy.mode.reason"); ok {
+			t.Fatal("env reason row shown during an unrelated job")
+		}
+		if res, err := s.ctl.Trigger(ctx, ActionEnvSet, Target{ProxyEnvMode: contract.ProxyEnvOn}); err != nil || res.Status != ResultJobStarted {
+			t.Fatalf("env.set during an unrelated job = %+v, %v", res, err)
+		}
+		waitFor(t, "env.set request", func() bool { return s.caller.countOp(control.OpEnvSet) == 1 })
+		release()
+		waitFor(t, "jobs end", func() bool { return len(s.ctl.View().Jobs) == 0 })
+	})
+
+	t.Run("exclusive job", func(t *testing.T) {
+		s := newSetup(t, newFixture(), nil)
+		entered, release := s.caller.gateOn(control.OpTunEnable)
+		if _, err := s.ctl.Trigger(ctx, ActionTunEnable, Target{}); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		defer release()
+		view := s.ctl.View()
+		for _, mode := range contract.ProxyEnvModes() {
+			if n, _ := findNode(view.Root, "envproxy.mode."+string(mode)); n.Enabled {
+				t.Fatalf("env radio %s enabled while an exclusive job runs", mode)
+			}
+		}
+		reason, ok := findNode(view.Root, "envproxy.mode.reason")
+		if !ok || !strings.Contains(reason.Label, "another job is running") {
+			t.Fatalf("env reason = %+v, want the exclusive-job reason", reason)
+		}
+		if _, err := s.ctl.Trigger(ctx, ActionEnvSet, Target{ProxyEnvMode: contract.ProxyEnvOn}); !errors.Is(err, ErrBusy) {
+			t.Fatalf("env.set during an exclusive job = %v, want ErrBusy", err)
+		}
+		if got := s.caller.countOp(control.OpEnvSet); got != 0 {
+			t.Fatalf("a blocked env.set reached the socket %d times", got)
+		}
+		release()
+		waitFor(t, "job completion", func() bool { return s.ctl.View().Job == nil })
+	})
+
+	t.Run("env job", func(t *testing.T) {
+		s := newSetup(t, newFixture(), nil)
+		entered, release := s.caller.gateOn(control.OpEnvSet)
+		if _, err := s.ctl.Trigger(ctx, ActionEnvSet, Target{ProxyEnvMode: contract.ProxyEnvOn}); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		defer release()
+		view := s.ctl.View()
+		for _, mode := range contract.ProxyEnvModes() {
+			if n, _ := findNode(view.Root, "envproxy.mode."+string(mode)); n.Enabled {
+				t.Fatalf("env radio %s enabled while env.set runs", mode)
+			}
+		}
+		if _, err := s.ctl.Trigger(ctx, ActionEnvSet, Target{ProxyEnvMode: contract.ProxyEnvOff}); !errors.Is(err, ErrBusy) {
+			t.Fatalf("second env.set = %v, want ErrBusy", err)
+		}
+		release()
+		waitFor(t, "env.set completion", func() bool { return s.ctl.View().Job == nil })
+	})
 }
 
 // TestEnvProxyUnavailableFromOldEngine covers a payload without the env surface:

@@ -2060,7 +2060,9 @@ checked کلیکش `tun.disable` را می‌فرستد؛ هر دو با هما�
 Enable فقط با engine Ready، mode غیر stopped، helper `installed` و وقتی coverage در
 on/starting/stopping نیست فعال است و برای retry در off/error/unavailable باز
 می‌ماند؛ Disable در هر mode از جمله stopped فعال است مگر اینکه coverage قطعاً off
-و desired=false باشد. آیتم غیرقابل‌اجرا با ردیف `coverage.reason` و دلیل کوتاه
+و desired=false باشد. یک job در دامنهٔ دیگر (pool/backup/doctor/…) toggle را
+غیرفعال نمی‌کند؛ تنها job انحصاری در حال اجرا (restart/quit+restore/coverage
+transition) یا تغییر هم‌زمان coverage آن را می‌بندد (D56). آیتم غیرقابل‌اجرا با ردیف `coverage.reason` و دلیل کوتاه
 disabled می‌شود، نه حذف یا checkbox جعلی.
 `tun setup|uninstall` در tray آیتم ندارند (فقط CLI/`Terminal menu`). labelها
 هیچ مقصد/URL/credential ندارند و interface فقط با شکل نام مجاز نمایش داده
@@ -2108,15 +2110,15 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 گزارش می‌شود. زیرمنوی `envproxy.files` با عنوان `Files (N)` هر فایل را
 `managed|drift|missing|unmanaged · <scope> · <path>` نشان می‌دهد و notice سرویس
 یک ردیف `envproxy.notice` است؛ هیچ محتوا/مقدار/secretی نمایش داده نمی‌شود و
-مسیرها sanitize می‌شوند. چون `env.set` خودش job است، رادیوها در طول هر job
-(و در حالت‌های loading/starting/unavailable/restarting) disabled و یک ردیف
+مسیرها sanitize می‌شوند. چون `env.set` خودش job است، رادیوها در طول یک `env.set`
+دیگر (و در حالت‌های loading/starting/unavailable/restarting) disabled و یک ردیف
 `envproxy.mode.reason` با `Unavailable: <fixed reason>` نمایش داده می‌شود؛ در
 `stopped` تغییر preference مجاز است و برای start بعدی persist می‌شود (چون listener
 باز نیست، apply همان لحظه انجام نمی‌شود و فقط فایل‌های همین state که قبلاً apply
-شده‌اند revert می‌شوند). slot تکی jobها در طول هر job بسته است، پس `env.set` هم
-در طول یک job دیگر قابل شروع نیست؛ actionهای بی‌ارتباط آن job (مثل mode/rules) اما
-فعال می‌مانند (D56). این زیرمنو هیچ ادعای پوشش برای پروسهٔ در حال اجرا نمی‌کند
-(§۴.۹).
+شده‌اند revert می‌شوند). jobهای دامنه‌های مستقل هم‌زمان اجرا می‌شوند، پس `env.set`
+در طول یک pool/backup/doctor job قابل شروع است؛ فقط یک job هم‌دامنه و jobهای
+انحصاری در حال اجرا آن را می‌بندند (D56). این زیرمنو هیچ ادعای
+پوشش برای پروسهٔ در حال اجرا نمی‌کند (§۴.۹).
 
 هدر وضعیت کوتاه است: `Targeted · 156 usable · 3 open`،
 `Targeted · no usable exit · retrying` (یا `All proxy · …` در D48؛ وقتی
@@ -2136,8 +2138,9 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر صعودی مرتب
 می‌شوند و ردیف بدون اندازه‌گیری آخر می‌آید؛ هر exit برچسب `· N ms` یا `· delay —`
 دارد. Reachable یعنی endpoint شاهد دارد ولی egress اثبات نشده و Healthy نیست (D36).
-«Check all exits» یک job است و تا پایان آن فقط jobهای دیگر و actionهای دامنهٔ pool غیرفعال می‌مانند؛
-actionهای بی‌ارتباط مثل mode و rules فعال‌اند (D56)؛ «Test selected/first 20» هم یک job است؛
+«Check all exits» یک job است و تا پایان آن فقط actionهای دامنهٔ pool و probe مشترک غیرفعال می‌مانند؛
+actionهای بی‌ارتباط مثل mode، rules، Coverage، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/first 20» هم یک job است؛
+یک job دیگر proposal recheck هم‌زمان با آن اجرا نمی‌شود چون probe engine مشترک است؛
 اگر batch ناقص (`truncated`) برگردد نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
 Stop listening هر job وابسته به probe engine را interrupted می‌کند و نتیجه را کامل اعلام نمی‌کند.
 برخلاف «Test first 20 usable» (همان سقف `MaxPoolTestExits`) کل pool قابل‌dial را با
@@ -2248,6 +2251,11 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Restore desktop proxy and quit | `desktop.restore` سپس pipe `quit` | بله |
 | Quit and keep desktop proxy | pipe `quit` | نه |
 
+jobهای این جدول در دامنهٔ منبع خودشان اجرا می‌شوند: در هر دامنه حداکثر یک job و
+jobهای دامنه‌های مستقل هم‌زمان؛ probe مشترک یک job در هر زمان؛ restart/quit+restore
+با job list خالی و TUN در کنار jobهای غیرانحصاری اما با بستن mutationهای جدید
+(D56، بخش «jobها و refresh»).
+
 `add/import` pool، `rules add`، `diagnose`، `config set`، `restore <path>` و
 `exec` در tray نیستند و از `Terminal menu…` یا CLI انجام می‌شوند؛
 `Rules → Add rule…` و `Pool → Add/import…` فقط همان action ترمینال را باز
@@ -2264,18 +2272,23 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 کرد و کلیک صریح روی label را همان تصمیم کاربر دانست. خروجی هر action/job با
 notification و «Last action» گزارش می‌شود. guardهای واقعی حفظ می‌شوند: Quit ساده
 وقتی desktop proxy applied (و cleared نیست) یا unknown است پیشنهاد نمی‌شود و به
-restore/keep صریح تبدیل می‌شود؛ تا پایان یک job فقط slot jobها و دامنهٔ همان job غیرفعال است (D56)؛ و هیچ
+restore/keep صریح تبدیل می‌شود؛ هر job فقط دامنهٔ منبع خودش را غیرفعال می‌کند و jobهای دامنه‌های مستقل هم‌زمان اجرا می‌شوند (D56)؛ و هیچ
 actionی بدون کلیک یا از روی label اجرا نمی‌شود. حذف rule/exit، clear proposals،
 restore، stop/restart و TUN هم تک‌کلیکی‌اند. منوی huh در CLI قاعدهٔ مستقل خود را
 دارد و پیش‌فرض «نه» آن دست‌نخورده است.
 
-**jobها و refresh.** حداکثر یک job طولانی هم‌زمان اجرا می‌شود؛ تا پایان آن فقط jobهای دیگر (slot) و
-actionهای هم‌دامنهٔ همان job غیرفعال‌اند و ریشه یک آیتم «Job: … running» نشان می‌دهد. mode، rules،
-UDP، تصمیم‌های proposal و actionهای کوتاه بی‌ارتباط فعال می‌مانند؛ jobهای انحصاری restart،
-quit+restore و TUN همهٔ actionهای تغییردهنده را می‌بندند و probe دستی نسخهٔ سیاست را هنگام dial از
-سیاست جاری می‌گیرد (D56).
+**jobها و refresh.** jobها بر اساس دامنهٔ منبع گروه‌بندی می‌شوند: در هر دامنه حداکثر یک job
+هم‌زمان اجرا می‌شود و jobهای دامنه‌های مستقل هم‌زمان ادامه می‌یابند؛ ریشه برای هر job یک آیتم
+«Job: … running» (کلید `job` برای اولی و `job.<action>` برای بقیه) نشان می‌دهد. یک job فقط
+actionهای هم‌دامنهٔ خودش را غیرفعال می‌کند. probe engine یک منبع مشترک است، پس probe jobهای
+pool و proposal هم‌زمان اجرا نمی‌شوند. jobهای انحصاری restart و quit+restore فقط با job list
+خالی شروع می‌شوند و هنگام اجرا همهٔ mutationها را می‌بندند؛ TUN enable/disable نیز هنگام
+اجرا همهٔ mutationهای جدید را می‌بندند اما می‌توانند در کنار jobهای غیرانحصاری شروع شوند.
+mode، rules، UDP، تصمیم‌های proposal، Coverage، Env/Desktop، backup، doctor و autostart در
+طول jobهای بی‌ارتباط فعال می‌مانند (D56). probe دستی نسخهٔ سیاست را هنگام dial از سیاست
+جاری می‌گیرد.
 jobهای تعریف‌شده: pool refresh/test/scan، proposal recheck، desktop set/restore/clear،
-env set، backup، doctor، restart و autostart toggle. job «Check all exits» نام خود را با
+env set، backup، doctor، restart، tun enable/disable، quit+restore و autostart toggle. job «Check all exits» نام خود را با
 پیشرفت («pool check x/y») به‌روز می‌کند و فقط وقتی `next=-1` شد یا batch پیشرفت
 نکرد تمام می‌شود؛ توقف بدون هیچ probe یا صفحهٔ تماماً canceled موفقیت گزارش
 نمی‌شود. status هر ۲ ثانیه و لیست‌ها هر ۱۵

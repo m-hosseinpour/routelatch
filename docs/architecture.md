@@ -285,10 +285,11 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   GUI آینده می‌تواند از همان management contract استفاده کند، نه از داخلی‌های tray.
   actionهای طولانی asynchronous‌اند و handler D-Bus را بلوکه نمی‌کنند؛ هر action
   با یک کلیک صریح روی آیتم منو اجرا می‌شود (بدون تأیید دو مرحله‌ای؛ D33).
-  در طول یک job فقط slot تکی jobها و actionهای هم‌دامنهٔ همان job غیرفعال‌اند؛
-  mode/rules/UDP و actionهای کوتاه بی‌ارتباط از همان management lock سرویس
-  استفاده می‌کنند و jobهای انحصاری restart/quit-restore/TUN همهٔ mutationها را
-  می‌بندند (D56). probe دستی نسخهٔ سیاست را هنگام dial می‌گیرد تا تغییر mode در
+  در طول jobها فقط دامنهٔ منبع همان job غیرفعال است و jobهای دامنه‌های مستقل
+  هم‌زمان اجرا می‌شوند؛ mode/rules/UDP/Coverage/Env/Desktop و actionهای کوتاه
+  بی‌ارتباط از همان management lock سرویس استفاده می‌کنند، هر دامنه حداکثر یک
+  job دارد، probe engine مشترک است، و jobهای انحصاری restart/quit-restore/TUN
+  هنگام اجرا همهٔ mutationها را می‌بندند (D56). probe دستی نسخهٔ سیاست را هنگام dial می‌گیرد تا تغییر mode در
   میانهٔ scan بقیهٔ probeهای همان صفحه را canceled نکند (§۶.۱ قراردادها). labelها از همان
   `SanitizeTerminal` می‌گذرند و notification/log هیچ مقصد/URL/credentialی ندارد
   (D21). عملیات نیازمند متن در CLI/`Terminal menu` می‌مانند. جزئیات درخت منو،

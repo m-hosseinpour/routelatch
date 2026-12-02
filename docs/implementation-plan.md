@@ -293,6 +293,14 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ بازبینی مستقل سه دور `Ready`؛ در انتظار انتشار `v1.16.0`).**
+زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و
+قاعدهٔ slot تکی آن را می‌بست. مدل به «هر دامنه حداکثر یک job و اجرای هم‌زمان
+دامنه‌های مستقل» تغییر کرد: Coverage، Env/Desktop، Backup، Doctor و Autostart در
+طول pool probe باز می‌مانند؛ probe مشترک یک job در هر زمان دارد؛ restart/quit+restore
+با job list خالی شروع می‌شوند و TUN هنگام اجرا همهٔ mutationهای جدید را می‌بندد.
+جزئیات، کد، تست و محدودیت‌ها در بخش R36.
+
 **نگهداری pool و حذف منبع B (R35، ۲۰۲۶-۱۲-۰۲؛ تصمیم کاربر، انجام شد).**
 منبع `s-99c8d2dca8fb` («B»، لیبل `dead.txt`) صفر رکورد داشت و مانند
 `s-6134f5a86ecb` («A») هرگز refresh نمی‌شد چون فایل مبدأش در درخت `/tmp`
@@ -388,7 +396,7 @@ design-only) همچنان تصمیم‌محور و باز هستند.
 
 **مدیریت healthy و بازبینی egress (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R29/D57؛ پیاده‌سازی/تست انجام، بازبینی مستقل در انتظار).** هیچ سقف healthy وجود ندارد؛ با target، sweep خودکار egress-only است، healthyهای قدیمی‌تر از ۱۵ دقیقه بازبینی می‌شوند، مسیر سریع ۳۰s حداکثر ۴ egress probe اضافه می‌کند و دو شکست غیرقابل‌انتساب healthy را به unknown (نه cooling) می‌برد. بدون target همان transport می‌ماند. پاسخ auto select: healthy-first از همان رکوردهای usable. جزئیات، checkها و محدودیت‌ها در R29.
 
-**پاسخ‌گویی منوی tray در طول job (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R28/D56؛ انجام و با `v1.12.0` منتشر شد).** در طول «Check/Test all exits» و کارهای طولانی دیگر، mode، rules، UDP، تصمیم‌های proposal و actionهای کوتاه بی‌ارتباط فعال می‌مانند؛ فقط job دوم و دامنهٔ همان job (و jobهای انحصاری restart/quit+restore/TUN) بسته‌اند. probe دستی نسخهٔ سیاست را هنگام dial می‌گیرد، Stop listening یک probe job را interrupted می‌کند و `pool test` ناقص «stopped early» گزارش می‌شود. جزئیات، checkها و شواهد انتشار در بخش R28.
+**پاسخ‌گویی منوی tray در طول job (۲۰۲۶-۱۲-۰۱؛ R28/D56 با `v1.12.0` منتشر شد؛ ۲۰۲۶-۱۲-۰۲ با R36 به «یک job به‌ازای هر دامنه» گسترش یافت).** مدل فعلی: هر job فقط دامنهٔ منبع خودش را می‌بندد و jobهای دامنه‌های مستقل (pool probe، Coverage، Env/Desktop، Backup، Doctor، Autostart) هم‌زمان اجرا می‌شوند؛ probe engine مشترک است و jobهای process (restart/quit+restore) با job list خالی شروع می‌شوند؛ TUN هنگام اجرا همهٔ mutationهای جدید را می‌بندد اما در کنار jobهای غیرانحصاری شروع می‌شود. جزئیات R28/R36.
 
 **ترمینال/VPS UX (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ انجام شد؛ D55).** منوی تعاملی از
 یک فهرست تخت ۴۰آیتمی به دو سطح تبدیل شد: صفحهٔ اصلی `Status`، گروه‌ها و
@@ -943,7 +951,8 @@ id `464114791` با ۱۷ دارایی.
 کد/تست/مستندات `b4862cb` روی `main`؛ CI main (run `46709726547`)، CI تگ (run
 `46711978930`) و `Release` (run `46711978806`) سبز؛ تگ annotated `v1.12.0`
 (object `0b308dfd…`) و Release عمومی id `465210133` با ۱۷ دارایی (بدون
-draft/prerelease).
+draft/prerelease). **بازنگری ۲۰۲۶-۱۲-۰۲:** D56 با R36 به «یک job به‌ازای هر
+دامنه» گسترش یافت؛ این بخش سابقهٔ تصمیم اولیه (slot تکی) را نگه می‌دارد.
 
 - **درخواست کاربر (۲۰۲۶-۱۲-۰۱):** هنگام «Check all exits»/«Test all exits» کل منوی
   tray disable می‌شد و تغییر mode ممکن نبود؛ همین مشکل برای کارهای دیگر هم وجود
@@ -951,7 +960,8 @@ draft/prerelease).
 - **تصمیم و مرز:** D56 در `docs/requirements.md`؛ `contracts.md §۷.۳` (UDP/Env/
   Pool/Proposals/D33/بند jobها) و `§۶.۱` (نسخهٔ سیاست probe دستی) به‌روز شدند؛
   `README` (UDP، اجرای تک‌کلیکی، Check all exits) و `D33`/`D35` با ارجاع به D56
-  بازنگری شدند. یک job همچنان slot تکی دارد؛ jobهای انحصاری restart،
+  بازنگری شدند. در آن نسخه یک job همچنان slot تکی داشت (R36 آن را به «یک job
+  به‌ازای هر دامنه» گسترش داد)؛ jobهای انحصاری restart،
   quit+restore و TUN enable/disable همهٔ mutationها را می‌بندند.
 - **کد:** `internal/trayui/action.go` جدول `jobDomain`/`actionDomain` و
   `exclusiveJob`؛ `controller.go` قاعدهٔ واحد `jobBlocksLocked` در
@@ -1458,6 +1468,63 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   `23ad61f` و `e344f0e` روی `main` هستند؛ CI سبز، تگ/انتشار `v1.15.0` و نصب/restart
   با مجوز صریح کاربر انجام شد (جزئیات در `docs/release-readiness.md`). در refresh
   پس از نصب، این دو منبع همان خطای فایل غایب را گزارش کردند و دادهٔ سالم قبلی حفظ شد.
+
+### R36 — یک job به‌ازای هر دامنه در منوی tray (D56 بازنگری‌شده؛ درخواست کاربر ۲۰۲۶-۱۲-۰۲؛ بازبینی مستقل سه دور `Ready`؛ در انتظار انتشار `v1.16.0`)
+
+**وضعیت واحد: پیاده‌سازی، تست و بازبینی مستقل سه دور انجام شد؛ انتشار `v1.16.0` در جریان.**
+کاربر گزارش کرد پس از R28 هنوز زیرمنوی Coverage هنگام اجرای «Check/Test all exits» و
+jobهای مشابه غیرقابل‌کلیک می‌شود. علت: TUN enable/disable خودش job است و قاعدهٔ
+«یک job هم‌زمان» آن را (و Env/Desktop/Backup/Doctor/Autostart و jobهای
+Pool/Proposal را) در طول هر job می‌بست. کاربر مدل کامل «یک job به‌ازای هر دامنه»
+را انتخاب کرد.
+
+- **مدل:** `Controller` چند job را در `jobs []*job` نگه می‌دارد. در هر دامنه
+  حداکثر یک job؛ jobهای دامنه‌های مستقل هم‌زمان‌اند؛ ریشه برای هر job یک ردیف
+  `Job: … running` با کلید `job` (اولی) و `job.<action>` (بقیه) دارد و
+  `View.Jobs` همه را برمی‌گرداند. probe engine مشترک است، پس pool probe و
+  proposal recheck هم‌زمان نمی‌شوند.
+- **گیت:** `jobBlocksLocked` فقط دامنهٔ job در حال اجرا (برای actionهای غیر-job)
+  یا دامنهٔ اشغال‌شده/همان probe (برای jobهای جدید) را می‌بندد؛
+  restart/quit+restore فقط با job list خالی شروع می‌شوند؛ TUN در کنار jobهای
+  غیرانحصاری شروع می‌شود اما هنگام اجرا همهٔ mutationهای جدید را می‌بندد.
+  `processJob` (engine/process) از `exclusiveJob` (engine/coverage) جدا شد.
+- **عمر jobها:** `finishJob`، `interruptLocked`، `interruptProbeJob`،
+  `HandleEvent` (restarting/ready)، `expireLocked` و `Close` روی لیست کار
+  می‌کنند؛ job متوقف‌شده تا بازگشت goroutine در فهرست می‌ماند تا دامنه‌اش آزاد
+  نشود.
+- **کد:** `internal/trayui/action.go` (`processJob`)، `controller.go`
+  (job list، گیت دامنه/انحصار/probe، View.Jobs، fingerprint)، `menu.go` (ردیف
+  هر job).
+- **تست:** `job_scope_test.go` ماتریس کامل هر job (enabled/disabled)، اجرای
+  هم‌زمان pool probe + TUN، رد job دوم در طول TUN، ادامهٔ probe پس از پایان
+  TUN، رد restart/quit+restore در طول یک job با همان گیت منو/کلیک، و ارتقای
+  job دوم به ردیف/`View.Job` اصلی پس از پایان job اول؛ به‌روزرسانی
+  `controller_test.go` و `env_menu_test.go`.
+- **docs:** D56 و D33/D35/A16 در `requirements.md`، بخش‌های Coverage/Env/Pool/
+  Proposals/jobها و D33 در `contracts.md`، و پاراگراف tray در
+  `architecture.md` بازنگری شدند.
+- **بازبینی مستقل:** دور ۱ `Ready with findings` (هیچ Blocking؛ یک Important برای
+  نبود تست رفتاری رد quit+restore و nitهای README/tail slice/فهرست jobها/تست
+  ارتقای ردیف). رفع شد: `TestProcessJobsWaitForRunningJobs`،
+  `removeJobLocked` با پاک‌کردن tail، `TestPrimaryJobPromotesAfterFirstFinishes`،
+  اصلاح README/contracts. دور ۲ `Ready with findings` (سه یافتهٔ مستنداتی:
+  نبود محدودیت start برای process jobها در README، ذکر اشتباه probe مشترک به‌عنوان
+  blocker برای `env.set`، و بیش‌بیانی retention در R36)؛ هر سه اصلاح و دور ۳
+  verdict نهایی **`Ready`** بدون یافتهٔ باقی‌مانده.
+- **checkهای اجراشده:** `gofmt -l internal/trayui` خالی؛ `git diff --check` تمیز؛
+  overlay `go vet ./...` تمیز؛ full overlay `go test -count=1 ./...` سبز
+  (acceptance ۱۳۷٫۸۴۸s، ۲۷ پکیج)؛ `go test -race -count=1 ./internal/trayui`
+  سبز (۱۵٫۲۴۸s)؛ `-count=5 ./internal/trayui` سبز (۱۳٫۹۹۸s)؛ بازبین
+  `./internal/trayui` و `-race` و تست‌های جدید را تا `-count=30` سبز دید. Go
+  1.27.4 با overlay پین‌شده و `GOTOOLCHAIN=local`.
+- **محدودیت:** هر job نتیجهٔ خودش را گزارش می‌کند، اما تنها یک فیلد «Last action»
+  وجود دارد و آخرین نتیجه برنده است؛ notification معمولی در `internal/app` یک
+  slot کران‌دار دارد و دو نتیجهٔ هم‌زمان ممکن است coalesce شوند. status/list ناموفق
+  مثل قبل همهٔ jobهای غیر-restart را interrupted می‌کند. هم‌زمانی TUN با probe در
+  سرویس با fake caller اثبات شده است، نه با engine واقعی: `tunEnable`/`tunDisable`
+  تمام `opMu` را در مدت گذار نگه می‌دارند و `setSidecarDefaultInterface` می‌تواند
+  sidecar را stop/start کند؛ یک probe در حال اجرای hysteria2 ممکن است canceled شود
+  و tray آن را صادقانه canceled/unverified گزارش می‌کند، نه «checked».
 
 ### رفع یافته‌های بازبینی batch R33/R34 (۲۰۲۶-۱۲-۰۲؛ فقط مستندات + یک بودجهٔ محدود؛ بازبینی مستقل همان batch)
 

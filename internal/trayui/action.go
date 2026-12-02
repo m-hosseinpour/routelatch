@@ -382,6 +382,14 @@ func exclusiveJob(a Action) bool {
 	return d == domainEngine || d == domainCoverage
 }
 
+// processJob reports whether a job owns the engine/process for its whole run.
+// Such a job cannot start while any other job runs: a restart or a quit would
+// invalidate the work in flight. A coverage transition is exclusive while it
+// runs but may start beside unrelated non-exclusive jobs.
+func processJob(a Action) bool {
+	return actionDomain(a) == domainEngine
+}
+
 // probeJob reports whether a job depends on the live probe engine. Stopping
 // listening closes that engine, so such a job ends as interrupted instead of
 // reporting a completed check.
@@ -396,7 +404,8 @@ func probeJob(a Action) bool {
 
 // jobName returns the contract's job label. The empty string means the action
 // runs synchronously. Restart and quit-with-restore are jobs for different
-// reasons (event wait, two operations) but use the same single-job slot.
+// reasons (event wait, two operations) but are process jobs: they need an empty
+// job list and block every new mutation while they run.
 func jobName(a Action) (string, bool) {
 	switch a {
 	case ActionRestartEngine:

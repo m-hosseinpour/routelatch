@@ -3,14 +3,17 @@ package trayui
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"routelatch/internal/control"
 )
 
-// TestRunningJobOnlyBlocksItsOwnDomain covers D56: a long job keeps the single
-// job slot and its own resource domain disabled, while unrelated actions stay
-// usable. Jobs that own the engine or host-wide coverage stay exclusive.
+// TestRunningJobOnlyBlocksItsOwnDomain covers the per-domain job rule: jobs in
+// different resource domains run together, a running job keeps only its own
+// domain disabled, and an exclusive coverage transition blocks new mutations
+// while it runs. The probe engine is one shared resource, so a second probe job
+// waits even when its own domain is free.
 func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 	ctx := context.Background()
 
@@ -27,14 +30,15 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			gate:  control.OpPoolTest,
 			enabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
-				"proposals.pending.p-route-2.accept", "desktop.refresh", "envproxy.refresh",
+				"proposals.pending.p-route-2.accept",
+				"desktop.refresh", "desktop.toggle", "desktop.restore", "desktop.clear",
+				"envproxy.refresh", "envproxy.mode.on", "coverage.toggle",
+				"data.backup", "diagnostics.doctor", "settings.autostart",
 				"diagnostics.logpath", "quit.now",
 			},
 			disabled: []string{
 				"pool.auto", "pool.scan", "pool.refresh", "pool.rerank", "pool.test.first20",
-				"proposals.pending.p-route-2.recheck", "coverage.toggle", "desktop.toggle",
-				"envproxy.mode.on", "data.backup", "diagnostics.doctor", "settings.autostart",
-				"advanced.restart",
+				"proposals.pending.p-route-2.recheck", "advanced.restart",
 			},
 		},
 		{
@@ -43,13 +47,15 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			gate:  control.OpProposalsRecheck,
 			enabled: []string{
 				"mode.targeted", "udp.mode.off", "rules.r-116.remove", "pool.auto",
-				"desktop.refresh", "envproxy.refresh", "diagnostics.logpath", "quit.now",
+				"pool.refresh", "desktop.refresh", "desktop.toggle",
+				"envproxy.refresh", "envproxy.mode.on", "coverage.toggle",
+				"data.backup", "diagnostics.doctor", "settings.autostart",
+				"diagnostics.logpath", "quit.now",
 			},
 			disabled: []string{
 				"proposals.pending.p-route-2.accept", "proposals.pending.p-route-2.reject",
 				"proposals.pending.p-route-2.recheck", "proposals.clear", "proposals.clear_all",
-				"coverage.toggle", "desktop.toggle", "envproxy.mode.on", "data.backup",
-				"diagnostics.doctor", "settings.autostart", "advanced.restart", "pool.scan",
+				"pool.scan", "pool.test.first20", "advanced.restart",
 			},
 		},
 		{
@@ -61,7 +67,8 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			},
 			disabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
-				"pool.auto", "proposals.pending.p-route-2.accept", "coverage.toggle",
+				"pool.auto", "pool.scan", "pool.refresh",
+				"proposals.pending.p-route-2.accept", "coverage.toggle",
 				"desktop.toggle", "envproxy.mode.on", "data.backup", "diagnostics.doctor",
 				"settings.autostart", "advanced.restart",
 			},
@@ -72,13 +79,14 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			gate:  control.OpBackup,
 			enabled: []string{
 				"mode.targeted", "udp.mode.off", "rules.r-116.remove", "pool.auto",
-				"proposals.pending.p-route-2.accept", "desktop.refresh", "envproxy.refresh",
+				"pool.scan", "pool.refresh", "pool.test.first20",
+				"proposals.pending.p-route-2.accept", "proposals.pending.p-route-2.recheck",
+				"desktop.refresh", "desktop.toggle", "envproxy.refresh", "envproxy.mode.on",
+				"coverage.toggle", "diagnostics.doctor", "settings.autostart",
 				"diagnostics.logpath", "quit.now",
 			},
 			disabled: []string{
-				"data.backup", "coverage.toggle", "desktop.toggle", "envproxy.mode.on",
-				"diagnostics.doctor", "settings.autostart", "advanced.restart", "pool.scan",
-				"proposals.pending.p-route-2.recheck",
+				"data.backup", "advanced.restart",
 			},
 		},
 	}
@@ -121,7 +129,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 }
 
 // TestJobDomainRejectsClicksAndRunsUnrelatedActions checks the same rule on the
-// click path: a disabled item and a rejected click cannot disagree (D56).
+// click path: a disabled item and a rejected click cannot disagree.
 func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 	ctx := context.Background()
 	s := newSetup(t, newFixture(), nil)
@@ -145,8 +153,8 @@ func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 		t.Fatalf("proposal accept during a pool job = %+v, %v", res, err)
 	}
 
-	// A coverage transition owns the service mutation lock: mode must wait,
-	// not race it.
+	// A coverage transition owns the service mutation lock while it runs: a new
+	// mode change must wait, not race it.
 	release()
 	waitFor(t, "pool test completion", func() bool { return s.ctl.View().Job == nil })
 	entered, release = s.caller.gateOn(control.OpTunEnable)
@@ -163,6 +171,141 @@ func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 	}
 	release()
 	waitFor(t, "coverage job completion", func() bool { return s.ctl.View().Job == nil })
+}
+
+// TestJobsRunConcurrentlyInDifferentDomains pins the complete model: a pool
+// probe and a coverage transition run together, both are shown, the exclusive
+// transition blocks new mutations, and the probe job is not interrupted by it.
+func TestJobsRunConcurrentlyInDifferentDomains(t *testing.T) {
+	ctx := context.Background()
+	s := newSetup(t, newFixture(), nil)
+
+	poolEntered, releasePool := s.caller.gateOn(control.OpPoolTest)
+	if res, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil || res.Status != ResultJobStarted {
+		t.Fatalf("pool test start = %+v, %v", res, err)
+	}
+	<-poolEntered
+	defer releasePool()
+
+	coverageEntered, releaseCoverage := s.caller.gateOn(control.OpTunEnable)
+	if res, err := s.ctl.Trigger(ctx, ActionTunEnable, Target{}); err != nil || res.Status != ResultJobStarted {
+		t.Fatalf("coverage start during a pool job = %+v, %v", res, err)
+	}
+	<-coverageEntered
+	defer releaseCoverage()
+
+	view := s.ctl.View()
+	if len(view.Jobs) != 2 {
+		t.Fatalf("jobs = %+v, want the pool probe and the coverage transition", view.Jobs)
+	}
+	if view.Job == nil || view.Job.Name != "pool test" {
+		t.Fatalf("primary job = %+v, want the oldest running pool probe", view.Job)
+	}
+	for _, key := range []string{"job", "job.tun.enable"} {
+		if n, ok := findNode(view.Root, key); !ok || n.Enabled {
+			t.Fatalf("%s = %+v (found %t), want a disabled running-job row", key, n, ok)
+		}
+	}
+	// The coverage transition owns host-wide coverage: every new mutation
+	// waits, while the already-running probe job keeps its own state.
+	if n, _ := findNode(view.Root, "mode.targeted"); n.Enabled {
+		t.Fatal("mode enabled while a coverage transition runs")
+	}
+	if n, _ := findNode(view.Root, "coverage.toggle"); n.Enabled {
+		t.Fatal("coverage toggle enabled while its transition runs")
+	}
+	if res, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second job during a coverage transition = %+v, %v, want ErrBusy", res, err)
+	}
+	if res, err := s.ctl.Trigger(ctx, ActionRestartEngine, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("restart during jobs = %+v, %v, want ErrBusy", res, err)
+	}
+
+	// Finishing the coverage transition leaves the pool probe running and its
+	// own domain still blocked.
+	releaseCoverage()
+	waitFor(t, "coverage transition end", func() bool { return len(s.ctl.View().Jobs) == 1 })
+	view = s.ctl.View()
+	if view.Jobs[0].Name != "pool test" {
+		t.Fatalf("remaining job = %+v, want the pool probe", view.Jobs)
+	}
+	if n, _ := findNode(view.Root, "coverage.toggle"); !n.Enabled {
+		t.Fatal("coverage toggle stayed disabled after its transition ended")
+	}
+
+	releasePool()
+	waitFor(t, "all jobs end", func() bool { return len(s.ctl.View().Jobs) == 0 })
+}
+
+// TestProcessJobsWaitForRunningJobs pins the process-job rule: restart and
+// quit-with-restore cannot start while a non-exclusive job runs, and their menu
+// items are disabled by the same rule as the rejected click.
+func TestProcessJobsWaitForRunningJobs(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture()
+	fx.desktop = control.DesktopData{Environment: "GNOME", Supported: true, Applied: true, PreviousSet: true}
+	s := newSetup(t, fx, nil)
+
+	entered, release := s.caller.gateOn(control.OpBackup)
+	if _, err := s.ctl.Trigger(ctx, ActionBackup, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	defer release()
+
+	view := s.ctl.View()
+	if n, ok := findNode(view.Root, "quit.restore"); !ok || n.Enabled {
+		t.Fatalf("quit.restore = %+v (found %t), want disabled while a job runs", n, ok)
+	}
+	if _, err := s.ctl.Trigger(ctx, ActionQuitRestoreDesktop, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("quit-with-restore during a job = %v, want ErrBusy", err)
+	}
+	if _, err := s.ctl.Trigger(ctx, ActionRestartEngine, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("restart during a job = %v, want ErrBusy", err)
+	}
+	if got := s.caller.countOp(control.OpDesktopRestore); got != 0 {
+		t.Fatalf("a blocked quit-with-restore reached desktop.restore %d time(s)", got)
+	}
+	release()
+	waitFor(t, "backup job end", func() bool { return s.ctl.View().Job == nil })
+}
+
+// TestPrimaryJobPromotesAfterFirstFinishes pins the View.Job/menu-key behavior
+// when the oldest job ends before a later job: the remaining job becomes the
+// primary "job" row and View.Job points at it.
+func TestPrimaryJobPromotesAfterFirstFinishes(t *testing.T) {
+	ctx := context.Background()
+	s := newSetup(t, newFixture(), nil)
+
+	poolEntered, releasePool := s.caller.gateOn(control.OpPoolTest)
+	if _, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	<-poolEntered
+	defer releasePool()
+	coverageEntered, releaseCoverage := s.caller.gateOn(control.OpTunEnable)
+	if _, err := s.ctl.Trigger(ctx, ActionTunEnable, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	<-coverageEntered
+	defer releaseCoverage()
+
+	releasePool()
+	waitFor(t, "pool job end", func() bool { return len(s.ctl.View().Jobs) == 1 })
+	view := s.ctl.View()
+	if view.Job == nil || view.Job.Name != "tun enable" {
+		t.Fatalf("primary job = %+v, want the remaining coverage transition", view.Job)
+	}
+	job, ok := findNode(view.Root, "job")
+	if !ok || !strings.Contains(job.Label, "tun enable") || job.Enabled {
+		t.Fatalf("primary job row = %+v (found %t), want the coverage transition", job, ok)
+	}
+	if _, ok := findNode(view.Root, "job.tun.enable"); ok {
+		t.Fatal("the promoted coverage job kept its secondary key")
+	}
+
+	releaseCoverage()
+	waitFor(t, "coverage transition end", func() bool { return len(s.ctl.View().Jobs) == 0 })
 }
 
 // TestStopListeningInterruptsOnlyProbeJobs pins the Stop-during-job rule: the
@@ -222,7 +365,9 @@ func notified(notes []Notification, body string) bool {
 }
 
 // TestExclusiveJobCoversEveryMutation keeps the explicit exclusivity contract
-// for restart and quit-with-restore, including jobs added later.
+// for restart, quit-with-restore and TUN: while one runs, every new mutation is
+// blocked. Process jobs also require an empty job list; a coverage transition
+// may start beside unrelated non-exclusive jobs.
 func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 	exclusive := []Action{ActionRestartEngine, ActionQuitRestoreDesktop, ActionTunEnable, ActionTunDisable}
 	for _, a := range exclusive {
@@ -242,8 +387,8 @@ func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 		}
 	}
 	// Every mutating management action must have a domain, otherwise it would
-	// stay enabled during a non-exclusive job whose resource it edits. The two
-	// status reads are the only requests that must stay domain-free.
+	// stay enabled during a job whose resource it edits. The two status reads
+	// are the only requests that must stay domain-free.
 	for _, a := range allActions {
 		if kindOf(a) != kindRequest {
 			continue
@@ -260,5 +405,17 @@ func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 	}
 	if actionDomain(ActionStopListening) == domainNone || actionDomain(ActionStopListening) == domainEngine {
 		t.Fatal("stop listening must stay a mode action")
+	}
+	// Restart/quit own the engine and cannot interleave with another job;
+	// a TUN transition is exclusive only while it runs.
+	for _, a := range []Action{ActionRestartEngine, ActionQuitRestoreDesktop} {
+		if !processJob(a) {
+			t.Errorf("%s must be a process job", a)
+		}
+	}
+	for _, a := range []Action{ActionTunEnable, ActionTunDisable, ActionBackup, ActionPoolTest} {
+		if processJob(a) {
+			t.Errorf("%s must not require an empty job list", a)
+		}
 	}
 }

@@ -45,7 +45,7 @@ const (
 	defaultRestartTimeout = 45 * time.Second
 )
 
-// Job is the public view of the one long-running operation.
+// Job is the public view of one long-running operation.
 type Job struct {
 	ID          uint64
 	Name        string
@@ -99,21 +99,26 @@ type View struct {
 	ProxyEnv EnvProxyView
 	// PoolAlert is the persistent zero-usable attention flag for the tray
 	// icon. It is already gated on a ready engine and an alerting mode.
-	PoolAlert  bool
+	PoolAlert bool
+	// Job is the first (oldest) running job, kept for callers that only need
+	// the primary operation. Jobs carries every running job in start order.
 	Job        *Job
+	Jobs       []Job
 	LastAction string
 	Loaded     bool
 }
 
-// Controller owns the single job slot, restart event ordering and the
-// fingerprint cache. All methods are safe for concurrent use.
+// Controller owns the running jobs, restart event ordering and the fingerprint
+// cache. Jobs run concurrently when they mutate different resource domains; at
+// most one job runs per domain, and an exclusive transition blocks new
+// mutations while it runs. All methods are safe for concurrent use.
 type Controller struct {
 	opts Options
 
 	refreshMu  sync.Mutex // serializes network/local refresh reads
 	mu         sync.Mutex
 	snap       Snapshot
-	job        *job
+	jobs       []*job
 	lastAction string
 	restarting bool
 
@@ -201,7 +206,8 @@ func (c *Controller) View() View {
 		Desktop:     copyDesktopView(c.snap.Desktop),
 		ProxyEnv:    copyEnvProxyView(c.snap.ProxyEnv),
 		PoolAlert:   c.poolAlertVisibleLocked(),
-		Job:         copyJob(c.job),
+		Job:         copyJob(primaryJob(c.jobs)),
+		Jobs:        copyJobs(c.jobs),
 		LastAction:  c.lastAction,
 		Loaded:      c.snap.Engine != EngineLoading,
 	}
@@ -237,6 +243,24 @@ func copyJob(j *job) *Job {
 	}
 	out := j.Job
 	return &out
+}
+
+func primaryJob(jobs []*job) *job {
+	if len(jobs) == 0 {
+		return nil
+	}
+	return jobs[0]
+}
+
+func copyJobs(jobs []*job) []Job {
+	if len(jobs) == 0 {
+		return nil
+	}
+	out := make([]Job, 0, len(jobs))
+	for _, j := range jobs {
+		out = append(out, j.Job)
+	}
+	return out
 }
 
 func (c *Controller) engineLocked() EngineState {
@@ -355,7 +379,7 @@ func (c *Controller) Trigger(ctx context.Context, action Action, target Target) 
 	return c.dispatch(ctx, action, target)
 }
 
-// dispatch revalidates state, starts the single job slot or runs a synchronous
+// dispatch revalidates state, starts the action's job or runs a synchronous
 // management/lifecycle request.
 func (c *Controller) dispatch(ctx context.Context, action Action, target Target) (Result, error) {
 	c.mu.Lock()
@@ -376,23 +400,87 @@ func (c *Controller) dispatch(ctx context.Context, action Action, target Target)
 }
 
 // jobBlocksLocked is the one rule behind both the disabled menu item and a
-// rejected click while a job runs. The single job slot keeps every other job
-// disabled; a running job also keeps its own domain disabled. Unrelated short
-// actions stay available, so a long probe no longer freezes mode changes,
-// rules or proposals. Jobs that own the engine or host-wide coverage block
-// every mutation instead of interleaving with it.
+// rejected click while jobs run. At most one job runs per resource domain; a
+// non-job mutation waits for a job in its own domain. Jobs in different
+// domains stay independent, except that the probe engine is shared and a
+// process job needs every other job to finish first. An exclusive job (restart,
+// quit-with-restore or a coverage transition) blocks every mutation while it
+// runs; a coverage transition may itself start beside unrelated jobs.
 func (c *Controller) jobBlocksLocked(action Action) bool {
-	if c.job == nil {
+	if len(c.jobs) == 0 {
 		return false
 	}
+	if c.exclusiveJobLocked() != nil {
+		return true
+	}
 	if _, isJob := jobName(action); isJob {
-		return true
+		domain := actionDomain(action)
+		if processJob(action) {
+			// Restart/quit own the engine; they cannot interleave with any
+			// running job because they would invalidate its work.
+			return true
+		}
+		if c.jobForDomainLocked(domain) != nil {
+			return true
+		}
+		// The probe engine is one shared resource across pool and proposal
+		// jobs, so a second probe batch never runs beside the first.
+		return probeJob(action) && c.probeJobLocked() != nil
 	}
-	if exclusiveJob(c.job.action) {
-		return true
+	domain := actionDomain(action)
+	if domain == domainNone {
+		return false
 	}
-	domain := actionDomain(c.job.action)
-	return domain != domainNone && domain == actionDomain(action)
+	return c.jobForDomainLocked(domain) != nil
+}
+
+// jobForDomainLocked returns the running job that owns domain.
+func (c *Controller) jobForDomainLocked(domain jobDomain) *job {
+	for _, j := range c.jobs {
+		if actionDomain(j.action) == domain {
+			return j
+		}
+	}
+	return nil
+}
+
+// exclusiveJobLocked returns the running job that owns the engine or host-wide
+// coverage, if any.
+func (c *Controller) exclusiveJobLocked() *job {
+	for _, j := range c.jobs {
+		if exclusiveJob(j.action) {
+			return j
+		}
+	}
+	return nil
+}
+
+// probeJobLocked returns a running job that uses the shared probe engine.
+func (c *Controller) probeJobLocked() *job {
+	for _, j := range c.jobs {
+		if probeJob(j.action) {
+			return j
+		}
+	}
+	return nil
+}
+
+// jobIndexLocked finds one running job by identity.
+func (c *Controller) jobIndexLocked(target *job) int {
+	for i, j := range c.jobs {
+		if j == target {
+			return i
+		}
+	}
+	return -1
+}
+
+// removeJobLocked removes one running job and clears the tail slot so the
+// removed job (and its context) is not retained by the slice backing array.
+func (c *Controller) removeJobLocked(index int) {
+	copy(c.jobs[index:], c.jobs[index+1:])
+	c.jobs[len(c.jobs)-1] = nil
+	c.jobs = c.jobs[:len(c.jobs)-1]
 }
 
 // allowedLocked is the one availability rule used by both the menu builder and
@@ -721,7 +809,7 @@ func (c *Controller) startJobLocked(action Action, target Target, name string) *
 		j.restart = true
 		j.deadline = c.opts.Now().Add(c.opts.RestartTimeout)
 	}
-	c.job = j
+	c.jobs = append(c.jobs, j)
 	return j
 }
 
@@ -763,7 +851,8 @@ func jobEndedByStop(err error) bool {
 
 func (c *Controller) finishJob(j *job, message string, err error) {
 	c.mu.Lock()
-	if c.job != j {
+	index := c.jobIndexLocked(j)
+	if index < 0 {
 		c.mu.Unlock()
 		return
 	}
@@ -776,7 +865,7 @@ func (c *Controller) finishJob(j *job, message string, err error) {
 		// its own evidence and must not report a completed check.
 		interrupted = true
 	}
-	c.job = nil
+	c.removeJobLocked(index)
 	switch {
 	case interrupted:
 		message = "Interrupted"
@@ -795,29 +884,37 @@ func (c *Controller) finishJob(j *job, message string, err error) {
 	}
 }
 
-// interruptLocked cancels the active non-restart job. The job slot stays
-// occupied until the goroutine returns, so a second operation cannot overlap;
-// the menu shows that the job was interrupted.
+// interruptLocked cancels every active non-restart job. A canceled job stays in
+// the list until its goroutine returns, so its resource domain stays occupied
+// and the menu shows that the job was interrupted.
 func (c *Controller) interruptLocked() {
-	if c.job == nil || c.job.restart {
-		return
+	interrupted := false
+	for _, j := range c.jobs {
+		if j.restart {
+			continue
+		}
+		j.Interrupted = true
+		j.cancel()
+		interrupted = true
 	}
-	c.job.Interrupted = true
-	c.job.cancel()
-	c.lastAction = "Interrupted"
+	if interrupted {
+		c.lastAction = "Interrupted"
+	}
 }
 
-// interruptProbeJob ends a running probe job after listening was stopped. The
-// job cannot continue: the service closed the probe engine as part of the mode
+// interruptProbeJob ends running probe jobs after listening was stopped. The
+// jobs cannot continue: the service closed the probe engine as part of the mode
 // change. Other job kinds are independent and keep running.
 func (c *Controller) interruptProbeJob() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.job == nil || !probeJob(c.job.action) {
-		return
+	for _, j := range c.jobs {
+		if !probeJob(j.action) {
+			continue
+		}
+		j.Interrupted = true
+		j.cancel()
 	}
-	c.job.Interrupted = true
-	c.job.cancel()
 }
 
 // HandleEvent applies the supervisor ordering signals. It never blocks on the
@@ -828,15 +925,15 @@ func (c *Controller) HandleEvent(event LifecycleEvent) {
 	if event.Kind == LifecycleRestarting {
 		c.restarting = true
 		c.lastAction = "Restarting engine…"
-		if c.job != nil {
-			if c.job.action == ActionRestartEngine {
-				c.job.restartSeen = true
-				c.job.deadline = now.Add(c.opts.RestartTimeout)
-			} else {
-				c.job.Interrupted = true
-				c.job.cancel()
-				c.lastAction = "Interrupted"
+		for _, j := range c.jobs {
+			if j.action == ActionRestartEngine {
+				j.restartSeen = true
+				j.deadline = now.Add(c.opts.RestartTimeout)
+				continue
 			}
+			j.Interrupted = true
+			j.cancel()
+			c.lastAction = "Interrupted"
 		}
 		c.mu.Unlock()
 		return
@@ -853,12 +950,16 @@ func (c *Controller) HandleEvent(event LifecycleEvent) {
 	c.snap.ListsKnown = false
 	var finished *job
 	message := ""
-	if c.job != nil && c.job.action == ActionRestartEngine && c.job.restartSeen {
-		finished = c.job
-		c.job = nil
-		message = "Engine restart confirmed"
-		c.lastAction = message
-	} else if c.job == nil {
+	for i, j := range c.jobs {
+		if j.action == ActionRestartEngine && j.restartSeen {
+			finished = j
+			c.removeJobLocked(i)
+			message = "Engine restart confirmed"
+			c.lastAction = message
+			break
+		}
+	}
+	if finished == nil && len(c.jobs) == 0 {
 		c.lastAction = "Engine ready"
 	}
 	c.mu.Unlock()
@@ -871,14 +972,18 @@ func (c *Controller) HandleEvent(event LifecycleEvent) {
 // the caller must deliver after releasing the mutex.
 func (c *Controller) expireLocked(now time.Time) []Notification {
 	var notes []Notification
-	if c.job != nil && c.job.restart && !now.Before(c.job.deadline) {
-		c.job = nil
+	for i, j := range c.jobs {
+		if !j.restart || now.Before(j.deadline) {
+			continue
+		}
+		c.removeJobLocked(i)
 		c.restarting = false
 		// The generation may have changed. Do not let the old snapshot's ready
 		// state enable management actions until a fresh status proves it.
 		c.storeUnavailableLocked("restart unconfirmed")
 		c.lastAction = "Engine restart unconfirmed"
 		notes = append(notes, Notification{Title: "RouteLatch", Body: c.lastAction})
+		break
 	}
 	return notes
 }
@@ -906,9 +1011,9 @@ func (c *Controller) Tick() {
 func (c *Controller) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.job != nil {
-		c.job.Interrupted = true
-		c.job.cancel()
+	for _, j := range c.jobs {
+		j.Interrupted = true
+		j.cancel()
 	}
 }
 
@@ -1316,8 +1421,8 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 
 func (c *Controller) setJobName(j *job, name string) {
 	c.mu.Lock()
-	if c.job == j {
-		c.job.Name = name
+	if c.jobIndexLocked(j) >= 0 {
+		j.Name = name
 	}
 	c.mu.Unlock()
 }
@@ -1523,7 +1628,7 @@ type fingerprintPayload struct {
 	Config     ConfigView
 	Paths      Paths
 	Doctor     []Check
-	Job        *Job
+	Jobs       []Job
 	LastAction string
 	Restarting bool
 	IsLoaded   bool
@@ -1545,7 +1650,7 @@ func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 		Config:     c.snap.Config,
 		Paths:      c.snap.Paths,
 		Doctor:     c.snap.Doctor,
-		Job:        copyJob(c.job),
+		Jobs:       copyJobs(c.jobs),
 		LastAction: c.lastAction,
 		Restarting: c.restarting,
 		IsLoaded:   c.snap.Engine != EngineLoading,

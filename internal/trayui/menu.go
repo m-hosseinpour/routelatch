@@ -89,12 +89,16 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 		root = append(root, disabledItem("pool.alert", poolAlertRowLabel(c.snap.Status.Pool.Alert.Retrying)))
 	}
 
-	if c.job != nil {
-		label := "Job: " + c.job.Name + " running"
-		if c.job.Interrupted {
-			label = "Job: " + c.job.Name + " interrupted"
+	for i, j := range c.jobs {
+		label := "Job: " + j.Name + " running"
+		if j.Interrupted {
+			label = "Job: " + j.Name + " interrupted"
 		}
-		root = append(root, disabledItem("job", label))
+		key := "job"
+		if i > 0 {
+			key = "job." + j.action.String()
+		}
+		root = append(root, disabledItem(key, label))
 	}
 
 	root = append(root, c.modeMenuLocked(engine))
