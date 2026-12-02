@@ -43,15 +43,17 @@ healthy cap (D57), **v1.13.1** fixes direct UDP media under TUN by keeping one
 NAT mapping per association, **v1.14.0** adds REALITY for VLESS/Trojan
 outbounds and Shadowsocks/VMess outbounds through the pinned core,
 **v1.15.0** adds recoverable pool file sources and the inert VMess raw/tcp host
-rule, and **v1.16.0**, the current public release, runs jobs in independent
-resource domains together so the Coverage, Env proxy, Desktop proxy, Backup,
-Doctor and Autostart actions stay usable during a pool check. The sections
+rule, and **v1.16.0** runs jobs in independent resource domains together so the
+Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
+usable during a pool check. **v1.17.0**, the current public release, proposes
+approval for an unapproved HTTPS hostname whose direct TLS handshake stays
+silent after a successful TCP connect (D61). The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.16.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.17.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -126,6 +128,64 @@ documentation is not a substitute for the commands.
 This requirement applies to every release, including desktop-only, tray-only and
 presentation-only behaviour; it is not limited to headless deployments. Past
 release notes are historical and are not rewritten.
+
+**Tag creation and headings (2026-12-02).** `git tag -a -F <file>` applies the
+default `strip` cleanup, so lines that begin with `#` are removed from the
+annotated tag message. The v1.17.0 tag lost its section headings this way; the
+published body was corrected through the GitHub API. Create release tags with
+`git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
+`git for-each-ref --format='%(contents)'` and check that the exact heading is
+present before pushing.
+
+## Silent direct TLS handshakes (v1.17.0, 2026-12-02)
+
+Minor release `v1.17.0` from `v1.16.0`: D61 proposes approval for an unapproved
+HTTPS hostname whose direct TCP connect succeeds but whose TLS handshake stays
+silent. Such a stall previously produced no proposal because it was observed
+after the dial; targeted mode only learned about direct refused/timeout/DNS dial
+failures.
+
+- **Trigger:** a direct domain:443 tunnel in `targeted` mode for a `ClassOther`
+  destination. The frontend inspects the first three bytes of the stream (across
+  split writes) for a TLS record and, if the destination sends nothing for
+  `DirectTLSStallWindow` (10 s), submits a diagnostic candidate. It never sets a
+  deadline, buffers payload, replays a request, closes or delays the user's
+  tunnel.
+- **Evidence:** the independent probe remains the only source. A TLS handshake
+  timeout after a successful TCP connect is now `Eligible` (`timeout`,
+  `ProbeKind=direct_tls`); a TLS alert/certificate/version failure, HTTP status,
+  clean EOF and cancellation stay ineligible. Manual `diagnose` follows the same
+  rule. IP literals and ports other than 443 remain outside the path.
+- **Review:** round 1 `Not ready` (a real lifecycle race between the timer
+  callback and a later diagnostics generation, plus a missing reporter→manager
+  test); fixed in `0e9fd9f`; round 2 `Ready with findings` (nits); fixed in
+  `babbedd`; round 3 `Ready with findings` with no blocking or material issue.
+- **Checks (2026-12-02):** `gofmt -l internal cmd` clean; overlay `go vet ./...`
+  clean; full overlay suite green (acceptance 131.527 s); `-race` on
+  frontend/probes/diagnostics/control green. The automated tests cover the
+  observer, the probe eligibility, the reporter→manager→proposal path and the
+  mode/class gate. No end-to-end run against an installed service or a real
+  blackholed destination was performed.
+- **Remaining limits:** the watch is armed by the dial-time decision, so a
+  tunnel opened in all-direct is not armed if the mode changes to targeted inside
+  the window; QUIC/HTTP3 and DNS-under-TUN are outside this path; and the single
+  `frontend.Options` wiring line is source-inspected rather than exercised by the
+  reporter test.
+- **Operational publication note:** the first annotated tag (`9e63df6b…` on
+  `4f4a19e`) reached the Release plan gate while GitHub reported a partial
+  system outage and its workflow-scoped CI index still omitted the green main
+  run; the run failed and the queued rerun did not start. After recovery, the
+  tag was moved to `abc9769`, whose main CI run `46952995330` was green, and
+  pushed again. The Release plan then passed.
+- **Publication gates:** annotated tag object
+  `4120cce6db92fa51f47aba9e67a26e80f345fb6a` points at
+  `abc97699495314d7b95d739a44139983ad4bc14e`; CI on `main` run `46952995330`,
+  CI on the tag run `46955275655`, Release run `46955275650` all green. The
+  public GitHub Release id `466807484` (published `2026-12-02T19:52:35Z`) has 17
+  assets, is not a draft and is not a prerelease. `SHA256SUMS` asset sha256 is
+  `c3c31df9…`; the amd64 tarball digest is `a22593ea…` and its extracted binary
+  is `a4c5b913…` (reports v1.17.0 at `abc9769`). The D60 body was corrected via
+  the API after the tag-cleanup loss described above.
 
 ## Per-domain tray jobs (v1.16.0, 2026-12-02)
 

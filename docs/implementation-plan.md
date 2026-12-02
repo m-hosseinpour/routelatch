@@ -198,8 +198,8 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
    v1 همچنان no-UDP/QUIC است (`requirements.md` بخش «امنیت و موارد خارج از
    نسخهٔ اول» و `architecture.md §۳`)؛ pilot در source پذیرفته شده و در `v1.4.0`
    منتشر نشده بود؛ `v1.5.0` (minor) و patch `v1.5.1` آن را منتشر کردند؛
-   `v1.11.0`، `v1.12.0`، `v1.13.0`، `v1.13.1`، `v1.14.0`، `v1.15.0` و
-   `v1.16.0` منتشر شدند و `v1.16.0` آخرین ریلیز عمومی است.
+   `v1.11.0`، `v1.12.0`، `v1.13.0`، `v1.13.1`، `v1.14.0`، `v1.15.0`،
+   `v1.16.0` و `v1.17.0` منتشر شدند و `v1.17.0` آخرین ریلیز عمومی است.
 3. **Android:** `VpnService`/foreground/per-app/protect/socket، VPN coexistence limits،
    یک Go runtime در artifact، policy مشترک و GUI بومی یا چندسکویی پس از تصمیم.
 4. **GUI:** مصرف management contract مشترک؛ انتخاب framework و سرمایه‌گذاری TUI
@@ -293,7 +293,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی انجام؛ انتشار تا رفع outage گیت‌هاب معلق).**
+**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی/انتشار انجام؛ نصب روی این ماشین در انتظار sudo).**
 وقتی هاست‌نامهٔ HTTPS مستقیم TCP را می‌پذیرد ولی handshake TLS بی‌پاسخ می‌ماند
 (نمونهٔ واقعی: `coderabbit.link` و `blacksmith.sh` روی Vercel)، قبلاً هیچ پیشنهادی
 ساخته نمی‌شد چون خطا در مرحلهٔ TLS بود، نه dial. الان (D61):
@@ -325,18 +325,19 @@ overlay suite سبز (acceptance ۱۳۱٫۵s)؛ `-race` روی frontend/probes/d
 TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و DNS-under-TUN خارج‌اند؛
 مسلح‌شدن trigger بر اساس تصمیم همان dial است، پس تغییر mode در طول پنجره همان تونل
 را مسلح نمی‌کند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد (نصب مجوز جدا می‌خواهد).
-**وضعیت انتشار (۲۰۲۶-۱۲-۰۲):** push روی هر دو remote انجام شد و CI `main` برای
-`4f4a19e` سبز شد (run `46927350616`)؛ tag annotated `v1.17.0`
-(object `9e63df6b…`) ساخته/push شد و CI خود تگ سبز است (run `46928145821`)؛ ولی
-Release run `46928145942` در plan gate با «no successful CI push run on main»
-شکست خورد. علت کد/تگ نیست: GitHub در همان بازه **Partial System Outage** داشت و
-ایندکس workflow-scoped قدیمی مانده بود. برای رفع، همان main CI run یک‌بار rerun شد
-(attempt 2) ولی تا پایان انتظار محدود ۴۰دقیقه‌ای همچنان `queued` ماند و GitHub API
-هم مکرر خطای TLS/CloudFront داد؛ بنابراین **Release منتشر نشده** و `v1.16.0` آخرین
-ریلیز عمومی است. tag `v1.17.0` یک تگ عمومی بدون Release است. قدم بعد پس از بهبود
-GitHub Actions: صبر تا اتمام موفق attempt 2 همان run (`46927350616`) و سبزبودن
-ایندکس workflow-scoped برای `4f4a19e`، سپس یک‌بار rerun همان Release run
-(`46928145942`) و ثبت release id/دارایی‌ها/checksum در `release-readiness.md`.
+**وضعیت انتشار (۲۰۲۶-۱۲-۰۲):** پس از رفع outage، tag `v1.17.0` از `4f4a19e` به
+`abc9769` (commit با CI سبز `46952995330`) منتقل و دوباره push شد؛ tag object
+نهایی `4120cce6db92fa51f47aba9e67a26e80f345fb6a`؛ CI تگ `46955275655` و Release
+`46955275650` سبز شدند. Release عمومی id `466807484` (published
+`2026-12-02T19:52:35Z`) با ۱۷ دارایی، بدون draft/prerelease؛ `SHA256SUMS`
+`c3c31df9…`، tarball amd64 `a22593ea…` و باینری `a4c5b913…` (نسخه v1.17.0 روی
+`abc9769`). **نکتهٔ D60:** `git tag -a -F` به‌طور پیش‌فرض خطوط `#` را حذف کرد و
+پیام تگ headingها را از دست داد؛ body عمومی از طریق API اصلاح شد و heading دقیق
+اکنون موجود است. از این پس تگ با `git tag -a --cleanup=verbatim -F` ساخته می‌شود
+(در `release-readiness.md` ثبت شد). نصب روی این ماشین: tarball دانلود و checksum
+تأیید شد (`routelatch-v1.17.0-linux-amd64.tar.gz: OK`)، اما `sudo` در این shell
+interactive است؛ جای‌گذاری `/usr/bin/routelatch` و restart واحد
+`app-routelatch@…` پس از `sudo -v`/اجرای دستور نصب انجام می‌شود.
 
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و
@@ -3638,8 +3639,9 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 `v1.12.0` (پاسخ‌گویی منوی tray در طول job؛ D56)، `v1.13.0` (مدیریت healthy
 بدون سقف و بازبینی egress؛ D57)، `v1.13.1` (full-cone مسیر direct UDP)،
 `v1.14.0` (REALITY برای VLESS/Trojan و Shadowsocks/VMess)، `v1.15.0`
-(بازیابی منبع فایل خراب و VMess inert host) و `v1.16.0` (jobهای دامنه‌های
-مستقل در tray) منتشر شدند؛ `v1.16.0` آخرین ریلیز عمومی است؛
+(بازیابی منبع فایل خراب و VMess inert host)، `v1.16.0` (jobهای دامنه‌های
+مستقل در tray) و `v1.17.0` (پیشنهاد برای TLS stall مستقیم) منتشر شدند؛
+`v1.17.0` آخرین ریلیز عمومی است؛
 تنها کار باز بعدی R16-I-1 (DNS، design-only) و R27 (نیازمند تصمیم) است.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
@@ -3919,7 +3921,7 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
-2. وضعیت مرجع (۲۰۲۶-۱۲-۰۲): **`v1.16.0` آخرین ریلیز عمومی است و R1–R15 و
+2. وضعیت مرجع (۲۰۲۶-۱۲-۰۲): **`v1.17.0` آخرین ریلیز عمومی است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1 تنها کار باز R16 و design-only/شروع‌نشده است؛ هیچ کار باز v1 نمانده
@@ -3930,8 +3932,9 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    tray با `v1.10.1` و `v1.10.2` (patch)، batch ترمینال/VPS (D55) با
    `v1.11.0` (minor)، R28 (D56؛ منوی tray در طول job) با `v1.12.0` (minor)،
    R29 (D57؛ مدیریت healthy و بازبینی egress) با `v1.13.0` (minor)، R30
-   (full-cone مسیر direct UDP) با `v1.13.1` (patch) و R31/R32 (REALITY و
-   Shadowsocks/VMess) با `v1.14.0` (minor).
+   (full-cone مسیر direct UDP) با `v1.13.1` (patch)، R31/R32 (REALITY و
+   Shadowsocks/VMess) با `v1.14.0` (minor)، R33/R34 با `v1.15.0`، R36 با
+   `v1.16.0` و R37 (D61؛ پیشنهاد TLS stall مستقیم) با `v1.17.0` (minor).
    تنها کار باز طراحی R16-I-1 و R27 (نیازمند تصمیم) است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛

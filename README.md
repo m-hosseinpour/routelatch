@@ -25,8 +25,10 @@ one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
 releases added the managed proxy environment, tray/CLI and menu refinements,
 pool-health maintenance, the direct-UDP media fix, recoverable pool file sources
-and REALITY/Shadowsocks/VMess outbounds. `v1.16.0` is the current
-release: it runs tray jobs in independent resource domains together, so the
+and REALITY/Shadowsocks/VMess outbounds. `v1.17.0` is the current release: it
+proposes approval for an unapproved HTTPS hostname whose direct TLS handshake
+stays silent after a successful TCP connect. `v1.16.0` runs tray jobs in
+independent resource domains together, so the
 Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
 usable during a pool check. `v1.15.0` added `pool sources`/`repoint`/
 `remove-source` and the inert VMess raw/tcp host rule; `v1.14.0` added REALITY
@@ -381,7 +383,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.16.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.17.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
