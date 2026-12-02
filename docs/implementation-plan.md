@@ -314,6 +314,10 @@ methodهای AEAD/SS2022 همان هستهٔ pin‌شده را می‌پذیرد
 (`shadowsocks_method_unsupported` برای ناشناخته) و plugin
 (`obfs-local`/`v2ray-plugin`/`shadow-tls`) با دلیل
 `shadowsocks_plugin_unsupported` رد می‌شود؛ هیچ plugin runtime اضافه نمی‌شود.
+شکل کلید SS2022 (طول exact پس از base64/raw و تک‌key بودن chacha) هم در import
+و engine بررسی می‌شود (`shadowsocks_key_invalid`)، چون core آن را در ساخت
+handler اعمال می‌کند و یک رکورد بد نباید `Start` را بشکند. VMess TLS فیلدهای
+`pin`/`verify` را نگه می‌دارد و `allowInsecure` را فقط با آن‌ها نادیده می‌گیرد.
 `method` و cipher فیلد typed و بخشی از `DedupeKey`اند (کلید رکوردهای غیر-SS/VMess
 تغییر نمی‌کند) و هر رکورد خراب per-record quarantine می‌شود. UDP این دو پروتکل در
 این batch نیست. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند. checkهای
@@ -1211,11 +1215,16 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   `2022-blake3-chacha20-poly1305`) را می‌پذیرد؛ ناشناخته
   `shadowsocks_method_unsupported` است. هر plugin (از جمله `obfs-local`،
   `v2ray-plugin` و `shadow-tls`) با `shadowsocks_plugin_unsupported` رد می‌شود.
+  شکل کلید SS2022 هم دقیقاً مثل `ParseKey`/`ParsePSKList` هسته بررسی می‌شود
+  (base64 استاندارد یا raw با طول ۱۶/۳۲ و تک‌key بودن chacha) و نقض آن
+  `shadowsocks_key_invalid` است؛ این بررسی در import و engine لازم است چون هسته
+  آن را در ساخت handler اعمال می‌کند و یک رکورد بد نباید Start را بشکند.
   base64 خراب `invalid_json` و فیلدهای اجباری غایب reasonهای موجود
-  (`invalid_server`/`invalid_port`/`missing_or_invalid_credential`) می‌گیرند.
+  (`invalid_server`/`invalid_port`/`missing_or_invalid_credential`/`missing_credential`) می‌گیرند.
 - **سطح transport:** SS فقط `raw`/`none` و بدون plugin/stream option؛ VMess روی
   `raw`/`ws`/`gRPC` با security `none` یا `tls` (بدون REALITY، XHTTP، flow یا
-  header obfuscation). TLS ناامن همان قرنطینهٔ D18 را دارد. SS/VMess بدون TLS
+  header obfuscation). TLS ناامن همان قرنطینهٔ D18 را دارد و `pin`/`verify` برای
+  VMess TLS حفظ می‌شوند؛ SS/VMess بدون TLS
   مجازند چون رمزنگاری/auth در خود پروتکل است و قاعدهٔ «VLESS/Trojan plaintext به
   exit عمومی» شامل آن‌ها نمی‌شود؛ هیچ fallback به پروتکل دیگر وجود ندارد.
 - **engine/سلامت:** outboundهای `shadowsocks` (`servers[0]` با method/password)

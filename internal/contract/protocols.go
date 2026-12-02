@@ -1,6 +1,9 @@
 package contract
 
-import "strings"
+import (
+	"encoding/base64"
+	"strings"
+)
 
 // Stable, user-visible reasons for Shadowsocks/VMess settings that the pinned
 // core cannot honor (decision 2026-12-02, D58). They live here because the
@@ -21,6 +24,11 @@ const (
 	// ReasonShadowsocksPluginUnsupported: the link asks for an SS plugin, but
 	// RouteLatch ships no plugin runtime and must not import an undialable node.
 	ReasonShadowsocksPluginUnsupported = "shadowsocks_plugin_unsupported"
+	// ReasonShadowsocksKeyInvalid: an SS2022 password/key does not decode to
+	// the exact key length the pinned core requires. The core checks this while
+	// constructing the outbound handler, after the config-load gate, so import
+	// and the engine must reject it first or one record can abort Start.
+	ReasonShadowsocksKeyInvalid = "shadowsocks_key_invalid"
 )
 
 // CanonicalShadowsocksMethod maps the spellings the pinned Shadowsocks builder
@@ -62,4 +70,40 @@ func CanonicalVMessSecurity(raw string) (string, bool) {
 	default:
 		return strings.ToLower(strings.TrimSpace(raw)), false
 	}
+}
+
+// ValidShadowsocksKey mirrors the pinned core's SS2022 key check. Classic AEAD
+// methods have no key-shape gate here, so they return true. SS2022 requires
+// every ":"-separated key to decode (standard base64, or raw bytes on decode
+// failure) to exactly the method's key length; chacha20-poly1305 accepts only
+// one key. The core performs this at handler construction, so import and the
+// engine must perform it before a record can look dialable (D58, R32).
+func ValidShadowsocksKey(method, password string) bool {
+	canonical, ok := CanonicalShadowsocksMethod(method)
+	if !ok {
+		return false
+	}
+	keyLength := 0
+	switch canonical {
+	case "2022-blake3-aes-128-gcm":
+		keyLength = 16
+	case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+		keyLength = 32
+	default:
+		return true
+	}
+	parts := strings.Split(password, ":")
+	if canonical == "2022-blake3-chacha20-poly1305" && len(parts) > 1 {
+		return false
+	}
+	for _, part := range parts {
+		raw, err := base64.StdEncoding.DecodeString(part)
+		if err != nil {
+			raw = []byte(part)
+		}
+		if len(raw) != keyLength {
+			return false
+		}
+	}
+	return true
 }

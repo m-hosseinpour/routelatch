@@ -757,7 +757,8 @@ reaches the service.
    verification is quarantined as `insecure_tls_removed`; certificate pinning is
    the supported alternative. Shadowsocks and VMess are accepted only within the
    pinned core's surface: Shadowsocks plugins are rejected (no plugin runtime),
-   unknown SS methods are rejected, and VMess requires `alterId = 0` with a
+   unknown SS methods and SS2022 keys of the wrong length are rejected, and
+   VMess requires `alterId = 0` with a
    cipher in `auto`, `aes-128-gcm` or `chacha20-poly1305` (VMess `security:
    none` is rejected rather than silently changed).
 

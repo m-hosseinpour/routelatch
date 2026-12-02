@@ -388,6 +388,36 @@ func TestOneBadRecordDoesNotAbortStart(t *testing.T) {
 	}
 }
 
+// TestBadSS2022RecordDoesNotAbortStart locks the B1 fix at the service level:
+// an SS2022 record with a key the pinned handler constructor refuses is
+// quarantined before Start builds handlers, so the good exit still starts.
+func TestBadSS2022RecordDoesNotAbortStart(t *testing.T) {
+	good := vlessRecord("x-good", "127.0.0.1", 443, randomUUID(t), nil)
+	bad := contract.Record{
+		ID: "x-bad-ss", DedupeKey: "sha256:x-bad-ss",
+		Protocol: contract.ProtocolShadowsocks, Server: "127.0.0.1", Port: 8388,
+		Credentials:       contract.Credentials{Password: "short"},
+		ShadowsocksMethod: "2022-blake3-aes-256-gcm",
+		Transport:         contract.TransportRaw, Security: contract.SecurityNone,
+		Status: contract.RecordUnknown,
+	}
+	e, err := engine.Start(engine.Options{Exits: []contract.Record{bad, good}, LogLevel: "none"})
+	if err != nil {
+		t.Fatalf("start with a bad SS2022 record: %v", err)
+	}
+	defer func() { _ = e.Stop(context.Background()) }()
+	if !e.HasExit("x-good") {
+		t.Fatal("the good record was not registered")
+	}
+	if e.HasExit("x-bad-ss") {
+		t.Fatal("the bad SS2022 record was registered")
+	}
+	excluded := e.Excluded()
+	if len(excluded) != 1 || excluded[0].ID != "x-bad-ss" {
+		t.Fatalf("excluded = %+v", excluded)
+	}
+}
+
 // TestDestinationFailuresCollapse proves the honest limit from T1 §3: on the
 // VLESS path a refused destination, a reset and a clean FIN all collapse into
 // DestinationUnconfirmed, while a caller deadline stays Timeout and a clean

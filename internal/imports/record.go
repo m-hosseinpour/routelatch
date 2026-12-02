@@ -87,6 +87,13 @@ func buildRecord(n node, rej *rejection, srcID contract.SourceID, order int, now
 			n.ssMethod = method
 		}
 	}
+	ssMethod, vmessSecurity := "", ""
+	if n.protocol == contract.ProtocolShadowsocks {
+		ssMethod = n.ssMethod
+	}
+	if n.protocol == contract.ProtocolVMess {
+		vmessSecurity = n.vmessSecurity
+	}
 	ignored := insecureIgnored(n)
 	rec := contract.Record{
 		SourceIDs:             []contract.SourceID{srcID},
@@ -97,8 +104,8 @@ func buildRecord(n node, rej *rejection, srcID contract.SourceID, order int, now
 		Credentials:           n.creds,
 		Transport:             n.transport,
 		Security:              n.security,
-		ShadowsocksMethod:     n.ssMethod,
-		VMessSecurity:         n.vmessSecurity,
+		ShadowsocksMethod:     ssMethod,
+		VMessSecurity:         vmessSecurity,
 		SNI:                   n.sni,
 		ALPN:                  n.alpn,
 		Fingerprint:           n.fp,
@@ -212,6 +219,9 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 			return contract.RecordUnsupported, ReasonShadowsocksMethod
 		}
 		n.ssMethod = method
+		if !contract.ValidShadowsocksKey(method, n.creds.Password) {
+			return contract.RecordInvalid, ReasonShadowsocksKey
+		}
 		if n.transport != contract.TransportRaw || n.security != contract.SecurityNone {
 			return contract.RecordUnsupported, ReasonUnsupportedSecurity
 		}

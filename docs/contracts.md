@@ -1198,12 +1198,22 @@ allow-list خود هستهٔ pin‌شده است: `aes-128-gcm`/`aes-256-gcm`/`c
 `2022-blake3-aes-256-gcm`/`2022-blake3-chacha20-poly1305`. method ناشناخته با
 `unsupported`/`shadowsocks_method_unsupported` رد می‌شود و هیچ cipher حدسی
 انتخاب نمی‌شود. password اجباری و غیرکنترلی است
-(`missing_credential`/`missing_or_invalid_credential`). transport فقط `raw` و
-security فقط `none` است (رمزنگاری در خود SS است)؛ `sni`/`alpn`/`fp`/`flow`/`path`/
-`host`/`grpc`/`pin`/`verify` روی رکورد SS رد می‌شوند، نه نادیده گرفته شوند. هر
+(`missing_credential`/`missing_or_invalid_credential`). برای SS2022، هر بخش
+`:`-جدا‌شدهٔ password باید base64 استاندارد یا raw bytes با طول دقیق کلید همان
+method باشد (۱۶ برای `2022-blake3-aes-128-gcm`، ۳۲ برای `aes-256`/`chacha`)،
+و `2022-blake3-chacha20-poly1305` فقط یک key می‌پذیرد؛ نقض این شکل با
+`invalid`/`shadowsocks_key_invalid` رد می‌شود. این بررسی همان `ParseKey`/
+`ParsePSKList` هستهٔ pin‌شده را mirror می‌کند و لازم است، چون هسته آن را در
+ساخت handler (نه در بارگذاری config) اعمال می‌کند و یک رکورد بد می‌تواند
+`Start` را بشکند. transport فقط `raw` و security فقط `none` است (رمزنگاری در خود
+SS است)؛ `sni`/`alpn`/`fp`/`flow`/`path`/`host`/`grpc`/`pin`/`verify` روی
+رکورد SS رد می‌شوند، نه نادیده گرفته شوند (`unsupported`/
+`shadowsocks_setting_unsupported`). هر
 plugin از جمله `obfs-local`، `v2ray-plugin` و `shadow-tls` با
 `unsupported`/`shadowsocks_plugin_unsupported` رد می‌شود؛ runtime plugin وجود
-ندارد و نودی که dial نمی‌شود import نمی‌شود. base64 خراب و فیلد اجباری غایب به
+ندارد و نودی که dial نمی‌شود import نمی‌شود. هر پارامتر query غیر از `plugin` هم
+با `unsupported`/`shadowsocks_setting_unsupported` رد می‌شود، نه حذف بی‌صدا.
+base64 خراب و فیلد اجباری غایب به
 ترتیب `invalid_json` و reason موجود سرور/پورت/credential می‌گیرند. outbound
 تولیدی `protocol: "shadowsocks"` با `servers[0].method`/`password` است و هیچ
 `streamSettings` غیرلازم یا fallback ندارد.
@@ -1217,10 +1227,15 @@ cipher (`scy`/`security` در JSON و `security` در profile) فقط `auto`،
 `aes-128-gcm` و `chacha20-poly1305` است؛ `none`/`zero`/ناشناخته با
 `unsupported`/`vmess_security_unsupported` رد می‌شوند و به AUTO تبدیل نمی‌شوند.
 transport `raw`/`ws`/`gRPC` با security `none` یا `tls` مجاز است؛ `reality`،
-`xhttp`، flow، header obfuscation غیر-`none` و `allowInsecure` رد می‌شوند.
-`ws` از `path`/`host`، `gRPC` از serviceName (در JSON سبک v2rayN همان `path`) و
-TLS از `sni`/`alpn`/`fp` استفاده می‌کند؛ فیلد نامرتبط با transport رد می‌شود، نه
-حذف. base64 خراب `invalid_json` و فیلد غایب reasonهای موجود را می‌گیرد. outbound
+`xhttp`، flow و header obfuscation غیر-`none` رد می‌شوند
+(`security_unsupported`/`transport_unsupported`/`invalid_flow`/
+`vmess_header_unsupported`). `ws` از `path`/`host`، `gRPC` از serviceName (در
+JSON سبک v2rayN همان `path`) و TLS از `sni`/`alpn`/`fp` و همچنین
+`pinSHA256`/`pinnedPeerCertSha256`/`verifyPeerCertByName` استفاده می‌کند؛ فیلد
+نامرتبط با transport رد می‌شود، نه حذف. `allowInsecure` بدون pin/name همان
+قرنطینهٔ `insecure_tls_removed` را دارد، ولی با pin/name، verification روشن
+می‌ماند و downgrade نادیده گرفته می‌شود (D18)، همان رفتار VLESS/Trojan. base64
+خراب `invalid_json` و فیلد غایب reasonهای موجود را می‌گیرد. outbound
 تولیدی `protocol: "vmess"` با `vnext[0].users[0].{id,security}` و **بدون**
 `alterId` است.
 

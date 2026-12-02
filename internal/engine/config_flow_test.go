@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
 	"routelatch/internal/contract"
@@ -314,6 +315,29 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 		t.Fatalf("ss emitted an unexpected stream/mux field: %s", raw)
 	}
 
+	// SS2022 has a key-shape gate in the pinned handler constructor, which runs
+	// after config load. Prove a valid key reaches that constructor and that an
+	// invalid key is refused before it can abort Start (review B1).
+	ss2022 := ss
+	ss2022.ShadowsocksMethod = "2022-blake3-aes-256-gcm"
+	ss2022.Credentials.Password = base64.StdEncoding.EncodeToString(make([]byte, 32))
+	if err := validateRecord(ss2022); err != nil {
+		t.Fatalf("ss2022 validateRecord: %v", err)
+	}
+	ss2022OB, err := buildOutbound(ss2022)
+	if err != nil {
+		t.Fatalf("ss2022 buildOutbound: %v", err)
+	}
+	ss2022Cfg, err := singleOutboundConfig(*ss2022OB)
+	if err != nil {
+		t.Fatalf("the pinned core rejected the ss2022 config: %v", err)
+	}
+	inst, err := core.New(ss2022Cfg)
+	if err != nil {
+		t.Fatalf("the pinned core rejected the ss2022 key: %v", err)
+	}
+	_ = inst.Close()
+
 	vmess := func(mutate func(*contract.Record)) contract.Record {
 		rec := contract.Record{
 			ID: "x-vmess", DedupeKey: "sha256:x-vmess",
@@ -399,6 +423,19 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 		{"ss missing password", func() contract.Record {
 			r := ss
 			r.Credentials.Password = ""
+			return r
+		}(), contract.ImportInvalid},
+		{"ss2022 short key", func() contract.Record {
+			r := ss
+			r.ShadowsocksMethod = "2022-blake3-aes-256-gcm"
+			r.Credentials.Password = "short"
+			return r
+		}(), contract.ImportInvalid},
+		{"ss2022 chacha multi-key", func() contract.Record {
+			r := ss
+			r.ShadowsocksMethod = "2022-blake3-chacha20-poly1305"
+			key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+			r.Credentials.Password = key + ":" + key
 			return r
 		}(), contract.ImportInvalid},
 		{"ss ws transport", func() contract.Record {

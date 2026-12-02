@@ -35,9 +35,9 @@ func parseShadowsocksLink(raw string, srcID contract.SourceID, order int, now ti
 			// url.ParseQuery rejects. That is still a plugin link, so report
 			// the precise reason instead of invalid_json.
 			if pluginPresent {
-				return buildRecord(node{name: name}, &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}, srcID, order, now, audit)
+				return buildRecord(shadowsocksNode(name), &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}, srcID, order, now, audit)
 			}
-			return rawKeyed(buildRecord(node{name: name}, &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
+			return rawKeyed(buildRecord(shadowsocksNode(name), &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
 		}
 		query = values
 		body = body[:i]
@@ -50,7 +50,7 @@ func parseShadowsocksLink(raw string, srcID contract.SourceID, order int, now ti
 		// Legacy: the whole authority is base64(method:password@host:port).
 		decoded, ok := decodeAnyBase64(body)
 		if !ok {
-			return rawKeyed(buildRecord(node{name: name}, &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
+			return rawKeyed(buildRecord(shadowsocksNode(name), &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
 		}
 		decodedText := string(decoded)
 		if i := strings.IndexByte(decodedText, '?'); i >= 0 {
@@ -61,9 +61,9 @@ func parseShadowsocksLink(raw string, srcID contract.SourceID, order int, now ti
 			values, err := url.ParseQuery(rawQuery)
 			if err != nil {
 				if pluginPresent {
-					return buildRecord(node{name: name}, &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}, srcID, order, now, audit)
+					return buildRecord(shadowsocksNode(name), &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}, srcID, order, now, audit)
 				}
-				return rawKeyed(buildRecord(node{name: name}, &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
+				return rawKeyed(buildRecord(shadowsocksNode(name), &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
 			}
 			for key, vals := range values {
 				if query == nil {
@@ -75,18 +75,13 @@ func parseShadowsocksLink(raw string, srcID contract.SourceID, order int, now ti
 		}
 		j := strings.LastIndexByte(decodedText, '@')
 		if j < 0 {
-			return rawKeyed(buildRecord(node{name: name}, &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
+			return rawKeyed(buildRecord(shadowsocksNode(name), &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit), trimmed)
 		}
 		credentials, hostPort = decodedText[:j], decodedText[j+1:]
 	}
 
 	method, password, ok := splitShadowsocksCredentials(credentials)
-	n := node{
-		protocol:  contract.ProtocolShadowsocks,
-		name:      name,
-		transport: contract.TransportRaw,
-		security:  contract.SecurityNone,
-	}
+	n := shadowsocksNode(name)
 	n.creds.Password = password
 	if method != "" {
 		if canonical, supported := contract.CanonicalShadowsocksMethod(method); supported {
@@ -112,10 +107,27 @@ func parseShadowsocksLink(raw string, srcID contract.SourceID, order int, now ti
 	} else if rej == nil {
 		rej = &rejection{contract.RecordInvalid, ReasonInvalidPort}
 	}
-	if plugin := firstFold(query, "plugin"); plugin != "" && rej == nil {
-		rej = &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}
+	if pluginPresent || queryHasPluginValues(query) {
+		if rej == nil {
+			rej = &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}
+		}
+	} else if len(query) > 0 {
+		// SIP002 has no other node parameter. A TLS/path-like parameter (sni,
+		// alpn, fp, allowInsecure, pin, ...) must not be dropped silently.
+		if rej == nil {
+			rej = &rejection{contract.RecordUnsupported, ReasonShadowsocksSetting}
+		}
 	}
 	return buildRecord(n, rej, srcID, order, now, audit)
+}
+
+func shadowsocksNode(name string) node {
+	return node{
+		protocol:  contract.ProtocolShadowsocks,
+		name:      name,
+		transport: contract.TransportRaw,
+		security:  contract.SecurityNone,
+	}
 }
 
 // parseVMessLink projects the v2rayN-style base64 JSON. Authentication fields
@@ -228,6 +240,20 @@ func parseVMessLink(raw string, srcID contract.SourceID, order int, now time.Tim
 	if truthy(getString(m, "allowInsecure", "insecure")) || boolValue(m["allowInsecure"]) {
 		n.insecure = true
 	}
+	if pinRaw := getString(m, "pinSHA256", "pinnedPeerCertSha256"); pinRaw != "" {
+		if pin, ok := validatePin(pinRaw); ok {
+			n.pin = pin
+		} else {
+			reject(contract.RecordInvalid, ReasonInvalidPin)
+		}
+	}
+	if vn := getString(m, "verifyPeerCertByName"); vn != "" {
+		if name, ok := validateVerifyName(vn); ok {
+			n.verify = name
+		} else {
+			reject(contract.RecordInvalid, ReasonInvalidVerifyName)
+		}
+	}
 	if _, present := lookup(m, "mux"); present && audit != nil {
 		audit.DroppedKeys++
 	}
@@ -276,6 +302,15 @@ func queryHasPlugin(rawQuery string) bool {
 		if i := strings.IndexByte(key, '='); i >= 0 {
 			key = key[:i]
 		}
+		if strings.EqualFold(key, "plugin") {
+			return true
+		}
+	}
+	return false
+}
+
+func queryHasPluginValues(query url.Values) bool {
+	for key := range query {
 		if strings.EqualFold(key, "plugin") {
 			return true
 		}

@@ -53,6 +53,7 @@ const (
 	ReasonVMessHeader          = "vmess_header_unsupported"
 	ReasonShadowsocksMethod    = contract.ReasonShadowsocksMethodUnsupported
 	ReasonShadowsocksPlugin    = contract.ReasonShadowsocksPluginUnsupported
+	ReasonShadowsocksKey       = contract.ReasonShadowsocksKeyInvalid
 	ReasonShadowsocksSetting   = "shadowsocks_setting_unsupported"
 )
 
@@ -461,6 +462,8 @@ func reasonText(reason string) string {
 		return "Shadowsocks method is not accepted by the pinned core"
 	case ReasonShadowsocksPlugin:
 		return "Shadowsocks plugins are not supported; remove the plugin parameter"
+	case ReasonShadowsocksKey:
+		return "Shadowsocks 2022 key must be base64 or raw bytes of the method's key length (16 or 32)"
 	case ReasonShadowsocksSetting:
 		return "the Shadowsocks record carries a setting for another transport"
 	default:

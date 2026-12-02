@@ -960,6 +960,7 @@ func TestShadowsocksLinkForms(t *testing.T) {
 	im := newTestImporter()
 	sip002User := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:sip002-pw"))
 	legacy := base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:legacy-pw@legacy.example.com:8388"))
+	ss2022Key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	cases := []struct {
 		name    string
 		link    string
@@ -975,8 +976,8 @@ func TestShadowsocksLinkForms(t *testing.T) {
 		},
 		{
 			"SS2022 plain userinfo",
-			"ss://2022-blake3-aes-256-gcm:c2VjcmV0LWtleQ%3D%3D@ss2022.example.com:8388#SS2022",
-			"2022-blake3-aes-256-gcm", "c2VjcmV0LWtleQ==", "ss2022.example.com", "SS2022",
+			"ss://2022-blake3-aes-256-gcm:" + ss2022Key + "@ss2022.example.com:8388#SS2022",
+			"2022-blake3-aes-256-gcm", ss2022Key, "ss2022.example.com", "SS2022",
 		},
 		{
 			"legacy fully base64",
@@ -1028,8 +1029,12 @@ func TestShadowsocksLinkRejections(t *testing.T) {
 		reason string
 	}{
 		{"unknown method", "ss://" + base64.RawURLEncoding.EncodeToString([]byte("rc4-md5:pw")) + "@ss.example.com:8388", contract.RecordUnsupported, ReasonShadowsocksMethod},
+		{"ss2022 short key", "ss://2022-blake3-aes-256-gcm:short@ss.example.com:8388", contract.RecordInvalid, ReasonShadowsocksKey},
+		{"ss2022 chacha multi-key", "ss://2022-blake3-chacha20-poly1305:" + base64.StdEncoding.EncodeToString(make([]byte, 32)) + ":" + base64.StdEncoding.EncodeToString(make([]byte, 32)) + "@ss.example.com:8388", contract.RecordInvalid, ReasonShadowsocksKey},
 		{"plugin", "ss://" + method + "@ss.example.com:8388?plugin=obfs-local%3Bobfs%3Dhttp", contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"plugin empty", "ss://" + method + "@ss.example.com:8388?plugin=", contract.RecordUnsupported, ReasonShadowsocksPlugin},
 		{"plugin raw semicolon", "ss://" + method + "@ss.example.com:8388?plugin=obfs-local;obfs=http", contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"tls query parameter", "ss://" + method + "@ss.example.com:8388?sni=x.example.com&allowInsecure=1", contract.RecordUnsupported, ReasonShadowsocksSetting},
 		{"malformed base64", "ss://not-base64!!", contract.RecordInvalid, ReasonInvalidJSON},
 		{"missing password", "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:")) + "@ss.example.com:8388", contract.RecordInvalid, ReasonNoCredential},
 		{"missing password plain", "ss://aes-128-gcm:@ss.example.com:8388", contract.RecordInvalid, ReasonNoCredential},
@@ -1044,6 +1049,9 @@ func TestShadowsocksLinkRejections(t *testing.T) {
 			}
 			if len(recs) != 1 || recs[0].Status != tc.status || recs[0].StatusReason != tc.reason {
 				t.Fatalf("status=%s reason=%s, want %s/%s", recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
+			}
+			if recs[0].Protocol != contract.ProtocolShadowsocks {
+				t.Fatalf("protocol=%q, want shadowsocks on an early rejection", recs[0].Protocol)
 			}
 		})
 	}
@@ -1147,10 +1155,11 @@ func TestVMessLinkRejections(t *testing.T) {
 
 func TestV2rayNShadowsocksAndVMess(t *testing.T) {
 	im := newTestImporter()
+	ss2022Key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	payload := `[
 	  {"configType":3,"address":"ss.example.com","port":8388,"id":"ss-pw","security":"aes-128-gcm","remarks":"SS profile"},
 	  {"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","alterId":0,"security":"auto","network":"ws","streamSecurity":"tls","sni":"vm.example.com","path":"/ws","requestHost":"cdn.example.com","remarks":"VMess profile"},
-	  {"protocol":"shadowsocks","settings":{"servers":[{"address":"ss2.example.com","port":8388,"method":"2022-blake3-aes-256-gcm","password":"ss2-pw"}]}},
+	  {"protocol":"shadowsocks","settings":{"servers":[{"address":"ss2.example.com","port":8388,"method":"2022-blake3-aes-256-gcm","password":"` + ss2022Key + `"}]}},
 	  {"protocol":"vmess","settings":{"vnext":[{"address":"vm2.example.com","port":443,"users":[{"id":"` + testUUID + `","security":"auto"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"vm2.example.com"}}}
 	]`
 	recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v2.json"), []byte(payload))
@@ -1174,7 +1183,7 @@ func TestV2rayNShadowsocksAndVMess(t *testing.T) {
 	}
 	ssOut := recs[2]
 	if ssOut.Protocol != contract.ProtocolShadowsocks || ssOut.ShadowsocksMethod != "2022-blake3-aes-256-gcm" ||
-		ssOut.Credentials.Password != "ss2-pw" || ssOut.Status != contract.RecordUnknown {
+		ssOut.Credentials.Password != ss2022Key || ssOut.Status != contract.RecordUnknown {
 		t.Fatalf("SS outbound: %+v", ssOut)
 	}
 	vmOut := recs[3]
@@ -1195,6 +1204,7 @@ func TestV2rayNShadowsocksAndVMess(t *testing.T) {
 		{"profile security none", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","security":"none"}`, contract.RecordUnsupported, ReasonVMessSecurity},
 		{"profile plugin", `{"configType":3,"address":"ss.example.com","port":8388,"id":"pw","security":"aes-128-gcm","plugin":"v2ray-plugin"}`, contract.RecordUnsupported, ReasonShadowsocksPlugin},
 		{"outbound method", `{"protocol":"shadowsocks","settings":{"servers":[{"address":"ss.example.com","port":8388,"method":"rc4-md5","password":"pw"}]}}`, contract.RecordUnsupported, ReasonShadowsocksMethod},
+		{"outbound ss2022 key", `{"protocol":"shadowsocks","settings":{"servers":[{"address":"ss.example.com","port":8388,"method":"2022-blake3-aes-256-gcm","password":"short"}]}}`, contract.RecordInvalid, ReasonShadowsocksKey},
 		{"outbound alterId", `{"protocol":"vmess","settings":{"vnext":[{"address":"vm.example.com","port":443,"users":[{"id":"` + testUUID + `","security":"auto","alterId":1}]}]}}`, contract.RecordUnsupported, ReasonVMessAlterID},
 	}
 	for _, tc := range rejections {
@@ -1207,5 +1217,65 @@ func TestV2rayNShadowsocksAndVMess(t *testing.T) {
 				t.Fatalf("status=%s reason=%s, want %s/%s", recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
 			}
 		})
+	}
+}
+
+// TestVMessLinkTrustFields keeps the D18 pin/name surface for VMess TLS links:
+// a link that asks to skip verification but carries a pin keeps verification
+// on, and two links differing only by pin do not dedupe together.
+func TestVMessLinkTrustFields(t *testing.T) {
+	im := newTestImporter()
+	pin := strings.Repeat("ab", 32)
+	otherPin := strings.Repeat("cd", 32)
+	linkFor := func(pinValue string) string {
+		raw := `{"add":"vm.example.com","port":443,"id":"` + testUUID + `","tls":"tls","sni":"vm.example.com","scy":"auto","pinSHA256":"` + pinValue + `","verifyPeerCertByName":"vm.example.com","allowInsecure":true}`
+		return vmessJSONLink(t, raw)
+	}
+	link := linkFor(pin)
+	recs, audit, err := im.ImportWithAudit(context.Background(), testSource(contract.SourceManual, link), []byte(link))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("records=%d", len(recs))
+	}
+	r := recs[0]
+	if r.Status != contract.RecordUnknown || r.PinnedPeerCertSHA256 != pin ||
+		r.VerifyPeerCertByName != "vm.example.com" || r.InsecureTLS {
+		t.Fatalf("VMess pin record: %+v", r)
+	}
+	if !strings.Contains(strings.Join(audit.Notices, " "), "allow_insecure_ignored") {
+		t.Fatalf("notice = %v, want allow_insecure_ignored", audit.Notices)
+	}
+
+	other, err := im.Import(context.Background(), testSource(contract.SourceManual, linkFor(otherPin)), []byte(linkFor(otherPin)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 1 || other[0].DedupeKey == r.DedupeKey {
+		t.Fatal("a different VMess certificate pin must change the dedupe key")
+	}
+
+	badLink := vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","tls":"tls","pinSHA256":"nothex"}`)
+	bad, err := im.Import(context.Background(), testSource(contract.SourceManual, badLink), []byte(badLink))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bad) != 1 || bad[0].Status != contract.RecordInvalid || bad[0].StatusReason != ReasonInvalidPin {
+		t.Fatalf("bad pin: %+v", bad)
+	}
+}
+
+// TestV2rayNProfileDoesNotCarrySSMethodOnOtherProtocols pins the field scope:
+// a stray `method` on a VLESS profile must not appear on the SS-typed field.
+func TestV2rayNProfileDoesNotCarrySSMethodOnOtherProtocols(t *testing.T) {
+	im := newTestImporter()
+	item := `[{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","method":"aes-128-gcm","streamSecurity":"tls"}]`
+	recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte(item))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].ShadowsocksMethod != "" || recs[0].VMessSecurity != "" {
+		t.Fatalf("vless profile leaked SS/VMess field: %+v", recs)
 	}
 }

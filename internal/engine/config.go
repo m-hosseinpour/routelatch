@@ -286,6 +286,9 @@ func validateRecord(rec contract.Record) error {
 		if _, ok := contract.CanonicalShadowsocksMethod(rec.ShadowsocksMethod); !ok {
 			return unsupportedRecord("Shadowsocks method is not accepted by the pinned core")
 		}
+		if !contract.ValidShadowsocksKey(rec.ShadowsocksMethod, rec.Credentials.Password) {
+			return invalidRecord("Shadowsocks 2022 key does not have the pinned core's key length")
+		}
 		if rec.Transport != contract.TransportRaw || rec.Security != contract.SecurityNone {
 			return unsupportedRecord("Shadowsocks supports only the raw transport without TLS")
 		}

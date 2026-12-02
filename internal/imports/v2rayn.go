@@ -237,10 +237,9 @@ func v2rayNProfile(m map[string]any, srcID contract.SourceID, order int, now tim
 	}
 
 	n.creds = profileCredentials(proto, m)
-	n.ssMethod = getString(m, "method", "Method")
 	if proto == contract.ProtocolShadowsocks {
 		// v2rayN stores the SS cipher in `security` and the password in `id`.
-		n.ssMethod = firstNonEmpty(getString(m, "security", "Security"), n.ssMethod)
+		n.ssMethod = firstNonEmpty(getString(m, "security", "Security"), getString(m, "method", "Method"))
 		if plugin := getString(m, "plugin", "Plugin", "pluginOpts", "PluginOpts"); plugin != "" {
 			if rej == nil {
 				rej = &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}
