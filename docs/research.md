@@ -365,7 +365,15 @@ R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
   `aes-128-gcm`، `chacha20-poly1305` و `auto` را می‌شناسد و هر مقدار دیگر را
   بی‌صدا به `AUTO` نگاشت می‌کند؛ به همین دلیل import باید `none`/ناشناخته را
   خودش رد کند. `uuid.ParseString` برای `id` اعمال می‌شود.
-- **پیامد تصمیم:** `alterId != 0` قابل honor نیست و import می‌شود مگر رد شود؛
-  cipher `none` هم اگر به builder برسد به AUTO تبدیل می‌شود، پس هر دو در import
-  با reason مستقل رد می‌شوند. این snapshot فقط سطح config/core را می‌سنجد؛
-  acceptance loopback و matrix واقعی در R32 ثبت می‌شوند.
+- **پیامد تصمیم:** `alterId != 0` قابل honor نیست و باید رد شود؛ cipher `none`
+  هم اگر به builder برسد به AUTO تبدیل می‌شود، پس هر دو در import با reason
+  مستقل رد می‌شوند.
+- **کلید SS2022:** `proxy/shadowsocks_2022/kdf.go` (`ParseKey`/`ParsePSKList`)
+  و `NewClient` هر بخش `:`-جدا‌شده را با `base64.StdEncoding` یا raw و طول دقیق
+  ۱۶/۳۲ بایت می‌سنجند و chacha را فقط تک‌key می‌پذیرند؛ این بررسی در ساخت
+  handler است، نه در `LoadJSONConfig`. به همین دلیل import و engine همین قاعده
+  را mirror می‌کنند؛ مقایسهٔ ۲۲ حالت با `core.New` واقعی در بازبینی R32 انجام شد.
+- **وضعیت اجرا (۲۰۲۶-۱۲-۰۲):** cell پذیرش loopback `TestShadowsocksVMessPeers`
+  برای SS (AEAD) و VMess یک CONNECT واقعی تا مقصد loopback و ۱ درخواست مقصد را
+  PASS کرد؛ SS2022 فقط تا config load/`core.New`/Start اثبات شده و handshake
+  واقعی آن آزمون نشده است. خروجی عمومی/provider واقعی آزموده نشد.

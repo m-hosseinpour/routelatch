@@ -304,7 +304,7 @@ ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی h3/QUIC همچنان خار�
 بازبینی در R31 ثبت شده‌اند؛ قدم بعدی این batch انتشار اختیاری طبق گیت‌های
 `AGENTS.md` است (push/tag/release در این task انجام نشد).
 
-**Shadowsocks و VMess (R32، ۲۰۲۶-۱۲-۰۲؛ در حال انجام).** این batch یک تصمیم
+**Shadowsocks و VMess (R32، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل دو دور `Ready with findings`).** این batch یک تصمیم
 تازهٔ کاربر است: `ss://` و `vmess://` از لینک، فهرست base64 و v2rayN نوع ۱/۳
 import می‌شوند و روی همان مسیر Xray pin‌شده dial می‌شوند (بدون sidecar). VMess فقط
 با `alterId = 0` و cipher از `{auto, aes-128-gcm, chacha20-poly1305}` پذیرفته
@@ -320,8 +320,14 @@ handler اعمال می‌کند و یک رکورد بد نباید `Start` را
 `pin`/`verify` را نگه می‌دارد و `allowInsecure` را فقط با آن‌ها نادیده می‌گیرد.
 `method` و cipher فیلد typed و بخشی از `DedupeKey`اند (کلید رکوردهای غیر-SS/VMess
 تغییر نمی‌کند) و هر رکورد خراب per-record quarantine می‌شود. UDP این دو پروتکل در
-این batch نیست. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند. checkهای
-قراردادی، acceptance loopback و `-race` پس از پیاده‌سازی اینجا ثبت می‌شوند.
+این batch نیست. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند. **checkها:**
+`gofmt -l internal cmd` تمیز؛ `go vet` با overlay تمیز؛ full overlay suite سبز
+(acceptance ۱۳۰٫۰۸۸s)؛ acceptance آفلاین جدا سبز (۱۳۰٫۰۸۸s)؛ `-race` روی
+imports/engine/pool/probes سبز. بازبینی دور اول `Not ready` (B1: کلید SS2022
+پیش از ساخت handler اعتبارسنجی نمی‌شد و می‌توانست Start را بشکند؛ I1: pin/verify
+در `vmess://` حذف می‌شد) و پس از رفع در `38c6259` دور تأیید `Ready with findings`
+با یک nit (کلید percent-encoded `plugin`) که رفع شد. SS2022 فقط تا
+config/handler/Start اثبات شده و handshake واقعی آن آزمون نشده است.
 
 **کار جاری پیشین (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
 جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
@@ -1184,9 +1190,9 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
 - **انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر می‌دهد و در صورت
   تأیید گیت‌ها minor است. push/tag/release در این task خارج از دامنه است.
 
-### R32 — پشتیبانی Shadowsocks و VMess (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ در حال انجام)
+### R32 — پشتیبانی Shadowsocks و VMess (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ انجام شد؛ بازبینی مستقل دو دور `Ready with findings`)
 
-**وضعیت واحد: در حال انجام.** این task یک تصمیم تازهٔ کاربر است: Shadowsocks و
+**وضعیت واحد: انجام شد.** این task یک تصمیم تازهٔ کاربر است: Shadowsocks و
 VMess از مجموعهٔ unsupported بیرون می‌آیند و روی همان مسیر core-backed
 (`prepareExit` → `buildOutbound`) dial می‌شوند؛ هیچ sidecar یا plugin runtime
 اضافه نمی‌شود. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند.
@@ -1233,17 +1239,41 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   خطای build همان per-record quarantine موجود (`engine_record_rejected`) است.
   مسیر pool همان `ProofAccepted` هسته را دارد و probe انتقالی endpoint TCP را
   می‌سنجد (SS/VMess روی TCP هستند). UDP این دو پروتکل در این batch باز نمی‌شود.
-- **تست/شاهد برنامه‌ریزی‌شده:** جدول‌های inline در `internal/imports` برای هر
-  شکل لینک مثبت و یک negative برای `alterId`، cipher `none`، method ناشناخته،
-  plugin، base64 خراب و فیلد غایب؛ هویت/dedupe؛ `internal/engine/config_flow_test.go`
-  برای بارگذاری و build شدن JSON تولیدشده با core pin‌شده؛ و در صورت امکان یک
-  cell پذیرش loopback با exitهای SS/VMess روی همان fixtureها.
-- **checkهای برنامه‌ریزی‌شده:** `gofmt -l internal cmd`؛ `go vet`؛
-  `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod
-  -mod=readonly -overlay=.build/xray-core/overlay.json -count=1 ./...`؛
-  acceptance آفلاین با همان overlay؛ و `-race` روی
-  `./internal/imports ./internal/engine ./internal/pool ./internal/probes`.
-  آزمون‌های گیت‌شدهٔ شبکهٔ واقعی اجرا نمی‌شوند.
+- **تست/شاهد:** جدول‌های inline در `internal/imports` برای هر شکل لینک مثبت و
+  negative برای `alterId`، cipher `none`، method ناشناخته، plugin (شامل کلید
+  percent-encoded)، کلید SS2022، query غیر-plugin، base64 خراب و فیلد غایب؛
+  هویت/dedupe و pin/verify VMess؛ `internal/engine/config_flow_test.go` برای
+  بارگذاری config و `core.New` با کلید معتبر SS2022 و رد کلید بد؛
+  `TestBadSS2022RecordDoesNotAbortStart` برای تضمین per-record quarantine؛ و
+  `TestShadowsocksVMessPeers` به‌عنوان cell پذیرش loopback واقعی برای هر دو
+  پروتکل (۱ درخواست مقصد و بدنهٔ درست).
+- **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛
+  `GOTOOLCHAIN=local go vet -modfile=.build/xray-core/overlay.mod -mod=readonly
+  -overlay=.build/xray-core/overlay.json ./internal/...` تمیز؛
+  `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod -mod=readonly
+  -overlay=.build/xray-core/overlay.json -count=1 ./...` سبز (acceptance
+  ۱۳۰٫۰۸۸s)؛ acceptance آفلاین جدا با همان overlay سبز (۱۳۰٫۰۸۸s)؛
+  `-race` روی `./internal/imports ./internal/engine ./internal/pool
+  ./internal/probes` سبز. `-race`/suite با overlay اجرا شد چون `./...` بدون
+  overlay به‌خاطر patchهای TUN پیش از این تغییر build نمی‌شود. آزمون گیت‌شدهٔ
+  شبکهٔ واقعی اجرا نشد.
+- **بازبینی مستقل:** دور اول `Not ready` با دو یافته: (B1) کلید SS2022 در
+  import/engine اعتبارسنجی نمی‌شد و core آن را در ساخت handler (پس از config
+  load) اعمال می‌کند، پس یک رکورد بد می‌توانست Start را بشکند؛ (I1) `vmess://`
+  فیلدهای `pinSHA256`/`verifyPeerCertByName` را حذف می‌کرد و pin را از دست
+  می‌داد. رفع در `38c6259`: بررسی exact `ParseKey`/`ParsePSKList`، حفظ/اعتبارسنجی
+  pin/verify و مسیر D18، برچسب protocol در ردهای زودهنگام SS، رد پارامترهای
+  query غیر-plugin، و محدودکردن `shadowsocks_method` به پروفایل SS. دور تأیید
+  همان بازبین `Ready with findings` داد: B1/I1 با core واقعی و Start تأیید شدند
+  و تنها یک nit (کلید percent-encoded `plugin` که `invalid_json` می‌داد) ماند که
+  رفع و با تست پوشش داده شد.
+- **محدودیت/پیامد:** SS2022 فقط تا config load، `core.New` و Start اثبات شده
+  است؛ handshake/dial واقعی SS2022 آزمون نشده (cell پذیرش از AEAD استفاده
+  می‌کند). VMess فقط `raw`/`ws`/`gRPC`؛ SS2022 multi-key برای AES پذیرفته و
+  برای chacha رد می‌شود. رکورد قدیمی با verdict کهنهٔ `unsupported` تا refresh
+  همان status را نگه می‌دارد. `outline=1`/`group=` روی `ss://` هم اکنون
+  `shadowsocks_setting_unsupported` می‌گیرند (تغییر سازگاری عمدی). state schema
+  bump نمی‌خواهد چون دو فیلد additive هستند.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -3540,6 +3570,9 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 دو دور بازبینی و verdict نهایی `Ready` با `v1.13.0` منتشر شد؛ R28 (پاسخ‌گویی tray
 در طول job؛ D56) پیش‌تر با `v1.12.0` و R26 (آلیاس‌های CLI) با `v1.10.0` منتشر
 شده بود. وضعیت انتشار همه در بخش‌های R29/R28/R26 و «کار جاری» آمده است.
+R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
+بازبینی مستقل بسته شدند؛ push/tag/release آن‌ها در دامنهٔ task نبود. کار باز
+تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛

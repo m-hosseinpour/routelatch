@@ -1034,6 +1034,7 @@ func TestShadowsocksLinkRejections(t *testing.T) {
 		{"plugin", "ss://" + method + "@ss.example.com:8388?plugin=obfs-local%3Bobfs%3Dhttp", contract.RecordUnsupported, ReasonShadowsocksPlugin},
 		{"plugin empty", "ss://" + method + "@ss.example.com:8388?plugin=", contract.RecordUnsupported, ReasonShadowsocksPlugin},
 		{"plugin raw semicolon", "ss://" + method + "@ss.example.com:8388?plugin=obfs-local;obfs=http", contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"plugin encoded key", "ss://" + method + "@ss.example.com:8388?%70lugin=obfs-local;obfs=http", contract.RecordUnsupported, ReasonShadowsocksPlugin},
 		{"tls query parameter", "ss://" + method + "@ss.example.com:8388?sni=x.example.com&allowInsecure=1", contract.RecordUnsupported, ReasonShadowsocksSetting},
 		{"malformed base64", "ss://not-base64!!", contract.RecordInvalid, ReasonInvalidJSON},
 		{"missing password", "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:")) + "@ss.example.com:8388", contract.RecordInvalid, ReasonNoCredential},

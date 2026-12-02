@@ -302,6 +302,12 @@ func queryHasPlugin(rawQuery string) bool {
 		if i := strings.IndexByte(key, '='); i >= 0 {
 			key = key[:i]
 		}
+		// The key itself may be percent-encoded (e.g. %70lugin); decode it
+		// before the comparison so an encoded plugin key still gets the
+		// precise plugin reason instead of invalid_json.
+		if decoded, err := url.PathUnescape(key); err == nil {
+			key = decoded
+		}
 		if strings.EqualFold(key, "plugin") {
 			return true
 		}
