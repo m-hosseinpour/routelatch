@@ -175,6 +175,21 @@ func TestBuildCountsDerivedUnsupported(t *testing.T) {
 	if !Dialable(contract.Record{Protocol: "", Server: "example.com", Port: 443, Status: contract.RecordUnknown}) {
 		t.Fatal("an empty protocol keeps its previous handling (out of scope)")
 	}
+	// REALITY is supported again (decision 2026-12-02): a valid record with an
+	// unknown status is dialable, while the stored unsupported verdict and the
+	// skip-verify guard still win.
+	reality := contract.Record{
+		Protocol: contract.ProtocolVLESS, Server: "example.com", Port: 443,
+		Transport: contract.TransportRaw, Security: contract.SecurityReality,
+		Status: contract.RecordUnknown,
+	}
+	if !Dialable(reality) {
+		t.Fatal("an unknown REALITY record must be dialable")
+	}
+	reality.Status = contract.RecordUnsupported
+	if Dialable(reality) {
+		t.Fatal("a stored unsupported REALITY record must not be dialable")
+	}
 }
 
 // TestEffectiveStatusDerivesStoredGeckoWithoutObfsPassword covers the stored

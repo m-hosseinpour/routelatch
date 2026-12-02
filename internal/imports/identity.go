@@ -101,6 +101,9 @@ func DedupeKey(r contract.Record) string {
 		field("alpn", strings.Join(alpn, "\x1f"))
 	}
 	field("fingerprint", r.Fingerprint)
+	field("public_key", r.PublicKey)
+	field("short_id", strings.ToLower(r.ShortID))
+	field("spider_x", r.SpiderX)
 	field("flow", r.Flow)
 	field("path", r.Path)
 	field("host", strings.ToLower(r.Host))

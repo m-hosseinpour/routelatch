@@ -28,7 +28,9 @@ const (
 	ReasonUnsupportedProtocol  = contract.ReasonProtocolUnsupported
 	ReasonUnsupportedTransport = "transport_unsupported"
 	ReasonUnsupportedSecurity  = "security_unsupported"
-	ReasonRealityUnverified    = "reality_not_verified"
+	ReasonInvalidRealityKey    = "invalid_reality_public_key"
+	ReasonInvalidRealityShort  = "invalid_reality_short_id"
+	ReasonRealityALPN          = "reality_alpn_unsupported"
 	ReasonHTTPExitUnverified   = contract.ReasonHTTPExitNotVerified
 	ReasonUnknownExtraKey      = "xhttp_extra_key_rejected"
 	ReasonInvalidExtra         = "xhttp_extra_invalid"
@@ -425,8 +427,14 @@ func reasonText(reason string) string {
 	switch reason {
 	case contract.ReasonInsecureTLSRemoved:
 		return "TLS verification is disabled; replace the link with a valid certificate or a pinnedPeerCertSha256 link"
-	case ReasonRealityUnverified:
-		return "REALITY is not verified in this build; the record is kept for reporting only"
+	case ReasonInvalidRealityKey:
+		return "REALITY public key must be a base64url-encoded 32-byte value"
+	case ReasonInvalidRealityShort:
+		return "REALITY shortId must be at most 16 hex characters"
+	case ReasonRealityALPN:
+		return "REALITY does not accept an explicit alpn; remove the alpn parameter"
+	case ReasonInvalidFingerprint:
+		return "fingerprint is not a uTLS value accepted by the pinned core"
 	case ReasonHTTPExitUnverified:
 		return "HTTP CONNECT exits are not verified in this build; use VLESS, Trojan or SOCKS5"
 	case ReasonECHUnsupported:

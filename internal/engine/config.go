@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/netip"
 	"strings"
 
 	"github.com/xtls/xray-core/common/geodata"
 	"github.com/xtls/xray-core/common/uuid"
+	xraytls "github.com/xtls/xray-core/transport/internet/tls"
 
 	"routelatch/internal/contract"
 )
@@ -55,12 +58,21 @@ type coreOutbound struct {
 }
 
 type streamSettings struct {
-	Network  string         `json:"network"`
-	Security string         `json:"security,omitempty"`
-	TLS      *tlsSettings   `json:"tlsSettings,omitempty"`
-	WS       *wsSettings    `json:"wsSettings,omitempty"`
-	GRPC     *grpcSettings  `json:"grpcSettings,omitempty"`
-	XHTTP    map[string]any `json:"xhttpSettings,omitempty"`
+	Network  string           `json:"network"`
+	Security string           `json:"security,omitempty"`
+	TLS      *tlsSettings     `json:"tlsSettings,omitempty"`
+	Reality  *realitySettings `json:"realitySettings,omitempty"`
+	WS       *wsSettings      `json:"wsSettings,omitempty"`
+	GRPC     *grpcSettings    `json:"grpcSettings,omitempty"`
+	XHTTP    map[string]any   `json:"xhttpSettings,omitempty"`
+}
+
+type realitySettings struct {
+	ServerName  string `json:"serverName,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	PublicKey   string `json:"publicKey,omitempty"`
+	ShortID     string `json:"shortId,omitempty"`
+	SpiderX     string `json:"spiderX,omitempty"`
 }
 
 type tlsSettings struct {
@@ -247,7 +259,8 @@ func validateRecord(rec contract.Record) error {
 		}
 	}
 
-	if rec.Transport == contract.TransportTLS && rec.Security != contract.SecurityTLS {
+	if rec.Transport == contract.TransportTLS && rec.Security != contract.SecurityTLS &&
+		rec.Security != contract.SecurityReality {
 		return &contract.Failure{
 			Kind:    contract.Unsupported,
 			Path:    contract.PathLocal,
@@ -261,7 +274,8 @@ func validateRecord(rec contract.Record) error {
 	// the engine, not a malformed record, so it is Unsupported rather than a
 	// record-validation error. Loopback, private and non-public domains remain
 	// usable, which is what the loopback tests exercise.
-	if rec.Protocol != contract.ProtocolSOCKS5 && rec.Security != contract.SecurityTLS && publicServer(rec.Server) {
+	if rec.Protocol != contract.ProtocolSOCKS5 && rec.Security != contract.SecurityTLS &&
+		rec.Security != contract.SecurityReality && publicServer(rec.Server) {
 		return &contract.Failure{
 			Kind:    contract.Unsupported,
 			Path:    contract.PathLocal,
@@ -282,11 +296,32 @@ func validateRecord(rec contract.Record) error {
 		}
 	case contract.SecurityTLS:
 	case contract.SecurityReality:
-		return &contract.Failure{
-			Kind:    contract.Unsupported,
-			Path:    contract.PathLocal,
-			Op:      "engine.record",
-			Message: "REALITY is outside v1",
+		if rec.Transport != contract.TransportRaw && rec.Transport != contract.TransportGRPC &&
+			rec.Transport != contract.TransportXHTTP {
+			return &contract.Failure{
+				Kind:    contract.Unsupported,
+				Path:    contract.PathLocal,
+				Op:      "engine.record",
+				Message: "REALITY supports only the raw, gRPC or XHTTP transport",
+			}
+		}
+		if len(rec.ALPN) > 0 {
+			return invalidRecord("REALITY does not accept an explicit ALPN")
+		}
+		if rec.PinnedPeerCertSHA256 != "" || rec.VerifyPeerCertByName != "" {
+			return invalidRecord("REALITY does not accept certificate pinning or name verification")
+		}
+		if !validRealityPublicKey(rec.PublicKey) {
+			return invalidRecord("REALITY public key is not a base64url-encoded 32-byte value")
+		}
+		if !validRealityShortID(rec.ShortID) {
+			return invalidRecord("REALITY short id is not at most 16 hex characters")
+		}
+		if rec.SpiderX != "" && !strings.HasPrefix(rec.SpiderX, "/") {
+			return invalidRecord("REALITY spiderX must be an absolute path")
+		}
+		if rec.Fingerprint != "" && !validRealityFingerprint(rec.Fingerprint) {
+			return invalidRecord("REALITY fingerprint is not accepted by the pinned core")
 		}
 	default:
 		return &contract.Failure{
@@ -428,6 +463,15 @@ func buildOutbound(rec contract.Record) (*coreOutbound, error) {
 			Fingerprint:          rec.Fingerprint,
 			PinnedPeerCertSHA256: rec.PinnedPeerCertSHA256,
 			VerifyPeerCertByName: rec.VerifyPeerCertByName,
+		}
+	case contract.SecurityReality:
+		ss.Security = "reality"
+		ss.Reality = &realitySettings{
+			ServerName:  rec.SNI,
+			Fingerprint: rec.Fingerprint,
+			PublicKey:   rec.PublicKey,
+			ShortID:     rec.ShortID,
+			SpiderX:     rec.SpiderX,
 		}
 	}
 	ob.Stream = ss
@@ -586,6 +630,44 @@ func validSHA256(value string) bool {
 		}
 	}
 	return true
+}
+
+// validRealityPublicKey mirrors the pinned core's REALITY client check:
+// base64url (unpadded) text that decodes to a 32-byte X25519 public key.
+func validRealityPublicKey(value string) bool {
+	if value == "" {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	return err == nil && len(raw) == 32
+}
+
+// validRealityShortID mirrors the pinned core: an optional even-length hex
+// string of at most 16 characters (8 bytes).
+func validRealityShortID(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) > 16 || len(value)%2 != 0 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+// validRealityFingerprint uses the pinned core's own uTLS table; REALITY
+// refuses the two non-uTLS presets. An empty value lets the core use its
+// Chrome default.
+func validRealityFingerprint(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return true
+	}
+	switch value {
+	case "unsafe", "hellogolang":
+		return false
+	}
+	return xraytls.GetFingerprint(value) != nil
 }
 
 // validUserID uses the pinned core's own parser, so accepted forms (dashed

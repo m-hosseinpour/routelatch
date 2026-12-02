@@ -105,6 +105,10 @@ skip-verify با دلیل `insecure_tls_removed` در `unsupported` می‌ما�
 - import فقط allow-list می‌سازد؛ root routing/dns/env/api/inbounds، script، مسیر فایل
   محلی و outbound dependency ناشناس دور ریخته یا رکورد رد می‌شود. XHTTP extra فقط
   به‌عنوان دادهٔ allow-listed می‌ماند. موفقیت config builder شاهد sandbox نیست.
+  REALITY (تصمیم ۲۰۲۶-۱۲-۰۲) برای VLESS/Trojan روی `raw`/`gRPC`/`XHTTP` از همین
+  allow-list است و فقط `pbk`/`sid`/`spx` و `fp`/`sni` را می‌آورد؛ ECH، mux،
+  routing/DNS و تنظیمات سیستم همچنان پذیرفته نمی‌شوند و `allowInsecure`/pin با
+  REALITY رد می‌شود.
 - refresh فقط با فرمان صریح؛ fetch محدود (۴MiB، ۳ redirect، ۳۰s) و commit اتمیک.
   خطای refresh/HTML/صفر رکورد، pool سالم قبلی را پاک نمی‌کند.
 - سلامت: در targeted/all-proxy با target پیکربندی‌شده (پیش‌فرض مستند D41 یا انتخاب

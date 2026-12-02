@@ -65,6 +65,12 @@ type exitSpec struct {
 	Path        string   `json:"path,omitempty"`         // wsSettings/xhttpSettings.path
 	GRPCService string   `json:"grpc_service,omitempty"` // grpcSettings.serviceName
 	ALPN        []string `json:"alpn,omitempty"`         // tlsSettings.alpn
+	// REALITY server settings. They are used instead of TLS files: the
+	// inbound terminates REALITY and uses Dest as its cover target.
+	RealityDest       string   `json:"reality_dest,omitempty"`
+	RealityServerName string   `json:"reality_server_name,omitempty"`
+	RealityPrivateKey string   `json:"reality_private_key,omitempty"`
+	RealityShortIDs   []string `json:"reality_short_ids,omitempty"`
 }
 
 func (s exitSpec) config() []byte {
@@ -110,6 +116,21 @@ func (s exitSpec) config() []byte {
 		}
 		stream["security"] = "tls"
 		stream["tlsSettings"] = tls
+	}
+	if s.RealityPrivateKey != "" {
+		// A REALITY inbound steals its cover certificate from Dest; the client
+		// authenticates with the matching public key instead of a CA.
+		shortIDs := make([]any, len(s.RealityShortIDs))
+		for i, id := range s.RealityShortIDs {
+			shortIDs[i] = id
+		}
+		stream["security"] = "reality"
+		stream["realitySettings"] = map[string]any{
+			"dest":        s.RealityDest,
+			"serverNames": []any{s.RealityServerName},
+			"privateKey":  s.RealityPrivateKey,
+			"shortIds":    shortIDs,
+		}
 	}
 	switch s.Protocol {
 	case "vless":

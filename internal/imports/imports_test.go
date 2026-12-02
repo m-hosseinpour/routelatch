@@ -18,6 +18,10 @@ import (
 
 const testUUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
 
+// realityTestKey is a 32-byte base64url value; the pinned core only decodes it,
+// it is not a real key.
+var realityTestKey = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+
 func fixedNow() time.Time { return time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC) }
 
 func newTestImporter() *Importer { return NewImporterWithClock(fixedNow) }
@@ -135,24 +139,59 @@ func TestDedupeKeyIdentity(t *testing.T) {
 
 func TestUnsupportedKindsRejectedWithReason(t *testing.T) {
 	im := newTestImporter()
-	payload := "vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9\nvless://" + testUUID + "@example.com:443?security=reality&pbk=abc&sid=def"
+	payload := "vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9"
 	recs, err := im.Import(context.Background(), testSource(contract.SourceFile, "f"), []byte(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(recs) != 2 {
+	if len(recs) != 1 {
 		t.Fatalf("records=%d", len(recs))
 	}
-	for i, r := range recs {
-		if r.Status != contract.RecordUnsupported {
-			t.Fatalf("record %d status=%s", i, r.Status)
-		}
-		if r.StatusReason == "" {
-			t.Fatalf("record %d has no reason", i)
-		}
+	if recs[0].Status != contract.RecordUnsupported || recs[0].StatusReason != ReasonUnsupportedProtocol {
+		t.Fatalf("vmess: status=%s reason=%s", recs[0].Status, recs[0].StatusReason)
 	}
-	if recs[1].StatusReason != ReasonRealityUnverified {
-		t.Fatalf("reality reason=%s", recs[1].StatusReason)
+}
+
+// TestRealityLinkRejections pins the malformed REALITY combinations that must
+// not reach the engine. The accepted shape lives in
+// TestRealityLinkAcceptedWithFields (link_reasons_test.go).
+func TestRealityLinkRejections(t *testing.T) {
+	im := newTestImporter()
+	base := "vless://" + testUUID + "@example.com:443?security=reality&fp=chrome&sni=www.example.com&pbk=" + realityTestKey + "&sid=ab12&spx=%2Fprobe"
+	cases := []struct {
+		name   string
+		link   string
+		status contract.RecordStatus
+		reason string
+	}{
+		{"missing public key", strings.Replace(base, "&pbk="+realityTestKey, "", 1), contract.RecordInvalid, ReasonInvalidRealityKey},
+		{"non-base64 public key", strings.Replace(base, "pbk="+realityTestKey, "pbk=abc", 1), contract.RecordInvalid, ReasonInvalidRealityKey},
+		{"padded public key", strings.Replace(base, "pbk="+realityTestKey, "pbk="+realityTestKey+"%3D", 1), contract.RecordInvalid, ReasonInvalidRealityKey},
+		{"short id not hex", strings.Replace(base, "sid=ab12", "sid=xyz", 1), contract.RecordInvalid, ReasonInvalidRealityShort},
+		{"short id odd length", strings.Replace(base, "sid=ab12", "sid=abc", 1), contract.RecordInvalid, ReasonInvalidRealityShort},
+		{"short id too long", strings.Replace(base, "sid=ab12", "sid=00112233445566778899", 1), contract.RecordInvalid, ReasonInvalidRealityShort},
+		{"spiderX relative", strings.Replace(base, "spx=%2Fprobe", "spx=probe", 1), contract.RecordInvalid, ReasonInvalidPath},
+		{"unsupported fingerprint", strings.Replace(base, "fp=chrome", "fp=unsafe", 1), contract.RecordInvalid, ReasonInvalidFingerprint},
+		{"unknown fingerprint", strings.Replace(base, "fp=chrome", "fp=not-a-utls-name", 1), contract.RecordInvalid, ReasonInvalidFingerprint},
+		{"websocket transport", base + "&type=ws", contract.RecordUnsupported, ReasonUnsupportedTransport},
+		{"tls transport alias", base + "&type=tls", contract.RecordUnsupported, ReasonUnsupportedTransport},
+		{"certificate pin", base + "&pinSHA256=" + strings.Repeat("ab", 32), contract.RecordInvalid, ReasonInvalidPin},
+		{"verify name", base + "&verifyPeerCertByName=example.com", contract.RecordInvalid, ReasonInvalidVerifyName},
+		{"explicit alpn", base + "&alpn=h2", contract.RecordInvalid, ReasonRealityALPN},
+		{"allow insecure", base + "&allowInsecure=1", contract.RecordUnsupported, contract.ReasonInsecureTLSRemoved},
+	}
+	for _, tc := range cases {
+		recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
+		if err != nil {
+			t.Fatalf("%s: import: %v", tc.name, err)
+		}
+		if len(recs) != 1 {
+			t.Fatalf("%s: records=%d", tc.name, len(recs))
+		}
+		if recs[0].Status != tc.status || recs[0].StatusReason != tc.reason {
+			t.Fatalf("%s: status=%s reason=%s, want %s/%s",
+				tc.name, recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
+		}
 	}
 }
 
@@ -376,7 +415,8 @@ func TestV2rayNMaliciousFixtures(t *testing.T) {
 		{"oversized value", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","remarks":"` + strings.Repeat("x", maxJSONStringBytes+1) + `"}`, contract.RecordInvalid, ReasonValueTooLong},
 		{"deep", deepItem(), contract.RecordInvalid, ReasonRecordTooDeep},
 		{"insecure", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"tls","allowInsecure":"true"}`, contract.RecordUnsupported, contract.ReasonInsecureTLSRemoved},
-		{"reality", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"reality","publicKey":"x","shortId":"y"}`, contract.RecordUnsupported, ReasonRealityUnverified},
+		{"reality missing key", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"reality","publicKey":"x","shortId":"y"}`, contract.RecordInvalid, ReasonInvalidRealityKey},
+		{"reality ws transport", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"reality","network":"ws","realitySettings":{"publicKey":"` + realityTestKey + `","shortId":"ab","fingerprint":"chrome"}}`, contract.RecordUnsupported, ReasonUnsupportedTransport},
 		{"mux dropped", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","mux":{"enabled":true}}`, contract.RecordUnknown, ""},
 		{"pinned insecure accepted", `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"tls","allowInsecure":"true","pinnedPeerCertSha256":"` + pin + `"}`, contract.RecordUnknown, ""},
 	}
@@ -394,6 +434,30 @@ func TestV2rayNMaliciousFixtures(t *testing.T) {
 	appConfig := `{"routing":{"rules":[]},"inbounds":[],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"a.example.com","port":443,"users":[{"id":"` + testUUID + `"}]}]}}]}`
 	if _, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte(appConfig)); err == nil {
 		t.Fatal("application configuration must be refused")
+	}
+}
+
+// TestV2rayNRealityAccepted covers the v2rayN profile shape: the reality
+// handshake fields sit beside streamSecurity and the record is dialable.
+func TestV2rayNRealityAccepted(t *testing.T) {
+	im := newTestImporter()
+	item := `{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID + `","streamSecurity":"reality","network":"tcp","sni":"www.example.com","fingerprint":"chrome","publicKey":"` + realityTestKey + `","shortId":"ab12","spiderX":"/probe"}`
+	recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte("["+item+"]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("records=%d", len(recs))
+	}
+	r := recs[0]
+	if r.Status != contract.RecordUnknown || r.StatusReason != "" {
+		t.Fatalf("status=%s reason=%s", r.Status, r.StatusReason)
+	}
+	if r.Protocol != contract.ProtocolVLESS || r.Security != contract.SecurityReality ||
+		r.Transport != contract.TransportRaw || r.SNI != "www.example.com" ||
+		r.Fingerprint != "chrome" || r.PublicKey != realityTestKey ||
+		r.ShortID != "ab12" || r.SpiderX != "/probe" {
+		t.Fatalf("reality fields: %+v", r)
 	}
 }
 

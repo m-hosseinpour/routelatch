@@ -264,7 +264,7 @@ TLS/HTTP (TCP) یا QUIC v1/v2/draft29 (UDP، sniff در engine) می‌توان
 | کلاس | معنا | منابع v1 | چه چیزی ثابت می‌شود |
 | --- | --- | --- | --- |
 | `ProofConfirmed` | reply خود خروجی موفقیت را گزارش کرد (پس از connect، در خروجی سازگار) | SOCKS5/HTTP CONNECT که reply را خودمان parse می‌کنیم (HTTP پس از گیت R-2) | «خروجی موفقیت را گزارش کرد» — assertion خروجی، نه تأیید مستقل |
-| `ProofAccepted` | خروجی درخواست را پذیرفت و stream قابل‌استفاده داد؛ پروتکل ack مقصد ندارد | VLESS/Trojan در هستهٔ pin‌شده | فقط «dispatch پذیرفته شد»؛ نه دسترسی مقصد |
+| `ProofAccepted` | خروجی درخواست را پذیرفت و stream قابل‌استفاده داد؛ پروتکل ack مقصد ندارد | VLESS/Trojan (از جمله REALITY) در هستهٔ pin‌شده | فقط «dispatch پذیرفته شد»؛ نه دسترسی مقصد |
 
 **مسیر پیاده‌سازی هر کلاس:** خروجی‌های `socks5`/`http` را adapter کوچک خارج از هسته
 dial می‌کند، چون هسته هیچ رویداد مثبتی نمی‌دهد؛ همین adapter کلاس `ProofConfirmed` را
@@ -1148,17 +1148,30 @@ loopback/private/غیرعمومی مجاز می‌مانند. نتیجه در st
 رکورد فقط از allow-list ساخته می‌شود؛ کانفیگ خام هرگز اجرا نمی‌شود.
 
 **پذیرفته:** پروتکل `vless`/`trojan`/`socks5`؛ transport `raw`/`tls`/`ws`/`grpc`/`xhttp`؛
-security `none`/`tls`؛ آدرس، پورت، UUID/password، `sni`, `alpn`, `fingerprint`, `flow`،
-مسیر/Host برای ws/xhttp، `serviceName` برای gRPC، `pinnedPeerCertSha256`،
-`verifyPeerCertByName`، و `extra` XHTTP با allow-list زیر.
-`http` و `reality` شناخته می‌شوند ولی به‌صورت `unsupported` وارد می‌شوند (نه حذف
-بی‌صدا)؛ `reality` خارج از v1 است و پشتیبانی نمی‌شود (`ReasonRealityUnverified`).
+security `none`/`tls`/`reality`؛ آدرس، پورت، UUID/password، `sni`, `alpn`,
+`fingerprint`, `flow`، مسیر/Host برای ws/xhttp، `serviceName` برای gRPC،
+`pinnedPeerCertSha256`، `verifyPeerCertByName`، و `extra` XHTTP با allow-list زیر.
+`http` شناخته می‌شود ولی به‌صورت `unsupported` وارد می‌شود (نه حذف بی‌صدا).
 هر `http://`/`https://` با دلیل
 `StatusReason = http_exit_not_verified` و هر scheme ناشناس با
 `StatusReason = protocol_unsupported` ذخیره می‌شود؛ import هرگز رکورد `unknown` برای
 این پروتکل‌ها نمی‌سازد. هر رکورد قدیمی/دست‌ویرایش‌شده‌ای با این پروتکل‌ها، مستقل از
 status ذخیره‌شده (به‌جز `invalid`)، در view مشتق می‌شود (§۵.۳) و state آن بازنویسی
 نمی‌شود.
+
+**REALITY (تصمیم ۲۰۲۶-۱۲-۰۲):** برای outboundهای core-backed `vless`/`trojan` روی
+transportهای `raw` (tcp)، `gRPC` و `XHTTP` پذیرفته می‌شود — همان سه‌تایی که هستهٔ
+pin‌شده در `security: "reality"` می‌پذیرد. `pbk`/`publicKey` باید base64url بدون
+padding و دقیقاً ۳۲ بایت باشد (`invalid_reality_public_key`)؛ `sid`/`shortId` باید
+حداکثر ۱۶ کاراکتر hex و می‌تواند خالی باشد (`invalid_reality_short_id`)؛ `spx` اگر
+بیاید باید با `/` شروع شود و پیش‌فرض مؤثر هسته `/` است؛ `fp`/`fingerprint` باید از
+جدول uTLS همان هسته باشد و `unsafe`/`hellogolang` رد می‌شوند
+(`invalid_fingerprint`). ترکیب REALITY با transport `ws` یا alias `tls`، pin/name،
+ALPN صریح و `allowInsecure` پذیرفته نمی‌شود (`transport_unsupported`/`invalid_pin`/
+`reality_alpn_unsupported`/`insecure_tls_removed`). engine فقط
+`streamSettings.realitySettings` را از فیلدهای typed می‌سازد و هیچ fallback به
+plaintext یا `tlsSettings` ندارد؛ مسیر build/dial در `internal/engine/config.go`
+است.
 
 **حذف‌شده و شمارش‌شده (بدون اجرا):** کلیدهای ریشه‌ای `routing`, `dns`, `api`, `env`,
 `inbounds`, `observatory`, `policy`, `stats`, `reverse`, `fakedns`, `log`؛ `mux` (v1
@@ -1217,6 +1230,10 @@ sidecar «unverified» می‌ماند و هرگز به‌عنوان checked ی�
   گواهی/نام پذیرفته می‌شود و هیچ رکورد دیگری را تحت تأثیر قرار نمی‌دهد.
 - بازگرداندن مسیر رضایت فقط زمانی مجاز است که یک استثنای محدود، قابل‌مشاهده و
   قابل‌لغو واقعاً قابل پیاده‌سازی باشد؛ آن زمان نیازمند قرارداد جدید است (R-14).
+- REALITY گواهی مقصد را pin نمی‌کند و مسیر آن `allowInsecure` نیست؛ ترکیب REALITY
+  با `pinnedPeerCertSha256`/`verifyPeerCertByName` یا `allowInsecure` رد می‌شود و
+  هیچ fallback به TLS یا plaintext ندارد. قواعد D18 برای بقیهٔ امنیت‌ها بدون تغییر
+  است.
 
 ### ۵.۶ محدودیت fetch اشتراک
 
@@ -1249,8 +1266,9 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
   TUIC=8, WireGuard=9, HTTP=10`). پروفایل‌ها در `guiNDB.db` (SQLite) و تنظیمات اپ در
   `guiNConfig.json` هستند.
 - **v1 می‌پذیرد:** فایل متنی لینک‌های share (یک در هر خط، یا blob base64) و خروجی
-  export خود v2rayN. VLESS/Trojan/SOCKS5 نگاشت می‌شوند؛ HTTP/REALITY و بقیهٔ انواع
-  `unsupported` می‌شوند (`reality` خارج از v1 است).
+  export خود v2rayN. VLESS/Trojan/SOCKS5 نگاشت می‌شوند؛ REALITY برای
+  VLESS/Trojan با فیلدهای `pbk`/`sid`/`spx` و `security=reality` نگاشت می‌شود
+  (تصمیم ۲۰۲۶-۱۲-۰۲). HTTP و بقیهٔ انواع `unsupported` می‌شوند.
 - **v1 نمی‌پذیرد:** `guiNDB.db` (نیازمند driver جدید) و `guiNConfig.json` (تنظیمات اپ:
   inbound/routing/TUN و ...). پیام: «لینک‌ها را export کن»؛ exit `7`. هیچ driver یا
   خواندن SQLite اضافه نمی‌شود.
@@ -1269,7 +1287,7 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
 
 | نوع | چه می‌سنجد | triggerهای مجاز |
 | --- | --- | --- |
-| `transport` | فقط endpoint خروجی: TCP و در صورت نیاز TLS/pin؛ برای پروتکل sidecar (hysteria2) اجرا نمی‌شود چون endpoint آن QUIC/UDP است | startup، rotation، rerank، manual، after-failure |
+| `transport` | فقط endpoint خروجی: TCP و در صورت نیاز TLS/pin؛ برای REALITY فقط TCP endpoint (بدون ادعای handshake یا هویت REALITY)؛ برای پروتکل sidecar (hysteria2) اجرا نمی‌شود چون endpoint آن QUIC/UDP است | startup، rotation، rerank، manual، after-failure |
 | `egress` | dial از exit به هدف پیکربندی‌شده + اولین بایت (یا برای `tls://` یک handshake کامل)؛ شاهد صادق sidecar | manual (scan هم user-initiated است و از همین trigger استفاده می‌کند)، rerank، rotation (اگر هدف تعریف شده) |
 | `direct_tcp` | اتصال مستقیم به مقصد، بدون بایت برنامه | failure (تشخیص)، manual |
 | `direct_tls` | TLS مستقیم با SNI و verification کامل | failure (تشخیص)، manual |
@@ -2705,7 +2723,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-10 | خرابی auth خروجی VLESS/Trojan از شکست مقصد قابل تفکیک نیست؛ رکورد cooling نمی‌شود | انتخاب دستی/rerank با شاهد بایت؛ در milestone بعد شاید handshake adapter اختصاصی |
 | R-11 | `ProofConfirmed` تنها assertion خروجی است؛ سرور early-reply (از جمله SOCKS خود Xray) همان reply را پیش از connect می‌دهد و کلاینت تشخیص نمی‌دهد | برچسب «exit reported success» + حذف رکورد مشکوک؛ تأیید مستقل ممکن نیست |
 | R-12 | هستهٔ pin‌شده `allowInsecure` را حذف کرده؛ رکورد skip-verify همیشه `unsupported` با `insecure_tls_removed` است | تنها pin/name معتبر پذیرفته می‌شود؛ بازگشت رضایت نیازمند R-14 |
-| R-13 | REALITY/ECH خارج از v1 است و پشتیبانی نمی‌شود: import آن را `unsupported`/`ReasonRealityUnverified` می‌کند (`internal/imports/record.go:178-179`) و engine با «REALITY is outside v1» رد می‌کند (`internal/engine/config.go:284-289`)؛ فیلدهای آن در مدل مانده‌اند ولی مسیر build/dial عمداً وجود ندارد | تصمیم/milestone تازه لازم است؛ کار باز v1 نیست |
+| R-13 | REALITY از تصمیم ۲۰۲۶-۱۲-۰۲ (R31) برای VLESS/Trojan روی `raw`/`gRPC`/`XHTTP` پشتیبانی می‌شود: import فیلدهای pbk/sid/spx/fp/sni را می‌سازد، engine `streamSettings.realitySettings` را می‌سازد و probe/pool آن را dialable می‌دانند. ECH همچنان خارج از محصول است و مسیر REALITY هیچ fallback به TLS/plaintext یا pin/`allowInsecure` ندارد | R31 و تست‌های `internal/imports`/`internal/engine`؛ cell محلی `TestRealityPeer` در acceptance |
 | R-14 | مسیر رضایت/استثنای TLS ناامن در v1 حذف شده است | فقط با استثنای محدود، قابل‌مشاهده و قابل‌لغو که واقعاً بتواند رکورد را قابل dial کند؛ قرارداد جدید لازم است |
 | R-15 | failover پیش از بایت اول CONNECT فقط ۳ exit و ۶۴KiB را پوشش می‌دهد و زمان‌دار نیست: مقصدی که عمداً ساکت می‌ماند نامتعهد می‌ماند و بایت‌های دیررس همچنان replay می‌شوند؛ مقصدی که روی همهٔ exitها پیش از بایت اول می‌بندد می‌تواند همه را cooling کند؛ replay از دید کلاینت حداکثر یک‌بار است، نه لزوماً از دید مقصد | سقف‌ها تصمیم مهندسی‌اند و با شواهد جدید بازبینی می‌شوند؛ درمان اصلی خرابی ۴۰–۵۰٪ exit، pool سالم‌تر است، نه retry نامحدود |
 | R-16 | tray پیش‌فرض به StatusNotifier host وابسته است؛ GNOME بدون extension و SSH/بدون display آن را ندارند و `run` پیش‌فرض در این محیط‌ها fail می‌شود | `--headless` یا سرویس opt-in؛ fallback بی‌صدا عمداً وجود ندارد (D26) |
@@ -2729,7 +2747,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-34 | در targeted، UDP مقصد غیرتأییدشده عمداً مستقیم است (همان رفتار TCP)؛ بنابراین WebRTC/QUIC به IP یا دامنهٔ بدون قانون مستقیم می‌رود. برای عبور از pool باید قانون IP/CIDR اضافه شود یا mode برابر all-proxy باشد؛ این یک انتخاب صریح D42/D44 است، نه نشت پنهان | warning ثابت `udp_unapproved_direct` در targeted با `on-*`؛ docs |
 | R-35 | transportهای UDP هزینه/محدودیت دارند: VLESS/Trojan روی TCP (HOL و setup RTT)، XUDP برای غیر53/443، Vision/UDP-443 فقط با `xtls-rprx-vision-udp443`، hysteria2 با loss burst و وابستگی به sidecar، SOCKS5 با relay وابسته به deployment؛ datagram بزرگ‌تر از سقف payload (۱۴۷۲ IPv4/۱۴۵۲ IPv6 با MTU 1500) در `on-fallback` direct و در `on-block` drop می‌شود (اگر direct هم نپذیرد drop) و IPv6 UDP از خروجی واقعی هنوز آزمون‌نشده است | R16-J-5 (خروجی واقعی و hysteria2 QUIC)؛ اگر طرف مقابل/direct پشتیبانی نکند drop؛ fallback با warning؛ محدودیت در docs |
 | R-36 | UDP host-wide است (بدون per-app/per-UID)؛ سقف flow/صف/idle قابل‌تنظیم نیست و یک برنامهٔ محلی می‌تواند منابع را مصرف کند. R16-J-3 سقف TUN-side را اعمال کرد (۱۰۲۴ flow، queue ۶۴، idle ۱۲۰s با reaper و `dropped_caps`)؛ سقف engine جدا می‌ماند. پنجرهٔ fail-open restart سرویس TUN با UDP هم دیده می‌شود و kill-switch دائمی وجود ندارد | R-24/R-25 و §۱۱.۸؛ اعمال caps در J-3 و soak/acceptance در R16-J-6 انجام شد (بدون RSS sampler؛ سقف bounded + بازگشت goroutine) |
-| R-37 | استثنای XUDP/mux فقط برای مسیر UDP pilot است؛ mux/XHTTP/h3/REALITY/ECH و TCP transport همچنان پشتیبانی نمی‌شوند. تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (و DNS) با patch J-3 رفع شد و اولین datagram در ~۰٫۷ms عبور کرد | تصمیم D42/D44؛ رفع در R16-J-3 انجام و runtime-verified شد؛ sniff TCP/TLS/HTTP بدون رگرسیون آزموده شد |
+| R-37 | استثنای XUDP/mux فقط برای مسیر UDP pilot است؛ mux/XHTTP/h3 و ECH همچنان پشتیبانی نمی‌شوند (REALITY از ۲۰۲۶-۱۲-۰۲ جدا و برای TCP پشتیبانی می‌شود). تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (و DNS) با patch J-3 رفع شد و اولین datagram در ~۰٫۷ms عبور کرد | تصمیم D42/D44؛ رفع در R16-J-3 انجام و runtime-verified شد؛ sniff TCP/TLS/HTTP بدون رگرسیون آزموده شد |
 | R-38 | helper قدیمی‌تر از build فعلی UDP را به engine/مسیر direct نمی‌دهد؛ با `on-block`/`on-fallback`/`off`، status باید `blocked` و `tun_udp_mode_mismatch` بماند و `tun setup` دوباره لازم است. برعکس، helper جدید با engine قدیمی هم باید با capability/version check به blocked برسد، نه routed جعلی. نسخهٔ باینری سرویس از `/proc/self/exe` هنگام setup کپی می‌شود و upgrade خودکار نیست | R16-J-3/§۱۱.۲؛ status صادق و warning ثابت؛ تست version skew هر دو جهت؛ هیچ ادعای UDP بدون مسیر واقعی |
 | R-39 | **D43/D44** در `on-fallback` برای UDP غیرDNS، در صورت نبود مسیر pool (pool مرده/exit ناتوان/pin ناتوان/payload بزرگ) direct fallback می‌دهد؛ بنابراین مقصد تأییدشده ممکن است IP واقعی را ببیند. در `on-block` همان موارد drop می‌شوند (fail-closed) و در `off` UDP از ابتدا direct است. این استثنا با `udp_direct_fallback`/`udp_blocked` و reason ثابت دیده می‌شود؛ TCP fail-closed است؛ fallback به exit دیگر یا fallback بی‌صدا مجاز نیست | تصمیم D43/D44 و §۱۱.۳–۱۱.۴؛ acceptance 7/18/20؛ docs/status این پیامد را صریح نشان می‌دهند |
 | R-40 | در `on-block`، UDP پس از پذیرش ASSOCIATE هیچ کانال خطای پروتکلی ندارد؛ یک محدودیت فقط timeout در برنامه دیده می‌شود. برای اینکه fail-closed پیش‌فرض «بی‌صدا» نباشد، counters بدون مقصد (`blocked_*`) و warning `udp_blocked` و `tun_udp_blocked` الزام‌اند؛ `0x07` فقط پیش از پذیرش. این با D11 برای TCP (خطای روشن) متفاوت است و مستند می‌شود | §۱۱.۲/§۱۱.۴؛ acceptance 1/7/8؛ docs/status |
@@ -3642,8 +3660,8 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   failover نمی‌شود؛ در `on-fallback` همان flow direct و در `on-block` drop
   می‌شود؛ اگر direct رد کند drop.
 - XUDP/mux **فقط** در همین مسیر UDP و فقط با `on-block`/`on-fallback` مجاز است؛
-  این استثنای محدود D42 است و mux/XHTTP/h3/REALITY/ECH را باز نمی‌کند
-  (R-37). استثنا در import/engine باید قابل‌مشاهده و مستند باشد، نه بی‌صدا.
+  این استثنای محدود D42 است و mux/XHTTP/h3/ECH را باز نمی‌کند (R-37؛ REALITY
+  مسیر TCP جداست). استثنا در import/engine باید قابل‌مشاهده و مستند باشد، نه بی‌صدا.
 - **نمونهٔ واقعی pool (مجاز D42):** حداکثر ۱۰ exit، حداکثر ۳ datagram ساختگی
   (مثلاً STUN binding) به ازای هر exit، timeout ۲ ثانیه، هم‌زمانی ۲، data-dir و
   port اختصاصی، بدون مقصد خصوصی/داخلی و بدون credential/link در evidence.
@@ -3786,7 +3804,7 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
 
 - **خارج از دامنه:** DNS-through-pool/FakeIP/DNS capture (R16-I-1)، per-app/per-UID،
   Android/Windows/GUI، هم‌زمانی TUN با VPN دیگر، حفاظت ECH، mux/XHTTP/h3 عمومی،
-  REALITY، TCP-over-UDP، تغییر DNS سیستم/firewall و kill-switch دائمی.
+  TCP-over-UDP، تغییر DNS سیستم/firewall و kill-switch دائمی.
 - **دروازه‌ها:** (۱) D42/D43 بازبینی و تأیید شدند؛ D44 (سه‌حالت `udp_mode`)
   در ۲۰۲۶-۱۱-۲۹ با پیش‌فرض `on-block` و fallback مستقیم engine-down در
   `on-fallback` تأیید شد و بازبینی مستقل delta آن انجام شد؛ (۲) ECH guard و

@@ -1059,9 +1059,11 @@ desktop-proxy test changes a real desktop setting and is opt-in.
 
 Three different kinds of gap are kept separate:
 
-- **Outside v1 by design, not untested:** REALITY/ECH, mKCP, HTTPUpgrade and
+- **Outside v1 by design, not untested:** ECH, mKCP, HTTPUpgrade and
   general mux are unsupported by the product; the UDP pilot only allows XUDP on
-  its own UDP path. XHTTP over h3/QUIC is still excluded. Windows and GUI are
+  its own UDP path. XHTTP over h3/QUIC is still excluded. REALITY is supported
+  for VLESS/Trojan outbounds over raw, gRPC and XHTTP (decision 2026-12-02), not
+  a gap. Windows and GUI are
   later milestones that need a new decision; UDP is a post-v1 pilot
   (D42/D44/R16-J), implemented at the SOCKS/engine, TUN and transport/exit
   levels and accepted with limits in this source revision (A18/R16-J-6). TUN

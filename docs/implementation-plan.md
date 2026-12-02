@@ -292,7 +292,18 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
+**کار جاری (۲۰۲۶-۱۲-۰۲): پشتیبانی REALITY (R31؛ تصمیم کاربر همان روز).**
+REALITY از فهرست «خارج از v1» خارج شد و برای outboundهای VLESS/Trojan روی
+transportهای `raw`/`gRPC`/`XHTTP` پشتیبانی می‌شود. import فیلدهای `pbk`/`sid`/`spx`
+و `fp`/`sni` را می‌سازد و موارد بدشکل (pbk نامعتبر، fp غیر-uTLS، transport
+ناسازگار، pin/verify، `allowInsecure` و ALPN صریح) را با دلیل دقیق رد می‌کند؛
+engine بلوک `streamSettings.realitySettings` را از رکورد می‌سازد، `DedupeKey` این
+پارامترها را شامل می‌شود، و probe/pool دیگر REALITY را «unverified» نمی‌داند.
+ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی h3/QUIC همچنان خارج‌اند؛ هیچ
+مسیر plaintext، `allowInsecure` یا pin برای REALITY وجود ندارد. checkهای اجراشده
+و نتیجهٔ بازبینی در R31 ثبت می‌شوند.
+
+**کار جاری پیشین (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
 جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
 عمومی است. علت ریشه‌ای: مسیر
 direct برای هر destination یک سوکت connected باز می‌کرد، پس mapping NAT برای
@@ -1086,6 +1097,51 @@ domain/domain_suffix (بدون IP/CIDR)، `udp_mode=on-block`، helper نصب‌
   (commit مستنداتی بعدی، بدون تگ تازه).
 - **قدم بعد:** ندارد؛ بررسی صدا در جلسهٔ واقعی کاربر (خارج از محیط CI) باقی
   است.
+
+### R31 — پشتیبانی REALITY (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ در حال انجام)
+
+**وضعیت واحد: پیاده‌سازی و تست محلی انجام شد؛ بازبینی مستقل و ثبت نهایی
+در حال انجام است.** این task یک تصمیم تازهٔ کاربر است: REALITY از مجموعهٔ
+«خارج از v1» بیرون آمد، ولی ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی
+h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch نیستند.
+
+- **دامنه:** outboundهای core-backed VLESS/Trojan؛ transportهای `raw`، `gRPC` و
+  `XHTTP` (همان سه‌تایی که هستهٔ pin‌شده برای REALITY می‌پذیرد). فیلدهای
+  `pbk`/`sid`/`spx` و `fp`/`sni` از لینک و پروفایل v2rayN به
+  `Record.PublicKey`/`ShortID`/`SpiderX`/`Fingerprint`/`SNI` نگاشت می‌شوند.
+- **دروازه‌های حذف‌شده:** `imports/record.go` و `imports/link.go` دیگر
+  `reality_not_verified` نمی‌سازند؛ `engine/config.go` دیگر «REALITY is outside
+  v1» نمی‌دهد؛ `pool/view.go` و `probes/measure.go` دیگر REALITY را
+  غیرقابل‌dial/غیرقابل‌probe نمی‌دانند. reason کهنه از `imports/sanitize.go`
+  حذف شد.
+- **اعتبارسنجی/امنیت:** pbk باید base64url بدون padding و ۳۲ بایت باشد؛ sid
+  حداکثر ۱۶ کاراکتر hex و می‌تواند خالی باشد؛ `spx` اگر بیاید باید با `/` شروع
+  شود (پیش‌فرض core همان `/` است)؛ fp باید از جدول uTLS همان هستهٔ pin‌شده باشد
+  و `unsafe`/`hellogolang` رد می‌شوند. REALITY با pin/verify، `allowInsecure`،
+  ALPN صریح یا transport `ws`/alias `tls` پذیرفته نمی‌شود؛ هیچ fallback به
+  plaintext/TLS وجود ندارد. `allowInsecure` همان quarantine قبلی را نگه می‌دارد.
+- **هویت:** `DedupeKey` حالا `public_key`، `short_id` (lowercase) و `spider_x`
+  را شامل می‌شود؛ چون برای رکوردهای غیر-REALITY خالی‌اند، کلید آن‌ها تغییر
+  نمی‌کند. دو exit با pbk/sid/spx متفاوت جدا می‌مانند.
+- **engine/سلامت:** خروجی `streamSettings.realitySettings` با
+  `serverName`/`fingerprint`/`publicKey`/`shortId`/`spiderX` و
+  `security: "reality"` ساخته می‌شود؛ مسیر pool همان `ProofAccepted` هسته را
+  دارد و transport probe فقط endpoint TCP را می‌سنجد (بدون ادعای handshake
+  REALITY). هیچ gate handshake/teardown تضعیف نشد.
+- **تست/شاهد:** `internal/imports` برای پذیرش دقیق فیلدها و همهٔ حالت‌های منفی؛
+  `internal/engine/config_flow_test.go` برای بلوک `realitySettings` و پذیرش
+  هستهٔ pin‌شده؛ `internal/pool`/`internal/probes` برای dialable/probeable؛ و
+  cell محلی جدید `TestRealityPeer` در `internal/acceptance` با سرور REALITY
+  loopback (X25519، cover TLS محلی) که CONNECT را دقیقاً یک‌بار به مقصد می‌رساند
+  و با pbk غلط هیچ داده‌ای به مقصد نمی‌فرستد.
+- **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛
+  `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod
+  -mod=readonly -overlay=.build/xray-core/overlay.json -count=1 ./...` و
+  `go test -count=1 -v ./internal/acceptance/` (شامل R31) سبز؛ اجرای بدون
+  overlay فقط به‌خاطر patchهای TUN (پیش از این تغییر) build نمی‌شود.
+- **بازبینی مستقل/انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر
+  می‌دهد و در صورت تأیید گیت‌ها minor است. push/tag/release در این task خارج از
+  دامنه است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -3291,7 +3347,10 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
 **تفکیک محدودیت‌ها (بازبینی و تصمیم کاربر، ۲۰۲۶-۱۱-۲۰؛ به‌روزشده ۲۰۲۶-۱۱-۲۱ و ۲۰۲۶-۱۱-۲۲):** سه حالت زیر از هم جدا می‌شوند و فقط ردیف (ب) «کار باز v1» است؛ گروه ج بخش ۱–۳ انجام شدند؛ TLS-pin عمومی روی یک عضو واقعی اثبات شد (بدون تعمیم) و HTTP CONNECT از exit عمومی در بخش ۲ پوشش داده شد؛ **wire-level replay روی pool واقعی در ۲۰۲۶-۱۱-۲۲ با gate/مقصد تحت کنترل کاربر اثبات شد** (یک مقصد/دو exit، بدون تعمیم؛ رکورد «وضعیت فعلی»). با این روش، عضو باز از گروه ج نمانده است؛ واریانت «exit تحت کنترل» آزموده نشد. این اثبات v1 تازه یا تغییر دامنه نیست.
 
 **الف) خارج از v1 — پشتیبانی نمی‌شود (نه «آزمون‌نشده»):**
-- **REALITY/ECH:** importer امنیت reality را `unsupported`/`ReasonRealityUnverified` برمی‌گرداند (`internal/imports/record.go:178-179`) و engine با پیام «REALITY is outside v1» رد می‌کند (`internal/engine/config.go:284-289`)؛ peer محلی فقط بلوک TLS ساده می‌سازد (`internal/acceptance/exit_test.go:98-113`).
+- **ECH:** خارج از v1 است؛ پارامتر `ech` در مسیر hysteria2 با
+  `ReasonECHUnsupported` رد می‌شود (`internal/imports/link.go`،
+  `internal/imports/sanitize.go`) و H3/XHTTP روی آن باز نمی‌شود. **REALITY از
+  ۲۰۲۶-۱۲-۰۲ پشتیبانی می‌شود (R31) و در این فهرست نیست.**
 - **mKCP:** در allowlist ترنسپورت نیست (`internal/imports/record.go:170-171`، `internal/engine/config.go:239-240`)؛ `kcp` نگاشت نمی‌شود (`record.go:283-288`) و peer generator برای آن panic می‌کند (`exit_test.go:73-97`)؛ UDP/QUIC هم سیاستاً ممنوع است (`docs/requirements.md` بخش «امنیت و موارد خارج از نسخهٔ اول»، `docs/architecture.md §۳`).
 - **HTTPUpgrade:** همان حذف از allowlist (`record.go:170-171,283-288`)؛ سلول peer ندارد.
 - **XHTTP روی h3/QUIC:** محصول ALPN دلخواه را می‌پذیرد (`internal/engine/config.go:238-241,330-332,403-425`) و ALPN peer پارامتری است (`exit_test.go:88-94,108-112`)، پس فقط یک سلول fixture کم است؛ ولی UDP/QUIC سیاستاً خارج از v1 است (`docs/requirements.md` بخش «امنیت و موارد خارج از نسخهٔ اول»، `docs/architecture.md §۳`) و اجراشده فقط h2 بوده (`internal/acceptance/transports_test.go:37`). بنابراین policy-excluded است، نه untested.
@@ -3305,6 +3364,12 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
 4. **sidecar بستهٔ منتشرشده به‌جای باینری آزمون `/tmp` — انجام شد (۲۰۲۶-۱۱-۲۱):** `routelatch-v0.1.2-linux-amd64.tar.gz` و `SHA256SUMS` دوباره از ریلیز عمومی v0.1.2 دانلود شدند و فقط در `/tmp/opencode/rl-sidecar-proof` ماندند؛ چیزی نصب یا جایگزین نشد. sha256 فایل `SHA256SUMS` برابر `83b51b5b4f4b4d963b259de26c292963fb22276237df32908bc16ab1ea503bf2` (منطبق با digest اعلام‌شدهٔ همان دارایی در GitHub API) و sha256 تاربال برابر `fd6158bb7bb8973a9350e8419f6826066c276673c539e28ad7388d24ecb5de6e` (منطبق با `SHA256SUMS` و API؛ `sha256sum -c` = OK). محتویات: `bin/routelatch` با sha256 `5657903cc125c253756164afb8d8a0ebeae9e2cf6c98b0cd4e40f106e4363954` و `version` برابر `v0.1.2`/`88d04b1`، و `bin/sing-box` با sha256 `1264361b5f8868c8768f7555d3e77e20118bf503c41ac08bb290a0d99056aa3a` که **بایت‌به‌بایت** با باینری استخراج‌شده از آرشیو رسمی pin‌شدهٔ sing-box `v1.14.4` (archive sha256 `699a1b510aa4396b2176d32d1181920399ebf1e267835da6f3b598d0f7c24968`، commit `c005f353`) یکسان است؛ هر دو `1.14.4`/همان commit را گزارش می‌کنند و `SINGBOX-INFO` داخل بسته همین sha256 را تأیید می‌کند. سلول‌های گیت‌شده با همین sidecar اجرا شدند: `RL_ACCEPT_HYSTERIA2_TEST=1 RL_ACCEPT_HYSTERIA2_OBFS_TEST=1 RL_ACCEPT_SINGBOX_EXEC=<extracted>/bin/sing-box go test -count=1 -v -run 'TestR11Hysteria2RealTraffic|TestR11Hysteria2ObfsRealTraffic' ./internal/acceptance/` → **PASS**. `TestR11Hysteria2RealTraffic` **۴٫۶۱s**: echo بایت‌به‌بایت، **۱ تماس مقصد**، ۱ proof، exit مرده **502 با ۰ تماس جدید** (بدون direct)، مقصد تأییدنشده direct، D21، و بدون sidecar **502** — همه PASS. `TestR11Hysteria2ObfsRealTraffic` **۲۵٫۵۶s**: salamander **۱٫۳۳s** و gecko **۱٫۳۶s** هر کدام echo یکسان و **۱ تماس**؛ رمز اشتباه **۱۱٫۴۰s** و نوع اشتباه **۱۱٫۳۱s** هر کدام **HTTP 504 (deadline exceeded)** با **۰ تماس** و سرویس سالم — همه PASS؛ پکیج **۳۱٫۵۹s**. محصولِ تحت آزمون از همین درخت بازبینی‌شده ساخته شد و فقط `bin/sing-box` از تاربال آمد؛ از `bin/routelatch` تنها `version` خوانده شد. بدون تغییر کد محصول یا هارنس. **باقی:** فقط `amd64` آزموده شد (سه معماری دیگر و بسته‌های `.deb`/RPM نه)؛ session طولانی hysteria2 همچنان باز است (مورد ۳).
 5. **corrupt-state زیر systemd — انجام شد (۲۰۲۶-۱۱-۲۱):** سلول گیت‌شدهٔ `TestA13SystemdCorruptState` در `internal/acceptance/a13_corrupt_state_test.go` (همان گیت `ROUTELATCH_SYSTEMD_TEST=1`) unit واقعی `deploy/systemd/routelatch.service` را با `--data-dir` و دو پورت تصادفی ایزوله اجرا می‌کند. ابتدا با state سالم بالا می‌آید، یک rule از طریق سرویس ثبت می‌کند، تمیز stop می‌شود و `backup` آفلاین می‌گیرد؛ سپس سه سناریو: JSON بریده (`{"schema_version":1,"mode":`)، JSON معتبر با `schema_version: 99`، و state غیرقابل‌خواندن (`chmod 000`). **مشاهده در هر سه:** unit به `failed` می‌رود با **`ExecMainStatus=10`** و **`NRestarts=0`** و `MainPID=0` (پس `RestartPreventExitStatus=10` از حلقهٔ restart جلوگیری می‌کند)؛ هیچ‌کدام از دو listener ترافیک bind نمی‌شود (پس هیچ درخواستی مسیر direct نمی‌گیرد)؛ `routelatch status` آفلاین exit `3` می‌دهد (هیچ managementی ادعای موفقیت نمی‌کند)؛ `doctor` آفلاین exit `10` با `kind=state_corrupt`؛ فایل **بایت‌به‌بایت دست‌نخورده** می‌ماند (۲۷ بایت برای JSON بریده) و mode هم عوض نمی‌شود؛ از `state.json.bak` هم بازگردانی خودکار نمی‌شود. `systemctl status` دلیل مستند را نشان می‌دهد: «state file is not valid JSON; it was not changed»، «state was written by a newer RouteLatch; refusing to guess its structure»، «state file cannot be read». **بازیابی مستند:** `restore <backup path>` آفلاین exit `0` و unit دوباره `active` با هر دو listener و همان rule؛ برای mode 000، chmod صریح `600` (تنها اقدام مجاز، بدون تغییر خودکار) باعث `doctor` exit `0` و شروع موفق با فایل بایت‌به‌بایت یکسان شد. **شواهد (درخت کاری این تغییر، والد `cdb99bd`):** `gofmt -l` روی فایل تغییرکرده خالی؛ `go vet ./...` و `go build ./...` exit 0؛ `go test -count=1 ./internal/acceptance/` با گیت خاموش سبز؛ اجرای گیت‌شده **PASS در ۲٫۰۰s** (اجرای نهایی روی همین درخت). **بازگردانی ماشین اثبات شد:** unit موقت و دایرکتوری‌های موقت حذف شدند، هیچ listener/unit موقتی باقی نماند، و سرویس زندهٔ کاربر پیش و پس `active` با همان `MainPID=142325`، `ExecMainStatus=0` و `NRestarts=0` و همان دو listener بود؛ هیچ state/config/proxy/DNS آن تغییر نکرد. **باقی:** فقط همین host/amd64؛ سناریو با unit موقت آزموده شد نه نصب واقعی کاربر؛ این سلول `backup`/`restore` را فقط آفلاین و روی backup خودش پوشش می‌دهد و بازیابی از `.bak`/فایل دستی را وعده نمی‌دهد (طبق قرارداد). **این ردیف snapshot تاریخی است؛ تست مذکور در R13-E بازنشسته شد و corrupt-state حالا آفلاین با `run --headless` پوشش داده می‌شود.**
 6. **tick چرخش ۳۰ ثانیه‌ای:** اولین tick حالا در سلول گیت‌شدهٔ long-reuse مشاهده می‌شود (probe انتقالی ۳۰s، ۰ تماس مقصد)؛ چرخهٔ ۱۰ دقیقه‌ای و اعمال health همچنان در acceptance درایو نمی‌شوند.
+7. **REALITY — انجام شد (R31، ۲۰۲۶-۱۲-۰۲):** import برای VLESS/Trojan روی
+   `raw`/`gRPC`/`XHTTP`، بلوک `realitySettings` در engine، هویت بر پایهٔ
+   pbk/sid/spx، و probe/pool بدون برچسب «unverified». سلول محلی
+   `TestRealityPeer` در acceptance یک handshake واقعی REALITY را با سرور
+   loopback اجرا می‌کند و با pbk غلط هیچ داده‌ای به مقصد نمی‌رسد. جزئیات در
+   R31.
 
 **ج) اثبات‌نشده — محدود به محیط/مجوز (شامل اجراشده ولی محدود):**
 - **گروه ج — بخش ۱–۳ انجام شد (۲۰۲۶-۱۱-۲۱) و D22 روی pool واقعی در ۲۰۲۶-۱۱-۲۲ اثبات شد (یک مقصد/دو exit، بدون تعمیم):** A04/A06 در مقیاس واقعی

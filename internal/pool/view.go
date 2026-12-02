@@ -76,16 +76,13 @@ func (p *Pool) Usable(exit contract.ExitID) bool {
 }
 
 // Dialable is defense in depth for records that predate a validation change:
-// a skip-verify record without a pin, a REALITY record and a hysteria2 gecko
-// record without an obfs password are never dialable in v1 even if their
-// cached status says unknown. It also refuses a protocol v1 cannot dial, so a
-// legacy unknown-scheme record never reaches the engine or a probe; the view
-// derives that record as unsupported (EffectiveStatus).
+// a skip-verify record without a pin and a hysteria2 gecko record without an
+// obfs password are never dialable even if their cached status says unknown.
+// It also refuses a protocol v1 cannot dial, so a legacy unknown-scheme record
+// never reaches the engine or a probe; the view derives that record as
+// unsupported (EffectiveStatus).
 func Dialable(rec contract.Record) bool {
 	if rec.InsecureTLS && rec.PinnedPeerCertSHA256 == "" && rec.VerifyPeerCertByName == "" {
-		return false
-	}
-	if rec.Security == contract.SecurityReality {
 		return false
 	}
 	if rec.Protocol == contract.ProtocolHysteria2 &&

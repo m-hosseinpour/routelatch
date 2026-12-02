@@ -319,8 +319,8 @@ func TestGeneratedConfigHasNoFallbackSurface(t *testing.T) {
 }
 
 // TestUnsupportedExitsAreRefused keeps HTTP exits out of v1 and rejects the
-// gated REALITY and skip-verify shapes instead of building a config for them.
-// With per-record isolation Start succeeds and reports the record as excluded.
+// skip-verify shape instead of building a config for it. With per-record
+// isolation Start succeeds and reports the record as excluded.
 func TestUnsupportedExitsAreRefused(t *testing.T) {
 	base := func() contract.Record {
 		return vlessRecord("x-1", "127.0.0.1", 443, randomUUID(t), nil)
@@ -329,10 +329,6 @@ func TestUnsupportedExitsAreRefused(t *testing.T) {
 	http := base()
 	http.Protocol = contract.ProtocolHTTP
 	expectExcluded(t, http, contract.Unsupported)
-
-	reality := base()
-	reality.Security = contract.SecurityReality
-	expectExcluded(t, reality, contract.Unsupported)
 
 	insecure := base()
 	insecure.InsecureTLS = true

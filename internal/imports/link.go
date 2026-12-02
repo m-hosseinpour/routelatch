@@ -193,15 +193,13 @@ func parseVLESSStyle(u *url.URL, proto contract.Protocol, srcID contract.SourceI
 	}
 
 	if n.security == contract.SecurityReality {
-		// The fields are projected as data for reporting, but the record is
-		// never dialable in v1 (R-13).
+		// REALITY shares the VLESS/Trojan link surface; these fields are
+		// projected as the client handshake settings and validated in
+		// validateNode.
 		n.fp = first(q, "fp", "fingerprint")
 		n.publicKey = first(q, "pbk", "publicKey")
 		n.shortID = first(q, "sid", "shortId")
 		n.spiderX = first(q, "spx", "spiderX")
-		if rej == nil {
-			rej = &rejection{contract.RecordUnsupported, ReasonRealityUnverified}
-		}
 	}
 
 	return buildRecord(n, rej, srcID, order, now, audit)

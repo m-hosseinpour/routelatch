@@ -317,9 +317,12 @@ them until the suite is updated.
   not; the obfs variants have their own gated cell above).
 * **Transport limits:** WS/gRPC/XHTTP are runtime-verified only over TLS against a
   local pinned exit, with the ALPN above and one VLESS stream per test
-  request. REALITY/ECH, mKCP, HTTPUpgrade, XHTTP over h3/QUIC, and mux/XUDP are
-  not exercised. One core per process is kept throughout, so these cells do not
-  test multiple embedded cores. Transport reuse counts and a long-lived
+  request. REALITY has its own local cell (`TestRealityPeer`): a loopback REALITY
+  exit with a generated X25519 key and cover TLS server carries one CONNECT and
+  rejects a wrong public key (no destination data). ECH, mKCP, HTTPUpgrade,
+  XHTTP over h3/QUIC, and mux/XUDP are not exercised. One core per process is
+  kept throughout, so these cells do not test multiple embedded cores. Transport
+  reuse counts and a long-lived
   WS/TLS tunnel are covered only by the gated
   `RL_ACCEPT_LONG_REUSE_TEST=1` check; long-lived gRPC/XHTTP session behavior
   remains unexercised.

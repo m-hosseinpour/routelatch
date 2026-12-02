@@ -92,9 +92,9 @@ const (
 	TransportXHTTP Transport = "xhttp"
 )
 
-// Security is the transport security of a record. REALITY is representable
-// but gated: the pinned core supports it, T1 did not exercise it, so imports
-// stay Unsupported until the T3/T4 gate (R-13).
+// Security is the transport security of a record. REALITY is supported for
+// core-backed VLESS/Trojan outbounds (decision 2026-12-02) and is emitted as
+// streamSettings.realitySettings; ECH remains outside the product.
 type Security string
 
 const (

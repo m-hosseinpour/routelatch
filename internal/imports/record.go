@@ -1,8 +1,12 @@
 package imports
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"time"
+
+	xraytls "github.com/xtls/xray-core/transport/internet/tls"
 
 	"routelatch/internal/contract"
 )
@@ -184,7 +188,6 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 	case contract.SecurityNone:
 	case contract.SecurityTLS:
 	case contract.SecurityReality:
-		return contract.RecordUnsupported, ReasonRealityUnverified
 	default:
 		return contract.RecordUnsupported, ReasonUnsupportedSecurity
 	}
@@ -233,6 +236,30 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 	if n.spiderX != "" && !safePathField(n.spiderX) {
 		return contract.RecordInvalid, ReasonInvalidPath
 	}
+	if n.security == contract.SecurityReality {
+		// The pinned core accepts REALITY only on raw (tcp), gRPC and XHTTP,
+		// and it carries its own handshake settings instead of tlsSettings.
+		switch n.transport {
+		case contract.TransportRaw, contract.TransportGRPC, contract.TransportXHTTP:
+		default:
+			return contract.RecordUnsupported, ReasonUnsupportedTransport
+		}
+		if len(n.alpn) > 0 {
+			return contract.RecordInvalid, ReasonRealityALPN
+		}
+		if !validRealityPublicKey(n.publicKey) {
+			return contract.RecordInvalid, ReasonInvalidRealityKey
+		}
+		if !validRealityShortID(n.shortID) {
+			return contract.RecordInvalid, ReasonInvalidRealityShort
+		}
+		if n.spiderX != "" && !strings.HasPrefix(n.spiderX, "/") {
+			return contract.RecordInvalid, ReasonInvalidPath
+		}
+		if n.fp != "" && !validRealityFingerprint(n.fp) {
+			return contract.RecordInvalid, ReasonInvalidFingerprint
+		}
+	}
 	if n.path != "" && !safePathField(n.path) {
 		return contract.RecordInvalid, ReasonInvalidPath
 	}
@@ -262,6 +289,44 @@ func fingerprintToken(s string) bool {
 		}
 	}
 	return true
+}
+
+// validRealityPublicKey mirrors the pinned core's REALITY client check:
+// base64url (unpadded) text that decodes to a 32-byte X25519 public key.
+func validRealityPublicKey(s string) bool {
+	if s == "" {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	return err == nil && len(raw) == 32
+}
+
+// validRealityShortID mirrors the pinned core: an optional even-length hex
+// string of at most 16 characters (8 bytes).
+func validRealityShortID(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) > 16 || len(s)%2 != 0 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// validRealityFingerprint uses the pinned core's own uTLS table, so import and
+// dial agree on the accepted names. REALITY additionally refuses the two
+// non-uTLS presets; an empty value lets the core apply its Chrome default.
+func validRealityFingerprint(s string) bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return true
+	}
+	switch s {
+	case "unsafe", "hellogolang":
+		return false
+	}
+	return xraytls.GetFingerprint(s) != nil
 }
 
 func validUUID(s string) bool {

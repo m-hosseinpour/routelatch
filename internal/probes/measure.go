@@ -110,9 +110,6 @@ func probeable(rec contract.Record) bool {
 	if rec.InsecureTLS && rec.PinnedPeerCertSHA256 == "" {
 		return false
 	}
-	if rec.Security == contract.SecurityReality {
-		return false
-	}
 	if rec.Protocol == contract.ProtocolHysteria2 &&
 		contract.Hysteria2ObfsPasswordMissing(rec.Hysteria2Obfs, rec.Hysteria2ObfsPassword) {
 		return false

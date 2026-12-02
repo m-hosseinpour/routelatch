@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -9,6 +10,8 @@ import (
 )
 
 const flowTestUUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
+
+var realityFlowKey = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 
 func flowTestRecord(flow string) contract.Record {
 	return contract.Record{
@@ -83,6 +86,94 @@ func TestVLESSFlowAllowListAndOutbound(t *testing.T) {
 		}
 		if kind := failureKindOf(t, err); kind != contract.ImportInvalid {
 			t.Fatalf("flow %q: kind = %q, want import_invalid", flow, kind)
+		}
+	}
+}
+
+// TestRealityOutboundConfig proves the REALITY handshake settings reach the
+// pinned core, including for both core-backed protocols, and that malformed
+// REALITY shapes are refused before construction instead of being silently
+// downgraded to plaintext or TLS.
+func TestRealityOutboundConfig(t *testing.T) {
+	record := func(proto contract.Protocol) contract.Record {
+		rec := contract.Record{
+			ID: "x-reality", DedupeKey: "sha256:x-reality",
+			Protocol: proto, Server: "127.0.0.1", Port: 443,
+			Transport: contract.TransportRaw, Security: contract.SecurityReality,
+			SNI: "www.example.com", Fingerprint: "chrome",
+			PublicKey: realityFlowKey, ShortID: "ab12", SpiderX: "/probe",
+			Status: contract.RecordUnknown,
+		}
+		if proto == contract.ProtocolVLESS {
+			rec.Credentials = contract.Credentials{UserID: flowTestUUID}
+		} else {
+			rec.Credentials = contract.Credentials{Password: "trojan-secret"}
+		}
+		return rec
+	}
+
+	for _, proto := range []contract.Protocol{contract.ProtocolVLESS, contract.ProtocolTrojan} {
+		rec := record(proto)
+		if err := validateRecord(rec); err != nil {
+			t.Fatalf("%s: validateRecord: %v", proto, err)
+		}
+		ob, err := buildOutbound(rec)
+		if err != nil {
+			t.Fatalf("%s: buildOutbound: %v", proto, err)
+		}
+		if ob.Stream == nil || ob.Stream.Security != "reality" || ob.Stream.Reality == nil {
+			t.Fatalf("%s: stream = %#v", proto, ob.Stream)
+		}
+		if ob.Stream.TLS != nil {
+			t.Fatalf("%s: REALITY must not emit tlsSettings", proto)
+		}
+		if _, err := singleOutboundConfig(*ob); err != nil {
+			t.Fatalf("%s: the pinned core rejected the outbound: %v", proto, err)
+		}
+		raw, err := generatedConfig("warning", []coreOutbound{*ob})
+		if err != nil {
+			t.Fatalf("%s: generatedConfig: %v", proto, err)
+		}
+		for _, want := range []string{
+			`"security": "reality"`, `"realitySettings"`,
+			`"serverName": "www.example.com"`, `"fingerprint": "chrome"`,
+			`"publicKey": "` + realityFlowKey + `"`, `"shortId": "ab12"`,
+			`"spiderX": "/probe"`,
+		} {
+			if !strings.Contains(string(raw), want) {
+				t.Fatalf("%s missing %s from the generated config: %s", proto, want, raw)
+			}
+		}
+		if strings.Contains(string(raw), `"tlsSettings"`) {
+			t.Fatalf("%s emitted a TLS block for REALITY: %s", proto, raw)
+		}
+	}
+
+	base := record(contract.ProtocolVLESS)
+	cases := []struct {
+		name   string
+		mutate func(*contract.Record)
+		kind   contract.ErrorKind
+	}{
+		{"websocket transport", func(r *contract.Record) { r.Transport = contract.TransportWS }, contract.Unsupported},
+		{"tls transport", func(r *contract.Record) { r.Transport = contract.TransportTLS }, contract.Unsupported},
+		{"missing public key", func(r *contract.Record) { r.PublicKey = "" }, contract.ImportInvalid},
+		{"bad public key", func(r *contract.Record) { r.PublicKey = "abc" }, contract.ImportInvalid},
+		{"bad short id", func(r *contract.Record) { r.ShortID = "xyz" }, contract.ImportInvalid},
+		{"relative spiderX", func(r *contract.Record) { r.SpiderX = "probe" }, contract.ImportInvalid},
+		{"unsupported fingerprint", func(r *contract.Record) { r.Fingerprint = "unsafe" }, contract.ImportInvalid},
+		{"explicit alpn", func(r *contract.Record) { r.ALPN = []string{"h2"} }, contract.ImportInvalid},
+		{"certificate pin", func(r *contract.Record) { r.PinnedPeerCertSHA256 = strings.Repeat("ab", 32) }, contract.ImportInvalid},
+	}
+	for _, tc := range cases {
+		rec := base
+		tc.mutate(&rec)
+		err := validateRecord(rec)
+		if err == nil {
+			t.Fatalf("%s was accepted by the engine", tc.name)
+		}
+		if kind := failureKindOf(t, err); kind != tc.kind {
+			t.Fatalf("%s: kind = %q, want %q", tc.name, kind, tc.kind)
 		}
 	}
 }

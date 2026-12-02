@@ -98,6 +98,17 @@ func TestTransportProbeSkipsStoredGeckoWithoutObfsPassword(t *testing.T) {
 	}
 }
 
+func TestRealityRecordsAreProbeable(t *testing.T) {
+	reality := rec("x-reality", contract.TransportRaw, contract.SecurityReality)
+	if !Probeable(reality) || !TransportProbeable(reality) {
+		t.Fatal("a REALITY record must stay probeable")
+	}
+	reality.Status = contract.RecordUnsupported
+	if Probeable(reality) || TransportProbeable(reality) {
+		t.Fatal("a quarantined REALITY record must not be probeable")
+	}
+}
+
 func TestTransportProbeSuccessSendsNoData(t *testing.T) {
 	client, server := net.Pipe()
 	defer server.Close()
