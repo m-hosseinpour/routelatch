@@ -43,7 +43,7 @@ healthy cap (D57), **v1.13.1** fixes direct UDP media under TUN by keeping one
 NAT mapping per association, **v1.14.0** adds REALITY for VLESS/Trojan
 outbounds and Shadowsocks/VMess outbounds through the pinned core,
 **v1.15.0** adds recoverable pool file sources and the inert VMess raw/tcp host
-rule, and **v1.16.0**, prepared by this batch, runs jobs in independent
+rule, and **v1.16.0**, the current public release, runs jobs in independent
 resource domains together so the Coverage, Env proxy, Desktop proxy, Backup,
 Doctor and Autostart actions stay usable during a pool check. The sections
 below record the review, checks and publication
@@ -113,9 +113,15 @@ Autostart stay usable during a pool check or another unrelated job.
   four nits), fixes applied; round 2 `Ready with findings` (three documentation
   corrections), fixed; round 3 final verdict **`Ready`** with no remaining
   findings.
-- **Publication:** pending at the time this section was written; the follow-up
-  documentation commit records the push, CI run, annotated tag and 17-asset
-  release.
+- **Publication (2026-12-02):** commit `e129cd3` is on `main` on both configured
+  remotes; the CI push run `46888119786` is green. Annotated tag `v1.16.0` (tag
+  object `5681b86c…`) points at `e129cd3`; CI tag run `46889127347` and the
+  Release run `46889127337` are green. The public GitHub Release id `466337127`
+  has 17 assets, no draft/prerelease, and its `SHA256SUMS` (sha256 `5205826d…`)
+  matches every asset digest reported by the API; the amd64 tarball digest is
+  `3c002c31…`. No install or live tray/service run was performed on this
+  machine, so the service-side TUN+sidecar probe cancellation remains
+  source-inspected.
 
 ## Pool source recovery and VMess inert host (released v1.15.0, 2026-12-02)
 
