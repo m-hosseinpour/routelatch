@@ -132,6 +132,17 @@ func buildRecord(n node, rej *rejection, srcID contract.SourceID, order int, now
 	status, reason := validateNode(n, rej)
 	rec.Status = status
 	rec.StatusReason = reason
+	if status == contract.RecordUnknown && n.protocol == contract.ProtocolVMess &&
+		n.transport == contract.TransportRaw {
+		// With header type `none`, the pinned core never reads a VMess `host`:
+		// the outbound builder consumes only id/security and the TCP header
+		// settings exist only for a header config (infra/conf/vmess.go,
+		// infra/conf/transport_method.go). Every VMess parser refuses any
+		// other header type, so the value is inert; storing it would only
+		// fork the dedupe key, so drop it after validation (D58 amendment
+		// 2026-12-02).
+		rec.Host = ""
+	}
 	if ignored && audit != nil && status != contract.RecordInvalid && status != contract.RecordUnsupported {
 		notice := noticeInsecureIgnored
 		if n.protocol == contract.ProtocolHysteria2 && n.pin != "" {
@@ -188,7 +199,14 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 		default:
 			return contract.RecordUnsupported, ReasonUnsupportedTransport
 		}
-		if n.transport != contract.TransportWS && (n.path != "" || n.host != "") {
+		if n.transport != contract.TransportWS && n.path != "" {
+			return contract.RecordUnsupported, ReasonUnsupportedTransport
+		}
+		// A raw stream with header type `none` never reads `host` in the
+		// pinned core, so it is tolerated and cleared after validation; on
+		// any other transport a host is still an unrelated field.
+		if n.transport != contract.TransportWS && n.transport != contract.TransportRaw &&
+			n.host != "" {
 			return contract.RecordUnsupported, ReasonUnsupportedTransport
 		}
 		if n.transport != contract.TransportGRPC && n.grpc != "" {

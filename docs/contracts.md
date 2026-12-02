@@ -1264,7 +1264,17 @@ transport `raw`/`ws`/`gRPC` با security `none` یا `tls` مجاز است؛ `r
 `vmess_header_unsupported`). `ws` از `path`/`host`، `gRPC` از serviceName (در
 JSON سبک v2rayN همان `path`) و TLS از `sni`/`alpn`/`fp` و همچنین
 `pinSHA256`/`pinnedPeerCertSha256`/`verifyPeerCertByName` استفاده می‌کند؛ فیلد
-نامرتبط با transport رد می‌شود، نه حذف. `allowInsecure` بدون pin/name همان
+نامرتبط با transport رد می‌شود، نه حذف. **استثنای باریک (اصلاحیهٔ ۲۰۲۶-۱۲-۰۲):** فقط
+برای VMess روی transport `raw` با header type `none`، `host` غیرخالی نادیده گرفته
+می‌شود و در رکورد ذخیره نمی‌شود؛ هستهٔ pin‌شده در این ترکیب هیچ stream setting برای
+host نمی‌سازد (`infra/conf/vmess.go`، `infra/conf/transport_method.go`) و host فقط با
+header `http` معنا دارد که از قبل رد می‌شود. `path` روی `raw`، `host` روی `gRPC`، هر
+header غیر-`none` (`vmess_header_unsupported`، شامل
+`streamSettings.tcpSettings.header.type`) و همهٔ پروتکل‌های دیگر همان رد قبلی را
+دارند؛ کلاس تازه‌پذیرفته‌شده فقط host معتبر و بی‌اثر روی `raw` است. برای رکوردی که
+هنوز رد می‌شود، دلیل ممکن است اولین بررسی بعدی باشد که شکست می‌خورد (مثلاً host بدشکل
+با `invalid_host_header` به‌جای `transport_unsupported`)؛ این استثنا سیاست «رد، نه
+حذف» را برای فیلد مؤثر ضعیف نمی‌کند. `allowInsecure` بدون pin/name همان
 قرنطینهٔ `insecure_tls_removed` را دارد، ولی با pin/name، verification روشن
 می‌ماند و downgrade نادیده گرفته می‌شود (D18)، همان رفتار VLESS/Trojan. base64
 خراب `invalid_json` و فیلد غایب reasonهای موجود را می‌گیرد. outbound
@@ -1374,7 +1384,11 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
   `security`/`method` به method مجاز نگاشت می‌شود. `network`/`headerType`/`path`/
   `requestHost`/`sni`/`alpn`/`fingerprint` مثل profileهای دیگر اعتبارسنجی
   می‌شوند؛ `alterId` غیرصفر، cipher `none`، method ناشناخته، plugin و فیلدهای
-  ناسازگار با transport با reason مستقل رد می‌شوند (نه حذف بی‌صدا). outbound
+  ناسازگار با transport با reason مستقل رد می‌شوند (نه حذف بی‌صدا). برای VMess با
+  `network=tcp` و `headerType=none`، `requestHost` مطابق استثنای §۵.۴ نادیده گرفته
+  می‌شود (دلیل رد نمی‌دهد)؛ `headerType` غیر-`none` و همچنین
+  `streamSettings.tcpSettings.header.type` غیر-`none` در شکل nested همچنان
+  `vmess_header_unsupported` است. outbound
   objectهای `protocol: "vmess"` و `protocol: "shadowsocks"` هم از همان allow-list
   خوانده می‌شوند. HTTP و بقیهٔ انواع `unsupported` می‌شوند.
 - **v1 نمی‌پذیرد:** `guiNDB.db` (نیازمند driver جدید) و `guiNConfig.json` (تنظیمات اپ:

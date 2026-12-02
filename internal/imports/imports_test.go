@@ -1068,6 +1068,7 @@ func TestVMessLinkForms(t *testing.T) {
 	im := newTestImporter()
 	ws := `{"v":"2","ps":"VM ws","add":"vm.example.com","port":"443","id":"` + testUUID + `","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/ws","tls":"tls","sni":"vm.example.com","alpn":"h2"}`
 	plain := `{"add":"vm2.example.com","port":8443,"id":"` + testUUID + `"}`
+	rawHost := `{"v":"2","ps":"VM raw host","add":"vm3.example.com","port":"443","id":"` + testUUID + `","aid":"0","scy":"auto","net":"tcp","type":"none","host":"cdn.example.com","tls":"tls","sni":"vm3.example.com"}`
 	cases := []struct {
 		name      string
 		link      string
@@ -1080,6 +1081,7 @@ func TestVMessLinkForms(t *testing.T) {
 	}{
 		{"ws tls", vmessJSONLink(t, ws), contract.TransportWS, contract.SecurityTLS, "cdn.example.com", "/ws", "vm.example.com", "VM ws"},
 		{"minimal defaults", vmessJSONLink(t, plain), contract.TransportRaw, contract.SecurityNone, "", "", "", ""},
+		{"raw host ignored", vmessJSONLink(t, rawHost), contract.TransportRaw, contract.SecurityTLS, "", "", "vm3.example.com", "VM raw host"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1118,6 +1120,26 @@ func TestVMessLinkForms(t *testing.T) {
 	if len(std) != 1 || len(urlSafe) != 1 || std[0].DedupeKey != urlSafe[0].DedupeKey {
 		t.Fatalf("base64 spellings differ: %v vs %v", std, urlSafe)
 	}
+
+	// An inert host must not fork the identity: the same raw node without it
+	// is the same record, while the ws host above stays identity-bearing.
+	withHost := vmessJSONLink(t, rawHost)
+	withoutHost := vmessJSONLink(t, strings.Replace(rawHost, `"host":"cdn.example.com",`, "", 1))
+	if withHost == withoutHost {
+		t.Fatal("test payload no longer differs; the identity check would be vacuous")
+	}
+	withRecs, err := im.Import(context.Background(), testSource(contract.SourceManual, withHost), []byte(withHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutRecs, err := im.Import(context.Background(), testSource(contract.SourceManual, withoutHost), []byte(withoutHost))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withRecs[0].Host != "" || withRecs[0].DedupeKey != withoutRecs[0].DedupeKey ||
+		withRecs[0].ID != withoutRecs[0].ID {
+		t.Fatalf("raw host changed identity: %+v vs %+v", withRecs[0], withoutRecs[0])
+	}
 }
 
 func TestVMessLinkRejections(t *testing.T) {
@@ -1138,6 +1160,8 @@ func TestVMessLinkRejections(t *testing.T) {
 		{"missing port", vmessJSONLink(t, `{"add":"vm.example.com","id":"`+testUUID+`"}`), contract.RecordInvalid, ReasonInvalidPort},
 		{"missing address", vmessJSONLink(t, `{"port":443,"id":"`+testUUID+`"}`), contract.RecordInvalid, ReasonInvalidServer},
 		{"header obfuscation", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","type":"http"}`), contract.RecordUnsupported, ReasonVMessHeader},
+		{"raw path", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","net":"tcp","type":"none","path":"/x"}`), contract.RecordUnsupported, ReasonUnsupportedTransport},
+		{"grpc host", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","net":"grpc","path":"svc","host":"cdn.example.com","tls":"tls"}`), contract.RecordUnsupported, ReasonUnsupportedTransport},
 		{"xhttp transport", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","net":"xhttp"}`), contract.RecordUnsupported, ReasonUnsupportedTransport},
 		{"reality", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","tls":"reality"}`), contract.RecordUnsupported, ReasonUnsupportedSecurity},
 	}
@@ -1203,7 +1227,11 @@ func TestV2rayNShadowsocksAndVMess(t *testing.T) {
 	}{
 		{"profile alterId", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","alterId":1}`, contract.RecordUnsupported, ReasonVMessAlterID},
 		{"profile security none", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","security":"none"}`, contract.RecordUnsupported, ReasonVMessSecurity},
+		{"profile header", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","alterId":0,"security":"auto","network":"tcp","headerType":"http","streamSecurity":"tls","requestHost":"cdn.example.com"}`, contract.RecordUnsupported, ReasonVMessHeader},
+		{"profile nested header", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","alterId":0,"security":"auto","network":"tcp","headerType":"none","streamSettings":{"tcpSettings":{"header":{"type":"http"}}},"requestHost":"cdn.example.com"}`, contract.RecordUnsupported, ReasonVMessHeader},
+		{"outbound nested header", `{"protocol":"vmess","settings":{"vnext":[{"address":"vm.example.com","port":443,"users":[{"id":"` + testUUID + `","security":"auto"}]}]},"streamSettings":{"network":"tcp","tcpSettings":{"header":{"type":"http"}}}}`, contract.RecordUnsupported, ReasonVMessHeader},
 		{"profile plugin", `{"configType":3,"address":"ss.example.com","port":8388,"id":"pw","security":"aes-128-gcm","plugin":"v2ray-plugin"}`, contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"profile ss host", `{"configType":3,"address":"ss.example.com","port":8388,"id":"pw","security":"aes-128-gcm","requestHost":"cdn.example.com"}`, contract.RecordUnsupported, ReasonShadowsocksSetting},
 		{"outbound method", `{"protocol":"shadowsocks","settings":{"servers":[{"address":"ss.example.com","port":8388,"method":"rc4-md5","password":"pw"}]}}`, contract.RecordUnsupported, ReasonShadowsocksMethod},
 		{"outbound ss2022 key", `{"protocol":"shadowsocks","settings":{"servers":[{"address":"ss.example.com","port":8388,"method":"2022-blake3-aes-256-gcm","password":"short"}]}}`, contract.RecordInvalid, ReasonShadowsocksKey},
 		{"outbound alterId", `{"protocol":"vmess","settings":{"vnext":[{"address":"vm.example.com","port":443,"users":[{"id":"` + testUUID + `","security":"auto","alterId":1}]}]}}`, contract.RecordUnsupported, ReasonVMessAlterID},
@@ -1218,6 +1246,40 @@ func TestV2rayNShadowsocksAndVMess(t *testing.T) {
 				t.Fatalf("status=%s reason=%s, want %s/%s", recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
 			}
 		})
+	}
+
+	// The nested header gate is VMess-only: a VLESS profile keeps its prior
+	// behavior so the exception does not leak into other protocols.
+	vlessProfile := `{"configType":5,"address":"v.example.com","port":443,"id":"` + testUUID + `","network":"tcp","streamSettings":{"tcpSettings":{"header":{"type":"http"}}},"requestHost":"cdn.example.com"}`
+	recs, err = im.Import(context.Background(), testSource(contract.SourceV2rayN, "vless.json"), []byte(vlessProfile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].Status != contract.RecordUnknown || recs[0].Host != "cdn.example.com" {
+		t.Fatalf("VLESS nested header changed: %+v", recs[0])
+	}
+}
+
+// A v2rayN profile with the default tcp header may carry requestHost just like
+// the vmess:// form; with header type `none` the pinned core never reads it, so
+// the same narrow exception applies (D58 amendment 2026-12-02).
+func TestV2rayNVMessRawHostIsInert(t *testing.T) {
+	im := newTestImporter()
+	profile := `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID +
+		`","alterId":0,"security":"auto","network":"tcp","headerType":"none","streamSettings":{"tcpSettings":{"header":{"type":"none"}}},"streamSecurity":"tls","sni":"vm.example.com","requestHost":"cdn.example.com","remarks":"VM raw host"}`
+	recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "raw-host.json"), []byte(profile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("records=%d", len(recs))
+	}
+	r := recs[0]
+	if r.Status != contract.RecordUnknown || r.StatusReason != "" ||
+		r.Protocol != contract.ProtocolVMess || r.Transport != contract.TransportRaw ||
+		r.Security != contract.SecurityTLS || r.Host != "" || r.Path != "" ||
+		r.SNI != "vm.example.com" || r.DisplayName != "VM raw host" {
+		t.Fatalf("record: %+v", r)
 	}
 }
 

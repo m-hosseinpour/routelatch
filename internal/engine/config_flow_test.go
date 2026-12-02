@@ -371,6 +371,9 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 	if _, err := singleOutboundConfig(*vmOB); err != nil {
 		t.Fatalf("the pinned core rejected the vmess outbound: %v", err)
 	}
+	if vmOB.Stream == nil || vmOB.Stream.Network != "tcp" || vmOB.Stream.WS != nil {
+		t.Fatalf("vmess raw stream must not carry ws host settings: %#v", vmOB.Stream)
+	}
 	raw, err = generatedConfig("warning", []coreOutbound{*vmOB, *ssOB})
 	if err != nil {
 		t.Fatalf("combined generatedConfig: %v", err)
@@ -462,6 +465,7 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 		}), contract.Unsupported},
 		{"vmess flow", vmess(func(r *contract.Record) { r.Flow = "xtls-rprx-vision" }), contract.ImportInvalid},
 		{"vmess tls options without tls", vmess(func(r *contract.Record) { r.SNI = "vm.example.com" }), contract.Unsupported},
+		{"vmess host on raw", vmess(func(r *contract.Record) { r.Host = "cdn.example.com" }), contract.Unsupported},
 		{"vmess reality", vmess(func(r *contract.Record) { r.Security = contract.SecurityReality }), contract.Unsupported},
 	}
 	for _, tc := range cases {

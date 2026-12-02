@@ -600,6 +600,25 @@ func applyStreamSettings(n *node, ss map[string]any, rej **rejection) {
 			}
 		}
 	}
+	if n.protocol == contract.ProtocolVMess {
+		// A VMess stream is accepted with an inert host only while its header
+		// type is `none`; the nested v2rayN shape carries the header in
+		// tcpSettings and gets the same rejection as the flat field on every
+		// transport, matching the flat headerType gate.
+		if tcp, ok := lookup(ss, "tcpSettings"); ok {
+			if tcpMap, ok := tcp.(map[string]any); ok {
+				if rawHeader, present := lookup(tcpMap, "header"); present && rawHeader != nil {
+					headerType := ""
+					if header, ok := rawHeader.(map[string]any); ok {
+						headerType = strings.ToLower(getString(header, "type"))
+					}
+					if headerType != "" && headerType != "none" && *rej == nil {
+						*rej = &rejection{contract.RecordUnsupported, ReasonVMessHeader}
+					}
+				}
+			}
+		}
+	}
 	if gs, ok := ss["grpcSettings"].(map[string]any); ok {
 		n.grpc = firstNonEmpty(n.grpc, getString(gs, "serviceName"))
 	}

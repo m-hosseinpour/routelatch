@@ -293,6 +293,14 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**VMess raw host inert (R34، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready with findings` با یک nit متنی که رفع شد).**
+یک نود واقعی VMess با `net=tcp`، header `none`، `security=tls` و `host` غیرخالی با
+`transport_unsupported` رد می‌شد. چون هستهٔ pin‌شده با header `none` هرگز `host` را
+نمی‌خواند، import فقط برای VMess روی `raw` آن را نادیده می‌گیرد (پس از validate و پیش از
+محاسبهٔ `DedupeKey` پاک می‌شود تا کلید و streamSettings تغییر نکنند)؛ `ws` مثل قبل
+host/path را نگه می‌دارد، `path` روی `raw`، `gRPC` + host، header غیر-`none` و سایر
+پروتکل‌ها سخت‌گیر می‌مانند. جزئیات، تست‌ها و checkها در بخش R34.
+
 **بازیابی منبع فایل خراب (R33، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`).**
 کاربر مجوز داد منبع فایل‌محوری که فایلش از دست رفته بدون ویرایش دستی state بازیابی
 شود: `pool sources` فهرست و آخرین خطای منابع، `pool repoint <source-id> <path>`
@@ -1293,6 +1301,71 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   (`fd8057a`، run `46825783753`)، CI تگ (`46826464029`) و `Release`
   (`46826464037`) سبز بودند و Release عمومی id `465916898` با ۱۷ دارایی شامل
   `SHA256SUMS` ساخته شد. جزئیات در `docs/release-readiness.md`.
+
+### R34 — نادیده‌گرفتن `host` بی‌اثر در VMess روی `raw` (۲۰۲۶-۱۲-۰۲؛ درخواست کاربر همان روز؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready with findings` با یک nit متنی که رفع شد)
+
+**وضعیت واحد: انجام شد.** یک نود واقعی pool با `net=tcp` (raw)، header type
+`none`، `security=tls` و `host` غیرخالی با `transport_unsupported` رد می‌شد، چون
+`internal/imports/record.go` برای VMess هر transport غیر-`ws` را با `host`/`path`
+غیرخالی رد می‌کند (سیاست D58: «رد، نه حذف فیلد نامرتبط»). این task فقط همان یک ترکیب
+را باز می‌کند و هیچ transport/header تازه‌ای اضافه نمی‌کند.
+
+- **شاهد هستهٔ pin‌شده (source-inspected):** builder خروجی VMess فقط
+  `id`/`security`/`experiments` را مصرف می‌کند
+  (`.build/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/infra/conf/vmess.go:18-44,123-184`)
+  و header تنظیمات TCP فقط وقتی header config وجود دارد نصب می‌شود
+  (`infra/conf/transport_method.go:39-43,45-114,214-238,247-263`). با header `none`
+  هیچ‌گاه `host` خوانده نمی‌شود؛ `host` فقط برای header `http` معنا دارد که import
+  از قبل با `vmess_header_unsupported` رد می‌کند (`internal/imports/ss_vmess.go:216-218`
+  و `internal/imports/v2rayn.go:257-263`).
+- **رفتار:** `validateNode` برای VMess روی `raw` مقدار `host` را می‌پذیرد و
+  `buildRecord` آن را فقط برای رکورد تأییدشده (`RecordUnknown`) پس از validate و
+  پیش از محاسبهٔ `DedupeKey` پاک می‌کند؛ پس رکورد ذخیره‌شده `Host` خالی دارد،
+  `DedupeKey`/`ID` همان نود بدون host است و engine (که برای `raw` هیچ hostی در
+  `streamSettings` نمی‌سازد) آن را می‌پذیرد. رکوردهای ردشده فیلد اصلی خود را نگه
+  می‌دارند تا شاهد کانفیگ از دست نرود. `ws` همچنان host/path را ذخیره می‌کند؛ `path`
+  روی `raw`، `gRPC` + host، هر header غیر-`none` و همهٔ پروتکل‌های دیگر همان رد قبلی
+  را دارند. برای اینکه شرط «header `none`» در شکل nested هم واقعاً بررسی شود،
+  `applyStreamSettings` برای VMess حالا `streamSettings.tcpSettings.header.type`
+  غیر-`none` را با همان `vmess_header_unsupported` رد می‌کند (این یک tightening
+  VMess-only است که یک silent drop قبلی در outbound شکل nested را هم می‌بندد). host
+  بدشکل روی `raw` اکنون با `invalid_host_header` رد می‌شود، نه `transport_unsupported`؛
+  رکورد همچنان رد است و شاهد host حفظ می‌شود. این حذف بی‌صدا نیست: فیلد در این ترکیب
+  هیچ رفتاری ندارد و مبنای هسته در بالا ثبت شده است.
+- **تست‌ها:** `TestVMessLinkForms` (positive `vmess://` raw/tcp + header `none` +
+  host، و برابری `DedupeKey`/`ID` با همان لینک بدون host)،
+  `TestV2rayNVMessRawHostIsInert` (profile v2rayN)، و negativeهای
+  `raw path`، `grpc host`، header obfuscation/profile header/nested header
+  (profile و outbound)، و `profile ss host` برای نشان‌دادن اینکه استثنا به VMess
+  محدود است؛ در `internal/engine` نیز stream خروجی `raw` بدون wsSettings بررسی و
+  رکورد raw+host به‌عنوان defense-in-depth رد می‌شود.
+- **checkهای اجراشده (revision کاری روی `52eeb53`):** `gofmt -l internal cmd`
+  تمیز؛ `GOTOOLCHAIN=local go vet -modfile=.build/xray-core/overlay.mod
+  -mod=readonly -overlay=.build/xray-core/overlay.json ./...` تمیز؛ same overlay
+  `-count=1 ./...` سبز (acceptance ۱۲۸٫۲۴۷s؛ یک اجرای قبلی در
+  `TestTrayTerminalStartsDetachedWithoutPipes` با خطای cleanup موقت
+  `RemoveAll ... bad file descriptor` شکست خورد و همان تست و کل پکیج app و
+  full suite دوباره سبز شدند)؛ `-race` روی imports/engine سبز.
+  `pool add` CLI آفلاین قابل اجرا نیست (management socket می‌خواهد) و اجرا نشد؛
+  هیچ سرویس/daemon/پورت زنده‌ای در این task بالا نیامد.
+- **محدودیت/پیامد:** هیچ نود واقعی، daemon، سرویس یا pool زنده در این task اجرا
+  نشد؛ شاهد هسته source-inspected است، نه runtime-tested. VLESS/Trojan روی `raw`
+  با host رفتار قبلی خود را دارند (این task آن‌ها را تغییر نمی‌دهد)؛ در بررسی این
+  batch دیده شد که برخلاف فرض اولیه، آن‌ها host را در import رد نمی‌کنند و فقط در
+  engine بی‌اثر می‌مانند، ولی host هنوز در `DedupeKey` آن‌ها می‌ماند — همان کلاس
+  «host بی‌اثر هویت را fork می‌کند» برای آن‌ها باز است و این batch عمداً آن را
+  تغییر نمی‌دهد. نود VMess تازه‌پذیرفته‌شده ID/DedupeKey متفاوت از رکورد
+  `unsupported` قبلی دارد؛ رکورد قدیمی فقط وقتی جایگزین می‌شود که همهٔ منابعی که آن
+  را دارند (فایل، v2rayn یا manual) refresh شوند یا خود رکورد/منبع حذف شود.
+- **بازبینی مستقل:** دور ۱ `Ready with findings` با یک یافتهٔ مهم (شکل nested
+  `tcpSettings.header.type=http` همراه با `requestHost` تخت پس از این استثنا
+  پذیرفته می‌شد و header مؤثر را بی‌صدا drop می‌کرد؛ با رد VMess-only همان header در
+  `applyStreamSettings` و دو تست profile/outbound رفع شد) و سه nit (تست dedupe
+  ممکن بود vacuous شود، نبود تست مرز VMess-only، و متن «تنها تفاوت» در قرارداد)؛
+  دور ۲ `Ready with findings` با دو nit مستندات؛ دور ۳ `Ready with findings` با
+  یک nit باقی‌مانده در متن «همهٔ منابع» که رفع شد. بازبین full suite/acceptance و
+  `-race` را دوباره اجرا نکرد و شاهد هسته source-inspected ماند.
+- **قدم بعد:** commit محلی این batch؛ R34 بسته است.
 
 ### R33 — بازیابی منبع فایل خراب (۲۰۲۶-۱۲-۰۲؛ درخواست/مجوز کاربر همان روز؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`)
 
