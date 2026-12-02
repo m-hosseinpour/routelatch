@@ -107,11 +107,16 @@ func (r *Refresher) Refresh(ctx context.Context, ids []contract.SourceID, allowE
 	}
 
 	now := r.Now().UTC()
+	skipped := make(map[contract.SourceID]bool)
 	_, mutateErr := r.Store.Mutate(ctx, func(st *contract.State) error {
 		selectedBefore := st.SelectedExit
 		for _, p := range prepared {
 			idx := sourceIndex(st.Sources, p.source.ID)
-			if idx < 0 {
+			// A repoint can move a source while its fetch/parse is in flight.
+			// Applying that stale result would put the old origin's error or
+			// records back onto the repointed source, so discard it instead.
+			if idx < 0 || st.Sources[idx].Origin != p.source.Origin || st.Sources[idx].Kind != p.source.Kind {
+				skipped[p.source.ID] = true
 				continue
 			}
 			if p.err != "" {
@@ -144,6 +149,19 @@ func (r *Refresher) Refresh(ctx context.Context, ids []contract.SourceID, allowE
 		byID[row.ID] = i
 	}
 	for _, p := range prepared {
+		if skipped[p.source.ID] {
+			row := SourceResult{
+				ID: p.source.ID, Error: "source changed during refresh; its result was discarded",
+				DroppedKeys: p.audit.DroppedKeys, Notices: p.audit.Notices,
+			}
+			if i, ok := byID[p.source.ID]; ok {
+				result.Sources[i] = row
+			} else {
+				result.Sources = append(result.Sources, row)
+			}
+			result.KeptLastGood = true
+			continue
+		}
 		row := SourceResult{ID: p.source.ID, OK: p.err == "", Error: p.err, DroppedKeys: p.audit.DroppedKeys, Notices: p.audit.Notices}
 		for _, rec := range p.records {
 			if rec.Status != contract.RecordInvalid && rec.Status != contract.RecordUnsupported {
@@ -387,7 +405,7 @@ func (r *Refresher) AddSource(ctx context.Context, kind contract.SourceKind, lab
 	}
 	now := r.Now().UTC()
 	source := contract.Source{
-		ID:      SourceIDFor(kind, origin),
+		ID:      sourceIDForImport(snap.State.Sources, kind, origin),
 		Kind:    kind,
 		Label:   SanitizeDisplay(label),
 		Origin:  origin,
@@ -437,6 +455,37 @@ func (r *Refresher) AddFile(ctx context.Context, kind contract.SourceKind, label
 		return AddResult{}, err
 	}
 	return r.AddSource(ctx, kind, label, path, payload)
+}
+
+// ValidateFileSource checks that a new local file can replace an existing
+// file-backed source's origin. It applies the same read, import and build
+// checks as a refresh, requires at least one valid record unless the source
+// accepts empty input, and never mutates state. The returned count is the
+// number of valid records the file currently yields.
+func (r *Refresher) ValidateFileSource(ctx context.Context, src contract.Source, path string) (int, error) {
+	switch src.Kind {
+	case contract.SourceFile, contract.SourceV2rayN:
+	default:
+		return 0, sourceFailure("only file and v2rayn sources can be repointed", nil)
+	}
+	payload, err := ReadFileSource(path)
+	if err != nil {
+		return 0, err
+	}
+	candidate := src
+	candidate.Origin = path
+	records, _, err := r.Importer.ImportWithAudit(ctx, candidate, payload)
+	if err != nil {
+		return 0, err
+	}
+	if err := r.applyBuildCheck(records); err != nil {
+		return 0, err
+	}
+	valid, _, _ := DescribeCounts(records)
+	if valid == 0 && !src.AllowEmpty {
+		return 0, sourceFailure("source has no valid records; the source was not repointed", nil)
+	}
+	return valid, nil
 }
 
 // AddSubscription fetches one user-supplied URL and imports it. This is the

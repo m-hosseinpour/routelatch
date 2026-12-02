@@ -236,7 +236,7 @@ var helpEntries = []helpEntry{
 		summary: "manage the exit pool",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] pool <command>"},
 		global: []string{
-			"pool list|add|remove|refresh|test|select|rerank",
+			"pool list|sources|add|remove|remove-source|repoint|refresh|test|select|rerank",
 			"                          manage the exit pool and its sources",
 		},
 	},
@@ -248,6 +248,40 @@ var helpEntries = []helpEntry{
 		flags: []helpField{
 			{"--limit N", "page size (default: 100)"},
 			{"--offset N", "page offset (default: 0)"},
+		},
+	},
+	{
+		path:    "pool sources",
+		summary: "list import sources and their last error",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool sources"},
+		notes: []string{
+			"Takes no arguments or flags. Shows the source id, kind, label, record count and the persisted error from the last refresh. An origin, file path or subscription URL is never printed.",
+		},
+	},
+	{
+		path:    "pool repoint",
+		summary: "move a file-backed source to a new file",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool repoint <source-id> <path>"},
+		args: []helpField{
+			{"<source-id>", "required: the source id shown by 'pool sources'"},
+			{"<path>", "required: the replacement local file"},
+		},
+		notes: []string{
+			"Only file and v2rayn sources can be repointed. The new file is validated with the same read and import rules as a refresh before anything is stored, so a missing, non-regular or unusable file leaves the source unchanged. The path is stored as an absolute path; another source of the same kind that already points at the same file is refused. The source id, order, records and health history are kept; run 'pool refresh --source <source-id>' afterwards to load the new file.",
+		},
+	},
+	{
+		path:    "pool remove-source",
+		summary: "remove an import source, optionally with its records",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool remove-source <source-id> [--purge-records]"},
+		args: []helpField{
+			{"<source-id>", "required: the source id shown by 'pool sources'"},
+		},
+		flags: []helpField{
+			{"--purge-records", "also remove records that no other source references (default: off)"},
+		},
+		notes: []string{
+			"Without --purge-records the source is removed only when every record it owns is also owned by another source. If records would be orphaned the command reports how many and refuses; re-run with --purge-records to remove the source and those records and close their connections.",
 		},
 	},
 	{

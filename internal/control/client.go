@@ -111,7 +111,7 @@ func requestClientTimeout(req Request) time.Duration {
 		return 90 * time.Second
 	case OpPoolRefresh:
 		return 95 * time.Second
-	case OpImport, OpPoolAdd:
+	case OpImport, OpPoolAdd, OpPoolRepoint:
 		return 65 * time.Second
 	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet:
 		return 30 * time.Second

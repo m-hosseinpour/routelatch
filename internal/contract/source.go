@@ -5,10 +5,13 @@ import (
 	"time"
 )
 
-// SourceID identifies the origin of imported records. It must be
-// "s-" + the first 12 hex characters of sha256(kind + "\x00" + canonical
-// origin): never the raw URL, path or label, because IDs appear in status,
-// warnings and logs (docs/contracts.md §5.1).
+// SourceID identifies the origin of imported records. The initial import
+// derives it as "s-" + the first 12 hex characters of sha256(kind + "\x00" +
+// canonical origin): never the raw URL, path or label, because IDs appear in
+// status, warnings and logs (docs/contracts.md §5.1). The ID is the stable
+// handle after that: `pool repoint` keeps it when the origin moves (D59), and a
+// re-import of the vacated origin receives a deterministic fallback ID so it
+// cannot take over the repointed source.
 type SourceID string
 
 // SourceKind is how records entered the product (D08).

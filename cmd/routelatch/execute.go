@@ -417,10 +417,10 @@ func (c *cli) human(env contract.Envelope) {
 			fmt.Fprintln(c.stderr, "error:", env.Error.Message)
 			if len(env.Error.Detail) > 0 {
 				if ref, ok := env.Error.Detail["source_id"]; ok {
-					fmt.Fprintln(c.stderr, "source:", ref)
+					fmt.Fprintln(c.stderr, "source:", control.SanitizeTerminal(fmt.Sprint(ref)))
 				}
 				if reason, ok := env.Error.Detail["reason"]; ok && strings.HasPrefix(env.Command, "tun ") {
-					fmt.Fprintln(c.stderr, "reason:", reason)
+					fmt.Fprintln(c.stderr, "reason:", control.SanitizeTerminal(fmt.Sprint(reason)))
 				}
 			}
 		} else {
@@ -577,6 +577,38 @@ func (c *cli) human(env contract.Envelope) {
 					}
 				}
 			}
+			return
+		}
+	case "pool sources":
+		if d, ok := env.Data.(map[string]any); ok {
+			sources, _ := d["sources"].([]any)
+			if len(sources) == 0 {
+				fmt.Fprintln(c.stdout, "no import sources; run 'pool add' or 'import'")
+				return
+			}
+			rows := make([][]string, 0, len(sources))
+			for _, item := range sources {
+				if s, ok := item.(map[string]any); ok {
+					lastError, _ := s["error"].(string)
+					rows = append(rows, []string{
+						fmt.Sprint(s["id"]), fmt.Sprint(s["kind"]), fmt.Sprint(s["label"]),
+						fmt.Sprint(s["ok"]), fmt.Sprint(s["records"]), lastError,
+					})
+				}
+			}
+			c.humanTable([]string{"ID", "KIND", "LABEL", "OK", "RECORDS", "LAST ERROR"}, rows)
+			return
+		}
+	case "pool repoint":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "repointed source %v (%v); %v record(s) kept\n", d["source_id"], d["kind"], d["records"])
+			fmt.Fprintf(c.stdout, "run 'pool refresh --source %v' to load the new file\n", d["source_id"])
+			return
+		}
+	case "pool remove-source":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "removed source %v; removed %v record(s); closed %v connection(s)\n",
+				d["removed"], d["records_removed"], d["closed"])
 			return
 		}
 	case "pool test":

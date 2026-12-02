@@ -796,6 +796,12 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.removeRule(ctx, req.ID)
 	case OpPoolList:
 		return s.listPool(ctx, req.Limit, req.Offset)
+	case OpPoolSources:
+		return s.listPoolSources(ctx)
+	case OpPoolRepoint:
+		return s.poolRepoint(ctx, req)
+	case OpPoolRemoveSource:
+		return s.poolRemoveSource(ctx, req)
 	case OpPoolAdd:
 		return s.poolAdd(ctx, req)
 	case OpPoolRemove:

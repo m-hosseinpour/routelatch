@@ -291,9 +291,10 @@ func requestTimeout(req Request) time.Duration {
 		return 60 * time.Second
 	case OpPoolRefresh:
 		return 90 * time.Second
-	case OpImport, OpPoolAdd:
+	case OpImport, OpPoolAdd, OpPoolRepoint:
 		// A subscription fetch is bounded by SourceTotalTimeout (30s); a file
-		// import is local. The 5s default would cut a valid fetch short.
+		// import or repoint validation is local. The 5s default would cut a
+		// valid fetch short.
 		return 60 * time.Second
 	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet:
 		return 30 * time.Second

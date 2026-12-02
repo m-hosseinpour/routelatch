@@ -293,6 +293,15 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**بازیابی منبع فایل خراب (R33، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`).**
+کاربر مجوز داد منبع فایل‌محوری که فایلش از دست رفته بدون ویرایش دستی state بازیابی
+شود: `pool sources` فهرست و آخرین خطای منابع، `pool repoint <source-id> <path>`
+تغییر مسیر با حفظ هویت منبع و رکوردها/سلامت (با اعتبارسنجی فایل جدید پیش از
+commit)، و `pool remove-source <source-id> [--purge-records]` که بدون فلگ فقط وقتی
+منبع را حذف می‌کند که هیچ رکوردی بی‌منبع نشود و در غیر این صورت با شمارش رکوردهای
+قربانی به `--purge-records` ارجاع می‌دهد. رفتار refresh شکست‌خورده (حفظ آخرین
+دادهٔ سالم) تغییر نکرد. جزئیات، تست‌ها، checkها و محدودیت‌ها در بخش R33.
+
 **REALITY (R31، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل دو دور `Ready`).**
 REALITY از فهرست «خارج از v1» خارج شد و برای outboundهای VLESS/Trojan روی
 transportهای `raw`/`gRPC`/`XHTTP` پشتیبانی می‌شود. import فیلدهای `pbk`/`sid`/`spx`
@@ -1284,6 +1293,70 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   (`fd8057a`، run `46825783753`)، CI تگ (`46826464029`) و `Release`
   (`46826464037`) سبز بودند و Release عمومی id `465916898` با ۱۷ دارایی شامل
   `SHA256SUMS` ساخته شد. جزئیات در `docs/release-readiness.md`.
+
+### R33 — بازیابی منبع فایل خراب (۲۰۲۶-۱۲-۰۲؛ درخواست/مجوز کاربر همان روز؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`)
+
+**وضعیت واحد: انجام شد.** منبع `file`/`v2rayn` که فایلش حذف/جابه‌جا شده بود برای
+همیشه شکست می‌خورد و رکوردهای قدیمی‌اش بدون راه خروج در pool می‌ماندند. این task
+فقط مسیر بازیابی را اضافه کرد؛ سیاست refresh شکست‌خورده (حفظ آخرین دادهٔ سالم،
+§۵.۷ قرارداد) عوض نشد.
+
+- **`pool sources`:** فهرست read-only از state ذخیره‌شده با
+  `id/kind/label/ok/records/refreshed_at/error/last_error_at`؛ `records` از
+  رکوردهای واقعی مشتق می‌شود، `origin` هرگز در نما نیست و label/error با
+  `SanitizeTerminal` امن می‌شوند. refresh همه‌منبعیِ شکست‌خورده اکنون state
+  ذخیره‌شده (LastError) را هم publish می‌کند تا همین فرمان بلافاصله منبع خراب را
+  نشان دهد.
+- **`pool repoint <source-id> <path>`:** فقط `file`/`v2rayn`؛ فایل جدید با همان
+  `ReadFileSource`/`ImportWithAudit`/`BuildCheck` یک refresh اعتبارسنجی می‌شود و
+  مسیر با `filepath.Abs` ذخیره می‌شود. `ID`، `Order`، `AddedAt`، رکوردها،
+  `SourceIDs` و `ExitHealth` حفظ و `LastError` پاک می‌شود؛ repoint خودش import
+  نمی‌کند و refresh بعدی داده را می‌آورد. منبع دیگرِ هم‌kind با همان origin با
+  `state_locked`/exit `6` رد می‌شود. چون ID دستگیرهٔ پایدار است، استثنای عمدی
+  نسبت به فرمول مشتق‌شدهٔ §۵.۱ است؛ `sourceIDForImport` برای جلوگیری از تصاحب
+  منبع repoint‌شده هنگام import دوبارهٔ origin قدیمی یک ID جایگزین deterministic
+  می‌سازد و origin فعلی همان ID را نگه می‌دارد.
+- **`pool remove-source <source-id> [--purge-records]`:** preview و حذف در یک
+  `Store.Mutate` انجام می‌شوند تا refresh هم‌زمان نتواند بین شمارش و حذف رکورد را
+  عوض کند. بدون فلگ، اگر رکورد orphan باشد refusal با تعداد و نام
+  `--purge-records` (detail: `source_id`/`records`، exit `6`) برمی‌گردد؛ با فلگ
+  منبع و رکوردهای بی‌منبع حذف، health هرس، `PolicyVersion` در صورت تغییر
+  dialable بالا می‌رود و exitهای حذف‌شده از engine برداشته و با `CloseExitGone`
+  بسته می‌شوند. منبعی که همهٔ رکوردهایش shared است بدون فلگ حذف می‌شود.
+- **refresh هم‌زمان:** `Refresher.Refresh` حالا `Origin`/`Kind` زمان prepare را در
+  mutation دوباره بررسی می‌کند؛ اگر repoint منبع را جابه‌جا کرده باشد نتیجهٔ کهنه
+  دور ریخته می‌شود (`ok=false`، پیام discard) و خطا/رکورد مسیر قدیمی روی منبع
+  repoint‌شده نوشته نمی‌شود.
+- **سطح CLI/کنترل:** opهای `pool.sources`/`pool.repoint`/`pool.remove-source` در
+  `protocol.go`/`service.go`، بودجهٔ ۶۰s برای repoint، گرامر flat در
+  `pool <verb>`، `--json` با شکل‌های همسایه و خروجی انسانی جدول/پیام امن؛
+  `--purge-records` قبل یا بعد از source id پذیرفته می‌شود. help، README و
+  `contracts.md §۵.۱/۵.۲/۵.۷/۷.۱` به‌روزرسانی شدند؛ مسیر/URL/credential چاپ
+  نمی‌شود.
+- **تست‌ها:** `internal/pool` برای preview حذف منبع و repoint خالص (هویت/رکورد/
+  سلامت/version)؛ `internal/control` برای repoint موفق + refresh بعدی، فایل
+  غایب/دایرکتوری/خالی/بدنام، منبع غیرفایل، ID ناشناخته، v2rayn، مسیر نسبی
+  (ذخیرهٔ absolute)، refusal origin تکراری، discard refresh هم‌زمان، remove-source
+  با refusal/با فلگ/shared/ID ناشناخته و sanitize برچسب/خطای ذخیره‌شده؛
+  `cmd/routelatch` برای مسیر کامل CLI (import → break → sources → repoint →
+  refusal → refresh → purge) و امن‌بودن خروجی انسانی.
+- **checkهای اجراشده (revision کاری روی `79b04d9`):** `gofmt -l internal cmd`
+  تمیز؛ `GOTOOLCHAIN=local go vet -modfile=.build/xray-core/overlay.mod
+  -mod=readonly -overlay=.build/xray-core/overlay.json ./...` تمیز؛ same overlay
+  `-count=1 ./...` سبز (acceptance ۱۳۳٫۴۵۹s)؛ `-race` روی
+  pool/imports/control/cmd-routelatch سبز؛ `help pool` و
+  `help pool remove-source` دستی بررسی شدند. Go 1.27.4 با `GOTOOLCHAIN=local`.
+- **بازبینی مستقل:** دور ۱ `Ready with findings` (N1–N6: کامنت SourceID،
+  origin تکراری، پنجرهٔ refresh هم‌زمان، مسیر نسبی، کامنت status، شکاف تست)؛
+  رفع‌ها و دور ۲ `Ready with findings` (تست sanitize به‌خاطر snapshot منتشرنشده
+  vacuous بود)؛ رفع تست/متن و دور ۳ `Ready`. بازبین مستقل full suite/acceptance و
+  `-race` را دوباره اجرا نکرد (گزارش نویسنده پذیرفته شد) و بستن اتصال زنده/
+  `engine.RemoveExit` برای `--purge-records` فقط source-inspected است.
+- **محدودیت/پیامد:** حذف از engine و `CloseExitGone` برای `--purge-records` در
+  unit runtime-verified نیست (state/health/records تست شده‌اند)؛ هیچ daemon واقعی،
+  binary، سرویس یا اتصال زنده در این task اجرا نشد. هیچ push/tag/release در این
+  batch نیست؛ فقط commit محلی.
+- **قدم بعد:** commit محلی این batch؛ R33 بسته است.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 

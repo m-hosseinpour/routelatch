@@ -767,6 +767,27 @@ reaches the service.
    cipher in `auto`, `aes-128-gcm` or `chacha20-poly1305` (VMess `security:
    none` is rejected rather than silently changed).
 
+   If a file-backed source stops working because its file was moved or
+   deleted, `pool sources` shows the source id, record count and the last
+   error. Point it at the replacement file without losing its identity,
+   records or health history, then refresh it:
+
+   ```sh
+   routelatch pool sources
+   routelatch pool repoint <source-id> ~/nodes.txt
+   routelatch pool refresh --source <source-id>
+   ```
+
+   `pool repoint` validates the new file before changing anything, so a
+   missing or unusable file leaves the source as it was. The path is stored
+   absolutely so a later refresh from a service or another directory reads the
+   same file, and a file already owned by another source of the same kind is
+   refused. If the source is no longer wanted, `pool remove-source <source-id>` removes it only
+   when every record it owns is also owned by another source. Otherwise it
+   reports how many records would be orphaned and refuses; add
+   `--purge-records` to remove the source and those records and close their
+   connections.
+
 3. Approve the destinations that may use the pool:
 
    ```sh

@@ -429,6 +429,69 @@ func TestRemoveSourceOwnership(t *testing.T) {
 	}
 }
 
+func TestInspectSourceRemovalCountsOrphans(t *testing.T) {
+	shared := record("x-shared", 0, contract.RecordHealthy)
+	shared.SourceIDs = []contract.SourceID{"s-a", "s-b"}
+	onlyA := record("x-a", 1, contract.RecordUnknown)
+	onlyA.SourceIDs = []contract.SourceID{"s-a"}
+	state := contract.State{
+		Sources: []contract.Source{{ID: "s-a"}, {ID: "s-b"}},
+		Records: []contract.Record{shared, onlyA},
+	}
+	got := InspectSourceRemoval(&state, "s-a")
+	if !got.Found || got.Records != 2 || got.Orphans != 1 {
+		t.Fatalf("s-a removal = %+v", got)
+	}
+	got = InspectSourceRemoval(&state, "s-b")
+	if !got.Found || got.Records != 1 || got.Orphans != 0 {
+		t.Fatalf("s-b removal = %+v", got)
+	}
+	got = InspectSourceRemoval(&state, "s-missing")
+	if got.Found || got.Records != 0 || got.Orphans != 0 {
+		t.Fatalf("missing removal = %+v", got)
+	}
+	if len(state.Sources) != 2 || len(state.Records) != 2 {
+		t.Fatal("inspection mutated state")
+	}
+}
+
+func TestRepointSourceKeepsIdentityRecordsAndHealth(t *testing.T) {
+	rec := record("x-a", 0, contract.RecordHealthy)
+	rec.SourceIDs = []contract.SourceID{"s-a"}
+	state := contract.State{
+		PolicyVersion: 3,
+		Sources: []contract.Source{{
+			ID: "s-a", Kind: contract.SourceFile, Label: "old.txt", Origin: "/old/old.txt",
+			Order: 2, AddedAt: t0(), RecordCount: 1,
+			LastError: "cannot read the selected file", LastErrorAt: t0(),
+		}},
+		Records: []contract.Record{rec},
+		Health:  []contract.ExitHealth{{Exit: "x-a", Status: contract.HealthHealthy, EWMALatencyMS: 42, Samples: 3}},
+	}
+	got, ok := RepointSource(&state, "s-a", "/new/new.txt", "new.txt")
+	if !ok {
+		t.Fatal("source not found")
+	}
+	if got.ID != "s-a" || got.Order != 2 || !got.AddedAt.Equal(t0()) || got.RecordCount != 1 {
+		t.Fatalf("identity changed: %+v", got)
+	}
+	if got.Origin != "/new/new.txt" || got.Label != "new.txt" {
+		t.Fatalf("origin/label = %q/%q", got.Origin, got.Label)
+	}
+	if got.LastError != "" || !got.LastErrorAt.IsZero() {
+		t.Fatalf("last error not cleared: %+v", got)
+	}
+	if state.PolicyVersion != 3 {
+		t.Fatalf("policy version changed to %d", state.PolicyVersion)
+	}
+	if len(state.Records) != 1 || state.Records[0].ID != "x-a" || len(state.Health) != 1 {
+		t.Fatalf("records/health changed: %+v %+v", state.Records, state.Health)
+	}
+	if _, ok := RepointSource(&state, "s-missing", "/new", "new"); ok {
+		t.Fatal("repointed a missing source")
+	}
+}
+
 func TestSetSelectedBumpsVersion(t *testing.T) {
 	state := contract.State{PolicyVersion: 7, Records: []contract.Record{record("x-a", 0, contract.RecordUnknown)}}
 	if err := SetSelected(&state, "x-a"); err != nil {

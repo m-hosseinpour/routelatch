@@ -2,6 +2,7 @@ package pool
 
 import (
 	"errors"
+	"time"
 
 	"routelatch/internal/contract"
 )
@@ -42,6 +43,67 @@ func RemoveRecord(st *contract.State, id contract.RecordID) (contract.Record, bo
 		return rec, true
 	}
 	return contract.Record{}, false
+}
+
+// RepointSource changes the origin and label of an existing file-backed
+// source. Identity, order, added time, records, ownership and health are left
+// alone: the caller has already validated the new file, and the next refresh
+// loads it. It reports whether the source was found.
+func RepointSource(st *contract.State, id contract.SourceID, origin, label string) (contract.Source, bool) {
+	for i := range st.Sources {
+		if st.Sources[i].ID != id {
+			continue
+		}
+		st.Sources[i].Origin = origin
+		st.Sources[i].Label = label
+		st.Sources[i].LastError = ""
+		st.Sources[i].LastErrorAt = time.Time{}
+		return st.Sources[i], true
+	}
+	return contract.Source{}, false
+}
+
+// SourceRemoval is the pre-mutation answer to "what would removing this source
+// drop?". Orphans are records no other source references; RemoveSource deletes
+// them, so a caller that must ask the user first reports Orphans and refuses
+// unless record purging was requested explicitly.
+type SourceRemoval struct {
+	Found   bool
+	Records int
+	Orphans int
+}
+
+// InspectSourceRemoval reports the records a source references and how many of
+// them would become unreferenced if the source were removed. It never mutates
+// state.
+func InspectSourceRemoval(st *contract.State, id contract.SourceID) SourceRemoval {
+	out := SourceRemoval{}
+	for _, src := range st.Sources {
+		if src.ID == id {
+			out.Found = true
+			break
+		}
+	}
+	if !out.Found {
+		return out
+	}
+	for _, rec := range st.Records {
+		owns := false
+		for _, src := range rec.SourceIDs {
+			if src == id {
+				owns = true
+				break
+			}
+		}
+		if !owns {
+			continue
+		}
+		out.Records++
+		if len(rec.SourceIDs) == 1 {
+			out.Orphans++
+		}
+	}
+	return out
 }
 
 // RemoveSource removes one source's references. Records that no other source

@@ -100,7 +100,7 @@ func (c *cli) rules(ctx context.Context, args []string) int {
 
 func (c *cli) pool(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("pool", usageErr("pool needs list, add, remove, refresh, test, select or rerank; run 'routelatch help pool'"))
+		return c.localFailure("pool", usageErr("pool needs list, sources, add, remove, remove-source, repoint, refresh, test, select or rerank; run 'routelatch help pool'"))
 	}
 	switch args[0] {
 	case "list":
@@ -111,6 +111,36 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 			return c.localFailure("pool list", usageErr("invalid pool list flags"))
 		}
 		return c.call(ctx, control.Request{Op: control.OpPoolList, Limit: *limit, Offset: *offset})
+	case "sources":
+		if len(args) != 1 {
+			return c.localFailure("pool sources", usageErr("pool sources takes no arguments"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpPoolSources})
+	case "repoint":
+		if len(args) != 3 {
+			return c.localFailure("pool repoint", usageErr("pool repoint needs one source id and one file path"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpPoolRepoint, SourceID: args[1], Input: args[2]})
+	case "remove-source":
+		// Accept --purge-records before or after the source id; the standard
+		// flag parser stops at the first positional argument.
+		purge := false
+		var positional []string
+		for _, arg := range args[1:] {
+			switch arg {
+			case "--purge-records", "-purge-records":
+				purge = true
+			default:
+				if strings.HasPrefix(arg, "-") {
+					return c.localFailure("pool remove-source", usageErr("invalid pool remove-source flags"))
+				}
+				positional = append(positional, arg)
+			}
+		}
+		if len(positional) != 1 {
+			return c.localFailure("pool remove-source", usageErr("pool remove-source needs one source id"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpPoolRemoveSource, SourceID: positional[0], PurgeRecords: purge})
 	case "add":
 		fs := c.newFlags("pool add")
 		file := fs.Bool("file", false, "treat the input as a local file")

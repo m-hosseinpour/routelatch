@@ -29,6 +29,44 @@ func SourceIDFor(kind contract.SourceKind, origin string) contract.SourceID {
 	return contract.SourceID("s-" + hex.EncodeToString(sum[:])[:12])
 }
 
+// sourceIDForImport chooses the ID for a newly added or re-added source. It is
+// normally SourceIDFor(kind, origin). A repointed source keeps its old ID while
+// its origin moves (D59), so the old origin's derived ID can still be occupied
+// by that source; re-importing the old path then gets a deterministic fallback
+// ID instead of silently reusing and replacing the repointed source. An origin
+// that is already configured keeps its existing ID, so re-importing the
+// current file is idempotent.
+func sourceIDForImport(sources []contract.Source, kind contract.SourceKind, origin string) contract.SourceID {
+	want := canonicalOrigin(kind, origin)
+	for _, src := range sources {
+		if src.Kind == kind && canonicalOrigin(kind, src.Origin) == want {
+			return src.ID
+		}
+	}
+	id := SourceIDFor(kind, origin)
+	for n := 1; sourceIDTaken(sources, id); n++ {
+		sum := sha256.Sum256([]byte(string(kind) + "\x00" + want + "\x00repointed\x00" + strconv.Itoa(n)))
+		id = contract.SourceID("s-" + hex.EncodeToString(sum[:])[:12])
+	}
+	return id
+}
+
+func sourceIDTaken(sources []contract.Source, id contract.SourceID) bool {
+	for _, src := range sources {
+		if src.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// SameOrigin reports whether two origins canonicalize to the same value for a
+// source kind. It lets callers keep two sources from claiming the same local
+// file without exposing the canonical origin itself.
+func SameOrigin(kind contract.SourceKind, a, b string) bool {
+	return canonicalOrigin(kind, a) == canonicalOrigin(kind, b)
+}
+
 func canonicalOrigin(kind contract.SourceKind, origin string) string {
 	switch kind {
 	case contract.SourceSubscription:

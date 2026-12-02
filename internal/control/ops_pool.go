@@ -3,9 +3,11 @@ package control
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,6 +54,51 @@ func (s *Service) listPool(ctx context.Context, limit, offset int) (PoolListData
 		page = append(page, row)
 	}
 	return PoolListData{Records: page, Counts: p.Counts(), Truncated: end < total}, nil
+}
+
+// SourceRow is one `pool sources` row. It keeps the refresh source fields
+// (id, ok, records, error) plus the identifying metadata, and never carries
+// Origin: a file path or subscription URL is secret-bearing.
+type SourceRow struct {
+	ID          contract.SourceID   `json:"id"`
+	Kind        contract.SourceKind `json:"kind"`
+	Label       string              `json:"label"`
+	OK          bool                `json:"ok"`
+	Records     int                 `json:"records"`
+	RefreshedAt time.Time           `json:"refreshed_at,omitzero"`
+	Error       string              `json:"error,omitempty"`
+	LastErrorAt time.Time           `json:"last_error_at,omitzero"`
+}
+
+// PoolSourcesData is the `pool sources` payload.
+type PoolSourcesData struct {
+	Sources []SourceRow `json:"sources"`
+}
+
+// listPoolSources reports every configured source and its persisted last
+// error, so a broken file source is visible without running a refresh.
+func (s *Service) listPoolSources(ctx context.Context) (PoolSourcesData, error) {
+	if err := ctx.Err(); err != nil {
+		return PoolSourcesData{}, err
+	}
+	snap := s.Snapshot()
+	sources := append([]contract.Source(nil), snap.State.Sources...)
+	sort.SliceStable(sources, func(i, j int) bool {
+		if sources[i].Order != sources[j].Order {
+			return sources[i].Order < sources[j].Order
+		}
+		return sources[i].ID < sources[j].ID
+	})
+	rows := make([]SourceRow, 0, len(sources))
+	for _, src := range sources {
+		rows = append(rows, SourceRow{
+			ID: src.ID, Kind: src.Kind, Label: SanitizeTerminal(src.Label),
+			OK: src.LastError == "", Records: countSourceRecords(snap.State, src.ID),
+			RefreshedAt: src.RefreshedAt,
+			Error:       SanitizeTerminal(src.LastError), LastErrorAt: src.LastErrorAt,
+		})
+	}
+	return PoolSourcesData{Sources: rows}, nil
 }
 
 // AddData is the shared shape of `pool add` and `import`.
@@ -375,6 +422,178 @@ func (s *Service) engineRemove(id contract.ExitID) {
 	}
 }
 
+// PoolRepointData is the `pool repoint` payload. Records is the number of
+// records retained (repoint itself never imports); the next refresh loads the
+// new file.
+type PoolRepointData struct {
+	SourceID contract.SourceID   `json:"source_id"`
+	Kind     contract.SourceKind `json:"kind"`
+	Records  int                 `json:"records"`
+}
+
+// poolRepoint validates a replacement file with the refresh rules and then
+// moves the existing source to it without touching identity, records, health
+// or the policy version.
+func (s *Service) poolRepoint(ctx context.Context, req Request) (PoolRepointData, error) {
+	id := contract.SourceID(strings.TrimSpace(req.SourceID))
+	path := strings.TrimSpace(req.Input)
+	if id == "" {
+		return PoolRepointData{}, usage("pool repoint needs a source id")
+	}
+	if path == "" {
+		return PoolRepointData{}, usage("pool repoint needs a file path")
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	before := s.Snapshot()
+	src, ok := sourceByID(before.State.Sources, id)
+	if !ok {
+		return PoolRepointData{}, NotFound("source " + string(id))
+	}
+	if src.Kind != contract.SourceFile && src.Kind != contract.SourceV2rayN {
+		return PoolRepointData{}, usage("only file and v2rayn sources can be repointed; source " + string(id) + " has kind " + string(src.Kind))
+	}
+	// Store the path the daemon actually validated, so a later refresh from a
+	// different working directory reads the same file.
+	storedPath := path
+	if abs, err := filepath.Abs(path); err == nil {
+		storedPath = abs
+	}
+	// Validate before the commit so a missing, non-regular or unusable file
+	// leaves the stored source exactly as it was.
+	if _, err := s.refresher.ValidateFileSource(ctx, src, storedPath); err != nil {
+		return PoolRepointData{}, mapImportError(err)
+	}
+	label := imports.SanitizeDisplay(filepath.Base(storedPath))
+	if src.Origin == storedPath && src.Label == label && src.LastError == "" {
+		return PoolRepointData{SourceID: src.ID, Kind: src.Kind, Records: countSourceRecords(before.State, id)}, nil
+	}
+	after, _, err := s.mutateAndCommit(ctx, func(st *contract.State) error {
+		for _, other := range st.Sources {
+			if other.ID == id || other.Kind != src.Kind {
+				continue
+			}
+			if imports.SameOrigin(src.Kind, other.Origin, storedPath) {
+				return &OpError{
+					Kind: contract.StateLocked,
+					Message: fmt.Sprintf("source %s already points at this file; refresh or remove it instead of repointing %s onto it",
+						SanitizeTerminal(string(other.ID)), SanitizeTerminal(string(id))),
+					Exit:   contract.ExitConflict,
+					Detail: map[string]any{"source_id": other.ID},
+				}
+			}
+		}
+		if _, ok := pool.RepointSource(st, id, storedPath, label); !ok {
+			return imports.ErrSourceNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return PoolRepointData{}, mapImportError(err)
+	}
+	records := countSourceRecords(before.State, id)
+	if got, ok := sourceByID(after.State.Sources, id); ok {
+		src = got
+		records = countSourceRecords(after.State, id)
+	}
+	s.logger.Logf(levelInfo, "pool.repoint", "source=%s kind=%s records=%d", id, src.Kind, records)
+	return PoolRepointData{SourceID: id, Kind: src.Kind, Records: records}, nil
+}
+
+// PoolSourceRemoveData is the `pool remove-source` payload.
+type PoolSourceRemoveData struct {
+	Removed        contract.SourceID `json:"removed"`
+	RecordsRemoved int               `json:"records_removed"`
+	Closed         int               `json:"closed"`
+}
+
+// poolRemoveSource removes one import source. Dropping the records only it owns
+// is destructive, so without PurgeRecords the command refuses when any record
+// would be orphaned and names the flag that continues. The orphan preview runs
+// inside the same state mutation as the removal, so a concurrent refresh cannot
+// change the record set between the count and the destructive step.
+func (s *Service) poolRemoveSource(ctx context.Context, req Request) (PoolSourceRemoveData, error) {
+	id := contract.SourceID(strings.TrimSpace(req.SourceID))
+	if id == "" {
+		return PoolSourceRemoveData{}, usage("pool remove-source needs a source id")
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	removed := make(map[contract.ExitID]struct{})
+	_, nextPolicy, err := s.mutateAndCommit(ctx, func(st *contract.State) error {
+		preview := pool.InspectSourceRemoval(st, id)
+		if !preview.Found {
+			return imports.ErrSourceNotFound
+		}
+		if preview.Orphans > 0 && !req.PurgeRecords {
+			return &OpError{
+				Kind: contract.StateLocked,
+				Message: fmt.Sprintf("source %s still owns %d record(s) that no other source references; re-run with --purge-records to remove the source and those records",
+					SanitizeTerminal(string(id)), preview.Orphans),
+				Exit:   contract.ExitConflict,
+				Detail: map[string]any{"source_id": id, "records": preview.Orphans},
+			}
+		}
+		records, ok := pool.RemoveSource(st, id)
+		if !ok {
+			return imports.ErrSourceNotFound
+		}
+		for _, rec := range records {
+			removed[contract.ExitID(rec.ID)] = struct{}{}
+		}
+		return nil
+	})
+	if err != nil {
+		return PoolSourceRemoveData{}, mapImportError(err)
+	}
+	data := PoolSourceRemoveData{Removed: id, RecordsRemoved: len(removed)}
+	if len(removed) == 0 {
+		s.logger.Logf(levelInfo, "pool.remove_source", "source=%s records=0 closed=0", id)
+		return data, nil
+	}
+	for exit := range removed {
+		s.engineRemove(exit)
+	}
+	keep := func(ci contract.ConnInfo) bool {
+		if _, gone := removed[ci.Exit]; gone {
+			return false
+		}
+		return routeKeep(nextPolicy)(ci)
+	}
+	report, err := s.sweep(ctx, contract.CloseExitGone, nextPolicy.PolicyVersion(), keep)
+	if err != nil {
+		return PoolSourceRemoveData{Removed: id, RecordsRemoved: len(removed), Closed: report.Closed}, err
+	}
+	data.Closed = report.Closed
+	s.logger.Logf(levelInfo, "pool.remove_source", "source=%s records=%d closed=%d", id, len(removed), report.Closed)
+	return data, nil
+}
+
+func sourceByID(sources []contract.Source, id contract.SourceID) (contract.Source, bool) {
+	for _, src := range sources {
+		if src.ID == id {
+			return src, true
+		}
+	}
+	return contract.Source{}, false
+}
+
+// countSourceRecords derives ownership from the record set instead of trusting
+// the cached Source.RecordCount, so a legacy or partially migrated state cannot
+// make the source view over- or under-report.
+func countSourceRecords(state contract.State, id contract.SourceID) int {
+	n := 0
+	for _, rec := range state.Records {
+		for _, src := range rec.SourceIDs {
+			if src == id {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
 func (s *Service) poolRefresh(ctx context.Context, req Request) (imports.RefreshResult, error) {
 	if err := s.stoppedFailure("pool.refresh"); err != nil {
 		return imports.RefreshResult{}, err
@@ -395,6 +614,14 @@ func (s *Service) poolRefresh(ctx context.Context, req Request) (imports.Refresh
 		}
 	}
 	if !anyOK && len(result.Sources) > 0 {
+		// The failed refresh already persisted each source's redacted error.
+		// Publish that state (records and policy are unchanged) so `pool
+		// sources` reports the breakage without another mutation.
+		s.pubMu.Lock()
+		if after, loadErr := s.store.Load(ctx); loadErr == nil {
+			s.snap.Store(&after)
+		}
+		s.pubMu.Unlock()
 		return result, &contract.Failure{
 			Kind: contract.SourceFetch, Path: contract.PathLocal, Op: "pool.refresh",
 			Message: "every selected source failed; the previous pool was kept",

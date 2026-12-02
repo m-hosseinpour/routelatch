@@ -31,8 +31,11 @@ type Request struct {
 	Offset        int    `json:"offset,omitempty"`
 	All           bool   `json:"all,omitempty"`
 	AllowEmpty    bool   `json:"allow_empty,omitempty"`
-	Direct        bool   `json:"direct,omitempty"`
-	Environment   string `json:"environment,omitempty"`
+	// PurgeRecords is the explicit destructive half of pool.remove-source:
+	// without it a source that still owns records is left untouched.
+	PurgeRecords bool   `json:"purge_records,omitempty"`
+	Direct       bool   `json:"direct,omitempty"`
+	Environment  string `json:"environment,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and
@@ -48,6 +51,9 @@ const (
 	// RuleKind. The handler validates and persists atomically.
 	OpRulesSetKind      = "rules.set-kind"
 	OpPoolList          = "pool.list"
+	OpPoolSources       = "pool.sources"
+	OpPoolRepoint       = "pool.repoint"
+	OpPoolRemoveSource  = "pool.remove-source"
 	OpPoolAdd           = "pool.add"
 	OpPoolRemove        = "pool.remove"
 	OpPoolRefresh       = "pool.refresh"
@@ -107,6 +113,12 @@ func CommandName(op string) string {
 		return "rules set-kind"
 	case OpPoolList:
 		return "pool list"
+	case OpPoolSources:
+		return "pool sources"
+	case OpPoolRepoint:
+		return "pool repoint"
+	case OpPoolRemoveSource:
+		return "pool remove-source"
 	case OpPoolAdd:
 		return "pool add"
 	case OpPoolRemove:

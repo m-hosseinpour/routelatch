@@ -840,7 +840,7 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   `pool.scan` ۱۰ دقیقه (بدون فرمول وابسته به تعداد exit؛ `pool test` با
   `MaxPoolTestExits = 20` بریده می‌شود و هر `pool.scan` یک batch حداکثر ۱۰۰ exit و
   بودجهٔ probe ۸ دقیقه دارد تا فراخوانی‌های cursorدار از deadline سوکت بیرون نزنند)،
-  `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add` ۶۰s، و
+  `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint` ۶۰s، و
   `desktop set|restore|clear`/`backup`/`restore`/`env set` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
   deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
   deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. درخواست بدون پاسخ هرگز state را نیمه‌کاره
@@ -1066,7 +1066,10 @@ hash حذف می‌شوند تا دو لینک معادل یک key بدهند. `
 
 `SourceID = "s-" + ۱۲ کاراکتر اول sha256(kind + "\x00" + canonical origin)` است؛
 هیچ‌گاه URL خام یا label نیست، چون ID در status/warning/لاگ دیده می‌شود و ممکن است
-token داشته باشد.
+token داشته باشد. این فرمول برای import اولیه است: منبع repoint‌شده (D59) ID خود
+را نگه می‌دارد؛ اگر بعداً همان origin قدیمی دوباره import شود، ID مشتق‌شده‌اش
+اشغال است و import یک ID جایگزین deterministic می‌گیرد تا منبع repoint‌شده
+بازنویسی نشود. import دوبارهٔ origin فعلی همان ID موجود را استفاده می‌کند.
 
 پیامد: دو لینک با نام متفاوت ولی تنظیم یکسان یکی می‌شوند؛ دو لینک با UUID متفاوت دو
 exit جدا هستند. `RecordID` از `DedupeKey` مشتق می‌شود و با تغییر تنظیمات عوض می‌شود.
@@ -1079,6 +1082,35 @@ exit جدا هستند. `RecordID` از `DedupeKey` مشتق می‌شود و ب
   refresh یکی، دیگری را حذف نمی‌کند.
 - حذف منبع فقط ارجاع‌هایش را برمی‌دارد؛ رکورد بی‌ارجاع حذف و اتصال‌های زندهٔ همان exit
   با `CloseExitGone` بسته می‌شوند.
+- **بازیابی منبع فایل (D59):** `pool repoint` فقط برای منبع `file`/`v2rayn` است و
+  `origin`/`label` را عوض می‌کند ولی `SourceID`، ترتیب، زمان افزودن، رکوردها،
+  `SourceIDs` و `ExitHealth` را تغییر نمی‌دهد. مسیر پس از `filepath.Abs` ذخیره
+  می‌شود تا refresh بعدی از cwd دیگری همان فایل را بخواند. فایل جدید پیش از commit
+  با همان `ReadFileSource`/`ImportWithAudit`/`BuildCheck` یک refresh اعتبارسنجی
+  می‌شود (فایل غایب، غیر-regular، خالی یا بدون رکورد معتبر رد می‌شود)؛ اگر منبع
+  دیگری از همان kind همین مسیر را داشته باشد، repoint با `state_locked`/exit `6`
+  رد می‌شود تا دو منبع هم‌origin و نمایش مبهم ساخته نشود. `LastError` پس از موفقیت
+  پاک می‌شود. repoint خودش import نمی‌کند؛ `pool refresh --source` بعدی داده‌ها را
+  می‌آورد. چون ID دستگیرهٔ پایدار است، استثنای عمدی نسبت به فرمول مشتق‌شدهٔ §۵.۱
+  است: ID پس از repoint با origin جدید بازمحاسبه نمی‌شود.
+- **refresh هم‌زمان با repoint:** `Refresher.Refresh` داده را قبل از mutation
+  می‌خواند. اگر در این فاصله repoint منبع را جابه‌جا کند، mutation بر اساس
+  `Origin`/`Kind` فعلی بررسی می‌کند و نتیجهٔ کهنه را دور می‌ریزد؛ آن منبع در خروجی
+  `ok=false` با پیام «source changed during refresh; its result was discarded»
+  گزارش می‌شود و رکورد/خطای مسیر قدیمی روی منبع repoint‌شده نوشته نمی‌شود. اگر همهٔ
+  منابع انتخاب‌شده skip/شکست بخورند، همان خطای کلی `every selected source failed;
+  the previous pool was kept` برمی‌گردد و envelope خطا ردیف‌ها را حمل نمی‌کند.
+- **حذف منبع:** `pool remove-source` بدون `--purge-records` فقط وقتی موفق است که
+  هیچ رکوردی با حذف منبع بی‌منبع نشود (همهٔ رکوردها با منبع دیگری share شده باشند)؛
+  در غیر این صورت با `state_locked`/exit `6` و تعداد رکوردهای orphan رد می‌شود و
+  `--purge-records` را می‌خواهد. با فلگ، `RemoveSource` منبع و رکوردهای بی‌ارجاع را
+  حذف، health را هرس و در صورت تغییر مجموعهٔ dialable، `PolicyVersion` را بالا
+  می‌برد؛ سپس exitهای حذف‌شده از engine برداشته و اتصال‌هایشان با
+  `CloseExitGone` بسته می‌شوند. هیچ رکورد orphanی بی‌صدا باقی نمی‌ماند.
+- **فهرست منابع:** `pool sources` فقط state ذخیره‌شده را می‌خواند و برای هر منبع
+  `id, kind, label, ok, records, refreshed_at, error, last_error_at` می‌دهد؛ `ok`
+  یعنی `LastError` خالی است و `error` همان خطای redacted آخرین refresh است.
+  `origin` هرگز در این نما نیست. `label` و `error` پیش از نمایش sanitize می‌شوند.
 - ترتیب ورودی کاربر حفظ می‌شود؛ refresh ترتیب را عوض نمی‌کند.
 - **هیچ fetch خودکار شبکه‌ای وجود ندارد**: startup از pool ذخیره‌شده استفاده می‌کند و
   فقط `pool refresh` صریح (یا `import` جدید) شبکه را لمس می‌کند. وقتی pool خالی/خراب
@@ -1322,7 +1354,8 @@ sidecar «unverified» می‌ماند و هرگز به‌عنوان checked ی�
 merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخورد، snapshot قبلی همان منبع
 دست‌نخورده می‌ماند و خروجی `ok=false` با دلیل می‌دهد. صفر رکورد معتبر بدون
 `--allow-empty` خطاست، نه پاک‌کردن pool. pool سالم قبلی هرگز به‌خاطر HTML/خطای شبکه
-از دست نمی‌رود.
+از دست نمی‌رود. اگر `Origin`/`Kind` یک منبع بین خواندن و mutation عوض شود (repoint
+هم‌زمان)، نتیجهٔ آن منبع دور ریخته می‌شود و رکورد/خطای مسیر قدیمی commit نمی‌شود.
 
 ### ۵.۸ v2rayN
 
@@ -1633,6 +1666,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
 | `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{exit,status,last_success_at,last_egress_success_at,last_failure_at,consecutive_failures,ewma_latency_ms,samples,egress_check_failures,transport_latency_ms,transport_success_at,cooldown_until,last_failure_kind}}], counts, truncated` | 0، 3 | «pool» |
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
+| `pool sources` | `sources[{id,kind,label,ok,records,refreshed_at,error,last_error_at}]`؛ بدون `origin` | 0، 3 | — |
+| `pool repoint <source-id> <path>` | `source_id, kind, records` (تعداد رکوردهای حفظ‌شده) | 0، 2، 3، 5، 6 | — |
+| `pool remove-source <source-id> [--purge-records]` | `removed, records_removed, closed` | 0، 2، 3، 5، 6 | — |
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |
 | `pool test [--exit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}]`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |
@@ -1657,7 +1693,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 می‌شود؛ هیچ محتوای لاگ از این op عبور نمی‌کند.
 
 `pool remove <id>` تنها مسیر حذف رکورد است (از جمله رکورد `unsupported` با دلیل
-`engine_record_rejected`)؛ v1 هیچ فرمان حذف آفلاین ندارد.
+`engine_record_rejected`)؛ v1 هیچ فرمان حذف آفلاین ندارد. حذف خود منبع (نه فقط
+رکورد) از D59 با `pool remove-source` است؛ بدون `--purge-records` این فرمان فقط
+منبعی را حذف می‌کند که رکوردهایش دست‌کم یک منبع دیگر دارند.
 
 `rules list` همان ترتیب ذخیره‌شدهٔ جدیدترین‌اول را برمی‌گرداند؛ `rules add` قانون
 تازه را prepend می‌کند و `rules remove` ترتیب نسبی بقیه را حفظ می‌کند (D38).
