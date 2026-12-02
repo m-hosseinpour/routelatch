@@ -293,7 +293,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی و تست انجام، دور اول بازبینی مستقل رفع شد، دور تأیید در انتظار).**
+**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی انجام، انتشار در جریان).**
 وقتی هاست‌نامهٔ HTTPS مستقیم TCP را می‌پذیرد ولی handshake TLS بی‌پاسخ می‌ماند
 (نمونهٔ واقعی: `coderabbit.link` و `blacksmith.sh` روی Vercel)، قبلاً هیچ پیشنهادی
 ساخته نمی‌شد چون خطا در مرحلهٔ TLS بود، نه dial. الان (D61):
@@ -316,12 +316,16 @@ candidate به diagnostics می‌دهد. هیچ payload کاربر buffer/repla
 خودش را می‌بیند)؛ watch فقط برای `targeted` + `ClassOther` مسلح می‌شود؛ متن note خنثی
 شد؛ تست reporter→manager→proposal و تست‌های net-timeout/canceled/alert/early-window
 اضافه شدند. check: `gofmt -l internal cmd` تمیز؛ `go vet` با overlay تمیز؛ full
-overlay suite سبز (acceptance ۱۳۱٫۳s)؛ `-race` روی frontend/probes/diagnostics/control
-سبز. محدودیت: فقط TCP/۴۴۳ و هاست‌نامه (IP literal و پورت غیر۴۴۳ مسیر evidence
-TLS-stage ندارند)؛ trigger برای TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و
-DNS-under-TUN خارج‌اند؛ مسلح‌شدن trigger بر اساس تصمیم همان dial است، پس تغییر mode
-در طول پنجره همان تونل را مسلح نمی‌کند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد
-(نصب مجوز جدا می‌خواهد). قدم بعد: دور تأیید بازبینی، سپس push/release طبق gates.
+overlay suite سبز (acceptance ۱۳۱٫۵s)؛ `-race` روی frontend/probes/diagnostics/control
+سبز. **بازبینی مستقل:** دور اول `Not ready` با یک race مادی (خواندن بدون
+همگام‌سازی `s.diag` از timer) و یک شکاف تست (نبود تست مسیر reporter→proposal) و
+نیت‌ها؛ رفع در `0e9fd9f`؛ دور دوم `Ready with findings` با نیت‌ها؛ رفع در `babbedd`؛
+دور سوم `Ready with findings` بدون یافتهٔ material. محدودیت: فقط TCP/۴۴۳ و
+هاست‌نامه (IP literal و پورت غیر۴۴۳ مسیر evidence TLS-stage ندارند)؛ trigger برای
+TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و DNS-under-TUN خارج‌اند؛
+مسلح‌شدن trigger بر اساس تصمیم همان dial است، پس تغییر mode در طول پنجره همان تونل
+را مسلح نمی‌کند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد (نصب مجوز جدا می‌خواهد).
+قدم بعد: انتشار `v1.17.0` طبق gates.
 
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و
