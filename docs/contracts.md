@@ -707,7 +707,7 @@ probe استفاده شد.
 جدا ندارد: فایل قدیمی با نسخهٔ `1` پذیرفته می‌شود و فقط در نخستین نوشتن config
 نسخهٔ فعلی را می‌گیرد. `probes.targets` پیش‌فرض دو target فعال دارد (§۶.۱)؛ کلید
 غایب یعنی همان پیش‌فرض‌ها، فهرست صریحاً خالی (`[]`) خالی می‌ماند و
-`config set probes.targets=` آن را پاک می‌کند و همان `[]` (نه `null`) را در config
+`config set probes.targets ''` آن را پاک می‌کند و همان `[]` (نه `null`) را در config
 ذخیره می‌کند. این شماره را با `schema_version`
 پروتکل management (§۴.۶) اشتباه نکنید؛ آن جداگانه `1` است.
 
@@ -840,7 +840,7 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   `pool.scan` ۱۰ دقیقه (بدون فرمول وابسته به تعداد exit؛ `pool test` با
   `MaxPoolTestExits = 20` بریده می‌شود و هر `pool.scan` یک batch حداکثر ۱۰۰ exit و
   بودجهٔ probe ۸ دقیقه دارد تا فراخوانی‌های cursorدار از deadline سوکت بیرون نزنند)،
-  `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint` ۶۰s، و
+  `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint`/`pool remove-source` ۶۰s، و
   `desktop set|restore|clear`/`backup`/`restore`/`env set` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
   deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
   deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. درخواست بدون پاسخ هرگز state را نیمه‌کاره
@@ -1080,14 +1080,18 @@ exit جدا هستند. `RecordID` از `DedupeKey` مشتق می‌شود و ب
 
 - هر رکورد فهرست `SourceIDs` دارد. یک لینک مشترک در دو اشتراک یک رکورد با دو منبع است؛
   refresh یکی، دیگری را حذف نمی‌کند.
-- حذف منبع فقط ارجاع‌هایش را برمی‌دارد؛ رکورد بی‌ارجاع حذف و اتصال‌های زندهٔ همان exit
-  با `CloseExitGone` بسته می‌شوند.
+- **رفتار لایهٔ state در حذف منبع، فقط پس از عبور از گارد D59 (پایین):** حذف منبع
+  ارجاع‌هایش را برمی‌دارد؛ رکورد بی‌ارجاع حذف و اتصال‌های زندهٔ همان exit با
+  `CloseExitGone` بسته می‌شوند. این حذف خودکار پیش‌فرضِ فرمان نیست؛ `pool remove-source`
+  وقتی چنین رکوردی می‌سازد تا `--purge-records` صریح رد می‌شود.
 - **بازیابی منبع فایل (D59):** `pool repoint` فقط برای منبع `file`/`v2rayn` است و
   `origin`/`label` را عوض می‌کند ولی `SourceID`، ترتیب، زمان افزودن، رکوردها،
   `SourceIDs` و `ExitHealth` را تغییر نمی‌دهد. مسیر پس از `filepath.Abs` ذخیره
   می‌شود تا refresh بعدی از cwd دیگری همان فایل را بخواند. فایل جدید پیش از commit
   با همان `ReadFileSource`/`ImportWithAudit`/`BuildCheck` یک refresh اعتبارسنجی
-  می‌شود (فایل غایب، غیر-regular، خالی یا بدون رکورد معتبر رد می‌شود)؛ اگر منبع
+  می‌شود (فایل غایب، غیر-regular یا خالی رد می‌شود، و صفر رکورد معتبر هم رد می‌شود
+  مگر منبع از قبل با `allow_empty` علامت خورده باشد؛ همان تصمیم صریح `--allow-empty`
+  قبلی)؛ اگر منبع
   دیگری از همان kind همین مسیر را داشته باشد، repoint با `state_locked`/exit `6`
   رد می‌شود تا دو منبع هم‌origin و نمایش مبهم ساخته نشود. `LastError` پس از موفقیت
   پاک می‌شود. repoint خودش import نمی‌کند؛ `pool refresh --source` بعدی داده‌ها را
@@ -1106,7 +1110,14 @@ exit جدا هستند. `RecordID` از `DedupeKey` مشتق می‌شود و ب
   `--purge-records` را می‌خواهد. با فلگ، `RemoveSource` منبع و رکوردهای بی‌ارجاع را
   حذف، health را هرس و در صورت تغییر مجموعهٔ dialable، `PolicyVersion` را بالا
   می‌برد؛ سپس exitهای حذف‌شده از engine برداشته و اتصال‌هایشان با
-  `CloseExitGone` بسته می‌شوند. هیچ رکورد orphanی بی‌صدا باقی نمی‌ماند.
+  `CloseExitGone` بسته می‌شوند. هیچ رکورد orphanی بی‌صدا باقی نمی‌ماند. commit state
+  پیش از برداشتن exitها از engine انجام می‌شود و بودجهٔ درخواست این op ۶۰s است
+  (کلاینت ۶۵s)، چون هر `RemoveExit` روی یک exit هیتستریا۲ می‌تواند تا
+  `sidecarSyncTimeout` یعنی ۱۵s طول بکشد. اگر چند exit sidecar با هم purge شوند یا
+  sweep اتصال‌ها از بودجهٔ باقی‌مانده بگذرد، فرمان می‌تواند exit `8` بدهد در حالی که
+  purge از قبل commit شده است؛ اجرای دوباره لازم نیست (`removed` دیگر پیدا نمی‌شود و
+  exit `5` می‌دهد)، `pool sources` منبع را غایب و `pool list` رکوردها را حذف‌شده نشان
+  می‌دهد، و sweep بعدی اتصال‌های باقی‌مانده را می‌بندد.
 - **فهرست منابع:** `pool sources` فقط state ذخیره‌شده را می‌خواند و برای هر منبع
   `id, kind, label, ok, records, refreshed_at, error, last_error_at` می‌دهد؛ `ok`
   یعنی `LastError` خالی است و `error` همان خطای redacted آخرین refresh است.
@@ -1268,10 +1279,13 @@ JSON سبک v2rayN همان `path`) و TLS از `sni`/`alpn`/`fp` و همچنی�
 برای VMess روی transport `raw` با header type `none`، `host` غیرخالی نادیده گرفته
 می‌شود و در رکورد ذخیره نمی‌شود؛ هستهٔ pin‌شده در این ترکیب هیچ stream setting برای
 host نمی‌سازد (`infra/conf/vmess.go`، `infra/conf/transport_method.go`) و host فقط با
-header `http` معنا دارد که از قبل رد می‌شود. `path` روی `raw`، `host` روی `gRPC`، هر
+header `http` معنا دارد که از قبل رد می‌شود. `path` روی `raw`، `host` روی `gRPC` و هر
 header غیر-`none` (`vmess_header_unsupported`، شامل
-`streamSettings.tcpSettings.header.type`) و همهٔ پروتکل‌های دیگر همان رد قبلی را
-دارند؛ کلاس تازه‌پذیرفته‌شده فقط host معتبر و بی‌اثر روی `raw` است. برای رکوردی که
+`streamSettings.tcpSettings.header.type`) همچنان رد می‌شوند؛ کلاس تازه‌پذیرفته‌شده فقط
+host معتبر و بی‌اثر روی `raw` است. `host` روی `raw` فقط برای VMess این استثنا را دارد:
+VLESS/Trojan روی `raw` از قبل `host` را می‌پذیرند و در `DedupeKey` نگه می‌دارند (رفتار
+قبلی، خارج از این استثنا)، و Shadowsocks/SOCKS5/hysteria2 همچنان `host` را رد می‌کنند
+(در import یا engine). برای رکوردی که
 هنوز رد می‌شود، دلیل ممکن است اولین بررسی بعدی باشد که شکست می‌خورد (مثلاً host بدشکل
 با `invalid_host_header` به‌جای `transport_unsupported`)؛ این استثنا سیاست «رد، نه
 حذف» را برای فیلد مؤثر ضعیف نمی‌کند. `allowInsecure` بدون pin/name همان
@@ -1433,7 +1447,7 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 
 پیکربندی پیش‌فرض دو target فعال دارد: `tls://cloudflare.com:443` و
 `tls://www.gstatic.com:443`. این‌ها مقصد ثالث پیش‌فرض، اما مستند و قابل‌حذف‌اند؛
-فهرست صریحاً خالی (`"targets": []`) خالی می‌ماند و `config set probes.targets=`
+فهرست صریحاً خالی (`"targets": []`) خالی می‌ماند و `config set probes.targets ''`
 پیش‌فرض‌ها را پاک می‌کند. پیامد حریم خصوصی صریح است: هر exit که در scan/rotation
 بررسی می‌شود با این دو endpoint تماس می‌گیرد و آن‌ها آدرس IP خروجی را می‌بینند؛
 هیچ مقصد کاربر یا دادهٔ درخواست فرستاده نمی‌شود. این تصمیم invariant قبلی «اپ
@@ -1681,8 +1695,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{exit,status,last_success_at,last_egress_success_at,last_failure_at,consecutive_failures,ewma_latency_ms,samples,egress_check_failures,transport_latency_ms,transport_success_at,cooldown_until,last_failure_kind}}], counts, truncated` | 0، 3 | «pool» |
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
 | `pool sources` | `sources[{id,kind,label,ok,records,refreshed_at,error,last_error_at}]`؛ بدون `origin` | 0، 3 | — |
-| `pool repoint <source-id> <path>` | `source_id, kind, records` (تعداد رکوردهای حفظ‌شده) | 0، 2، 3، 5، 6 | — |
-| `pool remove-source <source-id> [--purge-records]` | `removed, records_removed, closed` | 0، 2، 3، 5، 6 | — |
+| `pool repoint <source-id> <path>` | `source_id, kind, records` (تعداد رکوردهای حفظ‌شده) | 0، 1، 2، 3، 5، 6 | — |
+| `pool remove-source <source-id> [--purge-records]` | `removed, records_removed, closed` | 0، 1، 2، 3، 5، 6، 8 | — |
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |
 | `pool test [--exit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}]`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |

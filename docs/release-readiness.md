@@ -74,6 +74,44 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
+## Pool source recovery and VMess inert host (release v1.15.0, pending 2026-12-02)
+
+Minor release `v1.15.0` from `v1.14.0`: R33/D59 adds source recovery commands, and
+R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33) and
+`a9c16ee` (R34); the review fix round follows them.
+
+- **New commands:** `pool sources` lists stored sources with their last error and
+  record count but never their origin; `pool repoint <source-id> <path>` moves a
+  `file`/`v2rayn` source to a replacement file while keeping its id, records and
+  health, and validates the replacement before committing; `pool remove-source
+  <source-id> [--purge-records]` refuses to orphan records unless the destructive
+  flag is explicit, then removes the source, its unshared records, their health and
+  their engine exits, and closes their live connections.
+- **VMess inert host:** a non-empty `host`/`requestHost` is now accepted and
+  dropped for VMess on `raw`/tcp with header type `none`, because the pinned core
+  never reads it in that combination. `ws` keeps host/path, and `path` on `raw`,
+  `host` on `gRPC`, every non-`none` header and Shadowsocks/SOCKS5/hysteria2 keep
+  rejecting host. VLESS/Trojan already accepted host on `raw`; that behaviour is
+  unchanged.
+- **Nested header tightening:** `streamSettings.tcpSettings.header.type` other than
+  `none` is now rejected for VMess with `vmess_header_unsupported` instead of being
+  dropped silently.
+- **Record ids:** an accepted VMess node gets the id/dedupe key of the node without
+  the inert host, so it differs from the `unsupported` record stored before this
+  change. The old record keeps its status until every source that contains it is
+  refreshed (or the record/source is removed).
+- **Purge limit:** `pool remove-source` has a 60 s server / 65 s client budget so
+  one sidecar-backed `RemoveExit` (up to 15 s each) plus the close sweep fits. The
+  state commit happens first; if several sidecar exits are purged at once or the
+  sweep exceeds the remaining budget, the command can still exit `8` after the
+  purge is committed. Re-running is not needed: `pool sources`/`pool list` show the
+  result, and the next sweep closes any remaining connection.
+- **Checks (working tree on top of `a9c16ee`, 2026-12-02):** `gofmt -l internal cmd`
+  clean; overlay `go vet ./internal/control` clean; the full overlay suite is green
+  (acceptance 129.433 s, 27 packages); `-race` on `./internal/control` is green.
+- **Gates:** publication is still pending: push, a green CI run on the tagged
+  commit, and the usual artifact/notes/secret checks.
+
 ## REALITY, Shadowsocks and VMess outbounds (released v1.14.0, 2026-12-02)
 
 Minor release `v1.14.0` from `v1.13.1`: R31 adds REALITY for VLESS/Trojan

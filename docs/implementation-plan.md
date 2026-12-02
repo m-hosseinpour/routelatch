@@ -1324,8 +1324,11 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   `DedupeKey`/`ID` همان نود بدون host است و engine (که برای `raw` هیچ hostی در
   `streamSettings` نمی‌سازد) آن را می‌پذیرد. رکوردهای ردشده فیلد اصلی خود را نگه
   می‌دارند تا شاهد کانفیگ از دست نرود. `ws` همچنان host/path را ذخیره می‌کند؛ `path`
-  روی `raw`، `gRPC` + host، هر header غیر-`none` و همهٔ پروتکل‌های دیگر همان رد قبلی
-  را دارند. برای اینکه شرط «header `none`» در شکل nested هم واقعاً بررسی شود،
+  روی `raw`، `gRPC` + host و هر header غیر-`none` همان رد قبلی را دارند. در این بررسی
+  تأیید شد که VLESS/Trojan روی `raw` از قبل `host` را می‌پذیرند (بدون تغییر در این
+  batch) و فقط Shadowsocks/SOCKS5/hysteria2 `host` را رد می‌کنند؛ بنابراین ادعای قبلی
+  «همهٔ پروتکل‌های دیگر host را رد می‌کنند» درست نبود و اصلاح شد. برای اینکه شرط
+  «header `none`» در شکل nested هم واقعاً بررسی شود،
   `applyStreamSettings` برای VMess حالا `streamSettings.tcpSettings.header.type`
   غیر-`none` را با همان `vmess_header_unsupported` رد می‌کند (این یک tightening
   VMess-only است که یک silent drop قبلی در outbound شکل nested را هم می‌بندد). host
@@ -1365,7 +1368,11 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   دور ۲ `Ready with findings` با دو nit مستندات؛ دور ۳ `Ready with findings` با
   یک nit باقی‌مانده در متن «همهٔ منابع» که رفع شد. بازبین full suite/acceptance و
   `-race` را دوباره اجرا نکرد و شاهد هسته source-inspected ماند.
-- **قدم بعد:** commit محلی این batch؛ R34 بسته است.
+- **قدم بعد:** commitهای `52eeb53` (R33) و `a9c16ee` (R34) روی `main` ثبت شده‌اند؛
+  commit رفع یافته‌های بازبینی batch (مستندات و بودجهٔ `pool remove-source`) پس از
+  آن‌ها می‌آید. گام بعدی: push، نصب/ارتقای نسخه روی هاست واقعی با مجوز کاربر، و
+  انتشار `v1.15.0` (minor) پس از گیت‌های CI؛ یادداشت انتشار در
+  `docs/release-readiness.md` است.
 
 ### R33 — بازیابی منبع فایل خراب (۲۰۲۶-۱۲-۰۲؛ درخواست/مجوز کاربر همان روز؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`)
 
@@ -1427,9 +1434,40 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   `engine.RemoveExit` برای `--purge-records` فقط source-inspected است.
 - **محدودیت/پیامد:** حذف از engine و `CloseExitGone` برای `--purge-records` در
   unit runtime-verified نیست (state/health/records تست شده‌اند)؛ هیچ daemon واقعی،
-  binary، سرویس یا اتصال زنده در این task اجرا نشد. هیچ push/tag/release در این
-  batch نیست؛ فقط commit محلی.
-- **قدم بعد:** commit محلی این batch؛ R33 بسته است.
+  binary، سرویس یا اتصال زنده در این task اجرا نشد. push/tag/release در این واحد
+  انجام نشد؛ commit `52eeb53` محلی است.
+- **قدم بعد:** commit `52eeb53` روی `main` ثبت شده است؛ گام بعدی مشترک با R34 است
+  (push، نصب/ارتقا روی هاست واقعی با مجوز، انتشار `v1.15.0`).
+
+### رفع یافته‌های بازبینی batch R33/R34 (۲۰۲۶-۱۲-۰۲؛ فقط مستندات + یک بودجهٔ محدود؛ بازبینی مستقل همان batch)
+
+**وضعیت واحد: انجام شد.** بازبینی read-only سطح batch روی `52eeb53` و `a9c16ee`
+هفت یافته داد؛ هیچ‌کدام رفتار مسیریابی/امنیتی را عوض نکرد:
+
+- **حذف منبع:** جملهٔ §۵.۲ قرارداد که حذف خودکار رکورد بی‌ارجاع را توصیف می‌کرد،
+  به رفتار لایهٔ state پس از عبور از گارد D59 محدود شد؛ پیش‌فرض «بدون
+  `--purge-records` رد شو» دست‌نخورده ماند.
+- **host در پروتکل‌های دیگر:** ادعای «همهٔ پروتکل‌های دیگر host را رد می‌کنند» در
+  قرارداد و همین بخش اصلاح شد: VLESS/Trojan روی `raw` از قبل host را می‌پذیرند و
+  فقط Shadowsocks/SOCKS5/hysteria2 آن را رد می‌کنند؛ کد تغییر نکرد.
+- **exitها:** جدول §۷.۱ برای `pool repoint` و `pool remove-source` با کدها/تست‌های
+  واقعی هم‌تراز شد (`repoint` → `1` برای فایل غایب/غیرقابل‌استفاده، `remove-source`
+  → `1` و `8`).
+- **allow-empty:** استثنای `ValidateFileSource` (پذیرش صفر رکورد معتبر فقط برای
+  منبعی که قبلاً `allow_empty` شده) در قرارداد و D59 مستند شد؛ کد درست بود.
+- **بودجهٔ purge:** `pool remove-source` از بودجهٔ پیش‌فرض ۵s به ۶۰s سرور/۶۵s کلاینت
+  رفت، چون هر `RemoveExit` روی exit هیتستریا۲ تا ۱۵s طول می‌کشد و state پیش از
+  teardown commit می‌شود؛ محدودیت باقی‌مانده (چند exit sidecar یا sweep طولانی →
+  احتمال exit `8` پس از commit) در §۵.۲ مستند شد. تست بودجه در
+  `internal/control/server_test.go` اضافه شد.
+- **قدم/انتشار:** «commit محلی» در R33/R34 با هش‌های واقعی و گام بعدی (push،
+  نصب/ارتقا، انتشار `v1.15.0`) جایگزین شد؛ README نیز نحو واقعی
+  `config set probes.targets ''` و نیاز به restart را می‌گوید.
+- **checkهای اجراشده (revision کاری روی `a9c16ee`):** `gofmt -l internal cmd`
+  تمیز؛ `GOTOOLCHAIN=local go vet -modfile=.build/xray-core/overlay.mod
+  -mod=readonly -overlay=.build/xray-core/overlay.json ./internal/control` تمیز؛
+  same overlay `-count=1 ./...` سبز (acceptance ۱۲۹٫۴۳۳s)؛ `-race` روی
+  `./internal/control` سبز؛ `git diff --check` تمیز.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 

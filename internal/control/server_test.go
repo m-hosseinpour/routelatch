@@ -272,6 +272,19 @@ func TestUDPModeBudgetsCoverTheTunConfigure(t *testing.T) {
 	}
 }
 
+// TestPoolRemoveSourceBudgetCoversEngineTeardown pins the budget for purging a
+// source. State is committed before exits are removed, and each sidecar-backed
+// RemoveExit can take 15s; the 5s default reported a timeout after the commit.
+func TestPoolRemoveSourceBudgetCoversEngineTeardown(t *testing.T) {
+	req := Request{Op: OpPoolRemoveSource}
+	if got := requestTimeout(req); got != 60*time.Second {
+		t.Errorf("server budget = %v, want 60s", got)
+	}
+	if got := requestClientTimeout(req); got != 65*time.Second {
+		t.Errorf("client budget = %v, want it to outlive the 60s server bound", got)
+	}
+}
+
 // TestTunAndModeBudgetsCoverTheFullOperation pins the request budget for the
 // operations that can disable TUN: the former 5s default cut a slow but
 // successful enable/disable (30s service budget plus sidecar re-sync) into a

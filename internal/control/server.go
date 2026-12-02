@@ -296,6 +296,11 @@ func requestTimeout(req Request) time.Duration {
 		// import or repoint validation is local. The 5s default would cut a
 		// valid fetch short.
 		return 60 * time.Second
+	case OpPoolRemoveSource:
+		// Purging removes exits from the engine before the close sweep, and
+		// each sidecar-backed RemoveExit can take sidecarSyncTimeout (15s).
+		// The 5s default would report a timeout after the state commit.
+		return 60 * time.Second
 	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet:
 		return 30 * time.Second
 	case OpTunEnable, OpTunDisable, OpMode:

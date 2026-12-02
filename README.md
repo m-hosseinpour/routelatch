@@ -909,8 +909,11 @@ connection, and no hidden fallback listener exists.
   no body, and the name is resolved at the exit, not locally. Each scanned or
   re-verified exit therefore contacts those two endpoints; the same targets feed
   the 15-minute rechecks and the fast promotion path. This is a documented, visible default,
-  not a hidden third-party destination: `routelatch config set probes.targets=`
-  removes both, and an explicitly empty list stays empty.
+  not a hidden third-party destination: `routelatch config set probes.targets ''`
+  clears both (key and value are separate arguments; other `probes.*` keys take
+  their value the same way), and an explicitly empty list stays empty. A change to
+  a `probes.*` key is stored immediately, but the running prober keeps its startup
+  value until the service or app is restarted.
 - **Diagnostics propose, never apply.** Only eligible direct failures create
   proposals; the failed request is not replayed and no rule changes without your
   confirmation. Diagnosis and proposals exist only in `targeted` mode:
