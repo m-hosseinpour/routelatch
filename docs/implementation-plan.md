@@ -330,10 +330,13 @@ TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و DNS-u
 (object `9e63df6b…`) ساخته/push شد و CI خود تگ سبز است (run `46928145821`)؛ ولی
 Release run `46928145942` در plan gate با «no successful CI push run on main»
 شکست خورد. علت کد/تگ نیست: GitHub در همان بازه **Partial System Outage** داشت و
-ایندکس workflow-scoped قدیمی مانده بود؛ rerun هم در صف ماند (main CI rerun
-`46927350616` هنوز `queued` است). قدم بعد: پس از رفع outage، اجرای کامل main CI
-rerun، سپس یک‌بار rerun همان Release run و ثبت release id/دارایی‌ها/checksum در
-`release-readiness.md`. تا آن زمان v1.16.0 آخرین ریلیز عمومی است.
+ایندکس workflow-scoped قدیمی مانده بود. برای رفع، همان main CI run یک‌بار rerun شد
+(attempt 2) ولی تا پایان انتظار محدود ۴۰دقیقه‌ای همچنان `queued` ماند و GitHub API
+هم مکرر خطای TLS/CloudFront داد؛ بنابراین **Release منتشر نشده** و `v1.16.0` آخرین
+ریلیز عمومی است. tag `v1.17.0` یک تگ عمومی بدون Release است. قدم بعد پس از بهبود
+GitHub Actions: صبر تا اتمام موفق attempt 2 همان run (`46927350616`) و سبزبودن
+ایندکس workflow-scoped برای `4f4a19e`، سپس یک‌بار rerun همان Release run
+(`46928145942`) و ثبت release id/دارایی‌ها/checksum در `release-readiness.md`.
 
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و
