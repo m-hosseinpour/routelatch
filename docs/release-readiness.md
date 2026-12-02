@@ -78,7 +78,8 @@ local build/upload process used for `v0.1.0`–`v1.0.0`.
 
 Minor release `v1.15.0` from `v1.14.0`: R33/D59 adds source recovery commands, and
 R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33),
-`a9c16ee` (R34) and `f38e02d` (review fixes: docs and the purge budget).
+`a9c16ee` (R34), `f38e02d` (review fixes: docs and the purge budget) and `23ad61f`
+(final documentation precision fixes).
 
 - **New commands:** `pool sources` lists stored sources with their last error and
   record count but never their origin; `pool repoint <source-id> <path>` moves a
@@ -111,7 +112,8 @@ R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33),
   (acceptance 129.433 s, 27 packages); `-race` on `./internal/control` is green.
 - **Gates:** publication is still pending: push → CI green → annotated tag and
   release `v1.15.0` → build the release artifacts from that tag → install/upgrade
-  on this machine; the usual notes, artifact and secret checks also apply.
+  on this machine **only with explicit user authorization**; the usual notes,
+  artifact and secret checks also apply.
 
 ## REALITY, Shadowsocks and VMess outbounds (released v1.14.0, 2026-12-02)
 
