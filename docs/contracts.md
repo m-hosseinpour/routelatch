@@ -1089,9 +1089,11 @@ exit جدا هستند. `RecordID` از `DedupeKey` مشتق می‌شود و ب
   `SourceIDs` و `ExitHealth` را تغییر نمی‌دهد. مسیر پس از `filepath.Abs` ذخیره
   می‌شود تا refresh بعدی از cwd دیگری همان فایل را بخواند. فایل جدید پیش از commit
   با همان `ReadFileSource`/`ImportWithAudit`/`BuildCheck` یک refresh اعتبارسنجی
-  می‌شود (فایل غایب، غیر-regular یا خالی رد می‌شود، و صفر رکورد معتبر هم رد می‌شود
-  مگر منبع از قبل با `allow_empty` علامت خورده باشد؛ همان تصمیم صریح `--allow-empty`
-  قبلی)؛ اگر منبع
+  می‌شود (فایل غایب یا غیر-regular همیشه رد می‌شود؛ فایل خالی یا بدون رکورد
+  معتبر هم رد می‌شود، مگر فیلد ذخیره‌شدهٔ `allow_empty` منبع از قبل true باشد. امروز
+  هیچ مسیر CLI/management این فیلد را برای منبع جدید set نمی‌کند:
+  `pool refresh --allow-empty` فقط همان refresh را مجاز می‌کند و flag را ذخیره
+  نمی‌کند، پس این استثنا در عمل فقط از state دست‌ویرایش‌شده قابل‌دسترسی است)؛ اگر منبع
   دیگری از همان kind همین مسیر را داشته باشد، repoint با `state_locked`/exit `6`
   رد می‌شود تا دو منبع هم‌origin و نمایش مبهم ساخته نشود. `LastError` پس از موفقیت
   پاک می‌شود. repoint خودش import نمی‌کند؛ `pool refresh --source` بعدی داده‌ها را
@@ -3543,7 +3545,7 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
     فعال است؛
   - `udp_ech_ip_only` وقتی UDP فعال است (ECH/Initial ناقص فقط IP/CIDR).
   در `stopped` هیچ‌کدام؛ warning پوشش جعلی ساخته نمی‌شود.
-- CLI/op: `routelatch config set udp_mode=off|on-block|on-fallback` (و
+- CLI/op: `routelatch config set udp_mode off|on-block|on-fallback` (و
   `config get`) سوئیچ را عوض می‌کند؛ `status` هم `udp_mode` و هم
   `tun.udp`/`tun.udp_desired`/`tun.udp_state` را نشان می‌دهد. از D45
   `routelatch udp status` و `routelatch udp mode <m>` هم وجود دارند
@@ -3923,7 +3925,7 @@ association) در J-6
 | 11 | D21: canary مقصد در log/state/backup/tray/helper دیده نمی‌شود؛ جدول flow/capability persist نمی‌شود؛ caps/expiry |
 | 12 | abuse محلی: datagram از source دیگر رد می‌شود؛ association به peer bind است؛ سقف association/flow |
 | 13 | نمونهٔ واقعی pool: ≤۱۰ exit، ≤۳ datagram ساختگی، بدون مقصد خصوصی/credential/link در evidence؛ نتیجهٔ per-protocol؛ فقط `on-*`. **وضعیت J-5 (۲۰۲۶-۱۱-۳۰):** با ۱۰ exit (۸ Trojan و ۲ VLESS، همه `ws+tls`) و ۳۰ datagram، **۰ carried**؛ همه timeout مبهم بدون شمارنده/`udp_blocked` و بدون entry capability. کنترل direct در targeted عبور کرد (۹۶٫۴ms، `udp_unapproved_direct`). hysteria2 (تنها رکورد cooling)، SOCKS5 (در snapshot نبود)، raw (فقط unsupported/cooling)، xhttp، IPv6 و UDP-443 واقعی نمونه نشدند. شاهد: `spike/tun/R16-J-5-REAL-POOL.md` و `spike/tun/evidence/r16j5-2026-11-30/` |
-| 14 | status/CLI: `config set udp_mode=off\|on-block\|on-fallback` زنده (rule swap اتمیک، flush bounded)؛ `status`/`tun status` با `udp_mode`/`tun.udp`/`udp_desired`/`udp_state`/`udp_applied_route`/`udp_counters`؛ warningهای `udp_direct`/`udp_direct_fallback`/`udp_direct_engine_down`/`udp_blocked`/`tun_udp_blocked`/`tun_udp_mode_mismatch`/`udp_mode_invalid`/`udp_mode_migrated`/`udp_direct_unexpected`/`udp_unapproved_direct`/`udp_ech_ip_only` با پنجرهٔ ۶۰ثانیه‌ای؛ drop در `on-block` و engine-down/mismatch دیده شوند، نه فقط شمارنده؛ helper/engine version skew → blocked صادق؛ صفر مقصد |
+| 14 | status/CLI: `config set udp_mode off\|on-block\|on-fallback` زنده (rule swap اتمیک، flush bounded)؛ `status`/`tun status` با `udp_mode`/`tun.udp`/`udp_desired`/`udp_state`/`udp_applied_route`/`udp_counters`؛ warningهای `udp_direct`/`udp_direct_fallback`/`udp_direct_engine_down`/`udp_blocked`/`tun_udp_blocked`/`tun_udp_mode_mismatch`/`udp_mode_invalid`/`udp_mode_migrated`/`udp_direct_unexpected`/`udp_unapproved_direct`/`udp_ech_ip_only` با پنجرهٔ ۶۰ثانیه‌ای؛ drop در `on-block` و engine-down/mismatch دیده شوند، نه فقط شمارنده؛ helper/engine version skew → blocked صادق؛ صفر مقصد |
 | 15 | soak: flood/many-port/حافظه/idle expiry/`udp_mode` switch/restart؛ TUN یک peer با many-flow تا سقف (۱۰۲۴ flow/queue ۶۴/idle ۱۲۰s و شمارش `dropped_caps`)؛ بدون leak/loop/orphan |
 | 16 | docs: ECH، direct غیرتأییدشده، سه mode، سقف ۱۴۷۲/۱۴۵۲B، per-exit، fail-open، host-wide و استثنای XUDP صریح |
 | 17 | SOCKS صریح با domain در هدر UDP: flow key/`PolicyDestination`/`DialTarget` همان domain هدر است؛ در تصمیم pool exit و در direct مسیر محلی طبق D15 resolve می‌کند؛ در TUN دامنهٔ sniff فقط policy است و key/IP جدا می‌ماند |

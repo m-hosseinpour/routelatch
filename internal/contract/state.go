@@ -51,9 +51,9 @@ type DiagnosticsConfig struct {
 
 // ProbeConfig holds the explicit targets a health probe may use. RouteLatch
 // never invents a third-party target (docs/contracts.md §6.1); the store seeds
-// two documented defaults that the user can remove with `config set
-// probes.targets=`. An explicitly empty list means "transport and passive
-// signals only".
+// two documented defaults that the user can remove by passing an empty value
+// to `config set probes.targets`. An explicitly empty list means "transport
+// and passive signals only".
 type ProbeConfig struct {
 	// Targets are egress-proof targets. "host:port" or "tcp://host:port"
 	// reads the first downlink byte; "tls://host:port" completes a TLS

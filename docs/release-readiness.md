@@ -77,8 +77,8 @@ local build/upload process used for `v0.1.0`–`v1.0.0`.
 ## Pool source recovery and VMess inert host (release v1.15.0, pending 2026-12-02)
 
 Minor release `v1.15.0` from `v1.14.0`: R33/D59 adds source recovery commands, and
-R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33) and
-`a9c16ee` (R34); the review fix round follows them.
+R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33),
+`a9c16ee` (R34) and `f38e02d` (review fixes: docs and the purge budget).
 
 - **New commands:** `pool sources` lists stored sources with their last error and
   record count but never their origin; `pool repoint <source-id> <path>` moves a
@@ -106,11 +106,12 @@ R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33) and
   sweep exceeds the remaining budget, the command can still exit `8` after the
   purge is committed. Re-running is not needed: `pool sources`/`pool list` show the
   result, and the next sweep closes any remaining connection.
-- **Checks (working tree on top of `a9c16ee`, 2026-12-02):** `gofmt -l internal cmd`
+- **Checks (working tree on top of `f38e02d`, 2026-12-02):** `gofmt -l internal cmd`
   clean; overlay `go vet ./internal/control` clean; the full overlay suite is green
   (acceptance 129.433 s, 27 packages); `-race` on `./internal/control` is green.
-- **Gates:** publication is still pending: push, a green CI run on the tagged
-  commit, and the usual artifact/notes/secret checks.
+- **Gates:** publication is still pending: push → CI green → annotated tag and
+  release `v1.15.0` → build the release artifacts from that tag → install/upgrade
+  on this machine; the usual notes, artifact and secret checks also apply.
 
 ## REALITY, Shadowsocks and VMess outbounds (released v1.14.0, 2026-12-02)
 

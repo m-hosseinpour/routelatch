@@ -386,7 +386,8 @@ func (s *Store) readConfigLocked() (contract.Config, error) {
 // DefaultProbeTargets are the enabled-by-default egress-proof targets. They
 // complete a TLS handshake through the exit, so a reachable exit can become
 // healthy without any user data. They are documented and removable:
-// `config set probes.targets=` clears the list for transport-only health.
+// `config set probes.targets` with an empty value clears the list for
+// transport-only health.
 var DefaultProbeTargets = []string{
 	"tls://cloudflare.com:443",
 	"tls://www.gstatic.com:443",
