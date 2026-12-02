@@ -292,7 +292,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**کار جاری (۲۰۲۶-۱۲-۰۲): پشتیبانی REALITY (R31؛ تصمیم کاربر همان روز).**
+**REALITY (R31، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل دو دور `Ready`).**
 REALITY از فهرست «خارج از v1» خارج شد و برای outboundهای VLESS/Trojan روی
 transportهای `raw`/`gRPC`/`XHTTP` پشتیبانی می‌شود. import فیلدهای `pbk`/`sid`/`spx`
 و `fp`/`sni` را می‌سازد و موارد بدشکل (pbk نامعتبر، fp غیر-uTLS، transport
@@ -300,8 +300,9 @@ transportهای `raw`/`gRPC`/`XHTTP` پشتیبانی می‌شود. import فی
 engine بلوک `streamSettings.realitySettings` را از رکورد می‌سازد، `DedupeKey` این
 پارامترها را شامل می‌شود، و probe/pool دیگر REALITY را «unverified» نمی‌داند.
 ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی h3/QUIC همچنان خارج‌اند؛ هیچ
-مسیر plaintext، `allowInsecure` یا pin برای REALITY وجود ندارد. checkهای اجراشده
-و نتیجهٔ بازبینی در R31 ثبت می‌شوند.
+مسیر plaintext، `allowInsecure` یا pin برای REALITY وجود ندارد. جزئیات check و
+بازبینی در R31 ثبت شده‌اند؛ قدم بعدی این batch انتشار اختیاری طبق گیت‌های
+`AGENTS.md` است (push/tag/release در این task انجام نشد).
 
 **کار جاری پیشین (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
 جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
@@ -1098,11 +1099,10 @@ domain/domain_suffix (بدون IP/CIDR)، `udp_mode=on-block`، helper نصب‌
 - **قدم بعد:** ندارد؛ بررسی صدا در جلسهٔ واقعی کاربر (خارج از محیط CI) باقی
   است.
 
-### R31 — پشتیبانی REALITY (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ در حال انجام)
+### R31 — پشتیبانی REALITY (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ انجام شد؛ بازبینی مستقل دو دور `Ready`)
 
-**وضعیت واحد: پیاده‌سازی، تست، و دور ۱ بازبینی مستقل (`Ready with findings`)
-انجام شد؛ رفع یافته‌ها اعمال و دور تأیید در انتظار است.** این task یک تصمیم
-تازهٔ کاربر است: REALITY از مجموعهٔ
+**وضعیت واحد: پیاده‌سازی، تست، و بازبینی مستقل دو دور (`Ready`) انجام شد.**
+این task یک تصمیم تازهٔ کاربر است: REALITY از مجموعهٔ
 «خارج از v1» بیرون آمد، ولی ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی
 h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch نیستند.
 
@@ -1131,10 +1131,10 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
   REALITY). هیچ gate handshake/teardown تضعیف نشد.
 - **تست/شاهد:** `internal/imports` برای پذیرش دقیق فیلدها و همهٔ حالت‌های منفی؛
   `internal/engine/config_flow_test.go` برای بلوک `realitySettings` و پذیرش
-  هستهٔ pin‌شده؛ `internal/pool`/`internal/probes` برای dialable/probeable؛ و
-  cell محلی جدید `TestRealityPeer` در `internal/acceptance` با سرور REALITY
-  loopback (X25519، cover TLS محلی) که CONNECT را دقیقاً یک‌بار به مقصد می‌رساند
-  و با pbk غلط هیچ داده‌ای به مقصد نمی‌فرستد.
+  هستهٔ pin‌شده روی `raw`/`gRPC`/`XHTTP`؛ `internal/pool`/`internal/probes` برای
+  dialable/probeable؛ و cell محلی جدید `TestRealityPeer` در `internal/acceptance`
+  با سرور REALITY loopback (X25519، cover TLS محلی) که CONNECT را دقیقاً یک‌بار
+  به مقصد می‌رساند و با pbk غلط هیچ داده‌ای به مقصد نمی‌فرستد.
 - **checkهای اجراشده:** `gofmt -l internal cmd` تمیز؛ `go vet ./...` با overlay
   تمیز؛
   `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod
@@ -1159,7 +1159,9 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
   غیر-REALITY وارد DedupeKey می‌شدند؛ رفع: projection فقط وقتی امنیت REALITY است
   (کلید رکوردهای موجود تغییر نمی‌کند). nit 4: فهرست §۵.۱ قرارداد کهنه بود و
   spiderX خالی با `/` یکسان هش نمی‌شد؛ رفع: فهرست به‌روز و default `/` در hash.
-  **دور تأیید همان بازبین در انتظار است.**
+  **دور تأیید همان بازبین: verdict `Ready`، بدون یافتهٔ باقی‌مانده.** پیشنهاد
+  غیرمسدودکنندهٔ همان دور (pin کردن gRPC/XHTTP REALITY در config) با یک تست
+  engine جدا اعمال و در دور سوم کوتاه `Ready` تأیید شد.
 - **انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر می‌دهد و در صورت
   تأیید گیت‌ها minor است. push/tag/release در این task خارج از دامنه است.
 
