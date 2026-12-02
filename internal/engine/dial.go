@@ -85,7 +85,7 @@ func xrayDestination(dst contract.Destination) (commonnet.Destination, error) {
 }
 
 // xrayUDPDestination is the UDP counterpart of xrayDestination: the core returns
-// a net.Conn that carries one datagram per write for VLESS/Trojan.
+// a net.Conn that carries one datagram per write for a core-backed exit.
 func xrayUDPDestination(dst contract.Destination) (commonnet.Destination, error) {
 	address, err := xrayAddress(dst)
 	if err != nil {

@@ -342,3 +342,30 @@ X11**، session bus `unix:path=/run/user/1000/bus`، Go 1.27.4 با `CGO_ENABLED
 cross-build هستند؛ رندر label بلند و truncation بصری اندازه‌گیری نشد؛ actionهای
 واقعی/restart/notification در دامنهٔ R15-B..G هستند. verdict R15-A برای شروع
 R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
+
+## شواهد Shadowsocks/VMess در هستهٔ pin‌شده (۲۰۲۶-۱۲-۰۲، R32)
+
+این snapshot فقط **source-inspected** است و اجرای واقعی را اثبات نمی‌کند؛ revision
+همان pin پروژه است: `v1.260327.1-0.20261109052709-676eaf66f8f0`.
+
+- **ثبت outboundها:** `infra/conf/xray.go` این revision هر دو `shadowsocks` و
+  `vmess` را در جدول builderهای outbound ثبت می‌کند.
+- **Shadowsocks client:** `infra/conf/shadowsocks.go` یک `servers` با دقیقاً یک
+  عضو را می‌پذیرد (`Build`)، method را با `cipherFromString` یا
+  `shadowsocks_2022.GetCipherMethod` می‌سنجد و method ناشناخته را با
+  «unknown cipher method» رد می‌کند. مجموعهٔ پذیرفته‌شده: `aes-128-gcm`،
+  `aes-256-gcm`، `chacha20-poly1305` (و `chacha20-ietf-poly1305`)،
+  `xchacha20-poly1305` (و `xchacha20-ietf-poly1305`) و aliasهای underscore
+  `aead_*`؛ SS2022: `2022-blake3-aes-128-gcm`، `2022-blake3-aes-256-gcm`،
+  `2022-blake3-chacha20-poly1305` (`proxy/shadowsocks_2022/cipher.go`). password
+  خالی رد می‌شود. هیچ plugin در builder نیست.
+- **VMess client:** `infra/conf/vmess.go` یک `vnext` با یک receiver و یک user
+  می‌پذیرد؛ `VMessAccount` فقط `id`، `security` و `experiments` دارد و **فیلد
+  `alterId` ندارد** (نه در struct و نه در `Build`). `security` فقط
+  `aes-128-gcm`، `chacha20-poly1305` و `auto` را می‌شناسد و هر مقدار دیگر را
+  بی‌صدا به `AUTO` نگاشت می‌کند؛ به همین دلیل import باید `none`/ناشناخته را
+  خودش رد کند. `uuid.ParseString` برای `id` اعمال می‌شود.
+- **پیامد تصمیم:** `alterId != 0` قابل honor نیست و import می‌شود مگر رد شود؛
+  cipher `none` هم اگر به builder برسد به AUTO تبدیل می‌شود، پس هر دو در import
+  با reason مستقل رد می‌شوند. این snapshot فقط سطح config/core را می‌سنجد؛
+  acceptance loopback و matrix واقعی در R32 ثبت می‌شوند.

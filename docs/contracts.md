@@ -264,20 +264,20 @@ TLS/HTTP (TCP) یا QUIC v1/v2/draft29 (UDP، sniff در engine) می‌توان
 | کلاس | معنا | منابع v1 | چه چیزی ثابت می‌شود |
 | --- | --- | --- | --- |
 | `ProofConfirmed` | reply خود خروجی موفقیت را گزارش کرد (پس از connect، در خروجی سازگار) | SOCKS5/HTTP CONNECT که reply را خودمان parse می‌کنیم (HTTP پس از گیت R-2) | «خروجی موفقیت را گزارش کرد» — assertion خروجی، نه تأیید مستقل |
-| `ProofAccepted` | خروجی درخواست را پذیرفت و stream قابل‌استفاده داد؛ پروتکل ack مقصد ندارد | VLESS/Trojan (از جمله REALITY) در هستهٔ pin‌شده | فقط «dispatch پذیرفته شد»؛ نه دسترسی مقصد |
+| `ProofAccepted` | خروجی درخواست را پذیرفت و stream قابل‌استفاده داد؛ پروتکل ack مقصد ندارد | VLESS/Trojan/VMess/Shadowsocks (از جمله REALITY برای VLESS/Trojan) در هستهٔ pin‌شده | فقط «dispatch پذیرفته شد»؛ نه دسترسی مقصد |
 
 **مسیر پیاده‌سازی هر کلاس:** خروجی‌های `socks5`/`http` را adapter کوچک خارج از هسته
 dial می‌کند، چون هسته هیچ رویداد مثبتی نمی‌دهد؛ همین adapter کلاس `ProofConfirmed` را
 می‌سازد. SOCKS5 با client عمومی موجود (`golang.org/x/net/proxy`، همان ماژول گراف؛
 hostname را با ATYP=domain می‌فرستد و فقط بعد از reply موفق برمی‌گردد) و HTTP CONNECT
-با handshake کوچک خودمان (کتابخانهٔ آماده‌ای در گراف نیست). VLESS/Trojan از هستهٔ
-pin‌شده می‌روند و همیشه `ProofAccepted` می‌گیرند. برای adapter خودمان `Tag` موتور خالی
+با handshake کوچک خودمان (کتابخانهٔ آماده‌ای در گراف نیست). VLESS/Trojan/VMess/
+Shadowsocks از هستهٔ pin‌شده می‌روند و همیشه `ProofAccepted` می‌گیرند. برای adapter خودمان `Tag` موتور خالی
 است و «انتخاب صریح» با `ExitID` بیان می‌شود؛ قاعدهٔ tag صریح و ممنوعیت balancer برای
 مسیرهای core-backed است.
 
 شاهد `T1`: `core.Dial` در ۲۲٫۷–۳۳٫۸µs با `err=nil` برمی‌گردد، مقصد ~۵۰۲ms بعد (VLESS)
 و ~۱۰۳ms بعد (Trojan) لمس می‌شود؛ با خروجی کاملاً مرده هم `nil` و صفر تماس با مقصد
-دیده شد. پس **برگشت Dial هیچ‌گاه `ProofConfirmed` نیست**. برای VLESS/Trojan حتی
+دیده شد. پس **برگشت Dial هیچ‌گاه `ProofConfirmed` نیست**. برای پروتکل‌های core-backed حتی
 «خروجی پذیرفت» قابل مشاهده نیست؛ `ProofAccepted` صادقانه یعنی «هسته درخواست را پذیرفت
 و تا این لحظه خطای transport نداده». تصمیم کاربر این کلاس را «خروجی پذیرفت» نامیده
 است؛ چون شاهد T1 نشان می‌دهد این پذیرش هم قابل مشاهده نیست، در کد، status و UI فقط
@@ -1053,7 +1053,10 @@ point برای تلاش بعدی می‌ماند.
 `protocol`, `lower(server)`, `port`, `transport`, `security`, `sni`, `alpn` (مرتب)،
 `fingerprint`, `flow`, `path`, `host`, `grpc service`, `pinnedPeerCertSha256`,
 `verifyPeerCertByName`، canonical `xhttp extra` (کلیدها
-مرتب، مقدار خالی حذف)، و `auth = sha256(credential bytes)`. فقط برای
+مرتب، مقدار خالی حذف)، و `auth = sha256(credential bytes)`. برای `shadowsocks`،
+`shadowsocks_method` (canonical) و برای `vmess`، `vmess_security` (canonical) هم
+ورود می‌کنند؛ این دو فقط برای همان پروتکل hash می‌شوند، پس کلید رکوردهای موجود
+تغییر نمی‌کند. فقط برای
 `security = reality`، `public_key`، `short_id` (lowercase) و `spider_x` هم
 هستند؛ `spider_x` خالی با پیش‌فرض core یعنی `/` یکسان هش می‌شود و برای
 رکوردهای غیر-REALITY این سه فیلد وارد key نمی‌شوند تا کلیدهای موجود تغییر نکنند.
@@ -1121,7 +1124,7 @@ unsupported/quarantined هشدار می‌دهد. حذف آن فقط با فرم
 می‌تواند برای رکوردی که v1 نمی‌تواند dial کند هر statusی داشته باشد. نمای pool
 هنگام خواندن و گزارش، وضعیت را مشتق می‌کند: `http` → `unsupported` با
 `StatusReason = http_exit_not_verified`، هر پروتکل غیرخالی خارج از
-`{vless, trojan, socks5, hysteria2, http}` → `unsupported` با
+`{vless, trojan, vmess, shadowsocks, socks5, hysteria2, http}` → `unsupported` با
 `StatusReason = protocol_unsupported`، و یک رکورد ذخیره‌شدهٔ `hysteria2` با
 `obfs = gecko` و رمز obfs خالی (که پیش از دروازهٔ import وارد شده) →
 `unsupported` با `StatusReason = missing_obfs_password`. این حکم مشتق‌شده بر **هر**
@@ -1130,9 +1133,13 @@ status ذخیره‌شده
 `healthy`، و `unsupported` با دلیل کهنه مثل `engine_record_rejected` یا
 `sidecar_unavailable` — و تنها استثنا
 `invalid` است که وضعیت ایمنی سخت‌گیرانه‌تری است و همان `invalid` می‌ماند. برای
-پروتکل‌های پشتیبانی‌شده (`vless`/`trojan`/`socks5`/`hysteria2`) با تنظیمات قابل dial
+پروتکل‌های پشتیبانی‌شده (`vless`/`trojan`/`vmess`/`shadowsocks`/`socks5`/`hysteria2`) با تنظیمات قابل dial
 هیچ‌چیز تغییر نمی‌کند و statusهای
-ذخیره‌شده همان معنای قبلی را دارند. این کار **فقط در view** انجام می‌شود و state را
+ذخیره‌شده همان معنای قبلی را دارند. رکورد قدیمی `vmess`/`shadowsocks` که با
+دلیل کهنهٔ `protocol_unsupported` ذخیره شده، چون status ذخیره‌شده‌اش `unsupported`
+است تا refresh بعدی همان وضعیت را نگه می‌دارد؛ محدودیت‌های تازهٔ `alterId`/cipher/
+method در import اعمال می‌شوند و رکوردی که از آن‌ها عبور نکند به engine نمی‌رسد.
+این کار **فقط در view** انجام می‌شود و state را
 بازنویسی نمی‌کند: `pool list`، شمارندهٔ هشدار `status` و `doctor` همگی همین وضعیت را
 می‌شمارند، رکورد از شمار `unknown`/`healthy`/`cooling` خارج و در شمار `unsupported` می‌آید، و
 رکورد هرگز dial یا probe نمی‌شود. رکورد با پروتکل خالی رفتار فعلی خود را نگه می‌دارد.
@@ -1151,7 +1158,8 @@ loopback/private/غیرعمومی مجاز می‌مانند. نتیجه در st
 
 رکورد فقط از allow-list ساخته می‌شود؛ کانفیگ خام هرگز اجرا نمی‌شود.
 
-**پذیرفته:** پروتکل `vless`/`trojan`/`socks5`؛ transport `raw`/`tls`/`ws`/`grpc`/`xhttp`؛
+**پذیرفته:** پروتکل `vless`/`trojan`/`vmess`/`shadowsocks`/`socks5`؛ transport
+`raw`/`tls`/`ws`/`grpc`/`xhttp` (با محدودیت هر پروتکل در بخش‌های بعدی)؛
 security `none`/`tls`/`reality`؛ آدرس، پورت، UUID/password، `sni`, `alpn`,
 `fingerprint`, `flow`، مسیر/Host برای ws/xhttp، `serviceName` برای gRPC،
 `pinnedPeerCertSha256`، `verifyPeerCertByName`، و `extra` XHTTP با allow-list زیر.
@@ -1180,6 +1188,41 @@ plaintext یا `tlsSettings` ندارد؛ مسیر build/dial در `internal/eng
 refresh دوباره آن را با قواعد بالا اعتبارسنجی می‌کند. REALITY روی `gRPC`/`XHTTP`
 فقط در سطح بارگذاری config هستهٔ pin‌شده تأیید شده است؛ سلول runtime موجود فقط
 `raw` را پوشش می‌دهد.
+
+**Shadowsocks (تصمیم ۲۰۲۶-۱۲-۰۲، D58):** شکل‌های `ss://` SIP002 با userinfo
+base64 (standard/URL-safe، با/بدون padding)، SS2022 با userinfo سادهٔ
+`method:password` و legacy کاملاً base64 پذیرفته می‌شوند. `method` فقط از
+allow-list خود هستهٔ pin‌شده است: `aes-128-gcm`/`aes-256-gcm`/`chacha20-poly1305`/
+`xchacha20-poly1305` (و aliasهای `chacha20-ietf-poly1305`/`xchacha20-ietf-poly1305`
+و underscoreهای `aead_*`) و SS2022 `2022-blake3-aes-128-gcm`/
+`2022-blake3-aes-256-gcm`/`2022-blake3-chacha20-poly1305`. method ناشناخته با
+`unsupported`/`shadowsocks_method_unsupported` رد می‌شود و هیچ cipher حدسی
+انتخاب نمی‌شود. password اجباری و غیرکنترلی است
+(`missing_credential`/`missing_or_invalid_credential`). transport فقط `raw` و
+security فقط `none` است (رمزنگاری در خود SS است)؛ `sni`/`alpn`/`fp`/`flow`/`path`/
+`host`/`grpc`/`pin`/`verify` روی رکورد SS رد می‌شوند، نه نادیده گرفته شوند. هر
+plugin از جمله `obfs-local`، `v2ray-plugin` و `shadow-tls` با
+`unsupported`/`shadowsocks_plugin_unsupported` رد می‌شود؛ runtime plugin وجود
+ندارد و نودی که dial نمی‌شود import نمی‌شود. base64 خراب و فیلد اجباری غایب به
+ترتیب `invalid_json` و reason موجود سرور/پورت/credential می‌گیرند. outbound
+تولیدی `protocol: "shadowsocks"` با `servers[0].method`/`password` است و هیچ
+`streamSettings` غیرلازم یا fallback ندارد.
+
+**VMess (تصمیم ۲۰۲۶-۱۲-۰۲، D58):** `vmess://` به‌صورت base64 JSON سبک v2rayN و
+profile/outbound v2rayN نوع `1` پذیرفته می‌شود. `add`/`address`، `port`، `id`
+(UUID) اجباری‌اند. **`alterId` فقط صفر است:** مقدار غیرصفر یا نامعتبر با
+`unsupported`/`vmess_alter_id_unsupported` رد می‌شود؛ هستهٔ pin‌شده فیلد
+`alterId` ندارد و نادیده‌گرفتن آن یعنی تغییر authentication، پس import نمی‌شود.
+cipher (`scy`/`security` در JSON و `security` در profile) فقط `auto`،
+`aes-128-gcm` و `chacha20-poly1305` است؛ `none`/`zero`/ناشناخته با
+`unsupported`/`vmess_security_unsupported` رد می‌شوند و به AUTO تبدیل نمی‌شوند.
+transport `raw`/`ws`/`gRPC` با security `none` یا `tls` مجاز است؛ `reality`،
+`xhttp`، flow، header obfuscation غیر-`none` و `allowInsecure` رد می‌شوند.
+`ws` از `path`/`host`، `gRPC` از serviceName (در JSON سبک v2rayN همان `path`) و
+TLS از `sni`/`alpn`/`fp` استفاده می‌کند؛ فیلد نامرتبط با transport رد می‌شود، نه
+حذف. base64 خراب `invalid_json` و فیلد غایب reasonهای موجود را می‌گیرد. outbound
+تولیدی `protocol: "vmess"` با `vnext[0].users[0].{id,security}` و **بدون**
+`alterId` است.
 
 **حذف‌شده و شمارش‌شده (بدون اجرا):** کلیدهای ریشه‌ای `routing`, `dns`, `api`, `env`,
 `inbounds`, `observatory`, `policy`, `stats`, `reverse`, `fakedns`, `log`؛ `mux` (v1
@@ -1276,7 +1319,16 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
 - **v1 می‌پذیرد:** فایل متنی لینک‌های share (یک در هر خط، یا blob base64) و خروجی
   export خود v2rayN. VLESS/Trojan/SOCKS5 نگاشت می‌شوند؛ REALITY برای
   VLESS/Trojan با فیلدهای `pbk`/`sid`/`spx` و `security=reality` نگاشت می‌شود
-  (تصمیم ۲۰۲۶-۱۲-۰۲). HTTP و بقیهٔ انواع `unsupported` می‌شوند.
+  (تصمیم ۲۰۲۶-۱۲-۰۲). **VMess (نوع `1`) و Shadowsocks (نوع `3`) هم نگاشت
+  می‌شوند (D58):** برای VMess، `id` به UUID، `alterId` فقط صفر، `security` به
+  cipher مجاز (`auto`/`aes-128-gcm`/`chacha20-poly1305`) و `streamSecurity` به
+  security انتقال نگاشت می‌شود؛ برای Shadowsocks، `id`/`password` به password و
+  `security`/`method` به method مجاز نگاشت می‌شود. `network`/`headerType`/`path`/
+  `requestHost`/`sni`/`alpn`/`fingerprint` مثل profileهای دیگر اعتبارسنجی
+  می‌شوند؛ `alterId` غیرصفر، cipher `none`، method ناشناخته، plugin و فیلدهای
+  ناسازگار با transport با reason مستقل رد می‌شوند (نه حذف بی‌صدا). outbound
+  objectهای `protocol: "vmess"` و `protocol: "shadowsocks"` هم از همان allow-list
+  خوانده می‌شوند. HTTP و بقیهٔ انواع `unsupported` می‌شوند.
 - **v1 نمی‌پذیرد:** `guiNDB.db` (نیازمند driver جدید) و `guiNConfig.json` (تنظیمات اپ:
   inbound/routing/TUN و ...). پیام: «لینک‌ها را export کن»؛ exit `7`. هیچ driver یا
   خواندن SQLite اضافه نمی‌شود.

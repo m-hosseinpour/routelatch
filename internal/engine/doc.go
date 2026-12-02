@@ -66,7 +66,7 @@
 //     package-level console handler may still emit configuration diagnostics;
 //     those describe the generated outbounds, never a visited destination.
 //     Dial failures reach the caller as typed Exit/kind values instead.
-//   - The conn returned for a VLESS/Trojan exit is the core's cnc.Connection,
+//   - The conn returned for a core-backed exit is the core's cnc.Connection,
 //     which accepts SetDeadline/SetReadDeadline and ignores them (T1 §0); the
 //     SOCKS5 adapter conn honors them. Teardown on both paths is Close/context,
 //     never a read deadline, which matches §3.4's "no read deadline on a user

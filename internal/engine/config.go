@@ -119,6 +119,38 @@ type trojanServer struct {
 	Flow     string `json:"flow,omitempty"`
 }
 
+// shadowsocksSettings is the pinned core's client shape: one server entry
+// carrying both the method and the password. There is no streamSettings for SS
+// and no plugin runtime (D58).
+type shadowsocksSettings struct {
+	Servers []shadowsocksServer `json:"servers"`
+}
+
+type shadowsocksServer struct {
+	Address  string `json:"address"`
+	Port     uint16 `json:"port"`
+	Method   string `json:"method"`
+	Password string `json:"password"`
+}
+
+// vmessSettings mirrors the pinned VMess outbound. VMessAccount has no
+// alterId field in this revision, so it is deliberately absent: a non-zero aid
+// is rejected at import and never silently dropped here (D58).
+type vmessSettings struct {
+	Vnext []vmessTarget `json:"vnext"`
+}
+
+type vmessTarget struct {
+	Address string      `json:"address"`
+	Port    uint16      `json:"port"`
+	Users   []vmessUser `json:"users"`
+}
+
+type vmessUser struct {
+	ID       string `json:"id"`
+	Security string `json:"security"`
+}
+
 // xhttpExtraKeys is the allow-list from docs/contracts.md §5.4. Keys outside it
 // are refused rather than dropped: the importer is expected to have rejected
 // them, so seeing one here is a bug or an attempt to widen the config surface.
@@ -197,6 +229,77 @@ func validateRecord(rec contract.Record) error {
 		if rec.Credentials.Password == "" {
 			return invalidRecord("trojan record has no password")
 		}
+	case contract.ProtocolVMess:
+		if rec.Credentials.UserID == "" {
+			return invalidRecord("vmess record has no user id")
+		}
+		if !validUserID(rec.Credentials.UserID) {
+			return invalidRecord("vmess user id is not accepted by the pinned core")
+		}
+		if _, ok := contract.CanonicalVMessSecurity(rec.VMessSecurity); !ok {
+			return unsupportedRecord("VMess cipher is not accepted by the pinned core")
+		}
+		if rec.Flow != "" {
+			return invalidRecord("VMess does not support flow")
+		}
+		switch rec.Transport {
+		case contract.TransportRaw, contract.TransportWS, contract.TransportGRPC:
+		default:
+			return unsupportedRecord("VMess supports only the raw, ws or gRPC transport")
+		}
+		if rec.Transport != contract.TransportWS && (rec.Path != "" || rec.Host != "") {
+			return &contract.Failure{
+				Kind:    contract.Unsupported,
+				Path:    contract.PathLocal,
+				Op:      "engine.record",
+				Message: "VMess record carries ws options that would be ignored",
+			}
+		}
+		if rec.Transport != contract.TransportGRPC && rec.GRPCService != "" {
+			return &contract.Failure{
+				Kind:    contract.Unsupported,
+				Path:    contract.PathLocal,
+				Op:      "engine.record",
+				Message: "VMess record carries a gRPC service without the gRPC transport",
+			}
+		}
+		if len(rec.XHTTPExtra) > 0 {
+			return unsupportedRecord("VMess XHTTP is outside this build")
+		}
+		if rec.Security != contract.SecurityNone && rec.Security != contract.SecurityTLS {
+			return unsupportedRecord("VMess supports only none or tls transport security")
+		}
+		if rec.Security == contract.SecurityNone &&
+			(rec.SNI != "" || len(rec.ALPN) > 0 || rec.Fingerprint != "" ||
+				rec.PinnedPeerCertSHA256 != "" || rec.VerifyPeerCertByName != "") {
+			return &contract.Failure{
+				Kind:    contract.Unsupported,
+				Path:    contract.PathLocal,
+				Op:      "engine.record",
+				Message: "VMess TLS options require TLS transport security",
+			}
+		}
+	case contract.ProtocolShadowsocks:
+		if rec.Credentials.Password == "" {
+			return invalidRecord("shadowsocks record has no password")
+		}
+		if _, ok := contract.CanonicalShadowsocksMethod(rec.ShadowsocksMethod); !ok {
+			return unsupportedRecord("Shadowsocks method is not accepted by the pinned core")
+		}
+		if rec.Transport != contract.TransportRaw || rec.Security != contract.SecurityNone {
+			return unsupportedRecord("Shadowsocks supports only the raw transport without TLS")
+		}
+		if rec.SNI != "" || len(rec.ALPN) > 0 || rec.Fingerprint != "" || rec.Flow != "" ||
+			rec.GRPCService != "" || rec.Path != "" || rec.Host != "" || len(rec.XHTTPExtra) > 0 ||
+			rec.PinnedPeerCertSHA256 != "" || rec.VerifyPeerCertByName != "" ||
+			rec.PublicKey != "" || rec.ShortID != "" || rec.SpiderX != "" {
+			return &contract.Failure{
+				Kind:    contract.Unsupported,
+				Path:    contract.PathLocal,
+				Op:      "engine.record",
+				Message: "Shadowsocks record carries transport options that would be ignored",
+			}
+		}
 	case contract.ProtocolSOCKS5:
 		// Credentials are optional; the adapter offers both no-auth and
 		// username/password when a user id is present. RFC 1929 caps each
@@ -273,9 +376,12 @@ func validateRecord(rec contract.Record) error {
 	// (infra/conf/xray.go requiresTransportSecurity). That is a policy limit of
 	// the engine, not a malformed record, so it is Unsupported rather than a
 	// record-validation error. Loopback, private and non-public domains remain
-	// usable, which is what the loopback tests exercise.
-	if rec.Protocol != contract.ProtocolSOCKS5 && rec.Security != contract.SecurityTLS &&
-		rec.Security != contract.SecurityReality && publicServer(rec.Server) {
+	// usable, which is what the loopback tests exercise. SOCKS5, VMess and
+	// Shadowsocks are exempt: they are dialed by our adapter or carry their own
+	// protocol authentication/encryption.
+	if (rec.Protocol == contract.ProtocolVLESS || rec.Protocol == contract.ProtocolTrojan) &&
+		rec.Security != contract.SecurityTLS && rec.Security != contract.SecurityReality &&
+		publicServer(rec.Server) {
 		return &contract.Failure{
 			Kind:    contract.Unsupported,
 			Path:    contract.PathLocal,
@@ -296,6 +402,9 @@ func validateRecord(rec contract.Record) error {
 		}
 	case contract.SecurityTLS:
 	case contract.SecurityReality:
+		if rec.Protocol != contract.ProtocolVLESS && rec.Protocol != contract.ProtocolTrojan {
+			return unsupportedRecord("REALITY supports only VLESS or Trojan")
+		}
 		if rec.Transport != contract.TransportRaw && rec.Transport != contract.TransportGRPC &&
 			rec.Transport != contract.TransportXHTTP {
 			return &contract.Failure{
@@ -475,6 +584,10 @@ func buildOutbound(rec contract.Record) (*coreOutbound, error) {
 		}
 	}
 	ob.Stream = ss
+	if rec.Protocol == contract.ProtocolShadowsocks {
+		// Shadowsocks has no Xray streamSettings; the cipher is the transport.
+		ob.Stream = nil
+	}
 
 	switch rec.Protocol {
 	case contract.ProtocolVLESS:
@@ -495,6 +608,32 @@ func buildOutbound(rec contract.Record) (*coreOutbound, error) {
 			Port:     rec.Port,
 			Password: rec.Credentials.Password,
 			Flow:     rec.Flow,
+		}}}
+	case contract.ProtocolVMess:
+		security, ok := contract.CanonicalVMessSecurity(rec.VMessSecurity)
+		if !ok {
+			return nil, unsupportedRecord("VMess cipher is not accepted by the pinned core")
+		}
+		ob.Protocol = "vmess"
+		ob.Settings = vmessSettings{Vnext: []vmessTarget{{
+			Address: rec.Server,
+			Port:    rec.Port,
+			Users: []vmessUser{{
+				ID:       rec.Credentials.UserID,
+				Security: security,
+			}},
+		}}}
+	case contract.ProtocolShadowsocks:
+		method, ok := contract.CanonicalShadowsocksMethod(rec.ShadowsocksMethod)
+		if !ok {
+			return nil, unsupportedRecord("Shadowsocks method is not accepted by the pinned core")
+		}
+		ob.Protocol = "shadowsocks"
+		ob.Settings = shadowsocksSettings{Servers: []shadowsocksServer{{
+			Address:  rec.Server,
+			Port:     rec.Port,
+			Method:   method,
+			Password: rec.Credentials.Password,
 		}}}
 	default:
 		return nil, &contract.Failure{
@@ -597,6 +736,15 @@ func generatedConfig(logLevel string, outbounds []coreOutbound) ([]byte, error) 
 func invalidRecord(message string) error {
 	return &contract.Failure{
 		Kind:    contract.ImportInvalid,
+		Path:    contract.PathLocal,
+		Op:      "engine.record",
+		Message: message,
+	}
+}
+
+func unsupportedRecord(message string) error {
+	return &contract.Failure{
+		Kind:    contract.Unsupported,
 		Path:    contract.PathLocal,
 		Op:      "engine.record",
 		Message: message,

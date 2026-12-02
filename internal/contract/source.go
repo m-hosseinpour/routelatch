@@ -50,7 +50,7 @@ const ReasonInsecureTLSRemoved = "insecure_tls_removed"
 // (docs/contracts.md §5.3–5.4).
 const (
 	// ReasonProtocolUnsupported: the scheme is outside the dialable set
-	// {vless, trojan, socks5, hysteria2}.
+	// {vless, trojan, vmess, shadowsocks, socks5, hysteria2}.
 	ReasonProtocolUnsupported = "protocol_unsupported"
 	// ReasonHTTPExitNotVerified: an HTTP(S) exit cannot be verified in v1 (R-2).
 	ReasonHTTPExitNotVerified = "http_exit_not_verified"
@@ -113,27 +113,33 @@ type Credentials struct {
 // Record is one canonical imported exit. DisplayName, SourceIDs and Order are
 // metadata; DedupeKey and the connection fields define identity.
 type Record struct {
-	ID          RecordID       `json:"id"`
-	DedupeKey   string         `json:"dedupe_key"` // "sha256:<hex>" of the canonical settings (§5.1)
-	SourceIDs   []SourceID     `json:"source_ids"`
-	DisplayName string         `json:"display_name"` // untrusted text; sanitize at render time
-	Protocol    Protocol       `json:"protocol"`
-	Server      string         `json:"server"` // hostname or IP as imported; not a Destination
-	Port        uint16         `json:"port"`
-	Credentials Credentials    `json:"credentials"`
-	Transport   Transport      `json:"transport"`
-	Security    Security       `json:"security"`
-	SNI         string         `json:"sni,omitempty"`
-	ALPN        []string       `json:"alpn,omitempty"`
-	Fingerprint string         `json:"fingerprint,omitempty"`
-	Flow        string         `json:"flow,omitempty"`
-	Path        string         `json:"path,omitempty"` // ws/xhttp path
-	Host        string         `json:"host,omitempty"` // ws/xhttp Host header
-	GRPCService string         `json:"grpc_service,omitempty"`
-	PublicKey   string         `json:"public_key,omitempty"`  // REALITY
-	ShortID     string         `json:"short_id,omitempty"`    // REALITY
-	SpiderX     string         `json:"spider_x,omitempty"`    // REALITY
-	XHTTPExtra  map[string]any `json:"xhttp_extra,omitempty"` // allow-listed extra only (§5.4)
+	ID          RecordID    `json:"id"`
+	DedupeKey   string      `json:"dedupe_key"` // "sha256:<hex>" of the canonical settings (§5.1)
+	SourceIDs   []SourceID  `json:"source_ids"`
+	DisplayName string      `json:"display_name"` // untrusted text; sanitize at render time
+	Protocol    Protocol    `json:"protocol"`
+	Server      string      `json:"server"` // hostname or IP as imported; not a Destination
+	Port        uint16      `json:"port"`
+	Credentials Credentials `json:"credentials"`
+	Transport   Transport   `json:"transport"`
+	Security    Security    `json:"security"`
+	// ShadowsocksMethod is the pinned core's SS cipher name (typed, not from
+	// raw JSON). VMessSecurity is the VMess account cipher; an empty value means
+	// the core's "auto" default for a legacy record. They are identity-bearing
+	// only for their own protocol (docs/contracts.md §5.1, §5.4).
+	ShadowsocksMethod string         `json:"shadowsocks_method,omitempty"`
+	VMessSecurity     string         `json:"vmess_security,omitempty"`
+	SNI               string         `json:"sni,omitempty"`
+	ALPN              []string       `json:"alpn,omitempty"`
+	Fingerprint       string         `json:"fingerprint,omitempty"`
+	Flow              string         `json:"flow,omitempty"`
+	Path              string         `json:"path,omitempty"` // ws/xhttp path
+	Host              string         `json:"host,omitempty"` // ws/xhttp Host header
+	GRPCService       string         `json:"grpc_service,omitempty"`
+	PublicKey         string         `json:"public_key,omitempty"`  // REALITY
+	ShortID           string         `json:"short_id,omitempty"`    // REALITY
+	SpiderX           string         `json:"spider_x,omitempty"`    // REALITY
+	XHTTPExtra        map[string]any `json:"xhttp_extra,omitempty"` // allow-listed extra only (§5.4)
 	// PinnedPeerCertSHA256 and VerifyPeerCertByName keep certificate
 	// verification on. They are a pin/name constraint, not an insecure
 	// exception, and are accepted in v1.

@@ -321,7 +321,7 @@ func TestLegacyUndialableRowsAreUnsupportedNotUsable(t *testing.T) {
 	}
 	state := contract.State{Records: []contract.Record{
 		legacy("x-legacy-http", 0, contract.ProtocolHTTP),
-		legacy("x-legacy-vmess", 1, contract.Protocol("vmess")),
+		legacy("x-legacy-tuic", 1, contract.Protocol("tuic")),
 		legacy("x-live-socks", 2, contract.ProtocolSOCKS5),
 	}}
 	built := pool.Build(state, time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC))

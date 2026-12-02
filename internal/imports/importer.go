@@ -264,6 +264,8 @@ var linkQueryKeys = map[string]bool{
 	// hysteria2 / hy2 share-link parameters.
 	"obfs": true, "obfs-password": true, "obfspassword": true,
 	"ech": true,
+	// Shadowsocks plugin parameter; explicitly rejected in the SS parser.
+	"plugin": true,
 }
 
 // countDroppedQueryKeys counts link parameters outside the allow-list. They are

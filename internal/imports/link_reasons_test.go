@@ -21,7 +21,7 @@ func TestLinkReasonsForNeverDialableSchemes(t *testing.T) {
 	}{
 		{"http exit", "http://exit.example.com:8080/#legacy-http", contract.ProtocolHTTP, contract.ReasonHTTPExitNotVerified},
 		{"https exit", "https://exit.example.com/#legacy-https", contract.ProtocolHTTP, contract.ReasonHTTPExitNotVerified},
-		{"unknown scheme", "vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9#legacy-vmess", contract.Protocol("vmess"), contract.ReasonProtocolUnsupported},
+		{"unknown scheme", "tuic://example.com:443#legacy-tuic", contract.Protocol("tuic"), contract.ReasonProtocolUnsupported},
 	}
 	for _, tc := range cases {
 		recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
@@ -102,5 +102,73 @@ func TestRealityLinkAcceptedWithFields(t *testing.T) {
 		if other.DedupeKey == base.DedupeKey {
 			t.Fatalf("a different REALITY %s must change the dedupe key", name)
 		}
+	}
+}
+
+// TestShadowsocksVMessReasons pins the new wire-visible reason literals and the
+// protocol-scoped identity inputs. Existing non-SS/VMess keys must not change.
+func TestShadowsocksVMessReasons(t *testing.T) {
+	if contract.ReasonVMessAlterIDUnsupported != "vmess_alter_id_unsupported" ||
+		contract.ReasonVMessSecurityUnsupported != "vmess_security_unsupported" ||
+		contract.ReasonShadowsocksMethodUnsupported != "shadowsocks_method_unsupported" ||
+		contract.ReasonShadowsocksPluginUnsupported != "shadowsocks_plugin_unsupported" {
+		t.Fatal("wire-visible reason literals changed")
+	}
+
+	im := newTestImporter()
+	ssLink := func(method, password string) string {
+		userinfo := base64.RawURLEncoding.EncodeToString([]byte(method + ":" + password))
+		return "ss://" + userinfo + "@ss.example.com:8388#SS"
+	}
+	vmessLink := func(cipher string) string {
+		raw := `{"add":"vm.example.com","port":443,"id":"` + testUUID + `","aid":0,"scy":"` + cipher + `"}`
+		return "vmess://" + base64.RawStdEncoding.EncodeToString([]byte(raw))
+	}
+	importOne := func(link string) contract.Record {
+		t.Helper()
+		recs, err := im.Import(context.Background(), testSource(contract.SourceManual, link), []byte(link))
+		if err != nil {
+			t.Fatalf("import: %v", err)
+		}
+		if len(recs) != 1 {
+			t.Fatalf("records=%d", len(recs))
+		}
+		return recs[0]
+	}
+
+	ssBase := importOne(ssLink("aes-128-gcm", "pw"))
+	if ssBase.Status != contract.RecordUnknown || ssBase.ShadowsocksMethod != "aes-128-gcm" {
+		t.Fatalf("ss base: %+v", ssBase)
+	}
+	if other := importOne(ssLink("aes-256-gcm", "pw")); other.DedupeKey == ssBase.DedupeKey {
+		t.Fatal("a different SS method must change the dedupe key")
+	}
+	if other := importOne(ssLink("aes-128-gcm", "pw2")); other.DedupeKey == ssBase.DedupeKey {
+		t.Fatal("a different SS password must change the dedupe key")
+	}
+	if same := importOne(ssLink("aead_aes_128_gcm", "pw")); same.DedupeKey != ssBase.DedupeKey {
+		t.Fatal("an SS method alias with the same cipher must hash like the canonical method")
+	}
+
+	vmBase := importOne(vmessLink("auto"))
+	if vmBase.Status != contract.RecordUnknown || vmBase.VMessSecurity != "auto" {
+		t.Fatalf("vmess base: %+v", vmBase)
+	}
+	if other := importOne(vmessLink("aes-128-gcm")); other.DedupeKey == vmBase.DedupeKey {
+		t.Fatal("a different VMess cipher must change the dedupe key")
+	}
+
+	// The new fields are protocol-scoped: a VLESS record with stray SS/VMess
+	// fields must keep exactly its previous key.
+	plain := contract.Record{
+		Protocol: contract.ProtocolVLESS, Server: "example.com", Port: 443,
+		Credentials: contract.Credentials{UserID: testUUID},
+		Transport:   contract.TransportTLS, Security: contract.SecurityTLS,
+	}
+	stray := plain
+	stray.ShadowsocksMethod = "aes-128-gcm"
+	stray.VMessSecurity = "aes-128-gcm"
+	if DedupeKey(plain) != DedupeKey(stray) {
+		t.Fatal("SS/VMess fields changed a non-SS/VMess dedupe key")
 	}
 }

@@ -48,6 +48,12 @@ const (
 	ReasonMissingObfsPassword  = contract.ReasonMissingObfsPassword
 	ReasonECHUnsupported       = "ech_unsupported"
 	ReasonSingBoxField         = "singbox_field_rejected"
+	ReasonVMessAlterID         = contract.ReasonVMessAlterIDUnsupported
+	ReasonVMessSecurity        = contract.ReasonVMessSecurityUnsupported
+	ReasonVMessHeader          = "vmess_header_unsupported"
+	ReasonShadowsocksMethod    = contract.ReasonShadowsocksMethodUnsupported
+	ReasonShadowsocksPlugin    = contract.ReasonShadowsocksPluginUnsupported
+	ReasonShadowsocksSetting   = "shadowsocks_setting_unsupported"
 )
 
 const (
@@ -445,6 +451,18 @@ func reasonText(reason string) string {
 		return "hysteria2 gecko obfs requires a non-empty obfs password"
 	case ReasonSingBoxField:
 		return "the sing-box outbound carries a field RouteLatch does not own"
+	case ReasonVMessAlterID:
+		return "VMess alterId is not supported by the pinned core; only 0 is accepted"
+	case ReasonVMessSecurity:
+		return "VMess cipher must be auto, aes-128-gcm or chacha20-poly1305; none is not accepted"
+	case ReasonVMessHeader:
+		return "VMess header obfuscation is not supported; use type none"
+	case ReasonShadowsocksMethod:
+		return "Shadowsocks method is not accepted by the pinned core"
+	case ReasonShadowsocksPlugin:
+		return "Shadowsocks plugins are not supported; remove the plugin parameter"
+	case ReasonShadowsocksSetting:
+		return "the Shadowsocks record carries a setting for another transport"
 	default:
 		return fmt.Sprintf("record rejected: %s", reason)
 	}

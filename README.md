@@ -745,6 +745,8 @@ reaches the service.
 
    ```sh
    routelatch import link 'vless://<uuid>@203.0.113.10:443?security=tls#name'
+   routelatch import link 'ss://<base64-userinfo>@203.0.113.10:8388#name'
+   routelatch import link 'vmess://<base64-json>'
    routelatch import file ~/my-nodes.txt
    routelatch import subscription https://example.com/subscription
    routelatch import v2rayn ~/v2rayN-export.json
@@ -753,7 +755,11 @@ reaches the service.
    Records that fail validation remain in the pool as `invalid` or
    `unsupported` and are never dialed. A link that only disables TLS
    verification is quarantined as `insecure_tls_removed`; certificate pinning is
-   the supported alternative.
+   the supported alternative. Shadowsocks and VMess are accepted only within the
+   pinned core's surface: Shadowsocks plugins are rejected (no plugin runtime),
+   unknown SS methods are rejected, and VMess requires `alterId = 0` with a
+   cipher in `auto`, `aes-128-gcm` or `chacha20-poly1305` (VMess `security:
+   none` is rejected rather than silently changed).
 
 3. Approve the destinations that may use the pool:
 
@@ -1061,9 +1067,14 @@ Three different kinds of gap are kept separate:
 
 - **Outside v1 by design, not untested:** ECH, mKCP, HTTPUpgrade and
   general mux are unsupported by the product; the UDP pilot only allows XUDP on
-  its own UDP path. XHTTP over h3/QUIC is still excluded. REALITY is supported
-  for VLESS/Trojan outbounds over raw, gRPC and XHTTP (decision 2026-12-02), not
-  a gap. Windows and GUI are
+  its own UDP path. REALITY is supported for VLESS/Trojan outbounds over raw,
+  gRPC and XHTTP (decision 2026-12-02), and Shadowsocks/VMess outbounds are
+  supported through the pinned core (decision 2026-12-02), not gaps. Their
+  deliberate limits: SS accepts only the pinned core's AEAD/SS2022 methods and
+  rejects every plugin; VMess accepts only `alterId = 0` and the `auto`,
+  `aes-128-gcm` or `chacha20-poly1305` ciphers, rejecting `security: none` and
+  unknown ciphers instead of changing them silently. SS/VMess are TCP-only in
+  this batch. Windows and GUI are
   later milestones that need a new decision; UDP is a post-v1 pilot
   (D42/D44/R16-J), implemented at the SOCKS/engine, TUN and transport/exit
   levels and accepted with limits in this source revision (A18/R16-J-6). TUN

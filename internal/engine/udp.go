@@ -330,6 +330,11 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 		// datagram (proved against the pinned sing-box 1.14.4 binary); the
 		// runtime refuses a flow when that sidecar is absent (§11.5).
 		return ""
+	case contract.ProtocolShadowsocks, contract.ProtocolVMess:
+		// The pinned core can carry UDP for both, but this batch adds only the
+		// TCP dial path; leaving it out is a documented scope limit, not a
+		// protocol impossibility (R32/D58).
+		return "Shadowsocks/VMess UDP is not enabled in this batch"
 	case contract.ProtocolHTTP:
 		return "HTTP CONNECT has no UDP"
 	default:

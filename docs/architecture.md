@@ -24,7 +24,7 @@ CLI / منوی huh / tray control surface / GUI آینده
 ```
 
 کد اختصاصی ما: سیاست، وضعیت، انتخاب خروجی، ثبت/قطع اتصال، sanitization و CLI.
-پارس HTTP/SOCKS، VLESS/Trojan/XHTTP و رمزنگاری از کتابخانه‌های آماده می‌آیند.
+پارس HTTP/SOCKS، VLESS/Trojan/VMess/Shadowsocks/XHTTP و رمزنگاری از کتابخانه‌های آماده می‌آیند.
 یک مالک state وجود دارد؛ CLI وقتی سرویس بالاست فایل را مستقیم نمی‌نویسد.
 همان سرویس تنها نویسندهٔ مجموعهٔ per-user محیط پروکسی سیستم هم هست (D49، §۱۰).
 
@@ -33,8 +33,8 @@ CLI / منوی huh / tray control surface / GUI آینده
 **کلاس اثبات، نه «Dial موفق».** `core.Dial` در ~۲۳µs با `nil` برمی‌گردد، در حالی که
 مقصد ~۵۰۲ms بعد لمس می‌شود؛ با خروجی مرده هم همان `nil` و صفر تماس با مقصد دیده شد.
 پس دو کلاس داریم: `ProofConfirmed` (reply خود خروجی SOCKS5/HTTP موفقیت را گزارش
-می‌کند؛ assertion خروجی، نه تأیید مستقل) و `ProofAccepted` (VLESS/Trojan: فقط dispatch
-پذیرفته شد). `2xx`/`0x00`
+می‌کند؛ assertion خروجی، نه تأیید مستقل) و `ProofAccepted` (VLESS/Trojan/VMess/
+Shadowsocks: فقط dispatch پذیرفته شد). `2xx`/`0x00`
 برای کلاس دوم هم فرستاده می‌شود، ولی همه‌جا «accepted، مقصد تأیید نشده» نامیده
 می‌شود و هرگز «مقصد در دسترس است». نبود خروجی سالم، خطای روشن پیش از reply است و
 هیچ fallback مستقیمی وجود ندارد (D11). جزئیات و جدول reply: `contracts.md §۲`.
@@ -108,7 +108,11 @@ skip-verify با دلیل `insecure_tls_removed` در `unsupported` می‌ما�
   REALITY (تصمیم ۲۰۲۶-۱۲-۰۲) برای VLESS/Trojan روی `raw`/`gRPC`/`XHTTP` از همین
   allow-list است و فقط `pbk`/`sid`/`spx` و `fp`/`sni` را می‌آورد؛ ECH، mux،
   routing/DNS و تنظیمات سیستم همچنان پذیرفته نمی‌شوند و `allowInsecure`/pin با
-  REALITY رد می‌شود.
+  REALITY رد می‌شود. Shadowsocks و VMess (D58، همان تاریخ) هم از همین مسیر
+  core-backed می‌آیند: SS فقط methodهای AEAD/SS2022 هستهٔ pin‌شده و بدون plugin،
+  VMess فقط `alterId = 0` و cipherهای `auto`/`aes-128-gcm`/`chacha20-poly1305`؛
+  `none`، method/cipher ناشناخته، plugin و `alterId` غیرصفر با reason مستقل رد
+  می‌شوند و هیچ fallback یا تبدیل بی‌صدا وجود ندارد.
 - refresh فقط با فرمان صریح؛ fetch محدود (۴MiB، ۳ redirect، ۳۰s) و commit اتمیک.
   خطای refresh/HTML/صفر رکورد، pool سالم قبلی را پاک نمی‌کند.
 - سلامت: در targeted/all-proxy با target پیکربندی‌شده (پیش‌فرض مستند D41 یا انتخاب
@@ -370,7 +374,8 @@ opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` ن�
 v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و
 مسیر TUN برای VLESS (plain/XUDP و Vision `-udp443`)، Trojan، SOCKS5 و hysteria2
 سرو می‌شود، `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP
-همچنان gap است و در `off` مسیر مستقیم است؛ `v1.5.0` (minor) و patch
+همچنان gap است و در `off` مسیر مستقیم است؛ **Shadowsocks/VMess در R32 فقط روی
+مسیر TCP اضافه شدند و UDP آن‌ها در این batch باز نمی‌شود**؛ `v1.5.0` (minor) و patch
 `v1.5.1` منتشر شدند. **D45 (۲۰۲۶-۱۱-۳۰):** سطح کنترل کامل UDP هم
 اضافه شد (`routelatch udp status`، `routelatch udp mode <m>`، زیرمنوی `UDP` در
 tray و دو ورودی منوی تعاملی). این سه سطح محدود به همان opهای `udp.status` /

@@ -17,8 +17,8 @@ func TestEffectiveStatusDerivesLegacyUnsupported(t *testing.T) {
 	httpRec.StatusReason = "engine_record_rejected" // stale reason must not win
 	emptyStatusHTTP := record("x-http-empty", 1, "")
 	emptyStatusHTTP.Protocol = contract.ProtocolHTTP
-	vmessRec := record("x-vmess", 2, contract.RecordUnknown)
-	vmessRec.Protocol = contract.Protocol("vmess")
+	tuicRec := record("x-tuic", 2, contract.RecordUnknown)
+	tuicRec.Protocol = contract.Protocol("tuic")
 	emptyStatusScheme := record("x-unknown-scheme", 3, "")
 	// Must be a scheme v1 can never dial: hysteria2 is now supported and would
 	// keep its stored status rather than derive protocol_unsupported.
@@ -27,6 +27,10 @@ func TestEffectiveStatusDerivesLegacyUnsupported(t *testing.T) {
 	hysteria2Rec.Protocol = contract.ProtocolHysteria2
 	emptyStatusHysteria2 := record("x-hysteria2-empty", 12, "")
 	emptyStatusHysteria2.Protocol = contract.ProtocolHysteria2
+	ssRec := record("x-ss", 13, contract.RecordUnknown)
+	ssRec.Protocol = contract.ProtocolShadowsocks
+	vmessRec := record("x-vmess", 14, contract.RecordUnknown)
+	vmessRec.Protocol = contract.ProtocolVMess
 	vlessRec := record("x-vless", 4, contract.RecordUnknown)
 	emptyStatusVLESS := record("x-vless-empty", 5, "")
 	emptyProtocol := record("x-no-proto", 6, contract.RecordUnknown)
@@ -46,10 +50,12 @@ func TestEffectiveStatusDerivesLegacyUnsupported(t *testing.T) {
 	}{
 		{"http unknown", httpRec, contract.RecordUnsupported, contract.ReasonHTTPExitNotVerified},
 		{"http empty status", emptyStatusHTTP, contract.RecordUnsupported, contract.ReasonHTTPExitNotVerified},
-		{"unknown scheme unknown", vmessRec, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
+		{"unknown scheme unknown", tuicRec, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
 		{"unknown scheme empty status", emptyStatusScheme, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
 		{"hysteria2 unknown stays unknown", hysteria2Rec, contract.RecordUnknown, ""},
 		{"hysteria2 empty status stays unknown", emptyStatusHysteria2, contract.RecordUnknown, ""},
+		{"shadowsocks unknown stays unknown", ssRec, contract.RecordUnknown, ""},
+		{"vmess unknown stays unknown", vmessRec, contract.RecordUnknown, ""},
 		{"vless unknown stays unknown", vlessRec, contract.RecordUnknown, ""},
 		{"vless empty status stays unknown", emptyStatusVLESS, contract.RecordUnknown, ""},
 		{"empty protocol stays as today", emptyProtocol, contract.RecordUnknown, ""},
@@ -98,10 +104,10 @@ func TestUndialableDerivationWinsOverStoredStatus(t *testing.T) {
 		{"http stored cooling with live health", withProtocol("x-http-live", 3, contract.ProtocolHTTP, contract.RecordCooling, "cooling:timeout"), coolingHealth("x-http-live", now.Add(time.Minute)), contract.RecordUnsupported, contract.ReasonHTTPExitNotVerified},
 		{"http stored cooling with expired health", withProtocol("x-http-expired", 4, contract.ProtocolHTTP, contract.RecordCooling, "cooling:timeout"), coolingHealth("x-http-expired", now.Add(-time.Minute)), contract.RecordUnsupported, contract.ReasonHTTPExitNotVerified},
 		{"http stored cooling with healthy cache", withProtocol("x-http-cache", 5, contract.ProtocolHTTP, contract.RecordCooling, "cooling:timeout"), health("x-http-cache", contract.HealthHealthy, 10, 3), contract.RecordUnsupported, contract.ReasonHTTPExitNotVerified},
-		{"vmess stored cooling", withProtocol("x-vmess-cooling", 6, contract.Protocol("vmess"), contract.RecordCooling, "cooling:timeout"), contract.ExitHealth{}, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
-		{"vmess stored unsupported keeps no engine reason", withProtocol("x-vmess-unsupported", 7, contract.Protocol("vmess"), contract.RecordUnsupported, "engine_record_rejected"), contract.ExitHealth{}, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
+		{"tuic stored cooling", withProtocol("x-tuic-cooling", 6, contract.Protocol("tuic"), contract.RecordCooling, "cooling:timeout"), contract.ExitHealth{}, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
+		{"tuic stored unsupported keeps no engine reason", withProtocol("x-tuic-unsupported", 7, contract.Protocol("tuic"), contract.RecordUnsupported, "engine_record_rejected"), contract.ExitHealth{}, contract.RecordUnsupported, contract.ReasonProtocolUnsupported},
 		{"http stored invalid stays invalid", withProtocol("x-http-invalid", 8, contract.ProtocolHTTP, contract.RecordInvalid, ""), contract.ExitHealth{}, contract.RecordInvalid, "invalid"},
-		{"vmess stored invalid stays invalid", withProtocol("x-vmess-invalid", 9, contract.Protocol("vmess"), contract.RecordInvalid, "tls_verification_disabled"), contract.ExitHealth{}, contract.RecordInvalid, "tls_verification_disabled"},
+		{"tuic stored invalid stays invalid", withProtocol("x-tuic-invalid", 9, contract.Protocol("tuic"), contract.RecordInvalid, "tls_verification_disabled"), contract.ExitHealth{}, contract.RecordInvalid, "tls_verification_disabled"},
 		{"vless stored cooling stays cooling", withProtocol("x-vless-cooling", 10, contract.ProtocolVLESS, contract.RecordCooling, "cooling:timeout"), contract.ExitHealth{}, contract.RecordCooling, "cooling:timeout"},
 		{"vless stored healthy stays healthy", withProtocol("x-vless-healthy", 11, contract.ProtocolVLESS, contract.RecordHealthy, ""), contract.ExitHealth{}, contract.RecordHealthy, ""},
 		{"vless stored unsupported keeps the engine reason", withProtocol("x-vless-unsupported", 12, contract.ProtocolVLESS, contract.RecordUnsupported, "engine_record_rejected"), contract.ExitHealth{}, contract.RecordUnsupported, "engine_record_rejected"},
@@ -134,23 +140,29 @@ func TestBuildCountsDerivedUnsupported(t *testing.T) {
 	now := t0()
 	httpRec := record("x-http", 0, contract.RecordUnknown)
 	httpRec.Protocol = contract.ProtocolHTTP
-	vmessRec := record("x-vmess", 1, contract.RecordUnknown)
-	vmessRec.Protocol = contract.Protocol("vmess")
+	tuicRec := record("x-tuic", 1, contract.RecordUnknown)
+	tuicRec.Protocol = contract.Protocol("tuic")
 	good := record("x-good", 2, contract.RecordUnknown)
 	emptyStatus := record("x-empty", 3, "")
 	emptyStatus.Protocol = contract.Protocol("ftp")
-	state := contract.State{Records: []contract.Record{httpRec, vmessRec, good, emptyStatus}}
+	ssRec := record("x-ss", 4, contract.RecordUnknown)
+	ssRec.Protocol = contract.ProtocolShadowsocks
+	vmessRec := record("x-vmess", 5, contract.RecordUnknown)
+	vmessRec.Protocol = contract.ProtocolVMess
+	state := contract.State{Records: []contract.Record{httpRec, tuicRec, good, emptyStatus, ssRec, vmessRec}}
 
 	p := Build(state, now)
 	counts := p.Counts()
-	if counts.Total != 4 || counts.Unsupported != 3 || counts.Unknown != 1 || counts.Usable != 1 {
+	if counts.Total != 6 || counts.Unsupported != 3 || counts.Unknown != 3 || counts.Usable != 3 {
 		t.Fatalf("counts=%+v", counts)
 	}
 	for id, want := range map[contract.RecordID]string{
 		"x-http":  contract.ReasonHTTPExitNotVerified,
-		"x-vmess": contract.ReasonProtocolUnsupported,
+		"x-tuic":  contract.ReasonProtocolUnsupported,
 		"x-empty": contract.ReasonProtocolUnsupported,
 		"x-good":  "",
+		"x-ss":    "",
+		"x-vmess": "",
 	} {
 		rec, ok := p.Record(contract.ExitID(id))
 		if !ok {
@@ -159,17 +171,22 @@ func TestBuildCountsDerivedUnsupported(t *testing.T) {
 		if rec.StatusReason != want {
 			t.Errorf("%s reason=%q, want %q", id, rec.StatusReason, want)
 		}
-		if id != "x-good" && rec.Status != contract.RecordUnsupported {
+	}
+	for _, id := range []contract.ExitID{"x-http", "x-tuic", "x-empty"} {
+		if rec, _ := p.Record(id); rec.Status != contract.RecordUnsupported {
 			t.Errorf("%s status=%s, want unsupported", id, rec.Status)
 		}
 	}
-	if p.Usable("x-http") || p.Usable("x-vmess") || p.Usable("x-empty") {
+	if p.Usable("x-http") || p.Usable("x-tuic") || p.Usable("x-empty") {
 		t.Fatal("a derived-unsupported record must not be usable")
+	}
+	if !p.Usable("x-ss") || !p.Usable("x-vmess") {
+		t.Fatal("supported SS/VMess records must stay usable")
 	}
 	if !Dialable(good) {
 		t.Fatal("a legacy unknown vless record must stay dialable")
 	}
-	if Dialable(httpRec) || Dialable(vmessRec) || Dialable(emptyStatus) {
+	if Dialable(httpRec) || Dialable(tuicRec) || Dialable(emptyStatus) {
 		t.Fatal("a protocol v1 cannot dial must not be dialable")
 	}
 	if !Dialable(contract.Record{Protocol: "", Server: "example.com", Port: 443, Status: contract.RecordUnknown}) {

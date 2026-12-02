@@ -91,6 +91,12 @@ func DedupeKey(r contract.Record) string {
 	field("server", strings.ToLower(r.Server))
 	field("transport", string(r.Transport))
 	field("security", string(r.Security))
+	if r.Protocol == contract.ProtocolShadowsocks {
+		field("shadowsocks_method", r.ShadowsocksMethod)
+	}
+	if r.Protocol == contract.ProtocolVMess {
+		field("vmess_security", r.VMessSecurity)
+	}
 	if r.Port != 0 {
 		fmt.Fprintf(&b, "port=%d\n", r.Port)
 	}
@@ -134,9 +140,9 @@ func DedupeKey(r contract.Record) string {
 	if r.Credentials.UserID != "" || r.Credentials.Password != "" {
 		var credentialBytes string
 		switch r.Protocol {
-		case contract.ProtocolVLESS:
+		case contract.ProtocolVLESS, contract.ProtocolVMess:
 			credentialBytes = r.Credentials.UserID
-		case contract.ProtocolTrojan, contract.ProtocolHysteria2:
+		case contract.ProtocolTrojan, contract.ProtocolHysteria2, contract.ProtocolShadowsocks:
 			credentialBytes = r.Credentials.Password
 		default:
 			credentialBytes = r.Credentials.UserID + "\x00" + r.Credentials.Password

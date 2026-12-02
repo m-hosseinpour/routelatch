@@ -237,6 +237,33 @@ func v2rayNProfile(m map[string]any, srcID contract.SourceID, order int, now tim
 	}
 
 	n.creds = profileCredentials(proto, m)
+	n.ssMethod = getString(m, "method", "Method")
+	if proto == contract.ProtocolShadowsocks {
+		// v2rayN stores the SS cipher in `security` and the password in `id`.
+		n.ssMethod = firstNonEmpty(getString(m, "security", "Security"), n.ssMethod)
+		if plugin := getString(m, "plugin", "Plugin", "pluginOpts", "PluginOpts"); plugin != "" {
+			if rej == nil {
+				rej = &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}
+			}
+		}
+	}
+	if proto == contract.ProtocolVMess {
+		// v2rayN stores the VMess cipher in `security`; streamSecurity is the
+		// transport security handled below.
+		n.vmessSecurity = getString(m, "security", "Security")
+		if rawAID, present := lookup(m, "alterId", "AlterId", "aid"); present && rawAID != nil {
+			if aid, ok := intValue(rawAID); !ok || aid != 0 {
+				if rej == nil {
+					rej = &rejection{contract.RecordUnsupported, ReasonVMessAlterID}
+				}
+			}
+		}
+		if header := strings.ToLower(getString(m, "headerType", "HeaderType", "type")); header != "" && header != "none" {
+			if rej == nil {
+				rej = &rejection{contract.RecordUnsupported, ReasonVMessHeader}
+			}
+		}
+	}
 	n.transport, _ = transportFromString(getString(m, "network", "Network"))
 	if n.transport == "" {
 		n.transport = contract.TransportRaw
@@ -314,6 +341,12 @@ func v2rayNProfile(m map[string]any, srcID contract.SourceID, order int, now tim
 			rej = &rejection{contract.RecordInvalid, ReasonInvalidExtra}
 		}
 	}
+	if n.protocol == contract.ProtocolVMess && n.transport == contract.TransportGRPC {
+		// v2rayN puts the gRPC service name in `path`; the engine only emits
+		// grpcSettings.serviceName from the typed GRPCService field.
+		n.grpc = firstNonEmpty(n.grpc, n.path)
+		n.path = ""
+	}
 	if alpn, ok := sanitizeALPN(n.alpn); ok {
 		n.alpn = alpn
 	} else if rej == nil {
@@ -335,7 +368,9 @@ func v2rayNOutbound(m map[string]any, srcID contract.SourceID, order int, now ti
 
 	settings, _ := m["settings"].(map[string]any)
 	server, user := outboundServer(settings)
-	if user == nil && server != nil && (n.protocol == contract.ProtocolTrojan || n.protocol == contract.ProtocolSOCKS5) {
+	if user == nil && server != nil &&
+		(n.protocol == contract.ProtocolTrojan || n.protocol == contract.ProtocolSOCKS5 ||
+			n.protocol == contract.ProtocolShadowsocks) {
 		user = server
 	}
 	if server == nil {
@@ -354,6 +389,24 @@ func v2rayNOutbound(m map[string]any, srcID contract.SourceID, order int, now ti
 			rej = &rejection{contract.RecordInvalid, ReasonInvalidPort}
 		}
 		n.creds = outboundCredentials(n.protocol, user)
+		switch n.protocol {
+		case contract.ProtocolShadowsocks:
+			n.ssMethod = getString(server, "method")
+			if plugin := getString(server, "plugin", "pluginOpts"); plugin != "" && rej == nil {
+				rej = &rejection{contract.RecordUnsupported, ReasonShadowsocksPlugin}
+			}
+		case contract.ProtocolVMess:
+			if user != nil {
+				n.vmessSecurity = getString(user, "security", "scy")
+				if rawAID, present := lookup(user, "alterId", "AlterId", "aid"); present && rawAID != nil {
+					if aid, ok := intValue(rawAID); !ok || aid != 0 {
+						if rej == nil {
+							rej = &rejection{contract.RecordUnsupported, ReasonVMessAlterID}
+						}
+					}
+				}
+			}
+		}
 	}
 
 	n.transport, _ = transportFromString(getString(m, "network"))
@@ -387,6 +440,10 @@ func profileProtocol(m map[string]any) (contract.Protocol, *rejection) {
 		code, ok := intValue(ct)
 		if ok {
 			switch code {
+			case 1:
+				return contract.ProtocolVMess, nil
+			case 3:
+				return contract.ProtocolShadowsocks, nil
 			case 4:
 				return contract.ProtocolSOCKS5, nil
 			case 5:
@@ -397,7 +454,7 @@ func profileProtocol(m map[string]any) (contract.Protocol, *rejection) {
 				return contract.ProtocolHysteria2, nil
 			case 10:
 				return contract.ProtocolHTTP, &rejection{contract.RecordUnsupported, ReasonHTTPExitUnverified}
-			case 1, 2, 3, 8, 9:
+			case 2, 8, 9:
 				return contract.Protocol(strings.ToLower(strings.TrimSpace(fmt.Sprint(ct)))), &rejection{contract.RecordUnsupported, ReasonUnsupportedProtocol}
 			}
 		}
@@ -411,6 +468,10 @@ func normalizeProtocol(raw string) contract.Protocol {
 		return contract.ProtocolSOCKS5
 	case "vless":
 		return contract.ProtocolVLESS
+	case "vmess":
+		return contract.ProtocolVMess
+	case "ss", "shadowsocks":
+		return contract.ProtocolShadowsocks
 	case "trojan":
 		return contract.ProtocolTrojan
 	case "http", "https":
@@ -424,7 +485,8 @@ func normalizeProtocol(raw string) contract.Protocol {
 
 func supportedProtocol(p contract.Protocol) bool {
 	switch p {
-	case contract.ProtocolVLESS, contract.ProtocolTrojan, contract.ProtocolSOCKS5,
+	case contract.ProtocolVLESS, contract.ProtocolTrojan, contract.ProtocolVMess,
+		contract.ProtocolShadowsocks, contract.ProtocolSOCKS5,
 		contract.ProtocolHysteria2, contract.ProtocolHTTP:
 		return true
 	default:
@@ -436,7 +498,11 @@ func profileCredentials(proto contract.Protocol, m map[string]any) contract.Cred
 	switch proto {
 	case contract.ProtocolVLESS:
 		return contract.Credentials{UserID: strings.ToLower(getString(m, "id", "Id", "userID", "uuid"))}
+	case contract.ProtocolVMess:
+		return contract.Credentials{UserID: strings.ToLower(getString(m, "id", "Id", "userID", "uuid"))}
 	case contract.ProtocolTrojan:
+		return contract.Credentials{Password: getString(m, "password", "Password", "id", "Id")}
+	case contract.ProtocolShadowsocks:
 		return contract.Credentials{Password: getString(m, "password", "Password", "id", "Id")}
 	case contract.ProtocolSOCKS5:
 		return contract.Credentials{
@@ -473,10 +539,12 @@ func outboundCredentials(proto contract.Protocol, user map[string]any) contract.
 		return contract.Credentials{}
 	}
 	switch proto {
-	case contract.ProtocolVLESS:
+	case contract.ProtocolVLESS, contract.ProtocolVMess:
 		return contract.Credentials{UserID: strings.ToLower(getString(user, "id", "userID"))}
 	case contract.ProtocolTrojan:
 		return contract.Credentials{Password: getString(user, "password")}
+	case contract.ProtocolShadowsocks:
+		return contract.Credentials{Password: getString(user, "password", "pass", "id")}
 	case contract.ProtocolSOCKS5:
 		return contract.Credentials{UserID: getString(user, "user"), Password: getString(user, "pass", "password")}
 	case contract.ProtocolHysteria2:

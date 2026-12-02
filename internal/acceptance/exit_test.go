@@ -51,10 +51,11 @@ func TestHelperExit(t *testing.T) {
 }
 
 type exitSpec struct {
-	Protocol    string            `json:"protocol"` // "vless" | "trojan"
+	Protocol    string            `json:"protocol"` // "vless" | "trojan" | "shadowsocks" | "vmess"
 	Port        int               `json:"port"`
 	UUID        string            `json:"uuid,omitempty"`
 	Password    string            `json:"password,omitempty"`
+	Method      string            `json:"method,omitempty"` // shadowsocks cipher
 	Hosts       map[string]string `json:"hosts,omitempty"`
 	TLSCertFile string            `json:"tls_cert_file,omitempty"`
 	TLSKeyFile  string            `json:"tls_key_file,omitempty"`
@@ -153,6 +154,28 @@ func (s exitSpec) config() []byte {
 			"protocol":       "trojan",
 			"settings":       map[string]any{"clients": []any{map[string]any{"password": s.Password}}},
 			"streamSettings": stream,
+		}
+	case "shadowsocks":
+		inbound = map[string]any{
+			"tag":      "in",
+			"listen":   "127.0.0.1",
+			"port":     s.Port,
+			"protocol": "shadowsocks",
+			"settings": map[string]any{
+				"method":   s.Method,
+				"password": s.Password,
+				"network":  "tcp",
+			},
+		}
+	case "vmess":
+		inbound = map[string]any{
+			"tag":      "in",
+			"listen":   "127.0.0.1",
+			"port":     s.Port,
+			"protocol": "vmess",
+			"settings": map[string]any{
+				"clients": []any{map[string]any{"id": s.UUID, "security": "auto"}},
+			},
 		}
 	default:
 		panic("exitSpec: unknown protocol " + s.Protocol)

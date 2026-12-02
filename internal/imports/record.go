@@ -32,21 +32,25 @@ type node struct {
 	creds     contract.Credentials
 	transport contract.Transport
 	security  contract.Security
-	sni       string
-	alpn      []string
-	fp        string
-	flow      string
-	path      string
-	host      string
-	grpc      string
-	xhttp     map[string]any
-	pin       string
-	verify    string
-	insecure  bool
-	publicKey string
-	shortID   string
-	spiderX   string
-	name      string
+	// ssMethod and vmessSecurity are typed protocol settings (D58). They are
+	// canonicalized and validated before buildRecord.
+	ssMethod      string
+	vmessSecurity string
+	sni           string
+	alpn          []string
+	fp            string
+	flow          string
+	path          string
+	host          string
+	grpc          string
+	xhttp         map[string]any
+	pin           string
+	verify        string
+	insecure      bool
+	publicKey     string
+	shortID       string
+	spiderX       string
+	name          string
 	// hysteria2 (sidecar-dispatched) settings. The auth password is creds.Password.
 	hyObfs         string
 	hyObfsPassword string
@@ -73,6 +77,16 @@ func insecureIgnored(n node) bool {
 // while still keeping the settings needed for its dedupe key. audit may be nil;
 // when present it receives the visible "allowInsecure ignored" notice.
 func buildRecord(n node, rej *rejection, srcID contract.SourceID, order int, now time.Time, audit *Audit) contract.Record {
+	if n.protocol == contract.ProtocolVMess {
+		if security, ok := contract.CanonicalVMessSecurity(n.vmessSecurity); ok {
+			n.vmessSecurity = security
+		}
+	}
+	if n.protocol == contract.ProtocolShadowsocks {
+		if method, ok := contract.CanonicalShadowsocksMethod(n.ssMethod); ok {
+			n.ssMethod = method
+		}
+	}
 	ignored := insecureIgnored(n)
 	rec := contract.Record{
 		SourceIDs:             []contract.SourceID{srcID},
@@ -83,6 +97,8 @@ func buildRecord(n node, rej *rejection, srcID contract.SourceID, order int, now
 		Credentials:           n.creds,
 		Transport:             n.transport,
 		Security:              n.security,
+		ShadowsocksMethod:     n.ssMethod,
+		VMessSecurity:         n.vmessSecurity,
 		SNI:                   n.sni,
 		ALPN:                  n.alpn,
 		Fingerprint:           n.fp,
@@ -147,6 +163,63 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 	case contract.ProtocolTrojan:
 		if strings.TrimSpace(n.creds.Password) == "" || !noControl(n.creds.Password) {
 			return contract.RecordInvalid, ReasonNoCredential
+		}
+	case contract.ProtocolVMess:
+		if !validUUID(n.creds.UserID) {
+			return contract.RecordInvalid, ReasonInvalidCredential
+		}
+		security, ok := contract.CanonicalVMessSecurity(n.vmessSecurity)
+		if !ok {
+			return contract.RecordUnsupported, ReasonVMessSecurity
+		}
+		n.vmessSecurity = security
+		if n.flow != "" {
+			return contract.RecordInvalid, ReasonInvalidFlow
+		}
+		switch n.transport {
+		case contract.TransportRaw, contract.TransportWS, contract.TransportGRPC:
+		default:
+			return contract.RecordUnsupported, ReasonUnsupportedTransport
+		}
+		if n.transport != contract.TransportWS && (n.path != "" || n.host != "") {
+			return contract.RecordUnsupported, ReasonUnsupportedTransport
+		}
+		if n.transport != contract.TransportGRPC && n.grpc != "" {
+			return contract.RecordUnsupported, ReasonUnsupportedTransport
+		}
+		if n.transport == contract.TransportGRPC && n.path != "" {
+			return contract.RecordInvalid, ReasonInvalidPath
+		}
+		if n.xhttp != nil {
+			return contract.RecordUnsupported, ReasonUnsupportedTransport
+		}
+		if n.security != contract.SecurityNone && n.security != contract.SecurityTLS {
+			return contract.RecordUnsupported, ReasonUnsupportedSecurity
+		}
+		if n.security == contract.SecurityNone &&
+			(n.sni != "" || len(n.alpn) > 0 || n.fp != "" || n.pin != "" || n.verify != "") {
+			return contract.RecordUnsupported, ReasonUnsupportedSecurity
+		}
+	case contract.ProtocolShadowsocks:
+		if strings.TrimSpace(n.creds.Password) == "" || !noControl(n.creds.Password) {
+			return contract.RecordInvalid, ReasonNoCredential
+		}
+		if len(n.creds.Password) > maxFieldStringBytes {
+			return contract.RecordInvalid, ReasonValueTooLong
+		}
+		method, ok := contract.CanonicalShadowsocksMethod(n.ssMethod)
+		if !ok {
+			return contract.RecordUnsupported, ReasonShadowsocksMethod
+		}
+		n.ssMethod = method
+		if n.transport != contract.TransportRaw || n.security != contract.SecurityNone {
+			return contract.RecordUnsupported, ReasonUnsupportedSecurity
+		}
+		if n.sni != "" || len(n.alpn) > 0 || n.fp != "" || n.flow != "" ||
+			n.path != "" || n.host != "" || n.grpc != "" || n.xhttp != nil ||
+			n.pin != "" || n.verify != "" || n.insecure ||
+			n.publicKey != "" || n.shortID != "" || n.spiderX != "" {
+			return contract.RecordUnsupported, ReasonShadowsocksSetting
 		}
 	case contract.ProtocolSOCKS5:
 		if !noControl(n.creds.UserID) || !noControl(n.creds.Password) {

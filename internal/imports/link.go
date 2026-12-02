@@ -18,6 +18,16 @@ func parseLink(raw string, srcID contract.SourceID, order int, now time.Time, au
 	if trimmed == "" {
 		return buildRecord(node{}, &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit)
 	}
+	// SS and VMess are not parsed by net/url: their userinfo/body is base64 and
+	// may contain characters that url.Parse would reinterpret. Both parsers
+	// validate every field before a record is built.
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "ss://") {
+		return parseShadowsocksLink(trimmed, srcID, order, now, audit)
+	}
+	if strings.HasPrefix(lower, "vmess://") {
+		return parseVMessLink(trimmed, srcID, order, now, audit)
+	}
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" {
 		rec := buildRecord(node{name: fragmentName(trimmed)}, &rejection{contract.RecordInvalid, ReasonInvalidJSON}, srcID, order, now, audit)

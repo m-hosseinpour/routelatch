@@ -14,21 +14,25 @@ type ExitID string
 type Protocol string
 
 const (
-	ProtocolVLESS     Protocol = "vless"
-	ProtocolTrojan    Protocol = "trojan"
-	ProtocolSOCKS5    Protocol = "socks5"
-	ProtocolHTTP      Protocol = "http"
-	ProtocolHysteria2 Protocol = "hysteria2"
+	ProtocolVLESS       Protocol = "vless"
+	ProtocolTrojan      Protocol = "trojan"
+	ProtocolVMess       Protocol = "vmess"
+	ProtocolShadowsocks Protocol = "shadowsocks"
+	ProtocolSOCKS5      Protocol = "socks5"
+	ProtocolHTTP        Protocol = "http"
+	ProtocolHysteria2   Protocol = "hysteria2"
 )
 
 // Supported reports whether v1 can ever dial the protocol. `http` is
 // representable but gated on R-2, and any other value is a scheme outside the
 // v1 set; both are imported as unsupported and never dialed (docs/contracts.md
 // §5.4). Hysteria2 is dialed through the separate sing-box sidecar, not the
-// pinned Xray core, but it is a first-class dialable protocol.
+// pinned Xray core, but it is a first-class dialable protocol. VMess and
+// Shadowsocks are dialed by the pinned Xray core like VLESS/Trojan.
 func (p Protocol) Supported() bool {
 	switch p {
-	case ProtocolVLESS, ProtocolTrojan, ProtocolSOCKS5, ProtocolHysteria2:
+	case ProtocolVLESS, ProtocolTrojan, ProtocolVMess, ProtocolShadowsocks,
+		ProtocolSOCKS5, ProtocolHysteria2:
 		return true
 	}
 	return false
@@ -67,7 +71,7 @@ const (
 	ProofConfirmed ProofClass = "confirmed"
 	// ProofAccepted: the pool path accepted the request and returned a usable
 	// stream, but the protocol has no destination acknowledgement at all
-	// (VLESS/Trojan through the pinned core). Measured: the core returns a nil
+	// (VLESS/Trojan/VMess/Shadowsocks through the pinned core). Measured: the core returns a nil
 	// error in ~23µs while the destination is contacted ~0.5s later, and a
 	// dead exit produces the same nil error. A 2xx/0x00 sent with this class
 	// must be reported as "accepted, destination not confirmed" everywhere

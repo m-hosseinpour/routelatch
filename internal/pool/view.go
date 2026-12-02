@@ -90,8 +90,9 @@ func Dialable(rec contract.Record) bool {
 		return false
 	}
 	if rec.Protocol != "" && !rec.Protocol.Supported() {
-		// Covers http and any scheme outside {vless,trojan,socks5}. An empty
-		// protocol is out of scope here and keeps its previous handling.
+		// Covers http and any scheme outside {vless,trojan,vmess,shadowsocks,
+		// socks5,hysteria2}. An empty protocol is out of scope here and keeps
+		// its previous handling.
 		return false
 	}
 	return rec.Status != contract.RecordInvalid && rec.Status != contract.RecordUnsupported

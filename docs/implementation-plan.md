@@ -304,6 +304,21 @@ ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی h3/QUIC همچنان خار�
 بازبینی در R31 ثبت شده‌اند؛ قدم بعدی این batch انتشار اختیاری طبق گیت‌های
 `AGENTS.md` است (push/tag/release در این task انجام نشد).
 
+**Shadowsocks و VMess (R32، ۲۰۲۶-۱۲-۰۲؛ در حال انجام).** این batch یک تصمیم
+تازهٔ کاربر است: `ss://` و `vmess://` از لینک، فهرست base64 و v2rayN نوع ۱/۳
+import می‌شوند و روی همان مسیر Xray pin‌شده dial می‌شوند (بدون sidecar). VMess فقط
+با `alterId = 0` و cipher از `{auto, aes-128-gcm, chacha20-poly1305}` پذیرفته
+می‌شود؛ `alterId != 0` با دلیل `vmess_alter_id_unsupported` و cipher
+`none`/ناشناخته با `vmess_security_unsupported` رد می‌شود. Shadowsocks فقط
+methodهای AEAD/SS2022 همان هستهٔ pin‌شده را می‌پذیرد
+(`shadowsocks_method_unsupported` برای ناشناخته) و plugin
+(`obfs-local`/`v2ray-plugin`/`shadow-tls`) با دلیل
+`shadowsocks_plugin_unsupported` رد می‌شود؛ هیچ plugin runtime اضافه نمی‌شود.
+`method` و cipher فیلد typed و بخشی از `DedupeKey`اند (کلید رکوردهای غیر-SS/VMess
+تغییر نمی‌کند) و هر رکورد خراب per-record quarantine می‌شود. UDP این دو پروتکل در
+این batch نیست. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند. checkهای
+قراردادی، acceptance loopback و `-race` پس از پیاده‌سازی اینجا ثبت می‌شوند.
+
 **کار جاری پیشین (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
 جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
 عمومی است. علت ریشه‌ای: مسیر
@@ -1164,6 +1179,62 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
   engine جدا اعمال و در دور سوم کوتاه `Ready` تأیید شد.
 - **انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر می‌دهد و در صورت
   تأیید گیت‌ها minor است. push/tag/release در این task خارج از دامنه است.
+
+### R32 — پشتیبانی Shadowsocks و VMess (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ در حال انجام)
+
+**وضعیت واحد: در حال انجام.** این task یک تصمیم تازهٔ کاربر است: Shadowsocks و
+VMess از مجموعهٔ unsupported بیرون می‌آیند و روی همان مسیر core-backed
+(`prepareExit` → `buildOutbound`) dial می‌شوند؛ هیچ sidecar یا plugin runtime
+اضافه نمی‌شود. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند.
+
+- **دامنهٔ import:** `ss://` در شکل SIP002 با userinfo base64 (standard/URL-safe،
+  با/بدون padding)، شکل SS2022 با userinfo سادهٔ `method:password` و شکل legacy
+  کاملاً base64؛ `vmess://` به‌صورت base64 JSON سبک v2rayN؛ و v2rayN type
+  `1=VMess`/`3=Shadowsocks` هم در profile و هم در outbound object. فهرست
+  base64 و فایل متنی همان مسیر خط‌به‌خط موجود را استفاده می‌کنند. هر فیلد
+  untrusted است و فقط allow-list به record typed می‌رسد.
+- **فیلدهای typed/هویت:** `Record.ShadowsocksMethod` و `Record.VMessSecurity`
+  اضافه می‌شوند؛ SS password در `Credentials.Password` و VMess UUID در
+  `Credentials.UserID` می‌ماند. `DedupeKey` این دو فیلد را فقط برای همان پروتکل
+  شامل می‌شود، پس کلید رکوردهای موجود تغییر نمی‌کند و دو SS با method متفاوت یا
+  دو VMess با cipher/credential متفاوت جدا می‌مانند. method/cipher به شکل
+  canonical (lowercase و aliasهای همان هسته) ذخیره می‌شوند.
+- **مرزهای رد (تصمیم، نه جاماندگی):** VMess فقط `alterId = 0`؛ مقدار غیرصفر یا
+  نامعتبر با `vmess_alter_id_unsupported` رد می‌شود و هیچ‌گاه با نادیده‌گرفتن
+  `aid` import نمی‌شود، چون هستهٔ pin‌شده فیلد `alterId` ندارد. cipherهای
+  پذیرفته‌شده دقیقاً `auto`، `aes-128-gcm` و `chacha20-poly1305` هستند (همان
+  سه‌تایی `VMessAccount.Build`)؛ `none`/`zero`/ناشناخته با
+  `vmess_security_unsupported` رد می‌شوند و به AUTO تبدیل نمی‌شوند. Shadowsocks
+  فقط methodهای `cipherFromString` (aes-128/256-gcm، chacha20-poly1305،
+  xchacha20-poly1305 و aliasهای underscore) و SS2022
+  (`2022-blake3-aes-128-gcm`، `2022-blake3-aes-256-gcm`،
+  `2022-blake3-chacha20-poly1305`) را می‌پذیرد؛ ناشناخته
+  `shadowsocks_method_unsupported` است. هر plugin (از جمله `obfs-local`،
+  `v2ray-plugin` و `shadow-tls`) با `shadowsocks_plugin_unsupported` رد می‌شود.
+  base64 خراب `invalid_json` و فیلدهای اجباری غایب reasonهای موجود
+  (`invalid_server`/`invalid_port`/`missing_or_invalid_credential`) می‌گیرند.
+- **سطح transport:** SS فقط `raw`/`none` و بدون plugin/stream option؛ VMess روی
+  `raw`/`ws`/`gRPC` با security `none` یا `tls` (بدون REALITY، XHTTP، flow یا
+  header obfuscation). TLS ناامن همان قرنطینهٔ D18 را دارد. SS/VMess بدون TLS
+  مجازند چون رمزنگاری/auth در خود پروتکل است و قاعدهٔ «VLESS/Trojan plaintext به
+  exit عمومی» شامل آن‌ها نمی‌شود؛ هیچ fallback به پروتکل دیگر وجود ندارد.
+- **engine/سلامت:** outboundهای `shadowsocks` (`servers[0]` با method/password)
+  و `vmess` (`vnext[0].users[0]` با id/security و بدون `alterId`) از فیلدهای
+  typed ساخته می‌شوند؛ config نهایی همان دو root key `log`/`outbounds` را دارد.
+  خطای build همان per-record quarantine موجود (`engine_record_rejected`) است.
+  مسیر pool همان `ProofAccepted` هسته را دارد و probe انتقالی endpoint TCP را
+  می‌سنجد (SS/VMess روی TCP هستند). UDP این دو پروتکل در این batch باز نمی‌شود.
+- **تست/شاهد برنامه‌ریزی‌شده:** جدول‌های inline در `internal/imports` برای هر
+  شکل لینک مثبت و یک negative برای `alterId`، cipher `none`، method ناشناخته،
+  plugin، base64 خراب و فیلد غایب؛ هویت/dedupe؛ `internal/engine/config_flow_test.go`
+  برای بارگذاری و build شدن JSON تولیدشده با core pin‌شده؛ و در صورت امکان یک
+  cell پذیرش loopback با exitهای SS/VMess روی همان fixtureها.
+- **checkهای برنامه‌ریزی‌شده:** `gofmt -l internal cmd`؛ `go vet`؛
+  `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod
+  -mod=readonly -overlay=.build/xray-core/overlay.json -count=1 ./...`؛
+  acceptance آفلاین با همان overlay؛ و `-race` روی
+  `./internal/imports ./internal/engine ./internal/pool ./internal/probes`.
+  آزمون‌های گیت‌شدهٔ شبکهٔ واقعی اجرا نمی‌شوند.
 
 ### R19 — چرخهٔ سلامت، بررسی کامل pool، ترتیب قوانین و منوی tray (تعریف/پیاده‌سازی ۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ منتشرشده با `v1.4.0`)
 
@@ -3372,12 +3443,27 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
 - **ECH:** خارج از v1 است؛ پارامتر `ech` در مسیر hysteria2 با
   `ReasonECHUnsupported` رد می‌شود (`internal/imports/link.go`،
   `internal/imports/sanitize.go`) و H3/XHTTP روی آن باز نمی‌شود. **REALITY از
-  ۲۰۲۶-۱۲-۰۲ پشتیبانی می‌شود (R31) و در این فهرست نیست.**
-- **mKCP:** در allowlist ترنسپورت نیست (`internal/imports/record.go:170-171`، `internal/engine/config.go:239-240`)؛ `kcp` نگاشت نمی‌شود (`record.go:283-288`) و peer generator برای آن panic می‌کند (`exit_test.go:73-97`)؛ UDP/QUIC هم سیاستاً ممنوع است (`docs/requirements.md` بخش «امنیت و موارد خارج از نسخهٔ اول»، `docs/architecture.md §۳`).
-- **HTTPUpgrade:** همان حذف از allowlist (`record.go:170-171,283-288`)؛ سلول peer ندارد.
-- **XHTTP روی h3/QUIC:** محصول ALPN دلخواه را می‌پذیرد (`internal/engine/config.go:238-241,330-332,403-425`) و ALPN peer پارامتری است (`exit_test.go:88-94,108-112`)، پس فقط یک سلول fixture کم است؛ ولی UDP/QUIC سیاستاً خارج از v1 است (`docs/requirements.md` بخش «امنیت و موارد خارج از نسخهٔ اول»، `docs/architecture.md §۳`) و اجراشده فقط h2 بوده (`internal/acceptance/transports_test.go:37`). بنابراین policy-excluded است، نه untested.
-- **mux/XUDP:** عمداً حذف شده (`internal/imports/importer.go:80,91`، `internal/imports/sanitize.go:164-166`) و در قرارداد sidecar فیلدی ندارد (`internal/contract/sidecar.go:7-17`، `internal/singbox/config.go:62-70`).
+  ۲۰۲۶-۱۲-۰۲ پشتیبانی می‌شود (R31)، Shadowsocks/VMess هم از همان تاریخ (R32)، و
+  هیچ‌کدام در این فهرست نیستند.**
+- **mKCP:** در allowlist ترنسپورت نیست (`internal/imports/record.go`،
+  `internal/engine/config.go`)؛ `kcp` نگاشت نمی‌شود و peer generator برای آن panic
+  می‌کند (`exit_test.go`)؛ UDP/QUIC هم سیاستاً ممنوع است (`docs/requirements.md`
+  بخش «امنیت و موارد خارج از نسخهٔ اول»، `docs/architecture.md §۳`).
+- **HTTPUpgrade:** همان حذف از allowlist؛ سلول peer ندارد.
+- **mux/XUDP:** عمداً حذف شده (`internal/imports/importer.go:80,91`،
+  `internal/imports/sanitize.go:164-166`) و در قرارداد sidecar فیلدی ندارد
+  (`internal/contract/sidecar.go:7-17`، `internal/singbox/config.go:62-70`).
+  استثنای XUDP فقط در مسیر UDP همان pilot (D42/D44) معنا دارد.
 - **Windows، UDP از pool، Android، GUI:** خارج از v1 با تصمیم کاربر (D24)؛ نیازمند milestone و تصمیم تازه‌اند. TUN در D29 به R16 تبدیل شده است و بخش v1 نیست؛ UDP از pool همچنان تصمیم جدا می‌خواهد.
+
+**Shadowsocks و VMess از ۲۰۲۶-۱۲-۰۲ (R32) پشتیبانی می‌شوند و در فهرست بالا
+نیستند.** VMess فقط با `alterId = 0` و cipherهای `auto`/`aes-128-gcm`/
+`chacha20-poly1305` وارد می‌شود؛ `alterId` غیرصفر و cipher `none` با reason
+مستقل رد می‌شوند. Shadowsocks فقط methodهای AEAD/SS2022 هستهٔ pin‌شده را
+می‌پذیرد و هر plugin با reason مستقل رد می‌شود. این محدودیت‌ها تصمیم R32/D58
+هستند، نه جاماندگی. XHTTP روی h3/QUIC در این batch باز نمی‌شود و همچنان
+policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و UDP آن‌ها باز
+نمی‌شود.
 
 **ب) پیاده‌سازی‌شده — وضعیت اجرا و کار باز v1 (به ترتیب):**
 1. **reuse طولانی‌مدت ترنسپورت — انجام شد (۲۰۲۶-۱۱-۲۱):** سلول گیت‌شدهٔ `RL_ACCEPT_LONG_REUSE_TEST=1` در `internal/acceptance/reuse_test.go` یک تانل CONNECT روی WS/TLS (همان سلول اثبات‌شدهٔ R6) را باز می‌کند و سه درخواست keep-alive با بدنهٔ یکتا روی همان تانل می‌فرستد؛ پاسخ هر سه بایت‌به‌بایت برابر echo مبدأ و هر تلاش دقیقاً **۱ درخواست مقصد** (بدون تکرار/replay). **تعریف «طولانی‌مدت» از این پس همین پارامترهای تست است: ۳ درخواست، گسترهٔ زمانی ≥۳۰s و شکاف بی‌کار ≥۱۰s بین دو درخواست.** مشاهده: گسترهٔ ۳۲٫۰s، شکاف بی‌کار ۳۰٫۰s، **۱ اتصال خروجیِ مشتری** که در تمام پنجره زنده ماند و هر سه درخواست از آن رفت (۱ اتصال مقصد، بدون تحویل direct چون نام fixture روی host resolve نمی‌شود، بدون 502/timeout، سرویس پس از شکاف پاسخ‌گو). اولین probe سلامتِ زمان‌بندی‌شده (بررسی tick ۳۰s؛ چرخهٔ بعدی ۱۰ دقیقه) یک اتصال کوتاه‌عمر اضافی به exit ساخت (۰ تماس مقصد) و بسته شد؛ زمانِ آن اندازه‌گیری و به همان tick نسبت داده شد، و شمارش «برای این مشتری» از آن جدا شد و در PASS گزارش می‌شود. **شواهد (درخت کاری این تغییر، والد `ccdb4df`):** `gofmt -l internal/acceptance/reuse_test.go` خالی؛ `go vet ./...` و `go build ./...` exit 0؛ `go test -count=1 ./internal/acceptance/` با گیت خاموش سبز (۱۱۷٫۷s)؛ اجرای گیت‌شده **PASS در ۳۲٫۶۳s** (`RL_ACCEPT_LONG_REUSE_TEST=1 go test -count=1 -v -run TestTransportLongReuse ./internal/acceptance/`). commit محلی این تغییر: `test(acceptance): add gated long-duration transport reuse cell`. **قدم بعدی:** corrupt-state آفلاین زیر systemd که بعداً انجام شد (مورد ۵) و سپس session طولانی hysteria2.
@@ -3392,6 +3478,10 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
    `TestRealityPeer` در acceptance یک handshake واقعی REALITY را با سرور
    loopback اجرا می‌کند و با pbk غلط هیچ داده‌ای به مقصد نمی‌رسد. جزئیات در
    R31.
+8. **Shadowsocks و VMess — انجام شد (R32، ۲۰۲۶-۱۲-۰۲):** import لینک/فهرست
+   base64/v2rayN نوع ۱ و ۳ به recordهای typed، outboundهای `shadowsocks` و
+   `vmess` روی هستهٔ pin‌شده، محدودیت‌های اعلام‌شدهٔ `alterId`/cipher/method و
+   رد plugin، و cell پذیرش loopback برای هر دو. جزئیات در R32.
 
 **ج) اثبات‌نشده — محدود به محیط/مجوز (شامل اجراشده ولی محدود):**
 - **گروه ج — بخش ۱–۳ انجام شد (۲۰۲۶-۱۱-۲۱) و D22 روی pool واقعی در ۲۰۲۶-۱۱-۲۲ اثبات شد (یک مقصد/دو exit، بدون تعمیم):** A04/A06 در مقیاس واقعی

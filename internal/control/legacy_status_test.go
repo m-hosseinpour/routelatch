@@ -23,7 +23,7 @@ func viewState() contract.State {
 		Mode: contract.ModeTargeted,
 		Records: []contract.Record{
 			legacyViewRecord("x-http", contract.ProtocolHTTP, contract.RecordUnknown, "engine_record_rejected"),
-			legacyViewRecord("x-vmess", contract.Protocol("vmess"), contract.RecordUnknown, ""),
+			legacyViewRecord("x-tuic", contract.Protocol("tuic"), contract.RecordUnknown, ""),
 			legacyViewRecord("x-good", contract.ProtocolVLESS, contract.RecordUnknown, ""),
 		},
 	}

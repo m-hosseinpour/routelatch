@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xtls/xray-core/infra/conf/serial"
+
 	"routelatch/internal/contract"
 )
 
@@ -265,6 +267,173 @@ func TestVLESSFlowIsRejectedForOtherProtocols(t *testing.T) {
 			if kind := failureKindOf(t, err); kind != contract.Unsupported {
 				t.Fatalf("%s flow %q: kind = %q, want unsupported", tc.name, flow, kind)
 			}
+		}
+	}
+}
+
+// TestShadowsocksVMessOutboundConfig proves the typed SS/VMess fields reach the
+// pinned core, that the generated documents load, and that malformed or
+// unsupported settings are refused before construction (D58).
+func TestShadowsocksVMessOutboundConfig(t *testing.T) {
+	ss := contract.Record{
+		ID: "x-ss", DedupeKey: "sha256:x-ss",
+		Protocol: contract.ProtocolShadowsocks, Server: "127.0.0.1", Port: 8388,
+		Credentials:       contract.Credentials{Password: "ss-secret"},
+		ShadowsocksMethod: "aes-128-gcm",
+		Transport:         contract.TransportRaw, Security: contract.SecurityNone,
+		Status: contract.RecordUnknown,
+	}
+	if err := validateRecord(ss); err != nil {
+		t.Fatalf("ss validateRecord: %v", err)
+	}
+	ssOB, err := buildOutbound(ss)
+	if err != nil {
+		t.Fatalf("ss buildOutbound: %v", err)
+	}
+	if ssOB.Protocol != "shadowsocks" || ssOB.Stream != nil {
+		t.Fatalf("ss outbound: %+v", ssOB)
+	}
+	settings, ok := ssOB.Settings.(shadowsocksSettings)
+	if !ok || len(settings.Servers) != 1 || settings.Servers[0].Method != "aes-128-gcm" ||
+		settings.Servers[0].Password != "ss-secret" {
+		t.Fatalf("ss settings: %#v", ssOB.Settings)
+	}
+	if _, err := singleOutboundConfig(*ssOB); err != nil {
+		t.Fatalf("the pinned core rejected the shadowsocks outbound: %v", err)
+	}
+	raw, err := generatedConfig("warning", []coreOutbound{*ssOB})
+	if err != nil {
+		t.Fatalf("ss generatedConfig: %v", err)
+	}
+	for _, want := range []string{`"protocol": "shadowsocks"`, `"method": "aes-128-gcm"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("ss missing %s: %s", want, raw)
+		}
+	}
+	if strings.Contains(string(raw), `"streamSettings"`) || strings.Contains(string(raw), `"alterId"`) {
+		t.Fatalf("ss emitted an unexpected stream/mux field: %s", raw)
+	}
+
+	vmess := func(mutate func(*contract.Record)) contract.Record {
+		rec := contract.Record{
+			ID: "x-vmess", DedupeKey: "sha256:x-vmess",
+			Protocol: contract.ProtocolVMess, Server: "127.0.0.1", Port: 443,
+			Credentials:   contract.Credentials{UserID: flowTestUUID},
+			VMessSecurity: "auto",
+			Transport:     contract.TransportRaw, Security: contract.SecurityNone,
+			Status: contract.RecordUnknown,
+		}
+		if mutate != nil {
+			mutate(&rec)
+		}
+		return rec
+	}
+	vm := vmess(nil)
+	if err := validateRecord(vm); err != nil {
+		t.Fatalf("vmess validateRecord: %v", err)
+	}
+	vmOB, err := buildOutbound(vm)
+	if err != nil {
+		t.Fatalf("vmess buildOutbound: %v", err)
+	}
+	if vmOB.Protocol != "vmess" {
+		t.Fatalf("vmess protocol=%q", vmOB.Protocol)
+	}
+	users, ok := vmOB.Settings.(vmessSettings)
+	if !ok || len(users.Vnext) != 1 || len(users.Vnext[0].Users) != 1 ||
+		users.Vnext[0].Users[0].ID != flowTestUUID || users.Vnext[0].Users[0].Security != "auto" {
+		t.Fatalf("vmess settings: %#v", vmOB.Settings)
+	}
+	if _, err := singleOutboundConfig(*vmOB); err != nil {
+		t.Fatalf("the pinned core rejected the vmess outbound: %v", err)
+	}
+	raw, err = generatedConfig("warning", []coreOutbound{*vmOB, *ssOB})
+	if err != nil {
+		t.Fatalf("combined generatedConfig: %v", err)
+	}
+	if strings.Contains(string(raw), `"alterId"`) {
+		t.Fatalf("vmess emitted alterId: %s", raw)
+	}
+	for _, want := range []string{`"protocol": "vmess"`, `"id": "` + flowTestUUID + `"`, `"security": "auto"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("vmess missing %s: %s", want, raw)
+		}
+	}
+	if _, err := serial.LoadJSONConfig(strings.NewReader(string(raw))); err != nil {
+		t.Fatalf("the pinned core rejected the combined document: %v", err)
+	}
+
+	// VMess over ws/TLS is the other supported stream shape.
+	ws := vmess(func(r *contract.Record) {
+		r.Transport = contract.TransportWS
+		r.Security = contract.SecurityTLS
+		r.SNI = "vm.example.com"
+		r.Host = "cdn.example.com"
+		r.Path = "/ws"
+	})
+	if err := validateRecord(ws); err != nil {
+		t.Fatalf("vmess ws validateRecord: %v", err)
+	}
+	wsOB, err := buildOutbound(ws)
+	if err != nil {
+		t.Fatalf("vmess ws buildOutbound: %v", err)
+	}
+	if wsOB.Stream == nil || wsOB.Stream.Network != "ws" || wsOB.Stream.Security != "tls" ||
+		wsOB.Stream.WS == nil || wsOB.Stream.WS.Path != "/ws" {
+		t.Fatalf("vmess ws stream: %#v", wsOB.Stream)
+	}
+	if _, err := singleOutboundConfig(*wsOB); err != nil {
+		t.Fatalf("the pinned core rejected the vmess ws outbound: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		rec  contract.Record
+		kind contract.ErrorKind
+	}{
+		{"ss unknown method", func() contract.Record {
+			r := ss
+			r.ShadowsocksMethod = "rc4-md5"
+			return r
+		}(), contract.Unsupported},
+		{"ss missing password", func() contract.Record {
+			r := ss
+			r.Credentials.Password = ""
+			return r
+		}(), contract.ImportInvalid},
+		{"ss ws transport", func() contract.Record {
+			r := ss
+			r.Transport = contract.TransportWS
+			return r
+		}(), contract.Unsupported},
+		{"ss tls security", func() contract.Record {
+			r := ss
+			r.Security = contract.SecurityTLS
+			return r
+		}(), contract.Unsupported},
+		{"ss stray sni", func() contract.Record {
+			r := ss
+			r.SNI = "x.example.com"
+			return r
+		}(), contract.Unsupported},
+		{"vmess cipher none", vmess(func(r *contract.Record) { r.VMessSecurity = "none" }), contract.Unsupported},
+		{"vmess unknown cipher", vmess(func(r *contract.Record) { r.VMessSecurity = "aes-192-gcm" }), contract.Unsupported},
+		{"vmess bad uuid", vmess(func(r *contract.Record) { r.Credentials.UserID = strings.Repeat("z", 40) }), contract.ImportInvalid},
+		{"vmess xhttp", vmess(func(r *contract.Record) {
+			r.Transport = contract.TransportXHTTP
+			r.Path = "/x"
+		}), contract.Unsupported},
+		{"vmess flow", vmess(func(r *contract.Record) { r.Flow = "xtls-rprx-vision" }), contract.ImportInvalid},
+		{"vmess tls options without tls", vmess(func(r *contract.Record) { r.SNI = "vm.example.com" }), contract.Unsupported},
+		{"vmess reality", vmess(func(r *contract.Record) { r.Security = contract.SecurityReality }), contract.Unsupported},
+	}
+	for _, tc := range cases {
+		err := validateRecord(tc.rec)
+		if err == nil {
+			t.Fatalf("%s was accepted by the engine", tc.name)
+		}
+		if kind := failureKindOf(t, err); kind != tc.kind {
+			t.Fatalf("%s: kind = %q, want %q", tc.name, kind, tc.kind)
 		}
 	}
 }

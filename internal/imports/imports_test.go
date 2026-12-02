@@ -139,7 +139,7 @@ func TestDedupeKeyIdentity(t *testing.T) {
 
 func TestUnsupportedKindsRejectedWithReason(t *testing.T) {
 	im := newTestImporter()
-	payload := "vmess://eyJhZGQiOiJleGFtcGxlLmNvbSJ9"
+	payload := "tuic://example.com:443#unsupported-tuic"
 	recs, err := im.Import(context.Background(), testSource(contract.SourceFile, "f"), []byte(payload))
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestUnsupportedKindsRejectedWithReason(t *testing.T) {
 		t.Fatalf("records=%d", len(recs))
 	}
 	if recs[0].Status != contract.RecordUnsupported || recs[0].StatusReason != ReasonUnsupportedProtocol {
-		t.Fatalf("vmess: status=%s reason=%s", recs[0].Status, recs[0].StatusReason)
+		t.Fatalf("tuic: status=%s reason=%s", recs[0].Status, recs[0].StatusReason)
 	}
 }
 
@@ -382,7 +382,8 @@ func TestV2rayNJSON(t *testing.T) {
 	if recs[2].Protocol != contract.ProtocolSOCKS5 || recs[2].Credentials.UserID != "u" || recs[2].Credentials.Password != "p" {
 		t.Fatalf("socks profile: %+v", recs[2])
 	}
-	if recs[3].Status != contract.RecordUnsupported || recs[3].StatusReason != ReasonUnsupportedProtocol {
+	if recs[3].Protocol != contract.ProtocolVMess || recs[3].Credentials.UserID != testUUID ||
+		recs[3].VMessSecurity != "auto" || recs[3].Status != contract.RecordUnknown {
 		t.Fatalf("vmess: %+v", recs[3])
 	}
 }
@@ -949,5 +950,262 @@ func TestFetcherUsesInjectedDialer(t *testing.T) {
 	}
 	if called == 0 {
 		t.Fatal("the injected dialer was not used")
+	}
+}
+
+// TestShadowsocksLinkForms pins the three accepted SS share-link shapes and the
+// typed method/password projection (D58). The pinned core, not this test, is
+// the authority for the method list; the negatives below pin our rejection.
+func TestShadowsocksLinkForms(t *testing.T) {
+	im := newTestImporter()
+	sip002User := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:sip002-pw"))
+	legacy := base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:legacy-pw@legacy.example.com:8388"))
+	cases := []struct {
+		name    string
+		link    string
+		method  string
+		pw      string
+		server  string
+		display string
+	}{
+		{
+			"SIP002 base64 userinfo",
+			"ss://" + sip002User + "@ss.example.com:8388#SS%20one",
+			"aes-128-gcm", "sip002-pw", "ss.example.com", "SS one",
+		},
+		{
+			"SS2022 plain userinfo",
+			"ss://2022-blake3-aes-256-gcm:c2VjcmV0LWtleQ%3D%3D@ss2022.example.com:8388#SS2022",
+			"2022-blake3-aes-256-gcm", "c2VjcmV0LWtleQ==", "ss2022.example.com", "SS2022",
+		},
+		{
+			"legacy fully base64",
+			"ss://" + legacy + "#Legacy%20SS",
+			"aes-256-gcm", "legacy-pw", "legacy.example.com", "Legacy SS",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if len(recs) != 1 {
+				t.Fatalf("records=%d", len(recs))
+			}
+			r := recs[0]
+			if r.Status != contract.RecordUnknown || r.StatusReason != "" {
+				t.Fatalf("status=%s reason=%s", r.Status, r.StatusReason)
+			}
+			if r.Protocol != contract.ProtocolShadowsocks || r.ShadowsocksMethod != tc.method ||
+				r.Credentials.Password != tc.pw || r.Server != tc.server ||
+				r.Transport != contract.TransportRaw || r.Security != contract.SecurityNone ||
+				r.DisplayName != tc.display {
+				t.Fatalf("record: %+v", r)
+			}
+		})
+	}
+
+	// Aliases accepted by the pinned builder map to one canonical method so
+	// alias links do not create duplicate records.
+	alias := "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aead_chacha20_poly1305:alias-pw")) + "@alias.example.com:8388"
+	recs, err := im.Import(context.Background(), testSource(contract.SourceManual, alias), []byte(alias))
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("alias import: %v %d", err, len(recs))
+	}
+	if recs[0].ShadowsocksMethod != "chacha20-poly1305" {
+		t.Fatalf("alias method=%q, want chacha20-poly1305", recs[0].ShadowsocksMethod)
+	}
+}
+
+func TestShadowsocksLinkRejections(t *testing.T) {
+	im := newTestImporter()
+	method := base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:pw"))
+	cases := []struct {
+		name   string
+		link   string
+		status contract.RecordStatus
+		reason string
+	}{
+		{"unknown method", "ss://" + base64.RawURLEncoding.EncodeToString([]byte("rc4-md5:pw")) + "@ss.example.com:8388", contract.RecordUnsupported, ReasonShadowsocksMethod},
+		{"plugin", "ss://" + method + "@ss.example.com:8388?plugin=obfs-local%3Bobfs%3Dhttp", contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"plugin raw semicolon", "ss://" + method + "@ss.example.com:8388?plugin=obfs-local;obfs=http", contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"malformed base64", "ss://not-base64!!", contract.RecordInvalid, ReasonInvalidJSON},
+		{"missing password", "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-128-gcm:")) + "@ss.example.com:8388", contract.RecordInvalid, ReasonNoCredential},
+		{"missing password plain", "ss://aes-128-gcm:@ss.example.com:8388", contract.RecordInvalid, ReasonNoCredential},
+		{"missing port", "ss://" + method + "@ss.example.com", contract.RecordInvalid, ReasonInvalidPort},
+		{"missing server", "ss://" + method + "@:8388", contract.RecordInvalid, ReasonInvalidServer},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if len(recs) != 1 || recs[0].Status != tc.status || recs[0].StatusReason != tc.reason {
+				t.Fatalf("status=%s reason=%s, want %s/%s", recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
+			}
+		})
+	}
+}
+
+// vmessJSONLink builds the v2rayN-style base64 JSON link used by the table.
+func vmessJSONLink(t *testing.T, raw string) string {
+	t.Helper()
+	return "vmess://" + base64.RawStdEncoding.EncodeToString([]byte(raw))
+}
+
+func TestVMessLinkForms(t *testing.T) {
+	im := newTestImporter()
+	ws := `{"v":"2","ps":"VM ws","add":"vm.example.com","port":"443","id":"` + testUUID + `","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/ws","tls":"tls","sni":"vm.example.com","alpn":"h2"}`
+	plain := `{"add":"vm2.example.com","port":8443,"id":"` + testUUID + `"}`
+	cases := []struct {
+		name      string
+		link      string
+		transport contract.Transport
+		security  contract.Security
+		host      string
+		path      string
+		sni       string
+		display   string
+	}{
+		{"ws tls", vmessJSONLink(t, ws), contract.TransportWS, contract.SecurityTLS, "cdn.example.com", "/ws", "vm.example.com", "VM ws"},
+		{"minimal defaults", vmessJSONLink(t, plain), contract.TransportRaw, contract.SecurityNone, "", "", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if len(recs) != 1 {
+				t.Fatalf("records=%d", len(recs))
+			}
+			r := recs[0]
+			if r.Status != contract.RecordUnknown || r.StatusReason != "" {
+				t.Fatalf("status=%s reason=%s", r.Status, r.StatusReason)
+			}
+			if r.Protocol != contract.ProtocolVMess || r.Credentials.UserID != testUUID ||
+				r.VMessSecurity != "auto" || r.Transport != tc.transport ||
+				r.Security != tc.security || r.Host != tc.host || r.Path != tc.path ||
+				r.SNI != tc.sni || r.DisplayName != tc.display {
+				t.Fatalf("record: %+v", r)
+			}
+		})
+	}
+
+	// The URL-safe (unpadded) base64 spelling accepted by real exporters must
+	// produce the same record identity as the standard padded form.
+	linkStd := vmessJSONLink(t, plain)
+	linkURL := "vmess://" + base64.RawURLEncoding.EncodeToString([]byte(plain))
+	std, err := im.Import(context.Background(), testSource(contract.SourceManual, linkStd), []byte(linkStd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	urlSafe, err := im.Import(context.Background(), testSource(contract.SourceManual, linkURL), []byte(linkURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(std) != 1 || len(urlSafe) != 1 || std[0].DedupeKey != urlSafe[0].DedupeKey {
+		t.Fatalf("base64 spellings differ: %v vs %v", std, urlSafe)
+	}
+}
+
+func TestVMessLinkRejections(t *testing.T) {
+	im := newTestImporter()
+	cases := []struct {
+		name   string
+		link   string
+		status contract.RecordStatus
+		reason string
+	}{
+		{"alterId nonzero", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","aid":1,"scy":"auto"}`), contract.RecordUnsupported, ReasonVMessAlterID},
+		{"alterId malformed", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","aid":"abc","scy":"auto"}`), contract.RecordUnsupported, ReasonVMessAlterID},
+		{"security none", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","aid":0,"scy":"none"}`), contract.RecordUnsupported, ReasonVMessSecurity},
+		{"security zero", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","scy":"zero"}`), contract.RecordUnsupported, ReasonVMessSecurity},
+		{"security unknown", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","scy":"aes-192-gcm"}`), contract.RecordUnsupported, ReasonVMessSecurity},
+		{"malformed base64", "vmess://not-base64!!", contract.RecordInvalid, ReasonInvalidJSON},
+		{"missing id", vmessJSONLink(t, `{"add":"vm.example.com","port":443}`), contract.RecordInvalid, ReasonInvalidCredential},
+		{"missing port", vmessJSONLink(t, `{"add":"vm.example.com","id":"`+testUUID+`"}`), contract.RecordInvalid, ReasonInvalidPort},
+		{"missing address", vmessJSONLink(t, `{"port":443,"id":"`+testUUID+`"}`), contract.RecordInvalid, ReasonInvalidServer},
+		{"header obfuscation", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","type":"http"}`), contract.RecordUnsupported, ReasonVMessHeader},
+		{"xhttp transport", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","net":"xhttp"}`), contract.RecordUnsupported, ReasonUnsupportedTransport},
+		{"reality", vmessJSONLink(t, `{"add":"vm.example.com","port":443,"id":"`+testUUID+`","tls":"reality"}`), contract.RecordUnsupported, ReasonUnsupportedSecurity},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if len(recs) != 1 || recs[0].Status != tc.status || recs[0].StatusReason != tc.reason {
+				t.Fatalf("status=%s reason=%s, want %s/%s", recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
+			}
+		})
+	}
+}
+
+func TestV2rayNShadowsocksAndVMess(t *testing.T) {
+	im := newTestImporter()
+	payload := `[
+	  {"configType":3,"address":"ss.example.com","port":8388,"id":"ss-pw","security":"aes-128-gcm","remarks":"SS profile"},
+	  {"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","alterId":0,"security":"auto","network":"ws","streamSecurity":"tls","sni":"vm.example.com","path":"/ws","requestHost":"cdn.example.com","remarks":"VMess profile"},
+	  {"protocol":"shadowsocks","settings":{"servers":[{"address":"ss2.example.com","port":8388,"method":"2022-blake3-aes-256-gcm","password":"ss2-pw"}]}},
+	  {"protocol":"vmess","settings":{"vnext":[{"address":"vm2.example.com","port":443,"users":[{"id":"` + testUUID + `","security":"auto"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"vm2.example.com"}}}
+	]`
+	recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v2.json"), []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 4 {
+		t.Fatalf("records=%d", len(recs))
+	}
+	ss := recs[0]
+	if ss.Protocol != contract.ProtocolShadowsocks || ss.ShadowsocksMethod != "aes-128-gcm" ||
+		ss.Credentials.Password != "ss-pw" || ss.Status != contract.RecordUnknown || ss.DisplayName != "SS profile" {
+		t.Fatalf("SS profile: %+v", ss)
+	}
+	vm := recs[1]
+	if vm.Protocol != contract.ProtocolVMess || vm.Credentials.UserID != testUUID ||
+		vm.VMessSecurity != "auto" || vm.Transport != contract.TransportWS ||
+		vm.Security != contract.SecurityTLS || vm.SNI != "vm.example.com" ||
+		vm.Host != "cdn.example.com" || vm.Path != "/ws" || vm.Status != contract.RecordUnknown {
+		t.Fatalf("VMess profile: %+v", vm)
+	}
+	ssOut := recs[2]
+	if ssOut.Protocol != contract.ProtocolShadowsocks || ssOut.ShadowsocksMethod != "2022-blake3-aes-256-gcm" ||
+		ssOut.Credentials.Password != "ss2-pw" || ssOut.Status != contract.RecordUnknown {
+		t.Fatalf("SS outbound: %+v", ssOut)
+	}
+	vmOut := recs[3]
+	if vmOut.Protocol != contract.ProtocolVMess || vmOut.Credentials.UserID != testUUID ||
+		vmOut.VMessSecurity != "auto" || vmOut.Security != contract.SecurityTLS ||
+		vmOut.SNI != "vm2.example.com" || vmOut.Status != contract.RecordUnknown {
+		t.Fatalf("VMess outbound: %+v", vmOut)
+	}
+
+	// The same rules apply to profile/outbound shapes, not only share links.
+	rejections := []struct {
+		name   string
+		item   string
+		status contract.RecordStatus
+		reason string
+	}{
+		{"profile alterId", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","alterId":1}`, contract.RecordUnsupported, ReasonVMessAlterID},
+		{"profile security none", `{"configType":1,"address":"vm.example.com","port":443,"id":"` + testUUID + `","security":"none"}`, contract.RecordUnsupported, ReasonVMessSecurity},
+		{"profile plugin", `{"configType":3,"address":"ss.example.com","port":8388,"id":"pw","security":"aes-128-gcm","plugin":"v2ray-plugin"}`, contract.RecordUnsupported, ReasonShadowsocksPlugin},
+		{"outbound method", `{"protocol":"shadowsocks","settings":{"servers":[{"address":"ss.example.com","port":8388,"method":"rc4-md5","password":"pw"}]}}`, contract.RecordUnsupported, ReasonShadowsocksMethod},
+		{"outbound alterId", `{"protocol":"vmess","settings":{"vnext":[{"address":"vm.example.com","port":443,"users":[{"id":"` + testUUID + `","security":"auto","alterId":1}]}]}}`, contract.RecordUnsupported, ReasonVMessAlterID},
+	}
+	for _, tc := range rejections {
+		t.Run(tc.name, func(t *testing.T) {
+			recs, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte("["+tc.item+"]"))
+			if err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			if len(recs) != 1 || recs[0].Status != tc.status || recs[0].StatusReason != tc.reason {
+				t.Fatalf("status=%s reason=%s, want %s/%s", recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
+			}
+		})
 	}
 }

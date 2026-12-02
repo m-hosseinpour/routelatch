@@ -79,7 +79,7 @@ func writeLegacyState(t *testing.T, dir string, port uint16) {
 		"records": []any{
 			// A stale hand-edited reason must not win over the derived one.
 			legacyRecordDoc("x-legacy-http", "http", "engine_record_rejected", srcID, port),
-			legacyRecordDoc("x-legacy-vmess", "vmess", "", srcID, port),
+			legacyRecordDoc("x-legacy-tuic", "tuic", "", srcID, port),
 		},
 		"health":     []any{},
 		"desktop":    map[string]any{},
@@ -203,7 +203,7 @@ func findCheck(checks []any, name string) map[string]any {
 
 // TestLegacyUnknownRecordsDeriveUnsupported drives the real product over a
 // hand-edited state: a legacy unknown http record and a legacy unknown
-// vmess record must report as unsupported with the importer's reasons, without
+// tuic record must report as unsupported with the importer's reasons, without
 // rewriting state, and status/pool list/doctor must count the same numbers.
 // Importing the same links must land the same status/reasons.
 func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
@@ -226,7 +226,7 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 	counts, _ := list["counts"].(map[string]any)
 	rows := svc.mustOK("pool", "list").list(t, "records")
 	httpRow := findRow(rows, "id", "x-legacy-http")
-	vmessRow := findRow(rows, "id", "x-legacy-vmess")
+	tuicRow := findRow(rows, "id", "x-legacy-tuic")
 	if num(counts["total"]) == 2 && num(counts["unknown"]) == 0 && num(counts["unsupported"]) == 2 {
 		r.pass("R5", "pool list counts the two legacy unknown records as unsupported (total 2, unknown 0, unsupported 2)")
 	} else {
@@ -237,10 +237,10 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 	} else {
 		r.fail("R5", "legacy http row=%+v", httpRow)
 	}
-	if vmessRow != nil && str(vmessRow["status"]) == "unsupported" && str(vmessRow["status_reason"]) == "protocol_unsupported" {
-		r.pass("R5", "the legacy vmess record reports unsupported with the importer reason protocol_unsupported")
+	if tuicRow != nil && str(tuicRow["status"]) == "unsupported" && str(tuicRow["status_reason"]) == "protocol_unsupported" {
+		r.pass("R5", "the legacy tuic record reports unsupported with the importer reason protocol_unsupported")
 	} else {
-		r.fail("R5", "legacy vmess row=%+v", vmessRow)
+		r.fail("R5", "legacy tuic row=%+v", tuicRow)
 	}
 
 	// status and doctor agree with those counts.
@@ -266,20 +266,20 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 	// Neither record is dialable: an explicit probe is rejected before any TCP
 	// connection, and the legacy state is never rewritten by the view.
 	probeHTTP := svc.mustOK("pool", "test", "--exit", "x-legacy-http").list(t, "results")
-	probeVMess := svc.mustOK("pool", "test", "--exit", "x-legacy-vmess").list(t, "results")
+	probeTUIC := svc.mustOK("pool", "test", "--exit", "x-legacy-tuic").list(t, "results")
 	rejected := func(rows []map[string]any) bool {
 		return len(rows) == 1 && str(rows[0]["outcome"]) == "rejected" && str(rows[0]["failure"]) == "unsupported"
 	}
-	if rejected(probeHTTP) && rejected(probeVMess) && legacyPort.hits.Load() == 0 {
+	if rejected(probeHTTP) && rejected(probeTUIC) && legacyPort.hits.Load() == 0 {
 		r.pass("R5", "pool test rejects both legacy records as unsupported and neither endpoint was dialed (%d connections)", legacyPort.hits.Load())
 	} else {
-		r.fail("R5", "probes http=%+v vmess=%+v dials=%d", probeHTTP, probeVMess, legacyPort.hits.Load())
+		r.fail("R5", "probes http=%+v tuic=%+v dials=%d", probeHTTP, probeTUIC, legacyPort.hits.Load())
 	}
 	statuses := recordStatuses(t, dir)
-	if statuses["x-legacy-http"] == "unknown" && statuses["x-legacy-vmess"] == "unknown" {
+	if statuses["x-legacy-http"] == "unknown" && statuses["x-legacy-tuic"] == "unknown" {
 		r.pass("R5", "the stored state still says unknown for both records: the derivation is view-only")
 	} else {
-		r.fail("R5", "state statuses changed: http=%q vmess=%q", statuses["x-legacy-http"], statuses["x-legacy-vmess"])
+		r.fail("R5", "state statuses changed: http=%q tuic=%q", statuses["x-legacy-http"], statuses["x-legacy-tuic"])
 	}
 	if !strings.Contains(svc.Stderr(), "engine.excluded") {
 		r.pass("R5", "neither record reached the engine (no engine.excluded path was taken)")
@@ -291,11 +291,11 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 	// and must not fetch the HTTP URL. A batch with zero usable records is
 	// rejected by the documented import rule, so one valid record rides along.
 	httpLink := fmt.Sprintf("http://127.0.0.1:%d/#import-http", legacyPort.port())
-	vmessLink := fmt.Sprintf("vmess://eyJhZGQiOiIxMjcuMC4wLjEifQ@127.0.0.1:%d#import-vmess", legacyPort.port())
+	tuicLink := fmt.Sprintf("tuic://eyJhZGQiOiIxMjcuMC4wLjEifQ@127.0.0.1:%d#import-tuic", legacyPort.port())
 	linkFile := filepath.Join(t.TempDir(), "legacy-links.txt")
 	payload := strings.Join([]string{
 		httpLink,
-		vmessLink,
+		tuicLink,
 		fmt.Sprintf("socks5://127.0.0.1:%d#import-valid", refusableAddr(t)),
 	}, "\n") + "\n"
 	if err := os.WriteFile(linkFile, []byte(payload), 0o600); err != nil {
@@ -304,7 +304,7 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 	importedData := svc.mustOK("import", "file", linkFile).mapData(t)
 	importCounts, _ := importedData["records"].(map[string]any)
 	if num(importCounts["valid"]) == 1 && num(importCounts["unsupported"]) == 2 && legacyPort.hits.Load() == 0 {
-		r.pass("R5", "import stores the http and vmess links as unsupported and never fetches the http URL (%d connections)", legacyPort.hits.Load())
+		r.pass("R5", "import stores the http and tuic links as unsupported and never fetches the http URL (%d connections)", legacyPort.hits.Load())
 	} else {
 		r.fail("R5", "import counts=%+v dials=%d", importCounts, legacyPort.hits.Load())
 	}
@@ -313,12 +313,12 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 	importedRows := imported.list(t, "records")
 	importedCounts, _ := imported.mapData(t)["counts"].(map[string]any)
 	importedHTTP := findRow(importedRows, "display_name", "import-http")
-	importedVMess := findRow(importedRows, "display_name", "import-vmess")
+	importedTUIC := findRow(importedRows, "display_name", "import-tuic")
 	if importedHTTP != nil && str(importedHTTP["status"]) == "unsupported" && str(importedHTTP["status_reason"]) == "http_exit_not_verified" &&
-		importedVMess != nil && str(importedVMess["status"]) == "unsupported" && str(importedVMess["status_reason"]) == "protocol_unsupported" {
+		importedTUIC != nil && str(importedTUIC["status"]) == "unsupported" && str(importedTUIC["status_reason"]) == "protocol_unsupported" {
 		r.pass("R5", "the imported rows carry the same unsupported status and reasons as the derived legacy rows")
 	} else {
-		r.fail("R5", "imported rows http=%+v vmess=%+v", importedHTTP, importedVMess)
+		r.fail("R5", "imported rows http=%+v tuic=%+v", importedHTTP, importedTUIC)
 	}
 	if num(importedCounts["unsupported"]) == 4 && num(importedCounts["unknown"]) == 1 {
 		r.pass("R5", "after import the pool reports unsupported 4 (2 derived + 2 imported) and only the valid record is unknown")
@@ -336,10 +336,10 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 		r.fail("R5", "post-import status warnings=%v doctor=%+v", afterStatus.warnings, afterQuarantined)
 	}
 	statuses = recordStatuses(t, dir)
-	if statuses["x-legacy-http"] == "unknown" && statuses["x-legacy-vmess"] == "unknown" {
+	if statuses["x-legacy-http"] == "unknown" && statuses["x-legacy-tuic"] == "unknown" {
 		r.pass("R5", "the import and probes never rewrote the legacy records in state")
 	} else {
-		r.fail("R5", "post-import state statuses http=%q vmess=%q", statuses["x-legacy-http"], statuses["x-legacy-vmess"])
+		r.fail("R5", "post-import state statuses http=%q tuic=%q", statuses["x-legacy-http"], statuses["x-legacy-tuic"])
 	}
 }
 
