@@ -304,7 +304,7 @@ ECH، mKCP، HTTPUpgrade، mux/XUDP و XHTTP روی h3/QUIC همچنان خار�
 بازبینی در R31 ثبت شده‌اند؛ قدم بعدی این batch انتشار اختیاری طبق گیت‌های
 `AGENTS.md` است (push/tag/release در این task انجام نشد).
 
-**Shadowsocks و VMess (R32، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل دو دور `Ready with findings`).** این batch یک تصمیم
+**Shadowsocks و VMess (R32، ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`).** این batch یک تصمیم
 تازهٔ کاربر است: `ss://` و `vmess://` از لینک، فهرست base64 و v2rayN نوع ۱/۳
 import می‌شوند و روی همان مسیر Xray pin‌شده dial می‌شوند (بدون sidecar). VMess فقط
 با `alterId = 0` و cipher از `{auto, aes-128-gcm, chacha20-poly1305}` پذیرفته
@@ -322,12 +322,13 @@ handler اعمال می‌کند و یک رکورد بد نباید `Start` را
 تغییر نمی‌کند) و هر رکورد خراب per-record quarantine می‌شود. UDP این دو پروتکل در
 این batch نیست. ECH، mKCP، HTTPUpgrade و mux/XUDP همچنان خارج‌اند. **checkها:**
 `gofmt -l internal cmd` تمیز؛ `go vet` با overlay تمیز؛ full overlay suite سبز
-(acceptance ۱۳۰٫۰۸۸s)؛ acceptance آفلاین جدا سبز (۱۳۰٫۰۸۸s)؛ `-race` روی
+(acceptance ۱۳۰٫۴۶۸s)؛ acceptance آفلاین جدا سبز (۱۳۰٫۰۸۸s)؛ `-race` روی
 imports/engine/pool/probes سبز. بازبینی دور اول `Not ready` (B1: کلید SS2022
 پیش از ساخت handler اعتبارسنجی نمی‌شد و می‌توانست Start را بشکند؛ I1: pin/verify
 در `vmess://` حذف می‌شد) و پس از رفع در `38c6259` دور تأیید `Ready with findings`
-با یک nit (کلید percent-encoded `plugin`) که رفع شد. SS2022 فقط تا
-config/handler/Start اثبات شده و handshake واقعی آن آزمون نشده است.
+با یک nit (کلید percent-encoded `plugin`) که رفع شد و دور سوم کوتاه `Ready`
+بود. SS2022 فقط تا config/handler/Start اثبات شده و handshake واقعی آن آزمون
+نشده است.
 
 **کار جاری پیشین (۲۰۲۶-۱۲-۰۲): رفع full-cone مسیر direct UDP (شکایت صدا در
 جیتسی/WebRTC زیر TUN).** با `v1.13.1` (patch) منتشر شد؛ `v1.13.1` آخرین ریلیز
@@ -1190,7 +1191,7 @@ h3/QUIC همچنان خارج‌اند. Shadowsocks و VMess در این batch �
 - **انتشار:** پس از ثبت نهایی؛ این batch رفتار کاربر را تغییر می‌دهد و در صورت
   تأیید گیت‌ها minor است. push/tag/release در این task خارج از دامنه است.
 
-### R32 — پشتیبانی Shadowsocks و VMess (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ انجام شد؛ بازبینی مستقل دو دور `Ready with findings`)
+### R32 — پشتیبانی Shadowsocks و VMess (۲۰۲۶-۱۲-۰۲؛ درخواست/تصمیم کاربر همان روز؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`)
 
 **وضعیت واحد: انجام شد.** این task یک تصمیم تازهٔ کاربر است: Shadowsocks و
 VMess از مجموعهٔ unsupported بیرون می‌آیند و روی همان مسیر core-backed
@@ -1252,7 +1253,7 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   -overlay=.build/xray-core/overlay.json ./internal/...` تمیز؛
   `GOTOOLCHAIN=local go test -modfile=.build/xray-core/overlay.mod -mod=readonly
   -overlay=.build/xray-core/overlay.json -count=1 ./...` سبز (acceptance
-  ۱۳۰٫۰۸۸s)؛ acceptance آفلاین جدا با همان overlay سبز (۱۳۰٫۰۸۸s)؛
+  ۱۳۰٫۴۶۸s)؛ acceptance آفلاین جدا با همان overlay سبز (۱۳۰٫۰۸۸s)؛
   `-race` روی `./internal/imports ./internal/engine ./internal/pool
   ./internal/probes` سبز. `-race`/suite با overlay اجرا شد چون `./...` بدون
   overlay به‌خاطر patchهای TUN پیش از این تغییر build نمی‌شود. آزمون گیت‌شدهٔ
