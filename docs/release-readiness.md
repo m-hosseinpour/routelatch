@@ -164,8 +164,7 @@ failures.
   clean; full overlay suite green (acceptance 131.527 s); `-race` on
   frontend/probes/diagnostics/control green. The automated tests cover the
   observer, the probe eligibility, the reporter→manager→proposal path and the
-  mode/class gate. No end-to-end run against an installed service or a real
-  blackholed destination was performed.
+  mode/class gate. A live run on the installed v1.17.0 service is recorded below.
 - **Remaining limits:** the watch is armed by the dial-time decision, so a
   tunnel opened in all-direct is not armed if the mode changes to targeted inside
   the window; QUIC/HTTP3 and DNS-under-TUN are outside this path; and the single
@@ -186,6 +185,22 @@ failures.
   `c3c31df9…`; the amd64 tarball digest is `a22593ea…` and its extracted binary
   is `a4c5b913…` (reports v1.17.0 at `abc9769`). The D60 body was corrected via
   the API after the tag-cleanup loss described above.
+- **Install on this machine (explicit user authorization, 2026-12-03):** the
+  verified amd64 tarball was unpacked and the user ran
+  `sudo install -m 0755 .../bin/routelatch /usr/bin/routelatch`; the installed
+  binary is sha256 `a4c5b913…` (v1.17.0 at `abc9769`). `/usr/bin/sing-box` was
+  already the same v1.14.4 sidecar as the tarball. The transient user unit
+  `app-routelatch@4d4d38bf…service` was restarted with `systemctl --user` and
+  served ready in about three seconds: mode `targeted` (policy 289), TUN `on`,
+  pool 167/167/78, diagnostics enabled, no new warnings. Without any manual
+  `diagnose`, a pending proposal for `schemastore.org:443` appeared with the new
+  TLS-stage note (`direct TLS probe … did not complete within the probe
+  deadline`), alongside an IP-literal `direct_refused` proposal; the first is
+  left pending for the user's decision. This is the runtime evidence that the
+  automatic trigger and the TLS-timeout eligibility work on the installed
+  service; the earlier no-E2E limitation is now closed for this machine (the
+  original `coderabbit.link`/`blacksmith.sh` destinations are already approved
+  by user rules and therefore produce no proposal).
 
 ## Per-domain tray jobs (v1.16.0, 2026-12-02)
 

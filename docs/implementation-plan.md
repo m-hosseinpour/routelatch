@@ -293,7 +293,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی/انتشار انجام؛ نصب روی این ماشین در انتظار sudo).**
+**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی/انتشار/نصب انجام؛ runtime-verified).**
 وقتی هاست‌نامهٔ HTTPS مستقیم TCP را می‌پذیرد ولی handshake TLS بی‌پاسخ می‌ماند
 (نمونهٔ واقعی: `coderabbit.link` و `blacksmith.sh` روی Vercel)، قبلاً هیچ پیشنهادی
 ساخته نمی‌شد چون خطا در مرحلهٔ TLS بود، نه dial. الان (D61):
@@ -324,7 +324,8 @@ overlay suite سبز (acceptance ۱۳۱٫۵s)؛ `-race` روی frontend/probes/d
 هاست‌نامه (IP literal و پورت غیر۴۴۳ مسیر evidence TLS-stage ندارند)؛ trigger برای
 TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و DNS-under-TUN خارج‌اند؛
 مسلح‌شدن trigger بر اساس تصمیم همان dial است، پس تغییر mode در طول پنجره همان تونل
-را مسلح نمی‌کند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد (نصب مجوز جدا می‌خواهد).
+را مسلح نمی‌کند؛ آزمون end-to-end روی سرویس نصب‌شده با proposal خودکار
+`schemastore.org` (بخش انتشار/نصب) انجام شد.
 **وضعیت انتشار (۲۰۲۶-۱۲-۰۲):** پس از رفع outage، tag `v1.17.0` از `4f4a19e` به
 `abc9769` (commit با CI سبز `46952995330`) منتقل و دوباره push شد؛ tag object
 نهایی `4120cce6db92fa51f47aba9e67a26e80f345fb6a`؛ CI تگ `46955275655` و Release
@@ -334,10 +335,19 @@ TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و DNS-u
 `abc9769`). **نکتهٔ D60:** `git tag -a -F` به‌طور پیش‌فرض خطوط `#` را حذف کرد و
 پیام تگ headingها را از دست داد؛ body عمومی از طریق API اصلاح شد و heading دقیق
 اکنون موجود است. از این پس تگ با `git tag -a --cleanup=verbatim -F` ساخته می‌شود
-(در `release-readiness.md` ثبت شد). نصب روی این ماشین: tarball دانلود و checksum
-تأیید شد (`routelatch-v1.17.0-linux-amd64.tar.gz: OK`)، اما `sudo` در این shell
-interactive است؛ جای‌گذاری `/usr/bin/routelatch` و restart واحد
-`app-routelatch@…` پس از `sudo -v`/اجرای دستور نصب انجام می‌شود.
+(در `release-readiness.md` ثبت شد). **نصب روی این ماشین (مجوز صریح کاربر،
+۲۰۲۶-۱۲-۰۳):** tarball دانلود و checksum تأیید شد
+(`routelatch-v1.17.0-linux-amd64.tar.gz: OK`) و دستور نصب را کاربر اجرا کرد؛
+`/usr/bin/routelatch` اکنون v1.17.0 با sha256 `a4c5b913…` (commit `abc9769`) است
+(نسخهٔ قبلی v1.16.0 با sha256 `2f21f102…` از release asset قابل rollback است).
+`/usr/bin/sing-box` با sidecar همان tarball یکسان است (v1.14.4) و به‌روزرسانی
+لازم نداشت. واحد transient `app-routelatch@4d4d38bf…` با
+`systemctl --user restart` در حدود ۳ ثانیه ready شد: mode targeted (policy 289)،
+TUN on، pool 167/167/78، diagnostics enabled؛ warningها همان قبلی‌ها هستند.
+**شاهد runtime:** بدون `diagnose` دستی، پیشنهاد `schemastore.org:443` با note جدید
+«direct TLS probe … did not complete within the probe deadline» ساخته شد (pending
+ماند)؛ یک پیشنهاد IP دیگر با `direct_refused` هم دیده شد. این نشان می‌دهد trigger
+خودکار + probe مستقل + eligibility جدید روی سرویس واقعی کار می‌کند.
 
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و
