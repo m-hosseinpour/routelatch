@@ -319,8 +319,9 @@ candidate به diagnostics می‌دهد. هیچ payload کاربر buffer/repla
 overlay suite سبز (acceptance ۱۳۱٫۳s)؛ `-race` روی frontend/probes/diagnostics/control
 سبز. محدودیت: فقط TCP/۴۴۳ و هاست‌نامه (IP literal و پورت غیر۴۴۳ مسیر evidence
 TLS-stage ندارند)؛ trigger برای TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و
-DNS-under-TUN خارج‌اند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد (نصب مجوز جدا
-می‌خواهد). قدم بعد: دور تأیید بازبینی، سپس push/release طبق gates.
+DNS-under-TUN خارج‌اند؛ مسلح‌شدن trigger بر اساس تصمیم همان dial است، پس تغییر mode
+در طول پنجره همان تونل را مسلح نمی‌کند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد
+(نصب مجوز جدا می‌خواهد). قدم بعد: دور تأیید بازبینی، سپس push/release طبق gates.
 
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و

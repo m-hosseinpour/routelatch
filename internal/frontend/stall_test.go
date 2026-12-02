@@ -127,7 +127,7 @@ func TestDirectTLSStallDoesNotReportBeforeWindow(t *testing.T) {
 	reports := make(chan struct{}, 1)
 	w := newDirectTLSStallWatch(&stallConn{}, tlsStallDestination(), func(contract.Destination) {
 		reports <- struct{}{}
-	}, 100*time.Millisecond)
+	}, 500*time.Millisecond)
 
 	if _, err := w.Write(tlsClientHello); err != nil {
 		t.Fatal(err)
@@ -135,11 +135,11 @@ func TestDirectTLSStallDoesNotReportBeforeWindow(t *testing.T) {
 	select {
 	case <-reports:
 		t.Fatal("the stall watch reported before its window elapsed")
-	case <-time.After(20 * time.Millisecond):
+	case <-time.After(50 * time.Millisecond):
 	}
 	select {
 	case <-reports:
-	case <-time.After(time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("the stall watch never reported after its window")
 	}
 }

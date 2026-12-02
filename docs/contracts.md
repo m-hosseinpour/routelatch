@@ -651,7 +651,10 @@ probe استفاده شد.
 نمی‌اندازد، هیچ payload کاربر را buffer یا replay نمی‌کند و فقط همان ۳ بایت امضای
 record را نگه می‌دارد. تشخیص دستی `diagnose` هم با همین قاعده یک timeout در handshake
 را eligible می‌بیند؛ IP literal و پورت غیر ۴۴۳ شاهد TLS-stage ندارند و خارج می‌مانند.
-`tls_failure`، EOF عادی، لغو و هر پاسخ HTTP همچنان شاهد نیستند.
+`tls_failure`، EOF عادی، لغو و هر پاسخ HTTP همچنان شاهد نیستند. مسلح‌شدن observer
+وابسته به تصمیم همان dial است (`targeted` + `ClassOther`)؛ اگر mode در طول پنجره
+عوض شود، همان تونل که زیر حالت قبلی باز شده candidate نمی‌سازد و اتصال بعدی دوباره
+ارزیابی می‌شود.
 
 ## ۴. state و config
 

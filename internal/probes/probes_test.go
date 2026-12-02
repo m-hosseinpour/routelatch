@@ -738,7 +738,7 @@ func TestDirectTLSHandshakeOutcomes(t *testing.T) {
 		{"deadline", context.DeadlineExceeded, contract.OutcomeTimeout, contract.Timeout, true},
 		{"net timeout", probeTimeoutError{}, contract.OutcomeTimeout, contract.Timeout, true},
 		{"canceled", context.Canceled, contract.OutcomeCanceled, contract.Canceled, false},
-		{"tls alert", errors.New("bad certificate"), contract.OutcomeTLSFailure, contract.TLSFailure, false},
+		{"tls failure", errors.New("bad certificate"), contract.OutcomeTLSFailure, contract.TLSFailure, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
