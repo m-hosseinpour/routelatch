@@ -104,6 +104,15 @@ waiting for a separate per-release request; do not ask for release permission ag
 This does not authorize a new remote, a publication-destination change, or a release
 that fails the gates above.
 
+Every release note — the annotated tag message that becomes the public release
+body — must include a **Post-install / migration commands** section. Cover every
+documented install and run mode, not only headless: package and tarball, app/tray,
+`run --headless`, autostart, the opt-in user service, a hand-written system unit,
+the TUN helper, the proxy environment and a custom `--data-dir`. Give the exact
+commands in order, say which unit, user and data directory they apply to, mark
+optional steps, and state explicitly when no manual action is required. This is
+D60; do not tag a release whose notes lack that section.
+
 Commit coherent, verified local changes, including documentation, with the applicable
 harness attribution rules. Obtain a valid user committer email if unavailable; do not
 guess one. Do not add remotes, change the publication destination, or select a release

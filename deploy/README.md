@@ -182,6 +182,10 @@ journalctl --user -u routelatch.service
 routelatch service status
 ```
 
+After a package upgrade, restart the unit: the package has no maintainer script.
+The release notes' **Post-install / migration commands** section lists the exact
+commands for each run mode, including this service.
+
 ### If startup fails
 
 `Type=simple` makes systemd report the start job as done when the process is

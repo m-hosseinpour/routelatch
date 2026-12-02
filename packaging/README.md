@@ -266,6 +266,11 @@ desktop menu entry with its icon under `/usr/share/applications` and
 `/usr/bin/sing-box` sidecar described above. It does **not** ship a systemd unit
 or an autostart entry, and does not start or enable anything.
 
+Installing or upgrading a package runs no maintainer script and does not restart a
+running engine. Follow the release notes' **Post-install / migration commands**
+section; it covers packages, tarballs, app/tray, headless, autostart, service, TUN
+and env, and states explicitly when no manual action is required.
+
 After installation nothing is running. Choose how to start it:
 
 ```sh

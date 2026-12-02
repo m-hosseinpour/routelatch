@@ -78,6 +78,55 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
+## Release notes: required post-install and migration commands (D60, 2026-12-02)
+
+The public release body is the annotated tag message (D27), so this section must
+exist in that message before the annotated tag is created. The `Release` workflow
+still checks only that the message is non-empty; this section is a manual release
+gate and a missing section blocks the tag.
+
+The section heading is exactly:
+
+```text
+## Post-install / migration commands
+```
+
+Write the section in English; the release body is public-facing. It must answer
+every line below in order. Write `not applicable` or `no manual
+action` instead of omitting a mode; do not reduce the section to headless only.
+
+- **Package and tarball:** `.deb`/RPM upgrade, tarball binary replacement, `rlch`
+  and any binary-path shadowing.
+- **Desktop app/tray:** `routelatch run`; whether a running tray or engine must be
+  restarted and how.
+- **Headless/foreground:** `routelatch run --headless`.
+- **Autostart:** `routelatch autostart ...`.
+- **Opt-in systemd user service:** `routelatch service ...`, unit name, restart,
+  `daemon-reload`, and whether `service install --force` is needed.
+- **Hand-written system unit:** unit name, `ExecStart` path, `daemon-reload`,
+  restart, and the user/data directory.
+- **TUN helper:** `sudo routelatch tun setup`, helper restart or `tun off`/`tun on`,
+  and whether the change is in the main binary or the root-owned helper copy.
+- **Proxy environment:** `routelatch env ...`; whether an existing `on`/`auto` is
+  preserved and whether a restart is required.
+- **Custom `--data-dir` / multiple instances:** which data directory and user the
+  commands must target.
+- **Pool/source refresh:** `pool refresh --all`, `pool repoint`, `pool sources`,
+  and re-pinning an exit whose id changed.
+- **State/config migration, backup and rollback:** schema/config changes, the
+  mandatory backup, and how to restore.
+- **Other changed paths or unit content:** changed `ExecStart`, `Environment`,
+  ownership, or `--force` adoption.
+
+Then list the exact commands in execution order, with required versus optional
+steps marked, and the user/data directory they run as. If no manual step is needed,
+the section must say `No manual post-install action is required.` A link to generic
+documentation is not a substitute for the commands.
+
+This requirement applies to every release, including desktop-only, tray-only and
+presentation-only behaviour; it is not limited to headless deployments. Past
+release notes are historical and are not rewritten.
+
 ## Per-domain tray jobs (v1.16.0, 2026-12-02)
 
 Minor release `v1.16.0` from `v1.15.0`: R36 revises D56 so a tray job holds only
