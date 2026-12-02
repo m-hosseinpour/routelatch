@@ -149,6 +149,47 @@ func TestRealityOutboundConfig(t *testing.T) {
 		}
 	}
 
+	// The pinned core also accepts REALITY over gRPC and XHTTP; pin that the
+	// generated document loads for both so the contract's transport set is
+	// reproducible, not just source-inspected.
+	for _, tc := range []struct {
+		name    string
+		network string
+		mutate  func(*contract.Record)
+	}{
+		{"grpc", "grpc", func(r *contract.Record) {
+			r.Transport = contract.TransportGRPC
+			r.GRPCService = "r31-reality"
+		}},
+		{"xhttp", "xhttp", func(r *contract.Record) {
+			r.Transport = contract.TransportXHTTP
+			r.Path = "/r31"
+			r.Host = "xhttp.rl.test"
+		}},
+	} {
+		rec := record(contract.ProtocolVLESS)
+		tc.mutate(&rec)
+		if err := validateRecord(rec); err != nil {
+			t.Fatalf("%s: validateRecord: %v", tc.name, err)
+		}
+		ob, err := buildOutbound(rec)
+		if err != nil {
+			t.Fatalf("%s: buildOutbound: %v", tc.name, err)
+		}
+		if _, err := singleOutboundConfig(*ob); err != nil {
+			t.Fatalf("%s: the pinned core rejected the outbound: %v", tc.name, err)
+		}
+		raw, err := generatedConfig("warning", []coreOutbound{*ob})
+		if err != nil {
+			t.Fatalf("%s: generatedConfig: %v", tc.name, err)
+		}
+		for _, want := range []string{`"security": "reality"`, `"realitySettings"`, `"network": "` + tc.network + `"`} {
+			if !strings.Contains(string(raw), want) {
+				t.Fatalf("%s missing %s from the generated config: %s", tc.name, want, raw)
+			}
+		}
+	}
+
 	base := record(contract.ProtocolVLESS)
 	cases := []struct {
 		name   string
