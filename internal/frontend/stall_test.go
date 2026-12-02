@@ -123,6 +123,27 @@ func TestDirectTLSStallIgnoresNonTLSFirstWrite(t *testing.T) {
 	}
 }
 
+func TestDirectTLSStallDoesNotReportBeforeWindow(t *testing.T) {
+	reports := make(chan struct{}, 1)
+	w := newDirectTLSStallWatch(&stallConn{}, tlsStallDestination(), func(contract.Destination) {
+		reports <- struct{}{}
+	}, 100*time.Millisecond)
+
+	if _, err := w.Write(tlsClientHello); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reports:
+		t.Fatal("the stall watch reported before its window elapsed")
+	case <-time.After(20 * time.Millisecond):
+	}
+	select {
+	case <-reports:
+	case <-time.After(time.Second):
+		t.Fatal("the stall watch never reported after its window")
+	}
+}
+
 func TestDirectTLSStallCancelsOnFirstDestinationByte(t *testing.T) {
 	var reports atomic.Int32
 	up := &stallConn{readData: []byte("server hello")}
@@ -212,16 +233,22 @@ func TestDialWrapsOnlyEligibleDirectDestinations(t *testing.T) {
 	// wrapper type above is the observable contract.
 	_ = conn.Close()
 
-	for _, dst := range []contract.Destination{
-		{Kind: contract.DestDomain, Host: "example.com", Port: 8443},
-		{Kind: contract.DestIP, Addr: netip.MustParseAddr("192.0.2.10"), Port: 443},
+	for _, tc := range []struct {
+		name string
+		dec  contract.Decision
+		dst  contract.Destination
+	}{
+		{"non-443 port", dec, contract.Destination{Kind: contract.DestDomain, Host: "example.com", Port: 8443}},
+		{"ip literal", dec, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("192.0.2.10"), Port: 443}},
+		{"all-direct mode", contract.Decision{Mode: contract.ModeDirectAll, Class: contract.ClassOther, Route: contract.RouteDirect, PolicyVersion: 1}, tlsStallDestination()},
+		{"local class", contract.Decision{Mode: contract.ModeTargeted, Class: contract.ClassLocal, Route: contract.RouteDirect, PolicyVersion: 1}, tlsStallDestination()},
 	} {
-		conn, _, _, _, ferr := f.dial(context.Background(), dec, dst, nil)
+		conn, _, _, _, ferr := f.dial(context.Background(), tc.dec, tc.dst, nil)
 		if ferr != nil {
-			t.Fatal(ferr)
+			t.Fatalf("%s: %v", tc.name, ferr)
 		}
 		if _, ok := conn.(*directTLSStallWatch); ok {
-			t.Fatalf("unsupported destination shape was observed: %+v", dst)
+			t.Fatalf("%s was observed: %+v", tc.name, tc.dst)
 		}
 		_ = conn.Close()
 	}

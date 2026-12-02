@@ -525,19 +525,25 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	}
 
 	// Only the frontend sees real user traffic; the prober keeps the unwrapped
-	// dialer because ApplyProbe already records its positive evidence.
+	// dialer because ApplyProbe already records its positive evidence. The
+	// reporter captures this start generation's diagnostics manager through a
+	// slot: a timer that outlives Frontend.Stop can then only reach its own
+	// closed manager, never a later generation (D61).
+	var diagSlot atomic.Pointer[diagnostics.Manager]
 	fe, err := frontend.New(frontend.Options{
 		Router: routerView{s: s}, Pool: &usagePool{svc: s, inner: s.pool}, Direct: s.direct, Registry: s.reg,
-		ReportExitFailure:    s.recordTunnelFailure,
-		ReportDirectTLSStall: s.reportDirectTLSStall,
-		UDPMode:              s.currentUDPMode,
-		UDPEngine:            eng,
-		UDPSelector:          fenced,
-		UDPDirect:            udpDirect,
-		NewSniffer:           frontend.EngineSniffer,
-		UDPCounters:          eng.UDPCounters(),
-		ReportUDPWarning:     s.noteUDPWarning,
-		SelfPorts:            udpSelfPorts,
+		ReportExitFailure: s.recordTunnelFailure,
+		ReportDirectTLSStall: func(dst contract.Destination) {
+			reportDirectTLSStall(diagSlot.Load(), dst)
+		},
+		UDPMode:          s.currentUDPMode,
+		UDPEngine:        eng,
+		UDPSelector:      fenced,
+		UDPDirect:        udpDirect,
+		NewSniffer:       frontend.EngineSniffer,
+		UDPCounters:      eng.UDPCounters(),
+		ReportUDPWarning: s.noteUDPWarning,
+		SelfPorts:        udpSelfPorts,
 	})
 	if err != nil {
 		s.stopTunAfterListenerFailure(ctx)
@@ -612,6 +618,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		PolicyVersion: func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
 		Clock:         s.now,
 	})
+	diagSlot.Store(s.diag)
 	s.startProbeLoop()
 	return nil
 }
@@ -1255,12 +1262,14 @@ func (d *diagnosticDialer) DialDirect(ctx context.Context, dst contract.Destinat
 // reportDirectTLSStall turns a silent direct TLS tunnel into a diagnostic
 // candidate. It is a trigger, not evidence: the manager's independent probe
 // decides whether the destination becomes a proposal, and a destination that
-// answers the probe produces nothing (docs/contracts.md §3.5, D61).
-func (s *Service) reportDirectTLSStall(dst contract.Destination) {
-	if s.diag == nil {
+// answers the probe produces nothing (docs/contracts.md §3.5, D61). The
+// manager is captured per start generation, so a timer that outlives
+// Frontend.Stop can never feed a later generation.
+func reportDirectTLSStall(diag *diagnostics.Manager, dst contract.Destination) {
+	if diag == nil {
 		return
 	}
-	_, _ = s.diag.SubmitFailure(context.Background(), &contract.Failure{
+	_, _ = diag.SubmitFailure(context.Background(), &contract.Failure{
 		Kind: contract.Timeout, Path: contract.PathDirect, Op: "direct.tls",
 		Destination: dst,
 		Message:     "the direct destination returned no byte after the TLS handshake started",

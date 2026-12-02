@@ -106,7 +106,7 @@ func noteFor(dst contract.Destination, ev contract.Evidence) string {
 	var note string
 	switch {
 	case ev.ProbeKind == contract.ProbeDirectTLS && ev.Kind == contract.EvidenceDirectTimeout:
-		note = "direct TLS handshake (SNI, full certificate verification) did not complete within the probe deadline"
+		note = "direct TLS probe (SNI, full certificate verification) did not complete within the probe deadline"
 	case ev.ProbeKind == contract.ProbeDirectTLS:
 		note = "direct TLS (SNI, full certificate verification) probe reproduced " + string(ev.Kind)
 	default:

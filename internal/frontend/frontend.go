@@ -467,7 +467,7 @@ func (f *Frontend) dial(ctx context.Context, dec contract.Decision, dst contract
 			return nil, "", "", false, newFailure(contract.Internal, contract.PathDirect,
 				"frontend.direct", "direct dial returned no connection")
 		}
-		if f.opts.ReportDirectTLSStall != nil && directTLSStallEligible(dst) {
+		if f.opts.ReportDirectTLSStall != nil && directTLSStallEligible(dec, dst) {
 			conn = newDirectTLSStallWatch(conn, dst, f.opts.ReportDirectTLSStall, contract.DirectTLSStallWindow)
 		}
 		return conn, "", contract.ProofUnknown, false, nil

@@ -721,25 +721,46 @@ func TestDirectTLSSuccessAndFailure(t *testing.T) {
 	}
 }
 
-func TestDirectTLSHandshakeTimeoutIsEligible(t *testing.T) {
-	opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
-		client, _ := net.Pipe()
-		return client, nil
-	})
-	opts.TLSHandshake = func(context.Context, net.Conn, *tls.Config) (net.Conn, error) {
-		return nil, context.DeadlineExceeded
-	}
-	e := NewEngine(opts)
-	defer e.Close()
-	m, err := e.RunMeasurement(context.Background(), contract.ProbeRequest{
-		Kind: contract.ProbeDirectTLS, Trigger: contract.TriggerFailure,
-		Destination: contract.Destination{Kind: contract.DestDomain, Host: "example.com", Port: 443},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.Result.Outcome != contract.OutcomeTimeout || m.Result.Failure != contract.Timeout || !m.Result.Eligible {
-		t.Fatalf("silent TLS handshake m=%+v", m)
+type probeTimeoutError struct{}
+
+func (probeTimeoutError) Error() string   { return "i/o timeout" }
+func (probeTimeoutError) Timeout() bool   { return true }
+func (probeTimeoutError) Temporary() bool { return true }
+
+func TestDirectTLSHandshakeOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		outcome  contract.ProbeOutcome
+		failure  contract.ErrorKind
+		eligible bool
+	}{
+		{"deadline", context.DeadlineExceeded, contract.OutcomeTimeout, contract.Timeout, true},
+		{"net timeout", probeTimeoutError{}, contract.OutcomeTimeout, contract.Timeout, true},
+		{"canceled", context.Canceled, contract.OutcomeCanceled, contract.Canceled, false},
+		{"tls alert", errors.New("bad certificate"), contract.OutcomeTLSFailure, contract.TLSFailure, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
+				client, _ := net.Pipe()
+				return client, nil
+			})
+			opts.TLSHandshake = func(context.Context, net.Conn, *tls.Config) (net.Conn, error) {
+				return nil, tc.err
+			}
+			e := NewEngine(opts)
+			defer e.Close()
+			m, err := e.RunMeasurement(context.Background(), contract.ProbeRequest{
+				Kind: contract.ProbeDirectTLS, Trigger: contract.TriggerFailure,
+				Destination: contract.Destination{Kind: contract.DestDomain, Host: "example.com", Port: 443},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Result.Outcome != tc.outcome || m.Result.Failure != tc.failure || m.Result.Eligible != tc.eligible {
+				t.Fatalf("m=%+v, want outcome=%s failure=%s eligible=%v", m, tc.outcome, tc.failure, tc.eligible)
+			}
+		})
 	}
 }
 

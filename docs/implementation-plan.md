@@ -293,14 +293,15 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی و تست انجام، بازبینی مستقل در انتظار).**
+**پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی و تست انجام، دور اول بازبینی مستقل رفع شد، دور تأیید در انتظار).**
 وقتی هاست‌نامهٔ HTTPS مستقیم TCP را می‌پذیرد ولی handshake TLS بی‌پاسخ می‌ماند
 (نمونهٔ واقعی: `coderabbit.link` و `blacksmith.sh` روی Vercel)، قبلاً هیچ پیشنهادی
 ساخته نمی‌شد چون خطا در مرحلهٔ TLS بود، نه dial. الان (D61):
-`frontend.directTLSStallWatch` تونل direct هاست‌نامهٔ پورت ۴۴۳ را بدون deadline/بستن/
-buffer می‌بیند؛ اگر اولین بایت‌های کلاینت یک TLS record باشد و تا
-`DirectTLSStallWindow=10s` هیچ بایتی از مقصد نرسد، `Service.reportDirectTLSStall`
-یک candidate به diagnostics می‌دهد. شاهد فقط probe مستقل است: `measureDirectTLS`
+`frontend.directTLSStallWatch` تونل direct هاست‌نامهٔ پورت ۴۴۳ را بدون deadline/بستن
+می‌بیند؛ اگر ۳ بایت اول stream (حتی بین چند write) یک TLS record باشد و تا
+`DirectTLSStallWindow=10s` هیچ بایتی از مقصد نرسد، `reportDirectTLSStall` یک
+candidate به diagnostics می‌دهد. هیچ payload کاربر buffer/replay نمی‌شود و فقط همان
+۳ بایت امضا نگه داشته می‌شود. شاهد فقط probe مستقل است: `measureDirectTLS`
 حالا timeout در handshake را `Eligible` می‌کند (kind همان `timeout`،
 `ProbeKind=direct_tls`) و `noteFor` متن «did not complete within the probe deadline»
 را می‌دهد؛ `tls_failure`/گواهی/alert/EOF/HTTP status همچنان شاهد نیست. `diagnose`
@@ -308,14 +309,18 @@ buffer می‌بیند؛ اگر اولین بایت‌های کلاینت یک T
 `internal/frontend/frontend.go`، `internal/control/service.go`،
 `internal/probes/measure.go`، `internal/diagnostics/probe.go`،
 `internal/contract/limits.go`، تست‌های `stall_test.go`/`probes_test.go`/
-`diagnostics_test.go` و docs (`requirements.md` D61، `contracts.md §۲.۲/§۳.۴/§۳.۵`،
-`architecture.md §۵`، `README.md`). check: `gofmt -l internal cmd` تمیز؛ `go vet` با
-overlay تمیز؛ full overlay suite سبز (acceptance ۱۳۷٫۳s)؛ `-race` روی
-frontend/probes/diagnostics/control سبز. محدودیت: فقط TCP/۴۴۳ و هاست‌نامه (IP literal
-و پورت غیر۴۴۳ مسیر evidence TLS-stage ندارند)؛ trigger برای TLS recordهای split
-پشتیبانی می‌شود ولی QUIC/HTTP3 و DNS-under-TUN خارج‌اند؛ آزمون end-to-end با سرویس
-نصب‌شده انجام نشد (نصب مجوز جدا می‌خواهد). قدم بعد: بازبینی مستقل، سپس push/release
-طبق gates.
+`diagnostics_test.go`/`control/tls_stall_test.go` و docs (`requirements.md` D61،
+`contracts.md §۲.۲/§۳.۴/§۳.۵`، `architecture.md §۵`، `README.md`).
+**رفع دور اول بازبینی:** manager به‌جای خواندن `s.diag` در timer، به‌صورت
+`atomic.Pointer` در همان generation سیم‌کشی می‌شود (trigger دیررس فقط manager بستهٔ
+خودش را می‌بیند)؛ watch فقط برای `targeted` + `ClassOther` مسلح می‌شود؛ متن note خنثی
+شد؛ تست reporter→manager→proposal و تست‌های net-timeout/canceled/alert/early-window
+اضافه شدند. check: `gofmt -l internal cmd` تمیز؛ `go vet` با overlay تمیز؛ full
+overlay suite سبز (acceptance ۱۳۱٫۳s)؛ `-race` روی frontend/probes/diagnostics/control
+سبز. محدودیت: فقط TCP/۴۴۳ و هاست‌نامه (IP literal و پورت غیر۴۴۳ مسیر evidence
+TLS-stage ندارند)؛ trigger برای TLS recordهای split پشتیبانی می‌شود ولی QUIC/HTTP3 و
+DNS-under-TUN خارج‌اند؛ آزمون end-to-end با سرویس نصب‌شده انجام نشد (نصب مجوز جدا
+می‌خواهد). قدم بعد: دور تأیید بازبینی، سپس push/release طبق gates.
 
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و

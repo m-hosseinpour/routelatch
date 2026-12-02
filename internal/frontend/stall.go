@@ -14,9 +14,10 @@ import (
 // candidate (docs/contracts.md §2.2, §3.5, D61).
 //
 // The watch is not a tunnel deadline: it never closes the connection, never
-// sets a read/write deadline and never buffers application bytes. The user's
-// stalled tunnel keeps running and the independent probe alone decides whether
-// the silence becomes evidence.
+// sets a read/write deadline and never buffers application payload. It keeps
+// only the 3-byte TLS record signature it needs to classify the stream. The
+// user's stalled tunnel keeps running and the independent probe alone decides
+// whether the silence becomes evidence.
 type directTLSStallWatch struct {
 	net.Conn
 	dst    contract.Destination
@@ -126,9 +127,11 @@ func (w *directTLSStallWatch) CloseRead() error {
 }
 
 // directTLSStallEligible limits the observation to the one destination shape
-// the bounded TLS probe supports: an unapproved HTTPS hostname. IP literals and
-// other ports have no TLS-stage evidence path, so arming them would only start
-// a probe that cannot produce a proposal.
-func directTLSStallEligible(dst contract.Destination) bool {
-	return dst.Kind == contract.DestDomain && dst.Port == 443
+// and decision the bounded TLS probe supports: an unapproved HTTPS hostname in
+// targeted mode. IP literals, other ports and all-direct/all-proxy decisions
+// have no TLS-stage evidence path, so arming them would only start a probe that
+// cannot produce a proposal.
+func directTLSStallEligible(dec contract.Decision, dst contract.Destination) bool {
+	return dec.Mode == contract.ModeTargeted && dec.Class == contract.ClassOther &&
+		dst.Kind == contract.DestDomain && dst.Port == 443
 }
