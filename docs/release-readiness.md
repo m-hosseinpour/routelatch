@@ -40,9 +40,11 @@ terminal/VPS record), **v1.12.0** keeps unrelated tray actions usable while a
 long job runs (D56), **v1.13.0** makes the
 automatic health cycle egress-first and keeps promoting replacements without a
 healthy cap (D57), **v1.13.1** fixes direct UDP media under TUN by keeping one
-NAT mapping per association, and **v1.14.0**, the current public release, adds
-REALITY for VLESS/Trojan outbounds and Shadowsocks/VMess outbounds through the
-pinned core. The sections below record the review, checks and publication
+NAT mapping per association, **v1.14.0** adds REALITY for VLESS/Trojan
+outbounds and Shadowsocks/VMess outbounds through the pinned core, and
+**v1.15.0**, the current public release, adds recoverable pool file sources and
+the inert VMess raw/tcp host rule. The sections below record the review, checks
+and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
@@ -74,12 +76,13 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
-## Pool source recovery and VMess inert host (release v1.15.0, pending 2026-12-02)
+## Pool source recovery and VMess inert host (released v1.15.0, 2026-12-02)
 
 Minor release `v1.15.0` from `v1.14.0`: R33/D59 adds source recovery commands, and
 R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33),
-`a9c16ee` (R34), `f38e02d` (review fixes: docs and the purge budget) and `23ad61f`
-(final documentation precision fixes).
+`a9c16ee` (R34), `f38e02d` (review fixes: docs and the purge budget), `23ad61f`
+(final documentation precision fixes) and `e344f0e` (restored the
+install/upgrade authorization qualifier).
 
 - **New commands:** `pool sources` lists stored sources with their last error and
   record count but never their origin; `pool repoint <source-id> <path>` moves a
@@ -110,10 +113,30 @@ R34 narrows one VMess import rule. The batch commits are `52eeb53` (R33),
 - **Checks (working tree on top of `f38e02d`, 2026-12-02):** `gofmt -l internal cmd`
   clean; overlay `go vet ./internal/control` clean; the full overlay suite is green
   (acceptance 129.433 s, 27 packages); `-race` on `./internal/control` is green.
-- **Gates:** publication is still pending: push → CI green → annotated tag and
-  release `v1.15.0` → build the release artifacts from that tag → install/upgrade
-  on this machine **only with explicit user authorization**; the usual notes,
-  artifact and secret checks also apply.
+- **Publication (2026-12-02):** `main` at `e344f0e` was pushed to both configured
+  remotes and the CI push run `46860745736` is green (all six jobs). Annotated tag
+  `v1.15.0` (tag object `a7e2c10`) points at `e344f0e`; release run `46861758988`
+  is green and the public GitHub Release carries 17 assets. `SHA256SUMS` verified
+  the amd64 tarball (`d5819af…`), and its `bin/routelatch` checksum (`aae9f6b8…`)
+  equals a local `scripts/build.sh` build of the tag in an isolated worktree with
+  `VERSION=v1.15.0`, `COMMIT=e344f0e…` and `SOURCE_DATE_EPOCH=1700000000` (Go
+  1.27.4), so the published binary is reproducible from the tag on this toolchain.
+- **Install on this machine (explicit user authorization):** the published amd64
+  binary replaced `/usr/bin/routelatch` (sha256 `aae9f6b8…`, reports v1.15.0 at
+  `e344f0e`). The tray/daemon unit was restarted without changing mode, listeners,
+  units, network or desktop settings; mode `targeted`, policy version 262,
+  listeners `127.0.0.1:8317`/`8318` and TUN `on` with UDP `proxied`/`on-block` were
+  identical before and after. The two documented default probe targets were
+  stored with `config set probes.targets` before the restart.
+- **Post-install refresh (2026-12-02):** `pool refresh --all` succeeded. The VMess
+  record stored as `unsupported`/`transport_unsupported` re-imported under its new
+  host-free id and later reached `healthy`; the 10 plaintext-VLESS records stay
+  `engine_record_rejected`; REALITY and Shadowsocks records stay usable; sources
+  `s-6134f5a86ecb` and `s-99c8d2dca8fb` still report the missing-file error and
+  keep last-good data. Automatic egress checks run: in a bounded 4-minute window
+  after the refresh healthy went 33→51 and cooling 12→5 (the pre-install snapshot
+  was healthy 1/cooling 10), with `last_egress_success_at` advancing to the end of
+  the window.
 
 ## REALITY, Shadowsocks and VMess outbounds (released v1.14.0, 2026-12-02)
 
