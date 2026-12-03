@@ -50,16 +50,17 @@ HTTPS hostname whose direct TLS handshake stays silent after a successful TCP
 connect (D61). **v1.18.0** extended the managed proxy environment to Git, npm,
 pip and an optional APT/DNF5 root helper (D62). **v1.18.1** keeps
 Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
-**v1.19.0**, the current public release, tests every usable pool exit by
-default, adds `pool test --limit N`, commits partial evidence at the internal
-probe budget, and exposes the matching terminal/tray entries (D63, R40).
+**v1.19.0** tests every usable pool exit by default, adds `pool test --limit N`,
+commits partial evidence at the internal probe budget, and exposes the matching
+terminal/tray entries (D63, R40). **v1.20.0**, the current public release, adds
+the user-managed direct `bypass` list (D64, R41).
 The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.19.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.20.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -199,7 +200,14 @@ remove another instance's environment.
   TCP/UDP hands traffic to the same router, and the TUN rules were not changed.
   Real GNOME/KDE, real UDP/QUIC destinations, the systemd user manager and the
   root APT/DNF5 helper were not re-run for this review.
-- **Publication gates:** pending tag/CI/release verification.
+- **Publication:** annotated tag `v1.20.0` (object
+  `5bcc76315a2b0ece13251e591d2207cd7c8f644f`) on commit
+  `1a27e99dd81aba5ef5e28e5c51cc640f2043d39a`. Main CI run `47216938867` was
+  green on that commit; an earlier run on `66d6a9e` failed only on the trayui
+  quit-callback test race, fixed by registering the callback before the trigger.
+  Release run `47218053588` succeeded and published 17 assets; the release body
+  contains the D60 `## Post-install / migration commands` heading. No local
+  build or upload was used.
 
 ## R40 — every usable exit in pool test (v1.19.0, 2026-12-03)
 

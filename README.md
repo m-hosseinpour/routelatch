@@ -25,9 +25,10 @@ one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
 releases added the managed proxy environment, tray/CLI and menu refinements,
 pool-health maintenance, the direct-UDP media fix, recoverable pool file sources
-and REALITY/Shadowsocks/VMess outbounds. `v1.19.0` is the current release: it
-tests every usable pool exit by default, adds `pool test --limit N`, and keeps
-partial evidence at the internal probe budget. `v1.18.1` kept the selected-exit
+and REALITY/Shadowsocks/VMess outbounds. `v1.20.0` is the current release: it
+adds the user-managed direct `bypass` list. `v1.19.0` tests every usable pool
+exit by default, adds `pool test --limit N`, and keeps partial evidence at the
+internal probe budget. `v1.18.1` kept the selected-exit
 controls usable while a pool probe or scan runs; `v1.18.0` added the managed
 Git/npm/pip and optional APT/DNF5 proxy layers; it keeps the v1.17.0 TLS-stall
 proposal behaviour. `v1.16.0` runs tray jobs in
@@ -377,16 +378,16 @@ It never claims coverage for a process that was already running.
 
 ## Install
 
-The current published release, `v1.19.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.19.0):
+The current published release, `v1.20.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.20.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.19.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.19.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-1.20.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v1.20.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.19.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v1.20.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -417,7 +418,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.19.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.20.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -433,14 +434,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.19.0-linux-amd64.tar.gz
-cd routelatch-v1.19.0-linux-amd64
+tar xzf routelatch-v1.20.0-linux-amd64.tar.gz
+cd routelatch-v1.20.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.19.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v1.20.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
