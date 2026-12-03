@@ -583,12 +583,14 @@ func TestQuitRestoreDesktopRestoresThenQuits(t *testing.T) {
 	fx.desktop.Restored = []string{"http_proxy"}
 	s := newSetup(t, fx, nil)
 	ctx := context.Background()
+	// Register before the trigger: the job can reach quit before this test
+	// resumes after Trigger, which would leave the callback unset.
+	restoresAtQuit := -1
+	s.life.onQuit = func() { restoresAtQuit = s.caller.countOp(control.OpDesktopRestore) }
 	res, err := s.ctl.Trigger(ctx, ActionQuitRestoreDesktop, Target{})
 	if err != nil || res.Status != ResultJobStarted {
 		t.Fatalf("restore and quit = %+v, %v", res, err)
 	}
-	restoresAtQuit := -1
-	s.life.onQuit = func() { restoresAtQuit = s.caller.countOp(control.OpDesktopRestore) }
 	waitFor(t, "quit and restore job", func() bool { return s.ctl.View().Job == nil })
 	if restoresAtQuit != 1 {
 		t.Fatalf("desktop.restore calls at quit = %d, want 1", restoresAtQuit)
