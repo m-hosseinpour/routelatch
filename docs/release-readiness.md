@@ -48,16 +48,18 @@ Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
 usable during a pool check. **v1.17.0** proposes approval for an unapproved
 HTTPS hostname whose direct TLS handshake stays silent after a successful TCP
 connect (D61). **v1.18.0** extended the managed proxy environment to Git, npm,
-pip and an optional APT/DNF5 root helper (D62). **v1.18.1**, the current public
-release, keeps Auto/Pin/Select exit usable while a pool test or scan runs
-(D56 revision, R39).
+pip and an optional APT/DNF5 root helper (D62). **v1.18.1** keeps
+Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
+**v1.19.0**, the current public release, tests every usable pool exit by
+default, adds `pool test --limit N`, commits partial evidence at the internal
+probe budget, and exposes the matching terminal/tray entries (D63, R40).
 The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.18.1 under the standing authorization recorded in
+the project owner (v1.2.0–v1.19.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -140,6 +142,61 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## R40 — every usable exit in pool test (v1.19.0, 2026-12-03)
+
+Minor release `v1.19.0` from `v1.18.1`: D63 makes `pool test` test every usable
+exit that a transport probe can measure instead of stopping at the first 20.
+`--limit N` tests the first N usable exits in stable pool order and must be
+positive; it cannot be combined with `--exit`. A hysteria2 sidecar exit still
+needs an explicit egress target. The terminal menu runs the full test, and the
+tray offers selected, all usable, and first-20 forms; `Check all exits` remains
+the separate cursor-based `pool.scan` operation.
+
+A full batch keeps the 10-minute management deadline but has an internal
+8-minute probe budget like `pool.scan`. It stops before the request deadline,
+commits completed measurements with a still-valid context, and returns partial
+rows with `truncated=true`. A probe cut by that budget is returned as canceled
+and contributes no health evidence, so a slow exit is not falsely cooled; this
+also holds when the cutoff lands on the final exit.
+
+- **Scope:** `internal/control/ops_pool.go` adds the batch budget and cutoff
+  handling; `internal/contract/limits.go` adds `PoolTestBudget` and replaces the
+  old `MaxPoolTestExits` with the tray-only `PoolTestQuickExits`; the CLI adds
+  `--limit` and the truncated report; the tray adds `ActionPoolTestAll` and sends
+  `limit=20` for the quick form. Tests cover default-all ordering, the quick
+  limit, invalid combinations, human truncated output, both cutoff positions,
+  and health evidence. D63, contracts §4.6/§7.3, README and the plan were
+  updated. No state, config, routing, import, package path or 17-asset layout
+  changed.
+- **Checks run:** `gofmt -l cmd/routelatch internal/control internal/trayui
+  internal/contract` clean; overlay `go vet ./...` and `go build ./...` exit 0;
+  full overlay suite green (acceptance 128.554s); overlay
+  `go test -race ./internal/control ./internal/trayui ./cmd/routelatch` green.
+- **Independent review:** three read-only rounds. Round 1 was `Ready with
+  findings`: the original full batch could hit the request deadline before
+  committing partial evidence, so `PoolTestBudget` and `poolTestWithBudget` were
+  added. Round 2 was `Not ready`: a cutoff on the final exit could report
+  `truncated=false`, and a budget-cut probe could be recorded as an exit timeout
+  and cool the exit; the post-measurement cutoff check and canceled/no-evidence
+  row were added, with mid-batch and final-exit tests. Round 3 was `Ready` with
+  no material findings. The reviewer did not reproduce a real 8-minute cutoff or
+  add an egress-target cutoff test; the injected-budget tests cover the probe
+  logic.
+- **Publication gates:** CI on `main` for `352bcad` succeeded (run
+  `47167755939`). The annotated tag `v1.19.0` (object
+  `7295533e8aa88e843f1908f3a14baaad2c57451a`) points at `352bcad` and carries
+  the required `## Post-install / migration commands` section. Release workflow
+  run `47168740207` succeeded and published release id `468149735`
+  (`2026-12-03T18:09:44Z`) with 17 assets, no draft and no prerelease.
+  `SHA256SUMS` sha256 is
+  `0b3c13b867a2c3f7b88c53f60ec84b28497b437da22ca004c1cd4d303e1e4ae9`;
+  the amd64 tarball `3cdc3553…` was downloaded and verified against it, and its
+  binary reports `v1.19.0` at commit `352bcad3…`. No local install was needed.
+- **Limits:** a very large or slow pool can still return `truncated` at the
+  internal budget; `--limit` is the explicit way to bound a batch. The
+  terminal/tray label “all usable exits” still excludes a hysteria2 exit without
+  an egress target, which is the established `pool.test` behavior.
 
 ## R39 — pool selection during probe jobs (v1.18.1, 2026-12-03)
 
