@@ -65,10 +65,10 @@ func (c *cli) envSystem(ctx context.Context, args []string) int {
 			c.printHelp("env system " + verb)
 			return int(contract.ExitOK)
 		}
-		proxy := systemproxysetup.DefaultProxy
+		proxy := ""
 		if verb == "setup" {
 			fs := c.newFlags(command)
-			fs.StringVar(&proxy, "proxy", systemproxysetup.DefaultProxy, "loopback HTTP listener to fix in the helper config")
+			fs.StringVar(&proxy, "proxy", "", "loopback HTTP listener to fix in the helper config (default: keep the recorded listener, or http://127.0.0.1:8317)")
 			if err := fs.Parse(args[1:]); err != nil {
 				return c.localFailure(command, usageErr("invalid env system setup arguments"))
 			}

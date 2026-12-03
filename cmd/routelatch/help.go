@@ -554,7 +554,7 @@ var helpEntries = []helpEntry{
 		summary: "install the privileged package-manager proxy helper (sudo; CLI only)",
 		usage:   []string{"sudo routelatch env system setup [--proxy http://127.0.0.1:8317]"},
 		flags: []helpField{
-			{"--proxy URL", "loopback HTTP listener fixed in the root-owned config (default: http://127.0.0.1:8317)"},
+			{"--proxy URL", "loopback HTTP listener fixed in the root-owned config (default: keep the recorded listener, or http://127.0.0.1:8317)"},
 		},
 		notes: []string{
 			"Requires root and systemd. A foreign unit, config or tmpfiles entry at the fixed paths is refused rather than overwritten. A failed install restores the previous files. The listener is fixed so a later same-uid process cannot point root package-manager traffic at a different loopback port.",
