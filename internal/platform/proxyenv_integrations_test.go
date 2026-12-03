@@ -138,6 +138,19 @@ func TestProxyEnvPipRemovesAConflictingBlock(t *testing.T) {
 	content := f.read(t, pip)
 	content += "proxy = http://user.example:8080\n"
 	f.write(t, pip, content)
+	inspection, err := f.manager.Inspect(f.values)
+	if err != nil {
+		t.Fatalf("inspect with an outside proxy: %v", err)
+	}
+	var pipDrifted bool
+	for _, file := range inspection.Files {
+		if file.Scope == ProxyEnvScopePip && file.Drifted {
+			pipDrifted = true
+		}
+	}
+	if !pipDrifted {
+		t.Fatalf("pip duplicate was not reported as drift: %+v", inspection.Files)
+	}
 	result, err := f.manager.Apply(context.Background(), f.values)
 	if err != nil {
 		t.Fatalf("repair apply: %v", err)

@@ -94,6 +94,7 @@ func newEnvTestService(t *testing.T) *envTestFixture {
 	svc.httpAddr = "127.0.0.1:8317"
 	svc.socksAddr = "127.0.0.1:8318"
 	svc.listenersOpen = true
+	svc.systemProxyFilesPresent = func() bool { return false }
 	return &envTestFixture{svc: svc, runner: runner, home: home, state: paths.StateDir}
 }
 

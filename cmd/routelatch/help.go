@@ -540,7 +540,7 @@ var helpEntries = []helpEntry{
 		path:    "env system",
 		summary: "install or remove the privileged package-manager proxy helper",
 		usage: []string{
-			"sudo routelatch env system setup [--proxy http://127.0.0.1:8317]",
+			"sudo routelatch env system setup [--proxy URL]",
 			"sudo routelatch env system uninstall",
 		},
 		notes: []string{
@@ -552,7 +552,7 @@ var helpEntries = []helpEntry{
 	{
 		path:    "env system setup",
 		summary: "install the privileged package-manager proxy helper (sudo; CLI only)",
-		usage:   []string{"sudo routelatch env system setup [--proxy http://127.0.0.1:8317]"},
+		usage:   []string{"sudo routelatch env system setup [--proxy URL]"},
 		flags: []helpField{
 			{"--proxy URL", "loopback HTTP listener fixed in the root-owned config (default: keep the recorded listener, or http://127.0.0.1:8317)"},
 		},

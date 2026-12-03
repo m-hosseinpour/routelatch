@@ -98,17 +98,34 @@ func TestEnvSystemProxyUnavailableIsANotice(t *testing.T) {
 }
 
 func TestEnvOffWarnsWhenTheHelperCannotRemoveRemainingDropIns(t *testing.T) {
-	old := systemProxyManagedFilesPresent
-	systemProxyManagedFilesPresent = func() bool { return true }
-	defer func() { systemProxyManagedFilesPresent = old }()
-
 	f := newEnvTestService(t)
 	f.svc.systemProxy = &fakeSystemProxy{err: systemproxy.ErrUnavailable}
+	f.svc.systemProxyFilesPresent = func() bool { return true }
 	off := f.env(t, Request{Op: OpEnvSet, Mode: "off"})
 	if !strings.Contains(off.Notice, "could not be removed") {
 		t.Fatalf("off notice = %q", off.Notice)
 	}
 	if !strings.Contains(off.System.Notice, "marked drop-ins may remain") {
+		t.Fatalf("system notice = %q", off.System.Notice)
+	}
+}
+
+func TestEnvStatusWarnsAboutStaleDropInsInAnyMode(t *testing.T) {
+	f := newEnvTestService(t)
+	f.svc.systemProxy = &fakeSystemProxy{err: systemproxy.ErrUnavailable}
+	f.svc.systemProxyFilesPresent = func() bool { return true }
+	status := f.env(t, Request{Op: OpEnvStatus})
+	if !strings.Contains(status.System.Notice, "marked drop-ins may remain") {
+		t.Fatalf("system notice = %q", status.System.Notice)
+	}
+}
+
+func TestEnvOffKeepsARealHelperStatusError(t *testing.T) {
+	f := newEnvTestService(t)
+	f.svc.systemProxy = &fakeSystemProxy{err: errors.New("boom")}
+	f.svc.systemProxyFilesPresent = func() bool { return false }
+	off := f.env(t, Request{Op: OpEnvSet, Mode: "off"})
+	if !strings.Contains(off.System.Notice, "status could not be read") {
 		t.Fatalf("system notice = %q", off.System.Notice)
 	}
 }

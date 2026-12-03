@@ -135,10 +135,12 @@ func (s *Service) envStateLocked(notice string) EnvStateData {
 		notice = proxyEnvNotice(mode, s.listenersOpen, out.DesktopApplied, out.Applied,
 			hasEnvDrift(inspection.Files), envForeignFile(inspection.Files))
 	}
-	if mode == contract.ProxyEnvOff && !out.System.Installed {
-		if systemProxyManagedFilesPresent() {
+	if !out.System.Installed {
+		if s.systemProxyManagedFilesPresent() {
 			out.System.Notice = "the system package-manager proxy helper is not available and marked drop-ins may remain; run 'sudo routelatch env system uninstall'"
-		} else {
+		} else if mode == contract.ProxyEnvOff && strings.Contains(out.System.Notice, "not installed or not running") {
+			// Do not nag to install the helper after an explicit off. Keep a
+			// real read/permission error untouched.
 			out.System.Notice = ""
 		}
 	}
@@ -390,9 +392,12 @@ func (s *Service) applySystemProxyLocked(ctx context.Context, proxy string) stri
 	return SanitizeTerminal(result.Notice)
 }
 
-// systemProxyManagedFilesPresent is a test seam for the read-only stale-file
-// check used when the helper socket is unavailable.
-var systemProxyManagedFilesPresent = systemproxy.ManagedFilesPresent
+func (s *Service) systemProxyManagedFilesPresent() bool {
+	if s.systemProxyFilesPresent != nil {
+		return s.systemProxyFilesPresent()
+	}
+	return systemproxy.ManagedFilesPresent()
+}
 
 func (s *Service) revertSystemProxyLocked(ctx context.Context) string {
 	if s.systemProxy == nil {
@@ -401,7 +406,7 @@ func (s *Service) revertSystemProxyLocked(ctx context.Context) string {
 	result, err := s.systemProxy.Revert(ctx)
 	if err != nil {
 		if errors.Is(err, systemproxy.ErrUnavailable) {
-			if systemProxyManagedFilesPresent() {
+			if s.systemProxyManagedFilesPresent() {
 				return "the system package-manager proxy helper is not available, so its APT/DNF5 drop-ins could not be removed; run 'sudo routelatch env system uninstall' or remove the marked files"
 			}
 			return ""

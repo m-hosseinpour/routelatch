@@ -213,6 +213,10 @@ type Service struct {
 	// systemProxy is nil when this process was not wired with the optional
 	// root helper client; env.status reports the layer as unavailable.
 	systemProxy SystemProxyClient
+	// systemProxyFilesPresent is a read-only check used when the helper socket
+	// is unavailable. Nil uses systemproxy.ManagedFilesPresent; tests inject a
+	// hermetic result instead of reading the host's /etc.
+	systemProxyFilesPresent func() bool
 	// desktopAdapter is a test seam for the desktop proxy adapter. Production
 	// code leaves it nil and gets the platform ExecRunner.
 	desktopAdapter func(platform.HealthChecker) *platform.DesktopAdapter

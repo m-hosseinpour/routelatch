@@ -295,11 +295,28 @@ func inspectProxyEnvIntegrations(paths ProxyEnvPaths, expected proxyEnvRendered)
 	if err != nil {
 		return nil, err
 	}
-	pip, err := inspectProxyEnvBlock(paths.PipConfig, ProxyEnvScopePip, expected.Pip)
+	pip, err := inspectPipBlock(paths.PipConfig, ProxyEnvScopePip, expected.Pip)
 	if err != nil {
 		return nil, err
 	}
 	return []ProxyEnvFileState{gitConfig, gitInclude, npm, pip}, nil
+}
+
+// inspectPipBlock reports a duplicate proxy option outside the guarded block
+// as drift. The block itself can still match its expected bytes while such a
+// user-added option makes pip reject the whole file.
+func inspectPipBlock(path, scope, expected string) (ProxyEnvFileState, error) {
+	state, err := inspectProxyEnvBlock(path, scope, expected)
+	if err != nil {
+		return ProxyEnvFileState{}, err
+	}
+	if state.Managed {
+		content, readErr := os.ReadFile(path)
+		if readErr == nil && pipProxyOutsideBlock(string(content)) {
+			state.Drifted = true
+		}
+	}
+	return state, nil
 }
 
 // proxyEnvRendered is the exact byte content for each whole file. It is kept
