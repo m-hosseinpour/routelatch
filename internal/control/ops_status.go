@@ -501,7 +501,7 @@ func hasInsecure(records []contract.Record) bool {
 // ---------- env ----------
 
 // EnvData is the launcher environment. It advertises only the two loopback
-// listeners plus the fixed local/LAN NO_PROXY list.
+// listeners plus the local/LAN NO_PROXY list and the safe bypass entries.
 type EnvData struct {
 	HTTPProxy  string `json:"HTTP_PROXY"`
 	HTTPSProxy string `json:"HTTPS_PROXY"`
@@ -517,7 +517,10 @@ func (s *Service) env() (EnvData, error) {
 		return EnvData{}, &contract.Failure{Kind: contract.Stopped, Path: contract.PathLocal, Op: "control.env", Message: "service has no traffic listener; direct fallback is not offered"}
 	}
 	snap := s.Snapshot()
-	targets := platform.Targets{HTTPListen: snap.Config.HTTPListen, SOCKSListen: snap.Config.SOCKSListen}
+	targets := platform.Targets{
+		HTTPListen: snap.Config.HTTPListen, SOCKSListen: snap.Config.SOCKSListen,
+		NoProxy: platform.NoProxyFor(snap.State.Bypass),
+	}
 	if err := targets.Validate(); err != nil {
 		return EnvData{}, err
 	}

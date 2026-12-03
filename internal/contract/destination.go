@@ -40,8 +40,8 @@ type Destination struct {
 }
 
 // DestClass is the policy class of a destination, computed before any rule
-// match and with a fixed precedence: Self > Local > LAN > Approved > Other
-// (docs/contracts.md §1.4).
+// match and with a fixed precedence: Self > Local > LAN > Bypass > Approved >
+// Other (docs/contracts.md §1.4).
 type DestClass string
 
 const (
@@ -60,6 +60,10 @@ const (
 	// plus single-label local names. It is always direct in v1; a pool exit
 	// cannot reach the user's LAN.
 	ClassLAN DestClass = "lan"
+	// ClassBypass is a public destination that matches a direct-bypass entry.
+	// It is direct in every routing mode, including targeted and all-proxy,
+	// and takes precedence over an approved rule (D64).
+	ClassBypass DestClass = "bypass"
 	// ClassApproved is a public destination that matches an approved rule.
 	ClassApproved DestClass = "approved"
 	// ClassOther is any other public destination.
@@ -147,6 +151,7 @@ type DecisionReason string
 const (
 	ReasonLocalException DecisionReason = "local_exception"
 	ReasonLANException   DecisionReason = "lan_exception"
+	ReasonBypassRule     DecisionReason = "bypass_rule"
 	ReasonApprovedRule   DecisionReason = "approved_rule"
 	ReasonProxyAll       DecisionReason = "proxy_all"
 	ReasonUnapproved     DecisionReason = "unapproved"

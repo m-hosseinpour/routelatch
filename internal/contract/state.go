@@ -77,7 +77,12 @@ type State struct {
 	// Rules are approved destinations in newest-first order: a newly approved
 	// rule is at index 0. The order is part of the stored contract; routing
 	// matching ignores it (docs/contracts.md §4.3, §7.3).
-	Rules   []Rule            `json:"rules"`
+	Rules []Rule `json:"rules"`
+	// Bypass holds user-confirmed destinations that always take the direct
+	// route, even in all-proxy and even when an approved rule also matches.
+	// Entries use the same kinds and newest-first order as Rules. The field is
+	// additive: an older state without it decodes to an empty list (D64).
+	Bypass  []Rule            `json:"bypass,omitzero"`
 	Sources []Source          `json:"sources"`
 	Records []Record          `json:"records"`
 	Health  []ExitHealth      `json:"health"`

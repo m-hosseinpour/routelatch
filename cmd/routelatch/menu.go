@@ -26,6 +26,7 @@ const (
 	menuGroupRuntime   = "Mode & runtime"
 	menuGroupPool      = "Pool"
 	menuGroupRules     = "Approved rules"
+	menuGroupBypass    = "Direct bypass"
 	menuGroupProposals = "Proposals"
 	menuGroupDiagnose  = "Diagnostics"
 	menuGroupData      = "Data & config"
@@ -74,6 +75,9 @@ func menuChoices() []menuChoice {
 		{menuGroupRules, "rules.add", "Add an approved destination"},
 		{menuGroupRules, "rules.set-kind", "Convert a rule kind"},
 		{menuGroupRules, "rules.remove", "Remove an approved destination"},
+		{menuGroupBypass, "bypass.list", "List direct bypass entries"},
+		{menuGroupBypass, "bypass.add", "Add a direct bypass entry"},
+		{menuGroupBypass, "bypass.remove", "Remove a direct bypass entry"},
 		{menuGroupProposals, "proposals.list", "List proposals"},
 		{menuGroupProposals, "proposals.accept", "Accept a proposal"},
 		{menuGroupProposals, "proposals.reject", "Reject a proposal"},
@@ -130,6 +134,12 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"rules", "set-kind", operand, kind}, true
 	case "rules.remove":
 		return []string{"rules", "remove", operand}, true
+	case "bypass.list":
+		return []string{"bypass", "list"}, true
+	case "bypass.add":
+		return []string{"bypass", "add", "--kind", kind, operand}, true
+	case "bypass.remove":
+		return []string{"bypass", "remove", operand}, true
 	case "pool.list":
 		return []string{"pool", "list"}, true
 	case "pool.add":
@@ -499,6 +509,30 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, id, "", "")
+	case "bypass.add":
+		var host string
+		if err := c.input(ctx, "Hostname, IP or CIDR to keep direct", &host); err != nil || strings.TrimSpace(host) == "" {
+			return nil, false
+		}
+		var kind string
+		if err := c.selectPrompt(ctx, "Bypass kind", []huh.Option[string]{
+			huh.NewOption("Exact hostname", "domain"),
+			huh.NewOption("Hostname and subdomains", "domain_suffix"),
+			huh.NewOption("IP address", "ip"),
+			huh.NewOption("CIDR range", "cidr"),
+		}, &kind); err != nil {
+			return nil, false
+		}
+		return menuCommand(key, host, kind, "")
+	case "bypass.remove":
+		id, ok := c.pickBypassID(ctx, "Remove which bypass entry?")
+		if !ok {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Remove bypass "+menuLabel(id)+"? Connections whose route changes close and the destination follows the normal mode/policy again.") {
+			return nil, false
+		}
+		return menuCommand(key, id, "", "")
 	case "rules.set-kind":
 		id, ok := c.pickRuleID(ctx, "Convert which rule?", true)
 		if !ok {
@@ -674,6 +708,30 @@ func (c *cli) pickRuleID(ctx context.Context, title string, domainOnly bool) (st
 		detail = "domain rules only"
 	}
 	selected, ok := c.pickFiltered(ctx, title, detail, options)
+	if !ok {
+		return "", false
+	}
+	if selected == menuManualChoice {
+		return c.inputID(ctx, title)
+	}
+	return selected, true
+}
+
+// pickBypassID lists live bypass entries so removal does not require typing an
+// id. Any failure or an empty list falls back to the old text input.
+func (c *cli) pickBypassID(ctx context.Context, title string) (string, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpBypassList})
+	if err != nil || !env.OK {
+		return c.inputID(ctx, title)
+	}
+	data, _ := env.Data.(map[string]any)
+	entries, _ := data["bypass"].([]any)
+	options := rulePickOptions(entries, false)
+	if len(options) == 0 {
+		return c.inputID(ctx, title)
+	}
+	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
+	selected, ok := c.pickFiltered(ctx, title, "", options)
 	if !ok {
 		return "", false
 	}

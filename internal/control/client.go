@@ -113,7 +113,11 @@ func requestClientTimeout(req Request) time.Duration {
 		return 95 * time.Second
 	case OpImport, OpPoolAdd, OpPoolRepoint, OpPoolRemoveSource:
 		return 65 * time.Second
-	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet:
+	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet,
+		OpBypassAdd, OpBypassRemove:
+		// A bypass change refreshes desktop ignore-hosts, managed env, npm and
+		// the optional system helper after committing the routing change; the
+		// 5s default could report a committed change as a timeout.
 		return 30 * time.Second
 	case OpTunEnable, OpTunDisable, OpMode:
 		// Must outlive the server's TUN/mode budget so a slow but successful

@@ -1075,3 +1075,41 @@ func TestUDPAssociateRejectsForeignSourceAddress(t *testing.T) {
 		t.Fatalf("rejected association opened relay ports: %v", ports)
 	}
 }
+
+// TestUDPBypassRuleGoesDirectInOnBlock proves a bypass decision is an explicit
+// direct route, not a pool fallback: on-block keeps it, no pool selector runs,
+// and no fallback counter/warning is produced (D64).
+func TestUDPBypassRuleGoesDirectInOnBlock(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpDirect.server = echo
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{
+				Mode: contract.ModeProxyAll, Class: contract.ClassBypass,
+				Route: contract.RouteDirect, Reason: contract.ReasonBypassRule,
+				PolicyVersion: 7,
+			}, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.61:9999"), []byte("bypass"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "bypass" {
+		t.Fatalf("bypass reply = %q", got)
+	}
+	if s.udpDirect.count() != 1 {
+		t.Fatalf("direct calls = %d, want 1", s.udpDirect.count())
+	}
+	waitFor(t, time.Second, func() bool { return len(s.registry.allSpecs()) == 1 }, "bypass spec")
+	spec := s.registry.allSpecs()[0]
+	if spec.Decision.Route != contract.RouteDirect || spec.Decision.Reason != contract.ReasonBypassRule {
+		t.Fatalf("bypass decision = %+v", spec.Decision)
+	}
+	if s.udpCounters.get(contract.UDPCounterPolicyFallbacks) != 0 {
+		t.Fatalf("policy_fallbacks = %d, want 0", s.udpCounters.get(contract.UDPCounterPolicyFallbacks))
+	}
+	if hasUDPWarning(s.warnings(), contract.UDPWarningDirectFallback) {
+		t.Fatalf("warnings = %v, want no direct-fallback warning", s.warnings())
+	}
+}

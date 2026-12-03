@@ -231,7 +231,10 @@ func (s *Service) proxyEnvValues(snap contract.Snapshot) (platform.ProxyEnvValue
 	if s.listenersOpen && s.httpAddr != "" && s.socksAddr != "" {
 		httpListen, socksListen = s.httpAddr, s.socksAddr
 	}
-	return platform.ProxyEnvValuesFor(platform.Targets{HTTPListen: httpListen, SOCKSListen: socksListen})
+	return platform.ProxyEnvValuesFor(platform.Targets{
+		HTTPListen: httpListen, SOCKSListen: socksListen,
+		NoProxy: platform.NoProxyFor(snap.State.Bypass),
+	})
 }
 
 // reconcileProxyEnvLocked applies or reverts for the current mode and desktop
@@ -244,14 +247,14 @@ func (s *Service) reconcileProxyEnvLocked(ctx context.Context, pubHeld bool, cau
 	if !s.listenersOpen {
 		desired = false
 	}
-	return s.applyProxyEnvDesiredLocked(ctx, desired, pubHeld, cause)
+	return s.applyProxyEnvDesiredLocked(ctx, desired, pubHeld, false, cause)
 }
 
 // revertProxyEnvLocked is the shutdown/stopped path: it overrides the mode wish
 // but, like every implicit revert, only removes files this state recorded
 // applying. An explicit off still reverts through the normal reconcile.
 func (s *Service) revertProxyEnvLocked(ctx context.Context, pubHeld bool, cause string) (string, error) {
-	return s.applyProxyEnvDesiredLocked(ctx, false, pubHeld, cause)
+	return s.applyProxyEnvDesiredLocked(ctx, false, pubHeld, false, cause)
 }
 
 // desktopProxyEnvLocked reconciles only in auto mode: an explicit on/off must
@@ -266,7 +269,7 @@ func (s *Service) desktopProxyEnvLocked(ctx context.Context, pubHeld bool) {
 	}
 }
 
-func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHeld bool, cause string) (string, error) {
+func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHeld, forceRevert bool, cause string) (string, error) {
 	if s.proxyEnv == nil {
 		return "the managed proxy environment is not available in this process", nil
 	}
@@ -275,7 +278,9 @@ func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHe
 	// Auto mode that never applied (a fresh data dir, another instance, or a
 	// process that started stopped) must not strip a managed environment that
 	// belongs to someone else. Explicit off and a recorded apply always revert.
-	if !desired && snap.State.ProxyEnv.Mode.Effective() != contract.ProxyEnvOff &&
+	// Restore can force a revert when the pre-restore snapshot proves the files
+	// were applied but the restored state no longer wants them.
+	if !desired && !forceRevert && snap.State.ProxyEnv.Mode.Effective() != contract.ProxyEnvOff &&
 		snap.State.ProxyEnv.AppliedAt.IsZero() {
 		return "", nil
 	}

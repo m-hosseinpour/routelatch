@@ -233,7 +233,25 @@ func (a *DesktopAdapter) Apply(ctx context.Context, opts ApplyOptions) (contract
 		if err != nil {
 			return contract.DesktopProxyState{}, err
 		}
+		values, err := valuesFor(opts.Kind, opts.Targets)
+		if err != nil {
+			return contract.DesktopProxyState{}, err
+		}
 		if !anyEdited(edited) {
+			// The bypass list may have changed since the last apply. Refresh
+			// only that setting; listener identity and restore values stay.
+			for i, layout := range layouts {
+				if !isNoProxyLayout(layout.name) || i >= len(current) || i >= len(edited) {
+					continue
+				}
+				if !edited[i] && current[i] != values[layout.name] {
+					next, _, _, updateErr := a.UpdateNoProxy(ctx, opts.Previous, opts.Targets.noProxy(), opts.Save)
+					if updateErr != nil {
+						return contract.DesktopProxyState{}, updateErr
+					}
+					return next, nil
+				}
+			}
 			return opts.Previous, nil
 		}
 		// An explicit `set` is permission to take ownership back. Only the keys
@@ -241,10 +259,6 @@ func (a *DesktopAdapter) Apply(ctx context.Context, opts ApplyOptions) (contract
 		// values RouteLatch replaced at the first apply, or `restore` could not
 		// undo the proxy for them.
 		if err := validateRestoreValues(current, tools.kind); err != nil {
-			return contract.DesktopProxyState{}, err
-		}
-		values, err := valuesFor(opts.Kind, opts.Targets)
-		if err != nil {
 			return contract.DesktopProxyState{}, err
 		}
 		restorePoint := reapplyRestorePoint(layouts, opts.Previous, current, edited)
@@ -930,11 +944,108 @@ func previousMatchesApplied(previous contract.DesktopProxyState, kind Kind, targ
 		byName[key.Name] = key.Applied
 	}
 	for _, layout := range layouts {
+		// The bypass list can change after an apply without changing the
+		// listener identity; UpdateNoProxy refreshes that one setting.
+		if isNoProxyLayout(layout.name) {
+			continue
+		}
 		if byName[layout.name] != values[layout.name] {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// UpdateNoProxy refreshes only the desktop ignore-hosts/NoProxyFor setting to
+// the current safe bypass list. It never overwrites a value the user edited:
+// in that case it reports changed=false and leaves both the setting and the
+// marker alone. The listener values and the original restore point are
+// untouched, so a later restore still returns what existed before the first
+// apply.
+func (a *DesktopAdapter) UpdateNoProxy(ctx context.Context, state contract.DesktopProxyState, noProxy string, save func(context.Context, contract.DesktopProxyState) error) (contract.DesktopProxyState, bool, bool, error) {
+	if !state.Applied || state.Cleared || noProxy == "" {
+		return state, false, false, nil
+	}
+	kind := Kind(state.Environment)
+	if !validKind(kind) {
+		return state, false, false, localFailure(contract.StateCorrupt, "platform.desktop.noproxy",
+			"desktop proxy state names an unsupported environment")
+	}
+	layouts := layoutsFor(kind)
+	var layout keyLayout
+	found := false
+	for _, candidate := range layouts {
+		if isNoProxyLayout(candidate.name) {
+			layout, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		return state, false, false, localFailure(contract.Unsupported, "platform.desktop.noproxy",
+			"this build does not know the desktop ignore-hosts setting")
+	}
+	var key contract.DesktopKey
+	found = false
+	for _, candidate := range state.Keys {
+		if candidate.Name == layout.name {
+			key, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		return state, false, false, localFailure(contract.StateCorrupt, "platform.desktop.noproxy",
+			"desktop proxy state does not record the ignore-hosts setting")
+	}
+	tools, err := a.resolveTools(ctx, kind)
+	if err != nil {
+		return state, false, false, err
+	}
+	current, err := a.readValue(ctx, tools, layout)
+	if err != nil {
+		return state, false, false, commandFailure("platform.desktop.noproxy", err)
+	}
+	value := noProxyValueFor(kind, noProxy)
+	if current != key.Applied {
+		// The user owns this value now; a bypass edit must not take it back.
+		return state, false, true, nil
+	}
+	if current == value {
+		return state, false, false, nil
+	}
+
+	next := state
+	next.Keys = make([]contract.DesktopKey, len(state.Keys))
+	copy(next.Keys, state.Keys)
+	for i := range next.Keys {
+		if next.Keys[i].Name == layout.name {
+			next.Keys[i].Applied = value
+		}
+	}
+	if save != nil {
+		if err := save(ctx, next); err != nil {
+			return state, false, false, saveFailure(err)
+		}
+	}
+	if err := a.writeValue(ctx, tools, layout, value); err != nil {
+		_ = a.writeValue(ctx, tools, layout, key.Applied)
+		if save != nil {
+			_ = save(ctx, state)
+		}
+		return state, false, false, commandFailure("platform.desktop.noproxy", err)
+	}
+	got, err := a.readValue(ctx, tools, layout)
+	if err != nil || got != value {
+		_ = a.writeValue(ctx, tools, layout, key.Applied)
+		if save != nil {
+			_ = save(ctx, state)
+		}
+		if err != nil {
+			return state, false, false, commandFailure("platform.desktop.noproxy", err)
+		}
+		return state, false, false, commandFailure("platform.desktop.noproxy",
+			errors.New("desktop ignore-hosts did not retain the updated value"))
+	}
+	return next, true, false, nil
 }
 
 func applyFailure(applyErr, rollbackErr error) *contract.Failure {

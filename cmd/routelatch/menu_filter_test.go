@@ -220,7 +220,7 @@ func TestHumanListsHaveHeaders(t *testing.T) {
 // docs/contracts.md §7.3 so a registry reshuffle is a visible change.
 func TestMenuGroupDocumentedOrder(t *testing.T) {
 	want := []string{
-		menuGroupRuntime, menuGroupPool, menuGroupRules, menuGroupProposals,
+		menuGroupRuntime, menuGroupPool, menuGroupRules, menuGroupBypass, menuGroupProposals,
 		menuGroupDiagnose, menuGroupData, menuGroupDesktop,
 	}
 	if got := menuGroups(); strings.Join(got, "|") != strings.Join(want, "|") {

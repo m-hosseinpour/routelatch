@@ -317,6 +317,11 @@ func (s *Store) readStateLocked(ctx context.Context) (contract.State, error) {
 	if st.Mode == "" {
 		st.Mode = contract.ModeTargeted
 	}
+	// An older state file has no bypass field; keep the in-memory and the next
+	// written form an empty list, not null (D64).
+	if st.Bypass == nil {
+		st.Bypass = []contract.Rule{}
+	}
 	// An older state file has no proxy_env block. Resolve the empty zero value to
 	// auto in memory; the next write persists it (D49).
 	if st.ProxyEnv.Mode == "" {
@@ -457,6 +462,7 @@ func defaultState(now time.Time) contract.State {
 		PolicyVersion: 1,
 		Mode:          contract.ModeTargeted,
 		Rules:         []contract.Rule{},
+		Bypass:        []contract.Rule{},
 		Sources:       []contract.Source{},
 		Records:       []contract.Record{},
 		Health:        []contract.ExitHealth{},
@@ -466,19 +472,20 @@ func defaultState(now time.Time) contract.State {
 	}
 }
 
-// policyVersionAdvanced enforces §4.4 step 3: a change to mode, rules or the
-// manual exit selection must carry a strictly greater policy version. The rule
-// comparison includes order: stored order is part of the rule set, so an
-// order-only edit still advances the version even though routing decisions do
-// not depend on it.
+// policyVersionAdvanced enforces §4.4 step 3: a change to mode, approved rules,
+// bypass entries or the manual exit selection must carry a strictly greater
+// policy version. The comparisons include order: stored order is part of the
+// rule sets, so an order-only edit still advances the version even though
+// routing decisions do not depend on it.
 func policyVersionAdvanced(before, after contract.State) error {
 	changed := before.Mode != after.Mode ||
 		before.SelectedExit != after.SelectedExit ||
-		!reflect.DeepEqual(before.Rules, after.Rules)
+		!reflect.DeepEqual(before.Rules, after.Rules) ||
+		!reflect.DeepEqual(before.Bypass, after.Bypass)
 	if changed && after.PolicyVersion <= before.PolicyVersion {
 		return &contract.Failure{
 			Kind: contract.Internal, Path: contract.PathLocal, Op: "store.mutate",
-			Message: "a mode, rule or selection change must advance policy_version; the change was not written",
+			Message: "a mode, rule, bypass or selection change must advance policy_version; the change was not written",
 		}
 	}
 	return nil
@@ -493,6 +500,9 @@ func migrateState(from contract.SchemaVersion, st contract.State) (contract.Stat
 			st.Mode = contract.ModeTargeted
 		}
 		reverseRules(st.Rules)
+		if st.Bypass == nil {
+			st.Bypass = []contract.Rule{}
+		}
 		st.SchemaVersion = contract.SchemaVersionCurrent
 		return st, nil
 	case 1:
@@ -504,9 +514,15 @@ func migrateState(from contract.SchemaVersion, st contract.State) (contract.Stat
 		// order-only edit still has to advance the version (docs/contracts.md
 		// §4.4, §4.5).
 		reverseRules(st.Rules)
+		if st.Bypass == nil {
+			st.Bypass = []contract.Rule{}
+		}
 		st.SchemaVersion = contract.SchemaVersionCurrent
 		return st, nil
 	case contract.SchemaVersionCurrent:
+		if st.Bypass == nil {
+			st.Bypass = []contract.Rule{}
+		}
 		return st, nil
 	default:
 		return contract.State{}, corruptFailure(fmt.Sprintf("no migration path from state schema %d", from), nil)

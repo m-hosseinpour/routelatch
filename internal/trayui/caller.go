@@ -177,6 +177,7 @@ type coreLoad struct {
 	detail    string
 	status    Status
 	rules     []Rule
+	bypass    []Rule
 	pool      PoolView
 	proposals []Proposal
 }
@@ -189,6 +190,7 @@ type statusLoad struct {
 
 type listLoad struct {
 	rules     []Rule
+	bypass    []Rule
 	pool      PoolView
 	proposals []Proposal
 }
@@ -222,9 +224,9 @@ func (c *Controller) loadStatus(ctx context.Context) (statusLoad, error) {
 	return out, nil
 }
 
-// loadLists reads the three list payloads. A status/list failure is the
-// documented "engine unavailable" state; stale lists are never presented as
-// current (§7.3).
+// loadLists reads the list payloads. A status/list failure is the documented
+// "engine unavailable" state; stale lists are never presented as current
+// (§7.3).
 func (c *Controller) loadLists(ctx context.Context) (listLoad, error) {
 	readCtx, cancel := c.readContext(ctx)
 	env, err := c.call(readCtx, control.Request{Op: control.OpRulesList})
@@ -234,6 +236,16 @@ func (c *Controller) loadLists(ctx context.Context) (listLoad, error) {
 	}
 	var rules control.RulesListData
 	if err := decodeData(env, &rules); err != nil {
+		return listLoad{}, err
+	}
+	readCtx, cancel = c.readContext(ctx)
+	env, err = c.call(readCtx, control.Request{Op: control.OpBypassList})
+	cancel()
+	if err != nil {
+		return listLoad{}, err
+	}
+	var bypass control.BypassListData
+	if err := decodeData(env, &bypass); err != nil {
 		return listLoad{}, err
 	}
 	pool, err := c.loadPool(ctx)
@@ -250,7 +262,10 @@ func (c *Controller) loadLists(ctx context.Context) (listLoad, error) {
 	if err := decodeData(env, &proposals); err != nil {
 		return listLoad{}, err
 	}
-	return listLoad{rules: rulesFromData(rules), pool: pool, proposals: proposalsFromData(proposals)}, nil
+	return listLoad{
+		rules: rulesFromData(rules), bypass: bypassFromData(bypass),
+		pool: pool, proposals: proposalsFromData(proposals),
+	}, nil
 }
 
 // loadCore reads status and all list data for a full refresh.
@@ -265,7 +280,7 @@ func (c *Controller) loadCore(ctx context.Context) (coreLoad, error) {
 	}
 	return coreLoad{
 		engine: st.engine, detail: st.detail, status: st.status,
-		rules: lists.rules, pool: lists.pool, proposals: lists.proposals,
+		rules: lists.rules, bypass: lists.bypass, pool: lists.pool, proposals: lists.proposals,
 	}, nil
 }
 
@@ -315,6 +330,7 @@ func (c *Controller) storeCore(core coreLoad) []Notification {
 	c.snap.EngineDetail = core.detail
 	c.snap.Status = core.status
 	c.snap.Rules = core.rules
+	c.snap.Bypass = core.bypass
 	c.snap.Pool = core.pool
 	c.snap.Proposals = core.proposals
 	c.snap.ListsKnown = true
@@ -345,6 +361,7 @@ func (c *Controller) storeLists(lists listLoad, err error) {
 		return
 	}
 	c.snap.Rules = lists.rules
+	c.snap.Bypass = lists.bypass
 	c.snap.Pool = lists.pool
 	c.snap.Proposals = lists.proposals
 	c.snap.ListsKnown = true
@@ -357,6 +374,7 @@ func (c *Controller) storeUnavailableLocked(detail string) {
 	// Dynamic data is cleared: stale rows must not look current.
 	c.snap.Status = Status{}
 	c.snap.Rules = nil
+	c.snap.Bypass = nil
 	c.snap.Pool = PoolView{}
 	c.snap.Proposals = nil
 	c.snap.Doctor = nil

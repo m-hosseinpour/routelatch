@@ -74,6 +74,14 @@ type keyLayout struct {
 	key    string // GNOME key or KDE key
 }
 
+// isNoProxyLayout reports the one setting whose value depends on the user's
+// bypass list. Its value may change after an explicit desktop apply, while the
+// listener identity and the restore point stay untouched.
+func isNoProxyLayout(name string) bool {
+	return name == "org.gnome.system.proxy ignore-hosts" ||
+		name == "kioslaverc:Proxy Settings/NoProxyFor"
+}
+
 func layoutsFor(kind Kind) []keyLayout {
 	switch kind {
 	case KindGNOME:
@@ -107,6 +115,16 @@ func layoutsFor(kind Kind) []keyLayout {
 
 func gvariantString(s string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+}
+
+// noProxyValueFor renders the raw comma-separated NO_PROXY value in the form
+// the desktop backend stores. GNOME requires a GVariant string array; KDE
+// stores the raw list.
+func noProxyValueFor(kind Kind, noProxy string) string {
+	if kind == KindGNOME {
+		return gvariantStringList(noProxy)
+	}
+	return noProxy
 }
 
 func gvariantStringList(list string) string {
@@ -147,7 +165,7 @@ func valuesFor(kind Kind, targets Targets) (map[string]string, error) {
 			"org.gnome.system.proxy.https port":   httpListener.port,
 			"org.gnome.system.proxy.socks host":   gvariantString(socksListener.host),
 			"org.gnome.system.proxy.socks port":   socksListener.port,
-			"org.gnome.system.proxy ignore-hosts": gvariantStringList(NoProxy),
+			"org.gnome.system.proxy ignore-hosts": noProxyValueFor(KindGNOME, targets.noProxy()),
 			"org.gnome.system.proxy mode":         gvariantString("manual"),
 		}, nil
 	case KindKDE:
@@ -156,7 +174,7 @@ func valuesFor(kind Kind, targets Targets) (map[string]string, error) {
 			"kioslaverc:Proxy Settings/httpProxy":         kdeProxyURL("http", httpListener),
 			"kioslaverc:Proxy Settings/httpsProxy":        kdeProxyURL("http", httpListener),
 			"kioslaverc:Proxy Settings/socksProxy":        kdeProxyURL("socks", socksListener),
-			"kioslaverc:Proxy Settings/NoProxyFor":        NoProxy,
+			"kioslaverc:Proxy Settings/NoProxyFor":        targets.noProxy(),
 			"kioslaverc:Proxy Settings/ProxyType":         "1",
 		}, nil
 	default:

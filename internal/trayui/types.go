@@ -54,6 +54,7 @@ type Snapshot struct {
 	EngineDetail string // a safe kind such as "timeout" or "unavailable"
 	Status       Status
 	Rules        []Rule
+	Bypass       []Rule
 	Pool         PoolView
 	Proposals    []Proposal
 	Desktop      DesktopView
@@ -154,8 +155,9 @@ type PoolCounts struct {
 	Invalid     int
 }
 
-// Rule is one approved rule rendered by the menu. Operand is host, addr or
-// prefix; Details keeps the added time and a sanitized note.
+// Rule is one destination entry rendered by the menu; the same shape renders
+// approved rules and direct-bypass entries. Operand is host, addr or prefix;
+// Details keeps the added time and a sanitized note.
 type Rule struct {
 	ID      contract.RuleID
 	Kind    contract.RuleKind
@@ -428,8 +430,16 @@ func tunWarningsFromStatus(warnings []string) []contract.TunWarning {
 }
 
 func rulesFromData(d control.RulesListData) []Rule {
-	out := make([]Rule, 0, len(d.Rules))
-	for _, r := range d.Rules {
+	return ruleViewsFromData(d.Rules)
+}
+
+func bypassFromData(d control.BypassListData) []Rule {
+	return ruleViewsFromData(d.Bypass)
+}
+
+func ruleViewsFromData(views []control.RuleView) []Rule {
+	out := make([]Rule, 0, len(views))
+	for _, r := range views {
 		out = append(out, Rule{
 			ID:      r.ID,
 			Kind:    r.Kind,
@@ -439,9 +449,9 @@ func rulesFromData(d control.RulesListData) []Rule {
 			AddedAt: r.AddedAt,
 		})
 	}
-	// The service already returns approved rules newest first, so the menu
-	// preserves that order instead of reversing it a second time
-	// (docs/contracts.md §7.3).
+	// The service already returns entries newest first, so the menu preserves
+	// that order instead of reversing it a second time (docs/contracts.md
+	// §7.3).
 	return out
 }
 

@@ -120,10 +120,10 @@ func TestRenderedActionSurfaceIsComplete(t *testing.T) {
 				if terminals != 0 {
 					t.Fatalf("loading menu offers %d terminal entries", terminals)
 				}
-			} else if terminals != 3 {
-				t.Fatalf("terminal entries = %d, want Advanced/Rules/Pool", terminals)
+			} else if terminals != 4 {
+				t.Fatalf("terminal entries = %d, want Advanced/Rules/Bypass/Pool", terminals)
 			}
-			for _, key := range []string{"advanced.terminal", "rules.add.terminal", "pool.import.terminal"} {
+			for _, key := range []string{"advanced.terminal", "rules.add.terminal", "bypass.add.terminal", "pool.import.terminal"} {
 				if view.Engine == EngineLoading {
 					break
 				}

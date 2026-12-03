@@ -334,7 +334,7 @@ func ruleInputNotice(input string) string {
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
-		return "the URL port was removed: an approved rule covers every port"
+		return "the URL port was removed: the destination entry covers every port"
 	default:
 		return ""
 	}

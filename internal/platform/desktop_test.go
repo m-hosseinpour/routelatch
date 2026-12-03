@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -1745,5 +1746,73 @@ func TestKDEClearDisablesOnlyProxyTypeAndKeepsTheRestorePoint(t *testing.T) {
 	if restored.State.Applied || f.values["ProxyType"] != "0" ||
 		f.values["httpProxy"] != "http://old-proxy 3128" {
 		t.Fatalf("KDE restore after clear = %#v values=%#v", restored.State, f.values)
+	}
+}
+
+func TestDesktopUpdateNoProxyRefreshesOnlyIgnoreHosts(t *testing.T) {
+	f := gnomeSystem()
+	state := applyGNOME(t, f)
+	previous := append([]contract.DesktopKey(nil), state.Keys...)
+	noProxy := NoProxyFor([]contract.Rule{{
+		ID: "b-suffix", Kind: contract.RuleDomainSuffix, Host: "direct.example",
+	}})
+
+	next, changed, modified, err := newAdapter(f).UpdateNoProxy(context.Background(), state, noProxy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || modified {
+		t.Fatalf("UpdateNoProxy changed=%t modified=%t", changed, modified)
+	}
+	if want := noProxyValueFor(KindGNOME, noProxy); next.Keys[6].Applied != want {
+		t.Fatalf("ignore-hosts marker = %q, want %q", next.Keys[6].Applied, want)
+	}
+	if !strings.Contains(f.values["org.gnome.system.proxy ignore-hosts"], "direct.example") {
+		t.Fatalf("desktop ignore-hosts = %q", f.values["org.gnome.system.proxy ignore-hosts"])
+	}
+	if prev, now := previous[6], next.Keys[6]; prev.Previous != now.Previous {
+		t.Fatalf("restore point changed from %q to %q", prev.Previous, now.Previous)
+	}
+	if _, again, modified, err := newAdapter(f).UpdateNoProxy(context.Background(), next, noProxy, nil); err != nil || again || modified {
+		t.Fatalf("second update changed=%v err=%v", again, err)
+	}
+}
+
+func TestDesktopApplyRefreshesNoProxyAfterBypassChange(t *testing.T) {
+	f := gnomeSystem()
+	first := applyGNOME(t, f)
+	noProxy := NoProxyFor([]contract.Rule{{
+		ID: "b-ip", Kind: contract.RuleIP, Addr: netip.MustParseAddr("203.0.113.8"),
+	}})
+	targets := testTargets
+	targets.NoProxy = noProxy
+	second, err := newAdapter(f).Apply(context.Background(), ApplyOptions{
+		Kind: KindGNOME, Targets: targets, Previous: first,
+	})
+	if err != nil {
+		t.Fatalf("Apply after bypass change: %v", err)
+	}
+	if want := noProxyValueFor(KindGNOME, noProxy); second.Keys[6].Applied != want {
+		t.Fatalf("Apply did not refresh ignore-hosts: %+v, want %q", second.Keys[6], want)
+	}
+	if !strings.Contains(f.values["org.gnome.system.proxy ignore-hosts"], "203.0.113.8") {
+		t.Fatalf("desktop ignore-hosts = %q", f.values["org.gnome.system.proxy ignore-hosts"])
+	}
+}
+
+func TestDesktopUpdateNoProxyLeavesUserEditAlone(t *testing.T) {
+	f := gnomeSystem()
+	state := applyGNOME(t, f)
+	const key = "org.gnome.system.proxy ignore-hosts"
+	f.values[key] = "['user.example']"
+	next, changed, modified, err := newAdapter(f).UpdateNoProxy(context.Background(), state, NoProxy+",direct.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || !modified {
+		t.Fatalf("UpdateNoProxy changed=%t modified=%t, want a user-modified no-op", changed, modified)
+	}
+	if f.values[key] != "['user.example']" || next.Keys[6].Applied != state.Keys[6].Applied {
+		t.Fatalf("user edit or marker changed: value=%q marker=%q", f.values[key], next.Keys[6].Applied)
 	}
 }

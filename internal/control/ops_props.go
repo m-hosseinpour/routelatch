@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -403,7 +404,10 @@ func (s *Service) desktopApply(ctx context.Context) (DesktopData, error) {
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()
 	snap := s.Snapshot()
-	targets := platform.Targets{HTTPListen: s.httpAddr, SOCKSListen: s.socksAddr}
+	targets := platform.Targets{
+		HTTPListen: s.httpAddr, SOCKSListen: s.socksAddr,
+		NoProxy: platform.NoProxyFor(snap.State.Bypass),
+	}
 	adapter := s.desktopAdapterFor(serviceHealth{s: s})
 	state, err := adapter.Apply(ctx, platform.ApplyOptions{
 		Kind: kind, Targets: targets, Previous: snap.State.Desktop, InstanceID: randomID("d-"),
@@ -543,6 +547,7 @@ type RestoreData struct {
 	Mode          contract.Mode          `json:"mode"`
 	PolicyVersion contract.PolicyVersion `json:"policy_version"`
 	Closed        int                    `json:"closed"`
+	Notice        string                 `json:"notice,omitempty"`
 }
 
 func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) {
@@ -563,7 +568,8 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 		return RestoreData{}, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "store.restore", Message: "backup has an unknown routing mode; nothing was changed"}
 	}
 	if _, perr := routing.NewPolicy(backupState.PolicyVersion, routing.Config{
-		Mode: backupState.Mode, Rules: backupState.Rules, SelfPorts: selfPorts(s.Snapshot().Config),
+		Mode: backupState.Mode, Rules: backupState.Rules, Bypass: backupState.Bypass,
+		SelfPorts: selfPorts(s.Snapshot().Config),
 	}); perr != nil {
 		return RestoreData{}, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "store.restore", Message: "backup contains an invalid routing policy; nothing was changed", Err: perr}
 	}
@@ -592,6 +598,7 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 			return RestoreData{}, err
 		}
 	}
+	desktopNotice := s.restoreDesktopNoProxyLocked(ctx, &after, before.State.Desktop)
 	if err := s.reconcileExits(ctx, before, after); err != nil {
 		return RestoreData{}, err
 	}
@@ -602,7 +609,10 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 	s.commitSnapshotLocked(after, nextPolicy)
 	if after.State.Mode == contract.ModeStopped {
 		if wasStopped {
-			return RestoreData{Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion()}, nil
+			return RestoreData{
+				Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(),
+				Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+			}, nil
 		}
 		report, err := s.sweep(ctx, contract.CloseStop, nextPolicy.PolicyVersion(), nil)
 		if err != nil {
@@ -624,7 +634,10 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 		s.listenersOpen = false
 		s.stopped = true
 		s.stoppedByThisProcess = true
-		return RestoreData{Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed}, nil
+		return RestoreData{
+			Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed,
+			Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+		}, nil
 	}
 	if wasStopped {
 		// A fresh process that started in stopped mode has not opened the
@@ -644,13 +657,55 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 			}
 			return RestoreData{}, err
 		}
-		return RestoreData{Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion()}, nil
+		return RestoreData{
+			Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(),
+			Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+		}, nil
 	}
 	report, err := s.sweep(ctx, contract.CloseShutdown, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
 	if err != nil {
 		return RestoreData{Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed}, err
 	}
-	return RestoreData{Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed}, nil
+	return RestoreData{
+		Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed,
+		Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+	}, nil
+}
+
+// restoreDesktopNoProxyLocked repairs the live desktop ignore-hosts using the
+// marker that owned it before the restore, then keeps that live marker in the
+// restored state. A backup marker is history from the backup, not proof of the
+// desktop this process is running on; adopting it would make a later refresh
+// mistake the live RouteLatch value for a user edit.
+func (s *Service) restoreDesktopNoProxyLocked(ctx context.Context, after *contract.Snapshot, owner contract.DesktopProxyState) string {
+	if !owner.Applied && len(owner.Keys) == 0 {
+		return ""
+	}
+	chosen := owner
+	notice := ""
+	if owner.Applied && !owner.Cleared {
+		next, changed, refreshNotice := s.refreshDesktopNoProxyOwnerPubHeldLocked(ctx, owner, platform.NoProxyFor(after.State.Bypass))
+		notice = refreshNotice
+		if changed {
+			chosen = next
+		}
+	}
+	if reflect.DeepEqual(after.State.Desktop, chosen) {
+		return notice
+	}
+	updated, err := s.store.Mutate(ctx, func(st *contract.State) error {
+		st.Desktop = chosen
+		return nil
+	})
+	if err != nil {
+		// Keep the published snapshot at least consistent with the marker the
+		// UpdateNoProxy save callback already wrote.
+		after.State.Desktop = chosen
+		s.logger.Logf(levelWarning, "restore.desktop_marker", "%v", err)
+		return joinNotices(notice, "the restored desktop proxy marker could not be saved; run 'routelatch desktop proxy status'")
+	}
+	*after = updated
+	return notice
 }
 
 func randomID(prefix string) string {

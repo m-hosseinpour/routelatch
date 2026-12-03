@@ -552,3 +552,87 @@ func TestConcurrentDecisionsAreStable(t *testing.T) {
 		t.Fatalf("concurrent decision for %q differed or failed", raw)
 	}
 }
+
+func bypassPolicy(t *testing.T, mode contract.Mode) *Policy {
+	t.Helper()
+	p, err := NewPolicy(7, Config{
+		Mode: mode,
+		Rules: []contract.Rule{
+			ruleWithID(t, contract.RuleDomainSuffix, "example.com", "r-approved"),
+		},
+		Bypass: []contract.Rule{
+			ruleWithID(t, contract.RuleDomain, "api.example.com", "b-exact"),
+			ruleWithID(t, contract.RuleDomainSuffix, "direct.example.net", "b-suffix"),
+			ruleWithID(t, contract.RuleIP, "203.0.113.8", "b-ip"),
+			ruleWithID(t, contract.RuleCIDR, "198.51.100.0/24", "b-cidr"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("test setup: NewPolicy: %v", err)
+	}
+	return p
+}
+
+func TestBypassWinsOverApprovedInEveryMode(t *testing.T) {
+	cases := []struct {
+		mode  contract.Mode
+		raw   string
+		route contract.Route
+	}{
+		{contract.ModeTargeted, "api.example.com:443", contract.RouteDirect},
+		{contract.ModeTargeted, "other.example.com:443", contract.RoutePool},
+		{contract.ModeProxyAll, "api.example.com:443", contract.RouteDirect},
+		{contract.ModeProxyAll, "other.example.com:443", contract.RoutePool},
+		{contract.ModeDirectAll, "api.example.com:443", contract.RouteDirect},
+		{contract.ModeStopped, "api.example.com:443", contract.RouteRefuse},
+		{contract.ModeTargeted, "sub.direct.example.net:443", contract.RouteDirect},
+		{contract.ModeProxyAll, "sub.direct.example.net:443", contract.RouteDirect},
+		{contract.ModeTargeted, "203.0.113.8:443", contract.RouteDirect},
+		{contract.ModeProxyAll, "198.51.100.9:443", contract.RouteDirect},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.mode)+"/"+tc.raw, func(t *testing.T) {
+			policy := bypassPolicy(t, tc.mode)
+			decision, err := policy.Decide(context.Background(), mustNormalize(t, tc.raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decision.Route != tc.route {
+				t.Fatalf("route = %s, want %s (class %s reason %s)", decision.Route, tc.route, decision.Class, decision.Reason)
+			}
+			if tc.route == contract.RouteDirect && (decision.Class != contract.ClassBypass || decision.Reason != contract.ReasonBypassRule) {
+				t.Fatalf("bypass class/reason mismatch: %+v", decision)
+			}
+		})
+	}
+}
+
+func TestBypassRequiresDistinctIDsAndBumpsPolicyVersion(t *testing.T) {
+	base := bypassPolicy(t, contract.ModeTargeted)
+	duplicate := []contract.Rule{
+		ruleWithID(t, contract.RuleDomain, "a.example", "b-dup"),
+		ruleWithID(t, contract.RuleDomain, "b.example", "b-dup"),
+	}
+	if _, err := NewPolicy(1, Config{Mode: contract.ModeTargeted, Bypass: duplicate}); err == nil {
+		t.Fatal("duplicate bypass id was accepted")
+	}
+
+	next, err := base.Rebuild(Config{
+		Mode: contract.ModeTargeted,
+		Rules: []contract.Rule{
+			ruleWithID(t, contract.RuleDomainSuffix, "example.com", "r-approved"),
+		},
+		Bypass: []contract.Rule{
+			ruleWithID(t, contract.RuleDomain, "api.example.com", "b-exact"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.PolicyVersion() != base.PolicyVersion()+1 {
+		t.Fatalf("policy version = %d, want %d", next.PolicyVersion(), base.PolicyVersion()+1)
+	}
+	if got := len(next.Bypass()); got != 1 {
+		t.Fatalf("bypass entries = %d, want 1", got)
+	}
+}

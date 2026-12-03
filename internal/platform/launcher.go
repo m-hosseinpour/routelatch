@@ -100,8 +100,9 @@ func verifyServiceHealth(ctx context.Context, checker HealthChecker, expected Ta
 
 // BuildProxyEnvironment replaces every inherited proxy variable, preserves all
 // unrelated entries byte-for-byte, and sets both spellings of the four proxy
-// variables. NO_PROXY becomes the fixed local/LAN list; an inherited entry for
-// an approved destination is dropped rather than passed through.
+// variables. NO_PROXY becomes the fixed local/LAN list plus the safe bypass
+// entries from targets.NoProxy; an inherited entry for an approved destination
+// is dropped rather than passed through.
 func BuildProxyEnvironment(inherited []string, targets Targets) ([]string, error) {
 	httpListener, err := targets.http()
 	if err != nil {
@@ -112,6 +113,7 @@ func BuildProxyEnvironment(inherited []string, targets Targets) ([]string, error
 	}
 
 	proxyURL := "http://" + httpListener.hostPort()
+	noProxy := targets.noProxy()
 	// ALL_PROXY uses the HTTP listener because its CONNECT path handles any
 	// TCP destination. It is not a SOCKS URL and it does not name a fallback.
 	env := make([]string, 0, len(inherited)+8)
@@ -129,11 +131,11 @@ func BuildProxyEnvironment(inherited []string, targets Targets) ([]string, error
 		EnvHTTPProxy+"="+proxyURL,
 		EnvHTTPSProxy+"="+proxyURL,
 		EnvALLProxy+"="+proxyURL,
-		EnvNoProxy+"="+NoProxy,
+		EnvNoProxy+"="+noProxy,
 		"http_proxy="+proxyURL,
 		"https_proxy="+proxyURL,
 		"all_proxy="+proxyURL,
-		"no_proxy="+NoProxy,
+		"no_proxy="+noProxy,
 	)
 	return env, nil
 }

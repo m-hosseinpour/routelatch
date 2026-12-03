@@ -302,3 +302,17 @@ func TestTunAndModeBudgetsCoverTheFullOperation(t *testing.T) {
 		}
 	}
 }
+
+// TestBypassBudgetsCoverSurfaceRefresh keeps a committed bypass change from being
+// reported as a timeout while its desktop/env/npm refresh runs.
+func TestBypassBudgetsCoverSurfaceRefresh(t *testing.T) {
+	for _, op := range []string{OpBypassAdd, OpBypassRemove} {
+		req := Request{Op: op}
+		if got := requestTimeout(req); got != 30*time.Second {
+			t.Errorf("server budget for %s = %v, want 30s", op, got)
+		}
+		if got := requestClientTimeout(req); got != 30*time.Second {
+			t.Errorf("client budget for %s = %v, want 30s", op, got)
+		}
+	}
+}

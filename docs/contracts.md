@@ -153,15 +153,18 @@ loopback یا آدرس دیگری تبدیل نمی‌شوند، تا ورودی
 
 ### ۱.۴ کلاس مقصد و ترتیب اولویت
 
-`ClassSelf > ClassLocal > ClassLAN > ClassApproved > ClassOther`. کلاس **قبل** از
-تطبیق قانون محاسبه می‌شود و قانون کاربر هیچ‌گاه کلاس محلی را بازنویسی نمی‌کند.
+`ClassSelf > ClassLocal > ClassLAN > ClassBypass > ClassApproved > ClassOther`.
+Self/Local/LAN **قبل** از تطبیق قانون محاسبه می‌شوند و هیچ قانون یا bypassی آن‌ها
+را بازنویسی نمی‌کند. Bypass پیش از Approved بررسی می‌شود و برنده است، حتی اگر
+قانون تأییدشده دقیق‌تر باشد (D64).
 
 | کلاس | تعریف | نتیجه در همهٔ حالت‌های دارای listener |
 | --- | --- | --- |
 | Self | IP loopback یا نام `.localhost` با پورت یکی از listenerهای خودمان | refuse (`policy_denied`)؛ جلوگیری از loop |
 | Local | `127/8`، `::1`، `169.254/16`، `fe80::/10`، multicast، broadcast، `localhost`/`*.localhost` | direct |
 | LAN | `10/8`، `172.16/12`، `192.168/16`، `100.64/10`، ULA `fc00::/7`، سایر unicast غیرعمومی، نام تک‌برچسبی | direct |
-| Approved | مقصد عمومی که قانونی را match می‌کند | طبق ماتریس §۲.۵ |
+| Bypass | مقصد عمومی که در فهرست `bypass` match می‌کند | direct (`Reason=bypass_rule`) در targeted و all-proxy؛ در all-direct نیز direct؛ در stopped refuse |
+| Approved | مقصد عمومی که قانونی را match می‌کند و bypass نیست | طبق ماتریس §۲.۵ |
 | Other | سایر مقصدهای عمومی | طبق ماتریس §۲.۵ |
 
 `0.0.0.0` و `::` به‌عنوان مقصد **invalid** هستند، نه Local: در بسیاری از سیستم‌ها
@@ -193,7 +196,11 @@ loopback/LAN در بقیهٔ موارد مجاز است، چون همان رفت
 - `RuleIP`: `dst.Kind == DestIP && dst.Addr == rule.Addr` (پس از unmap).
 - `RuleCIDR`: `dst.Kind == DestIP && rule.Prefix.Contains(dst.Addr)`.
 - hostname هرگز با قانون IP/CIDR مطابقت داده نمی‌شود، چون RouteLatch آن را resolve
-  نمی‌کند. reverse DNS و IP مشترک CDN اثبات دامنه نیستند.
+  نمی‌کند. reverse DNS و IP مشترک CDN اثبات دامنه نیستند. همین چهار شکل و همین
+  تطبیق برای entryهای `bypass` هم استفاده می‌شود.
+- اگر هم bypass و هم قانون تأییدشده match کنند، bypass برنده است و `RuleID` در
+  Decision خالی می‌ماند؛ `Reason=bypass_rule` و `Class=bypass` گزارش می‌شوند.
+  specificity فقط داخل هر فهرست تعیین می‌کند کدام entry گزارش شود.
 
 ### ۱.۶ جدول ورودی‌های مرزی
 
@@ -424,12 +431,18 @@ probeی شود که engine آن را رد کند (D57).
 | ۱۳ | همه مستقیم | بقیه | هر | direct | مستقیم؛ pool هیچ اثری ندارد و probe خودکار خاموش است |
 | ۱۴ | متوقف | — | — | no listener | listener بسته است و engine/workerها متوقف‌اند؛ management socket باقی می‌ماند (`status`/`rules list`/`pool list` پاسخ می‌دهند)، اما `env`/`exec` و `pool test` exit `3`؛ اتصال ترافیک در سطح OS رد می‌شود؛ تصمیم مسیری وجود ندارد و خروج از این حالت process جدید می‌خواهد |
 
+> **Bypass (D64):** `ClassBypass` در targeted و all-proxy همیشه `Route=direct` با
+> `Reason=bypass_rule` است، حتی اگر یک قانون Approved هم match کند؛ در all-direct
+> نیز direct است و در stopped refuse. هیچ dial pool، failover یا fallback مستقیمی
+> برای این سلول‌ها انجام نمی‌شود.
+>
 > **استثنای UDP (D43/D44):** برای UDP غیرDNS، در `udp_mode=on-block` ردیف‌های ۵
 > و ۱۱ (pool خالی) و هر شکست pool/exit/pin/payload **block/drop** می‌شوند؛ در
 > `on-fallback` همان‌ها به **direct fallback** تبدیل می‌شوند و در `off` UDP از
 > ابتدا direct است. TCP همان ردیف‌ها را بدون تغییر نگه می‌دارد. قطع کامل engine
 > در `on-block` برای UDP هم fail-closed است؛ در `on-fallback` TUN مسیر direct
-> را می‌گیرد.
+> را می‌گیرد. مقصد `bypass` پیش از این محدودیت‌ها direct می‌رود و fallback محسوب
+> نمی‌شود؛ UDP خام بدون هویت دامنه فقط با entryهای IP/CIDR مطابقت می‌کند.
 
 قاعدهٔ اضافی: انتخاب دستی خروجی (`pool select`) فقط سلول‌های pool را عوض می‌کند؛ اگر
 خروجی انتخاب‌شده خراب باشد خطا می‌دهد و به exit دیگری سوییچ نمی‌کند (بی‌صدا نیست).
@@ -446,10 +459,10 @@ probeی شود که engine آن را رد کند (D57).
 fail-closed اجازه نمی‌دهد؛ ردیف‌های ۵ و ۱۱ جدول بالا در نبود exit قابل استفاده همان
 خطای `pool_unavailable` را می‌دهند.
 
-### ۲.۶ تغییر حالت و قانون: چه چیزی بسته می‌شود
+### ۲.۶ تغییر حالت، قانون و bypass: چه چیزی بسته می‌شود
 
-هر تغییر mode/rule یک `PolicyVersion` جدید می‌سازد و registry باید پیش از اعلام موفقیت
-این sweep را کامل کند (D13):
+هر تغییر mode/rule/bypass یک `PolicyVersion` جدید می‌سازد و registry باید پیش از
+اعلام موفقیت این sweep را کامل کند (D13):
 
 | گذار | بسته می‌شود | نگه داشته می‌شود |
 | --- | --- | --- |
@@ -462,6 +475,8 @@ fail-closed اجازه نمی‌دهد؛ ردیف‌های ۵ و ۱۱ جدول �
 | افزودن قانون | اتصال‌های direct همان مقصد | بقیه |
 | حذف قانون | اتصال‌های pool همان مقصد | بقیه |
 | تبدیل kind قانون (`rules.set-kind`) | اتصال‌هایی که تصمیم مسیرشان با نوع جدید عوض می‌شود (exact→suffix: اتصال‌های direct زیردامنه‌ها؛ suffix→exact: اتصال‌های pool زیردامنه‌ها) | اتصال‌هایی که مسیرشان یکسان می‌ماند (exact→suffix: pool خود میزبان؛ suffix→exact: direct خود میزبان) |
+| افزودن entry به bypass | اتصال‌های pool همان مقصد (و dialهای معلق آن‌ها) | Local/LAN، Self-refused و مقصدهای دیگر |
+| حذف entry از bypass | اتصال‌های direct همان مقصد | Local/LAN و مقصدهایی که همچنان bypass/Other هستند |
 | حذف/unsupported رکورد خروجی | اتصال‌های همان exit | اتصال‌های exitهای دیگر |
 | rotate/rerank عادی | هیچ (اتصال زنده drain می‌شود) | همه |
 
@@ -747,6 +762,7 @@ listenerهای ترافیک احراز هویت ندارند و هیچ‌گاه 
   "mode": "targeted",
   "selected_exit": "",
   "rules": [{ "id": "r-...", "kind": "domain_suffix", "host": "example.com", "origin": "user", "added_at": "..." }],
+  "bypass": [{ "id": "b-...", "kind": "domain_suffix", "host": "direct.example.net", "origin": "user", "added_at": "..." }],
   "sources": [{ "id": "s-...", "kind": "subscription", "label": "...", "order": 0, "refreshed_at": "..." }],
   "records": [{ "id": "x-...", "dedupe_key": "sha256:...", "source_ids": ["s-..."], "protocol": "vless", "server": "...", "port": 443, "transport": "xhttp", "security": "tls", "status": "unknown" }],
   "health": [{ "exit": "x-...", "status": "healthy", "ewma_latency_ms": 210, "samples": 4 }],
@@ -770,6 +786,12 @@ drift نشان می‌دهد ولی `applied_at` را پاک نمی‌کند (ت
 `rules` جدیدترین‌اول است: قانون تازه‌اضافه‌شده اندیس ۰ می‌گیرد و حذف ترتیب نسبی
 بقیه را حفظ می‌کند. این ترتیب بخشی از قرارداد ذخیره است، ولی `Match` مستقل از آن
 است (§۱.۵، §۷.۳)؛ CLI و tray همان ترتیب را بدون معکوس‌سازی نمایش می‌دهند.
+`bypass` (D64) یک افزودهٔ سازگار به schema ۲ است: یک فهرست مستقل با همان شکل
+`Rule`، همان انواع و همان ترتیب جدیدترین‌اول. فایل قدیمی بدون کلید به فهرست خالی
+decode می‌شود و `schema_version` را بالا نمی‌برد. هر نوشتن state، `bypass: []` را
+هم emit می‌کند؛ ولی canonical form یک backup قدیمی که کلید را ندارد، کلید را حذف
+می‌کند تا checksum قبلی همچنان معتبر بماند. هر تغییر این فهرست یک تغییر policy
+است و باید `policy_version` را بالا ببرد.
 
 `health` می‌تواند `transport_latency_ms` و `transport_success_at` را نیز داشته باشد
 (§۶.۲)؛ این دو فقط شاهد endpoint و مبنای نمایش تأخیر/گروه Reachableاند، نه ادعای
@@ -796,8 +818,8 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
 
 1. `flock(LOCK_EX|LOCK_NB)` روی فایل lock؛ شکست → `state_locked`.
 2. خواندن، مهاجرت schema در حافظه، اجرای callback روی کپی.
-3. اگر mode/rules/انتخاب دستی عوض شده و `policy_version` بزرگ نشده → خطا (بدون
-   نوشتن). مقایسهٔ rules شامل ترتیب هم هست: تغییر فقط-ترتیبی هم باید
+3. اگر mode/rules/bypass/انتخاب دستی عوض شده و `policy_version` بزرگ نشده → خطا
+   (بدون نوشتن). مقایسهٔ rules/bypass شامل ترتیب هم هست: تغییر فقط-ترتیبی هم باید
    `policy_version` را بالا ببرد، هرچند تصمیم مسیریابی به ترتیب وابسته نیست.
 4. نوشتن `state.json.tmp-<pid>` با `O_CREATE|O_EXCL`، مجوز `0600`.
 5. `f.Sync()`، `f.Close()`.
@@ -833,9 +855,24 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   است. بنابراین backup ساخته‌شده با build قدیمی (v1) پس از ارتقا هم معتبر می‌ماند؛
   هنگام restore، checksum با شکل ثبت‌شده در payload بررسی و سپس state با
   `migrateState` به نسخهٔ فعلی مهاجرت می‌شود (از جمله معکوس‌کردن یک‌بارهٔ rules
-  برای v1). `restore` schema، checksum و اینکه مسیر داخل پوشهٔ backup بماند
-  (بدون `..`) را بررسی می‌کند؛ سپس از فایل فعلی backup می‌گیرد و جایگزین می‌کند.
-  backup ناقص یا دستکاری‌شده رد می‌شود.
+  برای v1). backup پیش از D64 کلید `bypass` ندارد؛ canonical form آن هم کلید را
+  حذف می‌کند تا checksum قبلی معتبر بماند. `restore` schema، checksum و اینکه
+  مسیر داخل پوشهٔ backup بماند (بدون `..`) را بررسی می‌کند؛ سپس از فایل فعلی
+  backup می‌گیرد و جایگزین می‌کند. backup ناقص یا دستکاری‌شده رد می‌شود.
+  restore آنلاین، desktop `ignore-hosts`/`NoProxyFor` و managed env را از
+  `bypass` بازیابی‌شده تازه می‌کند و شکست را در `notice` برمی‌گرداند. اگر desktop
+  proxy همین حالا applied باشد، refresh با **marker زندهٔ قبل از restore** انجام
+  می‌شود و همان marker/restore point در state می‌ماند؛ marker دسکتاپِ داخل backup
+  (که ممکن است از ماشین/محیط دیگری باشد) جای مالکیت زنده را نمی‌گیرد. env در
+  **هر دو جهت** reconcile می‌شود: اگر state بازیابی‌شده `on`/`auto` فعال بخواهد
+  apply می‌شود، و اگر `off`/`auto` بدون desktop بخواهد یا سرویس stopped باشد،
+  فایل‌هایی که snapshot قبل از restore اثبات می‌کند applied بوده‌اند revert
+  می‌شوند (حتی اگر `applied_at` بکاپ صفر باشد). اثبات مالکیت فقط
+  `applied_at` همان instance قبل از restore است؛ وجود فایل‌های managed در
+  `Inspect` مشترک مالکیت این data-dir را ثابت نمی‌کند (دو instance با
+  HOME مشترک). اگر timestamp از دست رفته باشد، فایل‌ها دست‌نخورده می‌مانند و
+  notice داده می‌شود. restore آفلاین refresh انجام نمی‌دهد و notice صریح
+  می‌دهد. اگر desktop قبلی applied نبوده باشد، هیچ تنظیم دسکتاپی دست نمی‌خورد.
 - backup ساخته‌شده با build قدیمی‌تر ممکن است در payload خود تاریخچهٔ پیشنهاد داشته
   باشد؛ checksum آن با همان شکل قدیمی بررسی می‌شود، اما پیشنهادها و شواهد در restore
   نادیده گرفته می‌شوند و وارد state زنده نمی‌شوند (D21). backupهای جدید هیچ فیلد
@@ -862,7 +899,7 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   probe داخلی ۸ دقیقه دارند تا پیش از deadline سوکت متوقف شوند و نتیجهٔ partial را
   با context معتبر commit کنند؛ هر `pool.scan` یک batch حداکثر ۱۰۰ exit هم دارد)،
   `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint`/`pool remove-source` ۶۰s، و
-  `desktop set|restore|clear`/`backup`/`restore`/`env set` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
+  `desktop set|restore|clear`/`backup`/`restore`/`env set`/`bypass add|remove` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
   deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
   deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. probeی که بودجهٔ batch
   `pool test` آن را قطع کند `canceled` و بدون شاهد سلامت ثبت می‌شود و exit را cooling
@@ -902,7 +939,10 @@ restore **کلید‌به‌کلید** است: `DesktopProxyState.Keys` برای
 desktop را مستقیم نمی‌کند؛ `doctor` و `desktop restore` آفلاین در دسترس‌اند.
 
 `set` وقتی marker `applied` و تمام کلیدها هنوز همان مقدار ثبت‌شده را دارند، no-op است
-و marker را عوض نمی‌کند. اگر کاربر بعد از apply کلیدی را دستی تغییر داده باشد، اجرای
+و marker را عوض نمی‌کند. استثنای D64: اگر فقط `ignore-hosts`/`NoProxyFor` با فهرست
+بی‌خطر `bypass` فعلی فرق کند (و کاربر آن را دست‌کاری نکرده باشد)، `set` فقط همان
+کلید را تازه می‌کند؛ listenerها و `Previous` اصلی دست‌نخورده می‌مانند. اگر کاربر بعد
+از apply کلیدی را دستی تغییر داده باشد، اجرای
 صریح `desktop proxy set` مجوز بازپس‌گیری مالکیت است: فقط کلیدهایی که کاربر تغییر داده
 به‌عنوان `Previous` نقطهٔ restore تازه می‌شوند و بقیهٔ کلیدها `Previous` اصلی خود را حفظ
 می‌کنند؛ وگرنه restore هیچ مقداری برای برگرداندن آن کلیدها نداشت. marker جدید قبل از نوشتن
@@ -994,6 +1034,17 @@ authentication دست‌نخورده‌اند.
   وضعیت خودشان را در `files` دارند و `system` جدا گزارش می‌شود. `applied_at` زمان
   آخرین apply موفق پایه است و مستقل از inspection؛ حذف دستی فایل‌ها آن را پاک
   نمی‌کند.
+- `NO_PROXY` یک مقدار ثابت نیست (D64): فهرست local/LAN همیشه می‌ماند و
+  `domain_suffix`/IP/CIDRهای bypass به آن اضافه می‌شوند. یک domain دقیق عمداً
+  اضافه نمی‌شود چون NO_PROXY مفهوم exact-host ندارد و کلاینت‌ها آن را suffix
+  می‌فهمند؛ آن entry فقط در router اعمال می‌شود. `NO_PROXY` ارث‌رسیده همچنان دور
+  ریخته می‌شود. تغییر bypass، اگر env mode واقعاً فعال باشد، همان reconcile را
+  اجرا می‌کند؛ npm `noproxy` و desktop `ignore-hosts`/`NoProxyFor` هم به‌صورت
+  best-effort تازه می‌شوند و مقدار دست‌کاری‌شدهٔ کاربر overwrite نمی‌شود؛ در این
+  حالت پاسخ bypass یک `notice` می‌دهد که آن setting دست‌نخورده مانده و مسیر
+  router همچنان bypass را اعمال می‌کند. Git/pip
+  از همان env و APT/DNF5 از helper/محیط استفاده می‌کنند؛ helper ممتاز شکل درخواست
+  جدیدی نمی‌گیرد.
 - `desktop_applied` همان `desktop.applied && !desktop.cleared` سرویس است؛ `auto`
   از همین مقدار پیروی می‌کند.
 - `files` همیشه دو فایل کامل، چهار نامزد rc و چهار ورودی ابزار کاربر را (حتی وقتی
@@ -1739,6 +1790,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
 | `rules set-kind <id> <exact\|suffix>` | `rule{...}, normalized, closed` | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
+| `bypass list` | `bypass[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست bypass» |
+| `bypass add <input>` | `bypass{...}, normalized, notice?` | 0، 2، 3، 6، 7، 8 | «افزودن bypass» |
+| `bypass remove <id>` | `removed, closed, notice?` | 0، 3، 5، 6، 8 | «حذف bypass» |
 | `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{exit,status,last_success_at,last_egress_success_at,last_failure_at,consecutive_failures,ewma_latency_ms,samples,egress_check_failures,transport_latency_ms,transport_success_at,cooldown_until,last_failure_kind}}], counts, truncated` | 0، 3 | «pool» |
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
 | `pool sources` | `sources[{id,kind,label,ok,records,refreshed_at,error,last_error_at}]`؛ بدون `origin` | 0، 3 | — |
@@ -1754,13 +1808,13 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared`؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
-| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY` | 0، 3، 7 | «اجرای برنامه» |
+| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY`؛ `NO_PROXY` شامل local/LAN و entryهای بی‌خطر bypass است | 0، 3، 7 | «اجرای برنامه» |
 | `env status\|on\|off\|auto` | `mode, follow_desktop, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], system{installed,applied,files[],notice}, keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
 | `env system setup\|uninstall` (sudo، CLI-only؛ `--proxy URL`) | `unit, socket_unit, config, binary, tmpfiles, allowed_uid, proxy?, changed, managed, removed?, notice?` | 0، 1، 2، 6، 7، 9 | — |
 | `exec -- <cmd>` | child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
 | `desktop proxy status\|set\|restore` | `environment, supported, applied, cleared, previous_set, conflict` | 0، 1، 3، 6، 7، 8، 10، 12 | «پروکسی دسکتاپ» |
 | `desktop entry install\|status\|remove` | `path, present, managed, exec` | 0، 1، 2، 6 | — |
-| `backup` / `restore <ref>` | `ref{path,schema_version,created_at}` | 0، 3، 6، 10 | «پشتیبان» |
+| `backup` / `restore <ref>` | `ref{path,schema_version,created_at}` / `mode,policy_version,closed,notice?`؛ restore آنلاین NO_PROXY/desktop را از state بازیابی‌شده تازه می‌کند و restore آفلاین notice می‌دهد | 0، 3، 6، 8، 10 | «پشتیبان» |
 | `menu` | — | 0، 2، 3 | خودش |
 
 `config path` علاوه بر `config`، `state` و `socket`، کلید افزودهٔ `log` را هم
@@ -1772,6 +1826,13 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 `engine_record_rejected`)؛ v1 هیچ فرمان حذف آفلاین ندارد. حذف خود منبع (نه فقط
 رکورد) از D59 با `pool remove-source` است؛ بدون `--purge-records` این فرمان فقط
 منبعی را حذف می‌کند که رکوردهایش دست‌کم یک منبع دیگر دارند.
+
+`bypass` همان شکل `Rule` و همان normalization را دارد، ولی فهرست مستقل است:
+`bypass add` entry تازه را prepend می‌کند، `bypass remove` ترتیب بقیه را حفظ می‌کند و
+هیچ‌کدام proposal نمی‌سازند. یک domain دقیق در NO_PROXY نوشته نمی‌شود (کلاینت آن را
+suffix می‌فهمد)؛ suffix/IP/CIDR نوشته می‌شوند و فایل‌های env/desktop/npm به‌صورت
+best-effort تازه می‌شوند. در پاسخ `bypass add`/`remove`، فیلد `notice` این محدودیت و
+هر شکست refresh را صادقانه گزارش می‌کند.
 
 `rules list` همان ترتیب ذخیره‌شدهٔ جدیدترین‌اول را برمی‌گرداند؛ `rules add` قانون
 تازه را prepend می‌کند و `rules remove` ترتیب نسبی بقیه را حفظ می‌کند (D38).
@@ -1931,7 +1992,8 @@ restore ناامن)، `7` پلتفرم/ویژگی خارج v1، `8` timeout، `9
 **منوی تعاملی ترمینال (۲۰۲۶-۱۲-۰۱، درخواست کاربر برای VPS).** منو دو سطح دارد:
 صفحهٔ اصلی `Status`، گروه‌ها و `Quit` را نشان می‌دهد و هر گروه صفحهٔ فرمان‌های
 خودش را با یک `← Back` دارد. گروه‌ها `Mode & runtime`، `Pool`، `Approved rules`،
-`Proposals`، `Diagnostics`، `Data & config` و (فقط با display) `Desktop` هستند.
+`Direct bypass`، `Proposals`، `Diagnostics`، `Data & config` و (فقط با display)
+`Desktop` هستند.
 گروه‌بندی فقط نمایشی است و هر ردیف همان `menuCommand` ثابت را صدا می‌زند.
 صفحهٔ اصلی یک خط وضعیت read-only از `status` دارد
 (`RouteLatch · targeted · ready · pool 2/5 usable · 3 conns · TUN on`)؛ اگر
@@ -1944,8 +2006,8 @@ restore ناامن)، `7` پلتفرم/ویژگی خارج v1، `8` timeout، `9
 چون huh ورودی فیلتر را جای عنوان می‌کشد، عنوان/action در خط description و
 کنار راهنمای کلیدها می‌ماند و راهنمای `/ filter` عمداً پنهان است. هر جا شناسه
 لازم است (حذف/تبدیل rule، حذف/انتخاب exit، accept/reject/recheck proposal) منو
-یک فهرست زنده از `rules.list`/`pool.list`/`proposals.list` با همان idها و همان
-برچسب‌های tray می‌سازد و گزینهٔ «Type an id manually…» را هم نگه می‌دارد؛ اگر
+یک فهرست زنده از `rules.list`/`bypass.list`/`pool.list`/`proposals.list` با همان
+idها و همان برچسب‌های tray می‌سازد و گزینهٔ «Type an id manually…» را هم نگه می‌دارد؛ اگر
 سرویس در دسترس نباشد به ورودی متنی قبلی برمی‌گردد و accept/reject/recheck فقط
 pendingها را نشان می‌دهند. accept/reject/recheck و `pool.select` پیش از اجرا
 تأیید صریح می‌گیرند؛ متن تأیید accept برای `route` و `unroute` متفاوت است
@@ -2025,6 +2087,12 @@ RouteLatch
       Details ▸                                   submenu (id, kind, operand, note, added)
     Page 2/m ▸ …                                 (nested; page 3 inside page 2, …)
     Add rule… (Terminal menu)
+  Direct bypass (N) ▸
+    <entry> ▸                                    (newest first)
+      Remove from bypass
+      Details ▸                                  submenu (id, kind, operand, NO_PROXY, note, added)
+    Page 2/m ▸ …                                 (nested; page 3 inside page 2, …)
+    Add bypass… (Terminal menu)
   Pool ▸
     <summary>                                    disabled
     Auto select                                  radio
@@ -2309,10 +2377,11 @@ jobهای دامنه‌های مستقل هم‌زمان؛ probe مشترک یک
 با job list خالی و TUN در کنار jobهای غیرانحصاری اما با بستن mutationهای جدید
 (D56، بخش «jobها و refresh»).
 
-`add/import` pool، `rules add`، `diagnose`، `config set`، `restore <path>` و
-`exec` در tray نیستند و از `Terminal menu…` یا CLI انجام می‌شوند؛
-`Rules → Add rule…` و `Pool → Add/import…` فقط همان action ترمینال را باز
-می‌کنند (متن در ترمینال وارد می‌شود، نه در tray). مدیریت
+`add/import` pool، `rules add`، `bypass add`، `diagnose`، `config set`، `restore
+<path>` و `exec` در tray نیستند و از `Terminal menu…` یا CLI انجام می‌شوند؛
+`Rules → Add rule…`، `Bypass → Add bypass…` و `Pool → Add/import…` فقط همان
+action ترمینال را باز می‌کنند (متن در ترمینال وارد می‌شود، نه در tray). حذف یک
+bypass از tray یک کلیک صریح است (D33). مدیریت
 `service install/uninstall/status` هم در tray نیست؛ این یک اقدام نصب/میزبان است
 و با app/tray هم‌زمان تعارض دارد. برای unroute proposal، `Recheck` غیرفعال است
 چون شواهد probe ندارد؛ Accept آن چون rule را حذف می‌کند یک کلیک صریح روی همان
@@ -2917,6 +2986,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | A15 | R13 | `run` پیش‌فرض detached/tray فقط بعد از readiness واقعی (`status.ready` و listenerهای لازم بر اساس mode) برمی‌گردد؛ `--headless` foreground؛ `autostart`/`service install` idempotent؛ بسته بدون unit/postinst؛ نبود tray/pidfd fail صریح (`7`)؛ teardown فقط با هویت تأییدشده (survivor → `1`، clean → `8`)؛ migration از lock/unit قدیمی engine دوم نمی‌سازد |
 | A17 | R16 | پوشش TUN طبق §۱۰: helper یک‌باره/بدون root engine؛ `tun on` فقط non-stopped؛ dual-stack؛ TCP به همان router/pool با sniffing؛ DNS سیستم بدون تغییر و plain DNS مستقیم؛ در حالت پیش‌فرض `on-block` محدودیت‌های UDP بلاک (با D44/§۱۱)؛ fail-closed در قطع engine برای **TCP** و UDP در `on-block` (در `off`/`on-fallback` طبق D44)؛ ترتیب stop/Quit؛ ماندگاری و auto-enable با warning؛ آیکن/منوی tray؛ صفر مقصد در log/state |
 | A18 | R16-J | pilot UDP طبق §۱۱/D44: `udp_mode` پیش‌فرض `on-block`؛ `off` همهٔ UDP غیرDNS را در TUN direct و SOCKS را `0x07` می‌کند؛ `on-block` ماتریس TCP و محدودیت‌ها→block/drop؛ `on-fallback` ماتریس TCP و محدودیت‌ها→direct fallback، با engine-down direct در TUN؛ TCP همیشه fail-closed؛ QUIC sniff/ECH؛ transport matrix؛ caps/idle/D13/D21؛ status/CLI بدون مقصد؛ نمونهٔ واقعی pool؛ پذیرش پس از پیاده‌سازی و بازبینی مستقل |
+| A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/CIDR (exact domain نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
 
 ## ۹. محدودیت‌های ثبت‌شده و کار باز
 

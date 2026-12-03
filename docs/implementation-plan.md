@@ -294,6 +294,56 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**فهرست bypass مستقیم (R41/D64، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده‌سازی/تست؛ بازبینی مستقل دورهای ۱ `Not ready`، ۲ `Ready with findings` (desktop restore)، ۳ `Ready with findings` (env restore)، ۴ `Not ready` (مالکیت دو-instance)، ۵ `Ready`).**
+کاربر خواست دامنه/IP را هر زمان به یک «whitelist» اضافه کند که در پروکسی دسکتاپ،
+env و TUN اثر کند. تصمیم D64: فهرست مستقل `bypass` با همان انواع rule
+(domain/domain_suffix/ip/cidr)، اولویت بر Approved، direct در targeted/all-proxy،
+پوشش TCP و UDP/QUIC، `PolicyVersion` + sweep طبق D13. exact domain در NO_PROXY
+نوشته نمی‌شود (کلاینت آن را suffix می‌فهمد)؛ suffix/IP/CIDR اضافه می‌شوند و
+env/npm/desktop best-effort تازه می‌شوند؛ TUN قاعدهٔ جدید نمی‌گیرد چون از همان
+router عبور می‌کند. فایل‌ها: `internal/contract/state.go`/`destination.go`،
+`internal/routing/policy.go`، `internal/store/store.go`،
+`internal/control/ops_bypass.go`/`protocol.go`/`service.go`/`ops_env.go`/
+`ops_status.go`/`ops_props.go`، `internal/platform/noproxy.go`/`targets.go`/
+`launcher.go`/`proxyenv.go`/`desktop.go`/`desktop_keys.go`، `cmd/routelatch/
+commands.go`/`execute.go`/`help.go`/`menu.go`، `internal/trayui/*` و
+`internal/acceptance/a20_bypass_test.go` و
+`internal/frontend/udp_test.go` (UDP bypass direct در `on-block`). checkهای
+اجراشده: `gofmt` تمیز؛ overlay `go build ./...` و `go test ./...` سبز
+(acceptance ۱۵۵٫۸۷s)؛ `go test ./internal/{routing,store,platform,control,trayui,acceptance,frontend}
+./cmd/routelatch` سبز؛ `-race` روی control/platform/routing/trayui/cmd سبز؛ A20
+روی frontend واقعی: bypass در all-proxy با ۰ exit dial و HTTP 502 (تلاش مستقیم
+به دامنهٔ تست resolve‌نشدنی) و بازگشت به pool پس از حذف. **رفع دور اول بازبینی:**
+(۱) backupهای قبل از D64 با `json:"bypass,omitzero"` و تست payload قدیمی دوباره
+verify می‌شوند؛ (۲) بودجهٔ `bypass add|remove` از ۵s به ۳۰s رفت تا refresh
+دسکتاپ/env بعد از commit به timeout جعلی تبدیل نشود؛ (۳) `restore` آنلاین هم
+NO_PROXY/desktop را از state بازیابی‌شده تازه می‌کند و شکست را در `notice`
+گزارش می‌کند (restore آفلاین notice صریح دارد)؛ (۴) تست UDP bypass مستقیم و
+نوشتن npm `noproxy` اضافه شد؛ (۵) متن‌های `NO_PROXY: eligible`، هشدار port،
+نمونهٔ README و D21 اصلاح شدند. **رفع دور دوم/سوم:** restore اکنون desktop را با
+marker زندهٔ قبل از restore (نه marker بکاپ) refresh می‌کند و env را دوطرفه
+reconcile می‌کند: restored `on`/active را apply و restored `off`/`auto` بدون
+desktop یا `stopped` را با شاهد applied بودن snapshot قبلی revert می‌کند؛
+`view`/refresh در حالت stopped هم revert را انجام می‌دهد. تست‌های
+`TestRestoreRefreshesDesktopNoProxyUsingLiveOwner`،
+`TestRestoreToEnvOffRevertsStaleManagedNoProxy` و
+`TestRestoreEnvRefreshRevertsWhenListenerClosed` اضافه شدند. **رفع دور چهارم:** اثبات
+مالکیت برای force-revert فقط `AppliedAt` همان instance قبل از restore است؛
+`Inspect` مشترک حذف شد تا restore یک data-dir فایل‌های instance دیگر (با HOME
+مشترک) را حذف نکند. `TestRestoreDoesNotForceRevertAnotherInstancesEnv` دو
+data-dir/یک HOME را پوشش می‌دهد. همچنین اگر timestamp از دست رفته باشد ولی
+فایل‌های managed هنوز روی دیسک باشند، restore آن‌ها را حذف نمی‌کند و notice
+می‌دهد (`TestRestoreLostTimestampWarnsAndKeepsManagedEnv`). full suite
+(acceptance ۱۳۰٫۲۲s) و `-race` روی control/platform/store/cmd سبز. **verdict
+نهایی `Ready` بدون یافتهٔ ماده.** محدودیت غیرمادی: notice فقط وقتی کامل‌شدن
+whole files + یک rc block را `Inspect` ببیند می‌آید؛ state ناقص/درفت در
+`env status` دیده می‌شود. restore بکاپ صریح `off` همچنان طبق معنای قبلی `off`
+رفتار می‌کند (خارج از مسیر forceRevert).
+**محدودیت:** TUN به‌صورت runtime جدا آزموده نشد؛ چون TUN برای TCP/UDP همان
+router/SOCKS را صدا می‌زند و قاعدهٔ TUN تغییر نکرده، شاهد A20/UDP مسیر policy را
+پوشش می‌دهد، ولی رفتار sniffing/interface در یک جلسهٔ TUN واقعی ادعا نمی‌شود.
+قدم بعد: commit/push و انتشار `v1.20.0` واجد شرایط طبق `AGENTS.md`.
+
 **آزمون همهٔ exitها و شمارش اختیاری (R40/D63، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور و verdict نهایی `Ready`؛ منتشرشده با `v1.19.0`).**
 `pool test` بدون `--exit` دیگر به ۲۰ مورد اول محدود نیست و همهٔ exitهای usable
 غیر-sidecar را با ترتیب پایدار pool می‌سنجد؛ `--limit N` فقط N مورد اول را

@@ -27,6 +27,7 @@ const (
 	ActionProposalsClearAll
 	ActionRuleRemove
 	ActionRuleSetKind
+	ActionBypassRemove
 	ActionPoolSelectAuto
 	ActionPoolSelect
 	ActionPoolRemove
@@ -73,6 +74,7 @@ var allActions = []Action{
 	ActionProposalsClearAll,
 	ActionRuleRemove,
 	ActionRuleSetKind,
+	ActionBypassRemove,
 	ActionPoolSelectAuto,
 	ActionPoolSelect,
 	ActionPoolRemove,
@@ -136,6 +138,8 @@ func (a Action) String() string {
 		return "rule.remove"
 	case ActionRuleSetKind:
 		return "rule.set-kind"
+	case ActionBypassRemove:
+		return "bypass.remove"
 	case ActionPoolSelectAuto:
 		return "pool.select-auto"
 	case ActionPoolSelect:
@@ -227,7 +231,7 @@ func kindOf(a Action) actionKind {
 	switch a {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening,
 		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
-		ActionRuleRemove, ActionRuleSetKind, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
+		ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
 		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
@@ -281,6 +285,8 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpProposalsClearAll}, true
 	case ActionRuleRemove:
 		return control.Request{Op: control.OpRulesRemove, ID: string(t.RuleID)}, true
+	case ActionBypassRemove:
+		return control.Request{Op: control.OpBypassRemove, ID: string(t.RuleID)}, true
 	case ActionRuleSetKind:
 		return control.Request{Op: control.OpRulesSetKind, ID: string(t.RuleID), RuleKind: string(t.RuleKind)}, true
 	case ActionPoolSelectAuto:
@@ -358,7 +364,7 @@ func actionDomain(a Action) jobDomain {
 	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck,
 		ActionProposalsClear, ActionProposalsClearAll:
 		return domainProposals
-	case ActionRuleRemove, ActionRuleSetKind:
+	case ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove:
 		return domainRules
 	case ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh,
 		ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan:

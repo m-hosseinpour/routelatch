@@ -99,6 +99,34 @@ func (c *cli) rules(ctx context.Context, args []string) int {
 	}
 }
 
+func (c *cli) bypass(ctx context.Context, args []string) int {
+	if len(args) == 0 {
+		return c.localFailure("bypass", usageErr("bypass needs list, add or remove; run 'routelatch help bypass'"))
+	}
+	switch args[0] {
+	case "list":
+		return c.call(ctx, control.Request{Op: control.OpBypassList})
+	case "add":
+		fs := c.newFlags("bypass add")
+		kind := fs.String("kind", "", "domain|domain_suffix|ip|cidr")
+		note := fs.String("note", "", "display note")
+		if err := fs.Parse(args[1:]); err != nil {
+			return c.localFailure("bypass add", usageErr("invalid bypass add flags"))
+		}
+		if fs.NArg() != 1 {
+			return c.localFailure("bypass add", usageErr("bypass add needs one hostname, IP or CIDR"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpBypassAdd, Input: fs.Arg(0), RuleKind: *kind, Note: *note})
+	case "remove":
+		if len(args) != 2 {
+			return c.localFailure("bypass remove", usageErr("bypass remove needs one bypass id"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpBypassRemove, ID: args[1]})
+	default:
+		return c.localFailure("bypass", usageErr(helpUnknownMessage("bypass", args[0])))
+	}
+}
+
 func (c *cli) pool(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		return c.localFailure("pool", usageErr("pool needs list, sources, add, remove, remove-source, repoint, refresh, test, select or rerank; run 'routelatch help pool'"))

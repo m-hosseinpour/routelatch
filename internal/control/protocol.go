@@ -49,7 +49,12 @@ const (
 	// rules.set-kind switches one rule between exact host and domain suffix
 	// (D51). The rule keeps its ID and metadata; the request reuses ID and
 	// RuleKind. The handler validates and persists atomically.
-	OpRulesSetKind      = "rules.set-kind"
+	OpRulesSetKind = "rules.set-kind"
+	// bypass.* is the direct-destination exception list (D64). It reuses the
+	// rule kinds and request fields but lives in its own state list.
+	OpBypassList        = "bypass.list"
+	OpBypassAdd         = "bypass.add"
+	OpBypassRemove      = "bypass.remove"
 	OpPoolList          = "pool.list"
 	OpPoolSources       = "pool.sources"
 	OpPoolRepoint       = "pool.repoint"
@@ -111,6 +116,12 @@ func CommandName(op string) string {
 		return "rules remove"
 	case OpRulesSetKind:
 		return "rules set-kind"
+	case OpBypassList:
+		return "bypass list"
+	case OpBypassAdd:
+		return "bypass add"
+	case OpBypassRemove:
+		return "bypass remove"
 	case OpPoolList:
 		return "pool list"
 	case OpPoolSources:

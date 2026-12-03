@@ -74,7 +74,8 @@ type ProxyEnvValues struct {
 }
 
 // ProxyEnvValuesFor reuses the launcher builder. Both listener addresses must be
-// literal loopback addresses; the fixed NO_PROXY list is unchanged.
+// literal loopback addresses; NO_PROXY is the fixed local/LAN list plus the
+// safe bypass entries carried by targets.NoProxy.
 func ProxyEnvValuesFor(targets Targets) (ProxyEnvValues, error) {
 	env, err := BuildProxyEnvironment(nil, targets)
 	if err != nil {

@@ -141,6 +141,7 @@ type fixture struct {
 	tunOpResult *contract.TunStatus
 	noTun       bool
 	rules       []control.RuleView
+	bypass      []control.RuleView
 	pool        []pool.Row
 	counts      pool.Counts
 	proposals   []control.ProposalView
@@ -374,6 +375,8 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(st)
 	case control.OpRulesList:
 		return ok(control.RulesListData{Rules: fx.rules})
+	case control.OpBypassList:
+		return ok(control.BypassListData{Bypass: fx.bypass})
 	case control.OpPoolList:
 		limit, offset := req.Limit, req.Offset
 		if limit <= 0 {

@@ -106,6 +106,7 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	root = append(root, c.udpMenuLocked())
 	root = append(root, c.proposalsMenuLocked(engine))
 	root = append(root, c.rulesMenuLocked(engine))
+	root = append(root, c.bypassMenuLocked(engine))
 	root = append(root, c.poolMenuLocked(engine))
 	root = append(root, c.desktopMenuLocked(engine))
 	root = append(root, c.envProxyMenuLocked())
@@ -574,6 +575,41 @@ func ruleLabel(r Rule) string {
 		label += " · " + string(r.Kind)
 	}
 	return SanitizeLabel(label)
+}
+
+func (c *Controller) bypassMenuLocked(engine EngineState) Node {
+	children := make([]Node, 0, PageSize+4)
+	if !c.snap.ListsKnown {
+		children = append(children, disabledItem("bypass.loading", "Bypass list refreshing…"))
+	} else if len(c.snap.Bypass) == 0 {
+		children = append(children, disabledItem("bypass.empty", "No direct bypass entries"))
+	} else {
+		children = append(children, pagedNodes("bypass", c.snap.Bypass, c.bypassNode)...)
+	}
+	children = append(children, c.actionItem("bypass.add.terminal", "Add bypass… (Terminal menu)", ActionTerminalMenu, Target{}))
+	label := fmt.Sprintf("Direct bypass (%d)", len(c.snap.Bypass))
+	if !c.snap.ListsKnown {
+		label = "Direct bypass"
+	}
+	return submenu("bypass", label, children...)
+}
+
+func (c *Controller) bypassNode(r Rule) Node {
+	key := "bypass." + stableKeyPart(string(r.ID))
+	target := Target{RuleID: r.ID}
+	noProxy := "eligible (suffix/IP/CIDR are copied when a managed env/desktop surface is applied)"
+	if r.Kind == contract.RuleDomain {
+		noProxy = "routing only; exact domains are not copied to NO_PROXY"
+	}
+	details := submenu(key+".details", "Details",
+		disabledItem(key+".details.id", "ID: "+shortID(string(r.ID))),
+		disabledItem(key+".details.kind", "Kind: "+string(r.Kind)),
+		disabledItem(key+".details.operand", "Operand: "+r.Operand),
+		disabledItem(key+".details.no_proxy", "NO_PROXY: "+noProxy),
+		disabledItem(key+".details.note", "Note: "+firstNonEmpty(r.Note, "—")),
+		disabledItem(key+".details.added", "Added: "+r.AddedAt.UTC().Format("2006-01-02 15:04")),
+	)
+	return submenu(key, ruleLabel(r), c.actionItem(key+".remove", "Remove from bypass", ActionBypassRemove, target), details)
 }
 
 func (c *Controller) poolMenuLocked(engine EngineState) Node {

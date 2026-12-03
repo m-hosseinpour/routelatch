@@ -291,7 +291,8 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		return nil, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "control.new", Message: "state has an unknown routing mode"}
 	}
 	policy, err := routing.NewPolicy(snap.State.PolicyVersion, routing.Config{
-		Mode: snap.State.Mode, Rules: snap.State.Rules, SelfPorts: selfPorts(snap.Config),
+		Mode: snap.State.Mode, Rules: snap.State.Rules, Bypass: snap.State.Bypass,
+		SelfPorts: selfPorts(snap.Config),
 	})
 	if err != nil {
 		return nil, err
@@ -825,6 +826,12 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.setRuleKind(ctx, req.ID, req.RuleKind)
 	case OpRulesRemove:
 		return s.removeRule(ctx, req.ID)
+	case OpBypassList:
+		return s.listBypass(ctx)
+	case OpBypassAdd:
+		return s.addBypass(ctx, req)
+	case OpBypassRemove:
+		return s.removeBypass(ctx, req.ID)
 	case OpPoolList:
 		return s.listPool(ctx, req.Limit, req.Offset)
 	case OpPoolSources:
@@ -957,7 +964,8 @@ func (s *Service) commitSnapshotLocked(snap contract.Snapshot, policy *routing.P
 
 func (s *Service) rebuildPolicy(snap contract.Snapshot) (*routing.Policy, error) {
 	return routing.NewPolicy(snap.State.PolicyVersion, routing.Config{
-		Mode: snap.State.Mode, Rules: snap.State.Rules, SelfPorts: selfPorts(snap.Config),
+		Mode: snap.State.Mode, Rules: snap.State.Rules, Bypass: snap.State.Bypass,
+		SelfPorts: selfPorts(snap.Config),
 	})
 }
 

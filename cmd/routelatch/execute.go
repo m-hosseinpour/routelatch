@@ -219,6 +219,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 		return c.mode(ctx, rest)
 	case "rules":
 		return c.rules(ctx, rest)
+	case "bypass":
+		return c.bypass(ctx, rest)
 	case "pool":
 		return c.pool(ctx, rest)
 	case "import":
@@ -291,6 +293,9 @@ func (c *cli) restore(ctx context.Context, ref string) int {
 	defer lock.Release()
 	snap, err := st.RestorePath(ctx, ref)
 	data := map[string]any{"mode": snap.State.Mode, "policy_version": snap.State.PolicyVersion, "closed": 0}
+	if err == nil {
+		data["notice"] = "state restored offline; managed NO_PROXY/desktop settings were not refreshed; run 'routelatch env on' or 'routelatch desktop proxy set' after starting the service if they are in use"
+	}
 	return c.print(control.EnvelopeFor("restore", data, err))
 }
 
@@ -537,6 +542,42 @@ func (c *cli) human(env contract.Envelope) {
 			if r, ok := d["rule"].(map[string]any); ok {
 				fmt.Fprintf(c.stdout, "rule %v is now %v (%v); closed %v connection(s)\n",
 					r["id"], r["kind"], ruleOperandFromJSON(r), d["closed"])
+			}
+			return
+		}
+	case "bypass list":
+		if d, ok := env.Data.(map[string]any); ok {
+			if entries, ok := d["bypass"].([]any); ok {
+				if len(entries) == 0 {
+					fmt.Fprintln(c.stdout, "no direct bypass entries")
+					return
+				}
+				rows := make([][]string, 0, len(entries))
+				for _, item := range entries {
+					if r, ok := item.(map[string]any); ok {
+						note, _ := r["note"].(string)
+						rows = append(rows, []string{fmt.Sprint(r["id"]), fmt.Sprint(r["kind"]), fmt.Sprint(ruleOperandFromJSON(r)), note})
+					}
+				}
+				c.humanTable([]string{"ID", "KIND", "OPERAND", "NOTE"}, rows)
+			}
+			return
+		}
+	case "bypass add":
+		if d, ok := env.Data.(map[string]any); ok {
+			if r, ok := d["bypass"].(map[string]any); ok {
+				fmt.Fprintf(c.stdout, "bypass %v (%v)\n", ruleOperandFromJSON(r), r["id"])
+			}
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, notice)
+			}
+			return
+		}
+	case "bypass remove":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "removed %v; closed %v connection(s)\n", firstNonEmpty(d["removed"]), d["closed"])
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, notice)
 			}
 			return
 		}
@@ -808,6 +849,9 @@ func (c *cli) human(env contract.Envelope) {
 	case "restore":
 		if d, ok := env.Data.(map[string]any); ok {
 			fmt.Fprintf(c.stdout, "restored mode %v at policy %v; closed %v connection(s)\n", d["mode"], d["policy_version"], d["closed"])
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, notice)
+			}
 			return
 		}
 	case "desktop proxy status":

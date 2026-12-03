@@ -949,3 +949,67 @@ func TestV1BackupRestoresAndMigratesRules(t *testing.T) {
 		t.Fatalf("restored schema = %d", restored.State.SchemaVersion)
 	}
 }
+
+func TestBypassChangeRequiresPolicyVersionBump(t *testing.T) {
+	before := defaultState(time.Now())
+	after := before
+	after.Bypass = []contract.Rule{{
+		ID: "b-1", Kind: contract.RuleDomain, Host: "direct.example",
+		Origin: contract.RuleOriginUser, AddedAt: time.Now().UTC(),
+	}}
+	if err := policyVersionAdvanced(before, after); err == nil {
+		t.Fatal("a bypass change without a policy bump was accepted")
+	}
+	after.PolicyVersion++
+	if err := policyVersionAdvanced(before, after); err != nil {
+		t.Fatalf("a bypass change with a policy bump was rejected: %v", err)
+	}
+	if before.Bypass == nil {
+		t.Fatal("default state Bypass is nil; the stored document should carry an empty list")
+	}
+}
+
+// TestPreBypassBackupStillVerifies covers the upgrade boundary: a backup
+// written before State.Bypass existed has no bypass key, and its checksum must
+// still match the unchanged payload. Omitting the zero field is what keeps the
+// exact pre-change bytes.
+func TestPreBypassBackupStillVerifies(t *testing.T) {
+	type preBypassState struct {
+		SchemaVersion contract.SchemaVersion     `json:"schema_version"`
+		PolicyVersion contract.PolicyVersion     `json:"policy_version"`
+		Mode          contract.Mode              `json:"mode"`
+		SelectedExit  contract.ExitID            `json:"selected_exit,omitempty"`
+		Rules         []contract.Rule            `json:"rules"`
+		Sources       []contract.Source          `json:"sources"`
+		Records       []contract.Record          `json:"records"`
+		Health        []contract.ExitHealth      `json:"health"`
+		Desktop       contract.DesktopProxyState `json:"desktop"`
+		UpdatedAt     time.Time                  `json:"updated_at"`
+	}
+	payload, err := json.Marshal(preBypassState{
+		SchemaVersion: contract.SchemaVersionCurrent,
+		PolicyVersion: 4,
+		Mode:          contract.ModeProxyAll,
+		Rules: []contract.Rule{{
+			ID: "r-old", Kind: contract.RuleDomain, Host: "old.example",
+			Origin: contract.RuleOriginUser,
+		}},
+		Sources: []contract.Source{}, Records: []contract.Record{},
+		Health: []contract.ExitHealth{}, Desktop: contract.DesktopProxyState{},
+		UpdatedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload), `"bypass"`) {
+		t.Fatalf("pre-change fixture unexpectedly names bypass: %s", payload)
+	}
+	sum := sha256.Sum256(payload)
+	s := newTestStore(t)
+	path := writeLegacyBackup(t, s, payload, "sha256:"+hex.EncodeToString(sum[:]))
+	if _, got, err := s.InspectBackup(path); err != nil {
+		t.Fatalf("pre-bypass backup did not verify: %v", err)
+	} else if len(got.Rules) != 1 || got.Rules[0].Host != "old.example" {
+		t.Fatalf("decoded pre-bypass backup = %+v", got)
+	}
+}

@@ -180,7 +180,9 @@ var helpEntries = []helpEntry{
 		path:    "rules",
 		summary: "manage approved destinations",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] rules <command>"},
-		global:  []string{"rules list|add|set-kind|remove   manage approved destinations"},
+		global: []string{
+			"rules list|add|set-kind|remove   manage approved destinations",
+		},
 		notes: []string{
 			"Adding or removing an approved route is an explicit user action. Diagnostics only propose rules; they never change this list.",
 		},
@@ -230,6 +232,49 @@ var helpEntries = []helpEntry{
 			{"<rule-id>", "required: the id shown by 'rules list'"},
 		},
 		alias: "rm",
+	},
+	{
+		path:    "bypass",
+		summary: "manage destinations that always go direct",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] bypass <command>"},
+		global:  []string{"bypass list|add|remove           keep destinations direct in every mode"},
+		notes: []string{
+			"A bypass entry is an explicit direct-route exception. It wins over an approved rule and applies in targeted and all-proxy, including traffic captured by TUN. It never reopens a stopped service.",
+			"Domain suffixes, IPs and CIDRs are also added to the managed NO_PROXY value. An exact domain is enforced by RouteLatch but is not copied to NO_PROXY, because clients treat a NO_PROXY hostname as a suffix.",
+		},
+	},
+	{
+		path:    "bypass list",
+		summary: "list direct bypass entries",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] bypass list"},
+		notes: []string{
+			"Takes no arguments or flags.",
+		},
+	},
+	{
+		path:    "bypass add",
+		summary: "keep one destination direct",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] bypass add [--kind KIND] [--note NOTE] <hostname|ip|cidr>"},
+		args: []helpField{
+			{"<hostname|ip|cidr>", "required: the destination to keep direct"},
+		},
+		flags: []helpField{
+			{"--kind KIND", "domain, domain_suffix, ip or cidr (default: auto-detect from the input)"},
+			{"--note NOTE", "display note stored with the entry (default: empty)"},
+		},
+		notes: []string{
+			"domain matches one exact hostname; domain_suffix also matches subdomains. A local, LAN or public-suffix operand is refused like an approved rule.",
+			"TCP and UDP/QUIC follow the entry. A domain entry matches only a destination whose hostname is known; plain UDP without sniffable identity matches IP/CIDR entries only.",
+			"Changing the list advances the policy version and closes connections whose route no longer matches.",
+		},
+	},
+	{
+		path:    "bypass remove",
+		summary: "remove one direct bypass entry",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] bypass remove <bypass-id>"},
+		args: []helpField{
+			{"<bypass-id>", "required: the id shown by 'bypass list'"},
+		},
 	},
 	{
 		path:    "pool",

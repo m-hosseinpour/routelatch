@@ -16,6 +16,10 @@ type Config struct {
 	// rule is validated; later edits to the caller's slice do not affect the
 	// snapshot.
 	Rules []contract.Rule
+	// Bypass is the user-confirmed direct-destination list. It uses the same
+	// matching semantics as Rules but always wins over an approved rule and
+	// always routes direct (D64).
+	Bypass []contract.Rule
 	// SelfPorts lists RouteLatch's own TCP listener ports. A loopback address
 	// or localhost name with one of these ports is ClassSelf and is refused;
 	// the same address on another port is ClassLocal and stays direct.
@@ -28,6 +32,7 @@ type Policy struct {
 	version   contract.PolicyVersion
 	mode      contract.Mode
 	rules     []contract.Rule
+	bypass    []contract.Rule
 	selfPorts map[uint16]struct{}
 }
 
@@ -52,6 +57,18 @@ func NewPolicy(version contract.PolicyVersion, cfg Config) (*Policy, error) {
 		seen[rule.ID] = struct{}{}
 		rules[i] = rule
 	}
+	bypass := make([]contract.Rule, len(cfg.Bypass))
+	seenBypass := make(map[contract.RuleID]struct{}, len(cfg.Bypass))
+	for i, rule := range cfg.Bypass {
+		if err := ValidateRule(rule); err != nil {
+			return nil, err
+		}
+		if _, duplicate := seenBypass[rule.ID]; duplicate {
+			return nil, policyFailure("duplicate bypass id")
+		}
+		seenBypass[rule.ID] = struct{}{}
+		bypass[i] = rule
+	}
 	ports := make(map[uint16]struct{}, len(cfg.SelfPorts))
 	for _, port := range cfg.SelfPorts {
 		if port != 0 {
@@ -62,6 +79,7 @@ func NewPolicy(version contract.PolicyVersion, cfg Config) (*Policy, error) {
 		version:   version,
 		mode:      cfg.Mode,
 		rules:     rules,
+		bypass:    bypass,
 		selfPorts: ports,
 	}, nil
 }
@@ -86,7 +104,9 @@ func (p *Policy) Rebuild(cfg Config) (*Policy, error) {
 }
 
 func (p *Policy) samePolicy(other *Policy) bool {
-	if p.mode != other.mode || len(p.rules) != len(other.rules) {
+	if p.mode != other.mode ||
+		len(p.rules) != len(other.rules) ||
+		len(p.bypass) != len(other.bypass) {
 		return false
 	}
 	if len(p.selfPorts) != len(other.selfPorts) {
@@ -97,15 +117,21 @@ func (p *Policy) samePolicy(other *Policy) bool {
 			return false
 		}
 	}
-	a := make([]string, len(p.rules))
-	b := make([]string, len(other.rules))
-	for i := range p.rules {
-		a[i] = ruleKey(p.rules[i])
-		b[i] = ruleKey(other.rules[i])
+	return equalRuleKeys(p.rules, other.rules) && equalRuleKeys(p.bypass, other.bypass)
+}
+
+func equalRuleKeys(a, b []contract.Rule) bool {
+	left := make([]string, len(a))
+	right := make([]string, len(b))
+	for i := range a {
+		left[i] = ruleKey(a[i])
 	}
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(a, b)
+	for i := range b {
+		right[i] = ruleKey(b[i])
+	}
+	slices.Sort(left)
+	slices.Sort(right)
+	return slices.Equal(left, right)
 }
 
 // PolicyVersion reports the exact version carried by every Decision.
@@ -118,6 +144,13 @@ func (p *Policy) Mode() contract.Mode { return p.mode }
 func (p *Policy) Rules() []contract.Rule {
 	out := make([]contract.Rule, len(p.rules))
 	copy(out, p.rules)
+	return out
+}
+
+// Bypass returns a copy of the snapshot's direct-destination list.
+func (p *Policy) Bypass() []contract.Rule {
+	out := make([]contract.Rule, len(p.bypass))
+	copy(out, p.bypass)
 	return out
 }
 
@@ -151,9 +184,18 @@ func (p *Policy) Decide(ctx context.Context, dst contract.Destination) (contract
 	}
 
 	class := classify(dst, p.selfPorts)
+	_, hasBypass := Match(p.bypass, dst)
 	matched, hasRule := Match(p.rules, dst)
-	if class == contract.ClassOther && hasRule {
-		class = contract.ClassApproved
+	if class == contract.ClassOther {
+		// Bypass wins over an approved rule even when the approved rule is
+		// more specific: the user asked for this destination to stay direct
+		// (D64).
+		switch {
+		case hasBypass:
+			class = contract.ClassBypass
+		case hasRule:
+			class = contract.ClassApproved
+		}
 	}
 
 	decision := contract.Decision{
@@ -184,6 +226,10 @@ func (p *Policy) Decide(ctx context.Context, dst contract.Destination) (contract
 	case contract.ClassLAN:
 		decision.Route = contract.RouteDirect
 		decision.Reason = contract.ReasonLANException
+		return decision, nil
+	case contract.ClassBypass:
+		decision.Route = contract.RouteDirect
+		decision.Reason = contract.ReasonBypassRule
 		return decision, nil
 	case contract.ClassApproved:
 		switch p.mode {

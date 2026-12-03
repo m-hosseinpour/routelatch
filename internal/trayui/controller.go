@@ -174,6 +174,7 @@ func copySnapshot(s Snapshot) Snapshot {
 		out.Status.ResumeRequiresRestart = &v
 	}
 	out.Rules = append([]Rule(nil), s.Rules...)
+	out.Bypass = append([]Rule(nil), s.Bypass...)
 	out.Pool.Rows = append([]PoolRow(nil), s.Pool.Rows...)
 	out.Proposals = append([]Proposal(nil), s.Proposals...)
 	out.Desktop.Conflict = append([]string(nil), s.Desktop.Conflict...)
@@ -1640,6 +1641,7 @@ type fingerprintPayload struct {
 	Detail     string
 	Status     Status
 	Rules      []Rule
+	Bypass     []Rule
 	Pool       PoolView
 	Proposals  []Proposal
 	Desktop    DesktopView
@@ -1662,6 +1664,7 @@ func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 		Detail:     c.snap.EngineDetail,
 		Status:     c.snap.Status,
 		Rules:      c.snap.Rules,
+		Bypass:     c.snap.Bypass,
 		Pool:       c.snap.Pool,
 		Proposals:  c.snap.Proposals,
 		Desktop:    c.snap.Desktop,

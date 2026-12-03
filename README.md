@@ -79,6 +79,10 @@ RouteLatch never silently falls back to direct for approved traffic.
   your confirmation, and a failed request is never replayed. Diagnosis and
   proposals run only in `targeted` mode. `proposals clear --all` discards every
   proposal, including pending ones, without touching approved rules or routing.
+- A direct **bypass** list for destinations that must never use the pool:
+  exact domains, domain suffixes, IPs and CIDRs. A bypass wins over an approved
+  rule and applies in `targeted` and `all-proxy`, including traffic captured by
+  TUN; it works for TCP and UDP/QUIC (a domain needs a known host identity).
 - Opt-in GNOME/KDE desktop-proxy integration with an ownership-aware restore,
   plus a Clear action that disables the system proxy without losing the restore
   point.
@@ -258,7 +262,9 @@ without changing the desktop proxy setting. The values are the ones
 `routelatch env` prints for `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and
 `NO_PROXY`, written in both upper and lower case and built by the same code.
 The proxy URL is the loopback HTTP listener and `NO_PROXY` is the fixed
-loopback/private list, so the values contain no secret.
+loopback/private list plus the bypass entries it can express safely (domain
+suffixes, IPs and CIDRs; exact domains stay router-enforced), so the values
+contain no secret.
 
 ```sh
 routelatch env status     # mode, applied state, managed files and drift
@@ -527,6 +533,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Coverage | Coverage state, helper/interface status and fixed warnings, plus one `System-wide coverage (TUN)` checkbox: unchecked enables coverage, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
+| Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. Add an entry from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/all usable/first 20, and remove. Imports stay in the Terminal menu. |
 | Desktop proxy | Status and refresh, a `Desktop proxy (system settings)` checkbox (unchecked applies, checked restores), plus `Restore previous settings…` and `Clear without restoring…` (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
 | Env proxy | Derived status (`Env proxy: <mode> · applied\|not applied`), three single-click radios `Follow desktop proxy` / `Always on` / `Off`, a Refresh status item, and the read-only managed-file view. The files carry no value and the submenu never claims coverage for an already-running process. |
@@ -641,18 +648,19 @@ Choosing `stopped` or `all-direct` clears the alert without a recovery message.
 
 `routelatch menu` is the keyboard-first surface for a terminal or SSH session.
 It groups commands into `Status`, `Mode & runtime`, `Pool`, `Approved rules`,
-`Proposals`, `Diagnostics`, `Data & config` and (on a desktop) `Desktop`; every
-row still runs the same CLI command.
+`Direct bypass`, `Proposals`, `Diagnostics`, `Data & config` and (on a desktop)
+`Desktop`; every row still runs the same CLI command.
 
 - **Type to filter.** The filter is active from the first keystroke, so there is
   no `/` to press: type `pool`, then Enter, to open the Pool group. Arrow keys
   move, Enter selects and Ctrl-C closes the menu. Without a running service the
   header says `not running — start the service or run --headless`.
-- **Pick ids from the live lists.** Removing or converting a rule, removing or
-  selecting an exit, and accepting, rejecting or rechecking a proposal show the
-  current records with the same ids (`rules.list`, `pool.list` and pending
-  proposals from `proposals.list`); a manual id entry stays available when the
-  service is not running.
+- **Pick ids from the live lists.** Removing or converting a rule, removing a
+  bypass entry, removing or selecting an exit, and accepting, rejecting or
+  rechecking a proposal show the current records with the same ids
+  (`rules.list`, `bypass.list`, `pool.list` and pending proposals from
+  `proposals.list`); a manual id entry stays available when the service is not
+  running.
 - **VPS-friendly.** With no `DISPLAY`/`WAYLAND_DISPLAY` the tray start and the
   Desktop group are hidden, and `service status|install|uninstall` sit in
   `Mode & runtime`. `Run headless` blocks the menu until Ctrl-C by design.
@@ -872,6 +880,27 @@ reaches the service.
    buckets), so a suffix rule there also approves independent customers' hosts.
    ICANN public suffixes such as `co.uk` remain rejected, so use the concrete
    service hostname there.
+
+   To keep a destination **direct** instead — for example a domestic site or a
+   bank that rejects a foreign exit — add it to the bypass list:
+
+   ```sh
+   routelatch bypass add example.ir
+   routelatch bypass add --kind domain_suffix example.ir
+   routelatch bypass add 203.0.113.8
+   routelatch bypass add --kind cidr 198.51.100.0/24
+   routelatch bypass list
+   routelatch bypass remove <bypass-id>
+   ```
+
+   A bypass wins over an approved rule, so the same destination is direct in
+   both `targeted` and `all-proxy`, and it is enforced by the router under TUN
+   too. A domain bypass needs the hostname to be known (CONNECT/SOCKS, or TLS/QUIC
+   sniffing under TUN); plain UDP without a host identity matches IP/CIDR entries
+   only. Changing the list closes connections whose route changed. Domain
+   suffixes, IPs and CIDRs are also added to the managed `NO_PROXY`; an exact
+   domain is not, because clients would treat it as a subdomain suffix, but the
+   proxy still routes it direct.
 
 4. Select a mode. `targeted` is the default, so this step is only needed after a
    change:

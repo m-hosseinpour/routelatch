@@ -48,6 +48,7 @@ func TestActionRequestTable(t *testing.T) {
 		{ActionProposalsClearAll, control.Request{Op: control.OpProposalsClearAll}},
 		{ActionRuleRemove, control.Request{Op: control.OpRulesRemove, ID: string(rule)}},
 		{ActionRuleSetKind, control.Request{Op: control.OpRulesSetKind, ID: string(rule), RuleKind: string(contract.RuleDomainSuffix)}},
+		{ActionBypassRemove, control.Request{Op: control.OpBypassRemove, ID: string(rule)}},
 		{ActionPoolSelectAuto, control.Request{Op: control.OpPoolSelect, ID: "auto"}},
 		{ActionPoolSelect, control.Request{Op: control.OpPoolSelect, ID: string(exit)}},
 		{ActionPoolRemove, control.Request{Op: control.OpPoolRemove, ID: string(exit)}},

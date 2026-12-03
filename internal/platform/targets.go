@@ -21,6 +21,18 @@ const NoProxy = "localhost,127.0.0.1,.localhost,127.0.0.0/8,::1,169.254.0.0/16,f
 type Targets struct {
 	HTTPListen  string // host:port, e.g. 127.0.0.1:8317
 	SOCKSListen string // host:port, e.g. 127.0.0.1:8318
+	// NoProxy overrides the fixed list when non-empty. Callers that know the
+	// user's bypass entries pass NoProxyFor(bypass); an empty value keeps the
+	// fixed local/LAN list, so existing callers and tests are unchanged.
+	NoProxy string
+}
+
+// noProxy returns the effective NO_PROXY value.
+func (t Targets) noProxy() string {
+	if t.NoProxy != "" {
+		return t.NoProxy
+	}
+	return NoProxy
 }
 
 type listener struct {
@@ -37,6 +49,18 @@ func (t Targets) Validate() error {
 	}
 	if _, err := parseListener("platform.targets.socks", t.SOCKSListen); err != nil {
 		return err
+	}
+	if t.NoProxy != "" {
+		if strings.ContainsAny(t.NoProxy, "\r\n\t'\" ") {
+			return localFailure(contract.Unsupported, "platform.targets.noproxy",
+				"NO_PROXY must be a comma-separated list without quotes, spaces or line breaks")
+		}
+		for _, entry := range strings.Split(t.NoProxy, ",") {
+			if entry == "" {
+				return localFailure(contract.Unsupported, "platform.targets.noproxy",
+					"NO_PROXY must not contain an empty entry")
+			}
+		}
 	}
 	return nil
 }

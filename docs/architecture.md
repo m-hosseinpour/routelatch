@@ -78,13 +78,24 @@ restart نمی‌کند.
   CIDR؛ بدون wildcard و بدون public suffixهای ICANN؛ پوشش کل namespaceهای
   private PSL فقط با قانون `domain_suffix` صریح (D46). نرمال‌سازی و جدول
   ورودی‌های مرزی: `contracts.md §۱`.
-- اولویت کلاس قبل از قانون: Self → Local → LAN → Approved → Other. loopback،
+- اولویت کلاس قبل از قانون: Self → Local → LAN → Bypass → Approved → Other. loopback،
   link-local و LAN همیشه direct هستند (D17) و هیچ قانونی آن‌ها را pool نمی‌کند؛
   Self فقط با پورت‌های listener پیکربندی‌شده (`routing.Config.SelfPorts`) شناخته
   می‌شود و loopback روی پورت دیگر Local است. تصمیم Self `policy_denied` گزارش
   می‌شود تا loop به listener خودمان پنهان نماند.
+- فهرست `bypass` یک استثنای صریح کاربر است (D64): operandهای آن با همان
+  normalization/اعتبارسنجی rule ذخیره می‌شوند، ولی بر rule تأییدشده اولویت دارند
+  و در targeted و all-proxy مقصد را direct می‌کنند. در all-direct همه‌چیز direct
+  است و در stopped هیچ مسیری باز نمی‌شود. تغییر bypass یک تغییر policy است:
+  `PolicyVersion` بالا می‌رود و D13 اتصال‌های ناسازگار را می‌بندد.
 - در targeted فقط تطبیق صریح pool است؛ IP نامشخص خارج از فهرست direct می‌ماند.
-  hostname با قانون IP/CIDR مطابقت داده نمی‌شود، چون resolve نمی‌کنیم.
+  hostname با قانون IP/CIDR مطابقت داده نمی‌شود، چون resolve نمی‌کنیم؛ همین
+  محدودیت برای bypass هم برقرار است و یک دامنهٔ bypass فقط با هویت دامنه
+  (CONNECT/SOCKS یا sniffing در TUN) مطابقت می‌کند.
+- `bypass` هم TCP و هم UDP/QUIC را در بر می‌گیرد. در `on-block` یک مقصد
+  bypass مستقیم می‌رود (نه fallback و نه دلیل `policy_fallback`)؛ بقیهٔ مقاصد
+  تأییدشده همچنان fail-closed هستند. UDP خام بدون هویت دامنه فقط با entryهای
+  IP/CIDR قابل تطبیق است.
 - remote hostname تا خروجی حفظ می‌شود (D15)؛ مسیر مستقیم از resolver سیستم استفاده
   می‌کند. اگر مصرف‌کننده خودش hostname را resolve کند، تصمیم روی IP گرفته می‌شود و
   محدودیت در `status`/docs گفته می‌شود. reverse DNS، IP مشترک CDN و sniffing (خصوصاً
@@ -352,7 +363,9 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   می‌شود. اگر پروکسی از قبل غیرفعال باشد فقط notice می‌دهد و marker نمی‌سازد؛
   «already-disabled» هرگز به مقدار قبلی ساختگی تبدیل نمی‌شود.
 - launcher فقط در فرزند خودش `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` را
-  تنظیم می‌کند؛ `NO_PROXY` ارث‌رسیده قانون تأییدشده را دور نمی‌زند. لایهٔ
+  تنظیم می‌کند؛ `NO_PROXY` ارث‌رسیده قانون تأییدشده را دور نمی‌زند. `NO_PROXY`
+  شامل فهرست ثابت local/LAN و فقط entryهای بی‌خطر `bypass` است (suffix/IP/CIDR)؛
+  domain دقیق در NO_PROXY نوشته نمی‌شود چون کلاینت آن را suffix می‌فهمد (D64). لایهٔ
   مدیریت‌شدهٔ محیط سیستم (D49، §۱۰) از همان builder استفاده می‌کند ولی فقط
   پروسه‌های **جدید** را می‌گیرد. توقف یا خرابی
   listener مجوز اجرای مستقیم نیست. برنامه‌ای که مستقل اجرا شده خارج از کنترل ماست،
@@ -491,7 +504,10 @@ source (peer-reflexive) به client برمی‌گردد. این برای STUN/IC
 full-cone سمت exit را تضمین نمی‌کند. از R16-J-3 سرویس TUN UDP را sniff نمی‌کند: patch
 dispatcher مسیر UDP را از sniff کنار می‌گذارد (TCP `http,tls` بدون تغییر) و
 انتظار ~۲۰۰ms حذف شده است؛ دامنه از payload در engine استخراج می‌شود. دامنه فقط
-هویت سیاست است و dial target همان IP datagram می‌ماند.
+هویت سیاست است و dial target همان IP datagram می‌ماند. فهرست `bypass` (D64) در
+همان router اعمال می‌شود: TCP و UDP با هویت دامنه از entry دامنه/سuffix و UDP
+بدون هویت فقط از entry IP/CIDR؛ مقصد bypass در `on-block` مستقیم می‌رود و بقیهٔ
+مقاصد تأییدشده همچنان fail-closed می‌مانند. TUN قاعدهٔ جدیدی برای bypass ندارد.
 ECH/نسخهٔ ناشناس/Initial ناقص فقط IP/CIDR دارد و
 outer SNI هویت مقصد نیست؛ این همان محدودیت TCP/ECH است و ادعای حفاظت ECH
 نیست. UDP اثبات مقصد ندارد؛ در `on-block` اگر pool/exit/pin/payload نتواند
@@ -663,8 +679,10 @@ engine با root (سطح حمله)، و sing-box به‌عنوان موتور TU
 ارائه‌دهندهٔ اشتراک یا پروکسی: import/subscription فقط رکورد pool می‌سازد و هیچ
 مسیری برای نوشتن env، فایل shell، تنظیم دسکتاپ یا systemd ندارد. مقادیر از همان
 `BuildProxyEnvironment` می‌آیند که `routelatch env`/`exec` برای فرزند می‌سازند
-(listenerهای loopback و `NO_PROXY` ثابت)، پس دو سطح نمی‌توانند از هم drift کنند
-و هیچ secretی در فایل نیست.
+(listenerهای loopback و `NO_PROXY` شامل local/LAN و entryهای بی‌خطر `bypass`)،
+پس دو سطح نمی‌توانند از هم drift کنند و هیچ secretی در فایل نیست. تغییر `bypass`
+فایل‌های env و `noproxy` در npm و setting دسکتاپ را best-effort تازه می‌کند؛ مقدار
+`ignore-hosts`/`NoProxyFor` که کاربر دست‌کاری کرده باشد overwrite نمی‌شود.
 
 یک مجموعهٔ **per-user** و یک **نویسنده** دارد: drop-in
 `environment.d/90-routelatch-proxy.conf`، فایل `routelatch/env.sh` و یک بلوک
