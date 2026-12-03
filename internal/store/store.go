@@ -317,10 +317,13 @@ func (s *Store) readStateLocked(ctx context.Context) (contract.State, error) {
 	if st.Mode == "" {
 		st.Mode = contract.ModeTargeted
 	}
-	// An older state file has no bypass field; keep the in-memory and the next
-	// written form an empty list, not null (D64).
-	if st.Bypass == nil {
-		st.Bypass = []contract.Rule{}
+	// An older state file has no bypass field; nil is the empty list for
+	// routing, and the next write omits it so an older binary can still verify
+	// a bypass-free backup (D64). Normalize an explicit empty array to nil too:
+	// cloneState would otherwise omit it and policyVersionAdvanced would read
+	// the nil/empty difference as a policy change, rejecting routine writes.
+	if len(st.Bypass) == 0 {
+		st.Bypass = nil
 	}
 	// An older state file has no proxy_env block. Resolve the empty zero value to
 	// auto in memory; the next write persists it (D49).
@@ -462,7 +465,6 @@ func defaultState(now time.Time) contract.State {
 		PolicyVersion: 1,
 		Mode:          contract.ModeTargeted,
 		Rules:         []contract.Rule{},
-		Bypass:        []contract.Rule{},
 		Sources:       []contract.Source{},
 		Records:       []contract.Record{},
 		Health:        []contract.ExitHealth{},
@@ -500,9 +502,6 @@ func migrateState(from contract.SchemaVersion, st contract.State) (contract.Stat
 			st.Mode = contract.ModeTargeted
 		}
 		reverseRules(st.Rules)
-		if st.Bypass == nil {
-			st.Bypass = []contract.Rule{}
-		}
 		st.SchemaVersion = contract.SchemaVersionCurrent
 		return st, nil
 	case 1:
@@ -514,15 +513,9 @@ func migrateState(from contract.SchemaVersion, st contract.State) (contract.Stat
 		// order-only edit still has to advance the version (docs/contracts.md
 		// §4.4, §4.5).
 		reverseRules(st.Rules)
-		if st.Bypass == nil {
-			st.Bypass = []contract.Rule{}
-		}
 		st.SchemaVersion = contract.SchemaVersionCurrent
 		return st, nil
 	case contract.SchemaVersionCurrent:
-		if st.Bypass == nil {
-			st.Bypass = []contract.Rule{}
-		}
 		return st, nil
 	default:
 		return contract.State{}, corruptFailure(fmt.Sprintf("no migration path from state schema %d", from), nil)

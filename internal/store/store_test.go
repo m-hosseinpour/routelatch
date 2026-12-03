@@ -964,9 +964,6 @@ func TestBypassChangeRequiresPolicyVersionBump(t *testing.T) {
 	if err := policyVersionAdvanced(before, after); err != nil {
 		t.Fatalf("a bypass change with a policy bump was rejected: %v", err)
 	}
-	if before.Bypass == nil {
-		t.Fatal("default state Bypass is nil; the stored document should carry an empty list")
-	}
 }
 
 // TestPreBypassBackupStillVerifies covers the upgrade boundary: a backup
@@ -1011,5 +1008,54 @@ func TestPreBypassBackupStillVerifies(t *testing.T) {
 		t.Fatalf("pre-bypass backup did not verify: %v", err)
 	} else if len(got.Rules) != 1 || got.Rules[0].Host != "old.example" {
 		t.Fatalf("decoded pre-bypass backup = %+v", got)
+	}
+}
+
+// TestEmptyBypassOmitsStateKey keeps old-binary rollback intact after the last
+// entry is removed: the resulting non-nil empty slice must not write a bypass
+// key, because a build without the field would hash the payload differently.
+func TestEmptyBypassOmitsStateKey(t *testing.T) {
+	st := defaultState(time.Now())
+	st.Bypass = []contract.Rule{}
+	payload, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload), `"bypass"`) {
+		t.Fatalf("empty bypass list wrote the key: %s", payload)
+	}
+	st.Bypass = []contract.Rule{{ID: "b-1", Kind: contract.RuleDomain, Host: "direct.example"}}
+	payload, err = json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"bypass"`) {
+		t.Fatalf("non-empty bypass list omitted the key: %s", payload)
+	}
+}
+
+// TestLegacyEmptyBypassStateStillMutates covers a state file that explicitly
+// stored "bypass": []. cloneState omits the empty key, so without normalization
+// policyVersionAdvanced would misread nil vs empty as a policy change and reject
+// ordinary health/env/desktop writes.
+func TestLegacyEmptyBypassStateStillMutates(t *testing.T) {
+	s := newTestStore(t)
+	st := defaultState(time.Now())
+	raw, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.Replace(raw, []byte(`"rules":[],`), []byte(`"rules":[],"bypass":[],`), 1)
+	if !bytes.Contains(raw, []byte(`"bypass":[]`)) {
+		t.Fatalf("fixture did not inject the key: %s", raw)
+	}
+	if err := os.WriteFile(s.Paths().State, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Mutate(context.Background(), func(*contract.State) error { return nil }); err != nil {
+		t.Fatalf("routine mutation failed on a bypass:[] state: %v", err)
+	}
+	if after := readStateFile(t, s); bytes.Contains(after, []byte(`"bypass"`)) {
+		t.Fatalf("mutation did not omit the empty bypass key: %s", after)
 	}
 }

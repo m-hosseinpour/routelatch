@@ -82,7 +82,7 @@ type State struct {
 	// route, even in all-proxy and even when an approved rule also matches.
 	// Entries use the same kinds and newest-first order as Rules. The field is
 	// additive: an older state without it decodes to an empty list (D64).
-	Bypass  []Rule            `json:"bypass,omitzero"`
+	Bypass  []Rule            `json:"bypass,omitempty"`
 	Sources []Source          `json:"sources"`
 	Records []Record          `json:"records"`
 	Health  []ExitHealth      `json:"health"`

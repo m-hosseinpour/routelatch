@@ -294,7 +294,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**فهرست bypass مستقیم (R41/D64، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده‌سازی/تست؛ بازبینی مستقل دورهای ۱ `Not ready`، ۲ `Ready with findings` (desktop restore)، ۳ `Ready with findings` (env restore)، ۴ `Not ready` (مالکیت دو-instance)، ۵ `Ready`).**
+**فهرست bypass مستقیم (R41/D64، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده‌سازی/تست؛ بازبینی مستقل دورهای ۱ `Not ready`، ۲ `Ready with findings` (desktop restore)، ۳ `Ready with findings` (env restore)، ۴ `Not ready` (مالکیت دو-instance)، ۵ `Ready`، ۶ `Not ready` (state با `bypass:[]`) و رفع آن با verdict نهایی `Ready`).**
 کاربر خواست دامنه/IP را هر زمان به یک «whitelist» اضافه کند که در پروکسی دسکتاپ،
 env و TUN اثر کند. تصمیم D64: فهرست مستقل `bypass` با همان انواع rule
 (domain/domain_suffix/ip/cidr)، اولویت بر Approved، direct در targeted/all-proxy،
@@ -314,7 +314,7 @@ commands.go`/`execute.go`/`help.go`/`menu.go`، `internal/trayui/*` و
 ./cmd/routelatch` سبز؛ `-race` روی control/platform/routing/trayui/cmd سبز؛ A20
 روی frontend واقعی: bypass در all-proxy با ۰ exit dial و HTTP 502 (تلاش مستقیم
 به دامنهٔ تست resolve‌نشدنی) و بازگشت به pool پس از حذف. **رفع دور اول بازبینی:**
-(۱) backupهای قبل از D64 با `json:"bypass,omitzero"` و تست payload قدیمی دوباره
+(۱) backupهای قبل از D64 با `json:"bypass,omitempty"` و تست payload قدیمی دوباره
 verify می‌شوند؛ (۲) بودجهٔ `bypass add|remove` از ۵s به ۳۰s رفت تا refresh
 دسکتاپ/env بعد از commit به timeout جعلی تبدیل نشود؛ (۳) `restore` آنلاین هم
 NO_PROXY/desktop را از state بازیابی‌شده تازه می‌کند و شکست را در `notice`
@@ -338,7 +338,14 @@ data-dir/یک HOME را پوشش می‌دهد. همچنین اگر timestamp ا
 نهایی `Ready` بدون یافتهٔ ماده.** محدودیت غیرمادی: notice فقط وقتی کامل‌شدن
 whole files + یک rc block را `Inspect` ببیند می‌آید؛ state ناقص/درفت در
 `env status` دیده می‌شود. restore بکاپ صریح `off` همچنان طبق معنای قبلی `off`
-رفتار می‌کند (خارج از مسیر forceRevert).
+رفتار می‌کند (خارج از مسیر forceRevert). **سازگاری rollback (دور ۶):** فیلد با
+`omitempty` نوشته می‌شود تا حذف آخرین entry هم کلید را از state/backup حذف
+کند؛ empty non-nil در read به nil نرمال می‌شود تا `policyVersionAdvanced` آن
+را تغییر policy نبیند و mutationهای معمولی روی state قدیمیِ دارای
+`"bypass":[]` رد نشوند (`TestLegacyEmptyBypassStateStillMutates`). backup
+میانیِ build منتشرنشدهٔ قبلی با `"bypass":[]` جزو artifact پشتیبانی‌شده نیست.
+full suite نهایی (acceptance ۱۳۱٫۱۶۱s) و `-race` روی
+store/control/platform/contract/cmd سبز.
 **محدودیت:** TUN به‌صورت runtime جدا آزموده نشد؛ چون TUN برای TCP/UDP همان
 router/SOCKS را صدا می‌زند و قاعدهٔ TUN تغییر نکرده، شاهد A20/UDP مسیر policy را
 پوشش می‌دهد، ولی رفتار sniffing/interface در یک جلسهٔ TUN واقعی ادعا نمی‌شود.

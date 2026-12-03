@@ -160,7 +160,11 @@ desktop `ignore-hosts`/`NoProxyFor` are refreshed best-effort; a user-edited
 desktop value is left untouched with a notice. Git/pip use the managed
 environment and APT/DNF5 keep using the existing helper/router, so no root
 helper field was added. The state field is additive; pre-D64 backups still
-verify and restore, and no schema migration is needed.
+verify and restore, and no schema migration is needed. An empty list is omitted
+on write (including after removing the last entry) so an older binary can still
+verify a bypass-free backup; an explicit `"bypass":[]` in an existing state is
+normalized to nil on read so routine mutations do not mistake it for a policy
+change.
 
 Restore reconciliation was hardened during review: the live desktop marker is
 used instead of a backup marker from another machine, and the managed env is
@@ -174,18 +178,23 @@ remove another instance's environment.
   CLI, terminal menu, tray, acceptance A20, UDP frontend test and docs. No
   package path, 17-asset layout, TUN helper or service-unit content changed.
 - **Checks run:** `gofmt` clean; overlay `go vet ./...` clean; full overlay
-  `go test ./...` green (acceptance 130.221s); `-race` green on control,
-  platform, store, trayui and `cmd/routelatch`; A20 proves a bypass beats an
-  approved rule in all-proxy with zero exit dials and returns to the pool after
-  removal.
-- **Independent review:** five read-only rounds. Round 1 `Not ready` (old
+  `go test ./...` green (acceptance 131.161s); `-race` green on control,
+  platform, store, contract, trayui and `cmd/routelatch`; A20 proves a bypass
+  beats an approved rule in all-proxy with zero exit dials and returns to the
+  pool after removal.
+- **Independent review:** six read-only rounds. Round 1 `Not ready` (old
   backups failed checksum verification). Round 2 `Ready with findings` (restore
   desktop refresh used the backup marker). Round 3 `Ready with findings` (env
   restore was apply-only). Round 4 `Not ready` (forced revert could strip
   another instance's files). Round 5 `Ready`; the ownership fix and the
-  lost-timestamp warning were verified. Non-material limits: the warning needs
-  the whole files plus one rc block to show, and an explicit `off` backup keeps
-  the pre-existing "off always reverts" behavior.
+  lost-timestamp warning were verified. Round 6 `Not ready` (an explicit
+  `"bypass":[]` state broke routine mutations through nil/empty comparison),
+  then `Ready` after normalizing empty to nil and adding
+  `TestLegacyEmptyBypassStateStillMutates`. Non-material limits: the
+  lost-timestamp warning needs the whole files plus one rc block to show; an
+  explicit `off` backup keeps the pre-existing "off always reverts" behavior;
+  and a backup from the unpublished intermediate `omitzero` tree with a literal
+  `"bypass":[]` is not a supported rollback artifact.
 - **Limits:** TUN was not exercised as a separate runtime for this entry; TUN
   TCP/UDP hands traffic to the same router, and the TUN rules were not changed.
   Real GNOME/KDE, real UDP/QUIC destinations, the systemd user manager and the
