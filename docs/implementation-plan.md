@@ -293,6 +293,26 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**انتخاب exit در طول probe jobها (R39/D56 بازنگری‌شده، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور با verdict نهایی `Ready`).**
+شکایت کاربر: وقتی «Test selected exit»/«Test first 20»/«Check all exits» در حال اجراست،
+`Select exit` و `Auto select` در منوی tray غیرفعال می‌شوند، ولی این دو با probe تعارض
+ندارند. اکنون `Controller.selectionAllowedDuringJobLocked` انتخاب را در طول probe job
+(pool test/scan و proposal recheck) باز می‌گذارد؛ probe هدف صریح exit را می‌سنجد و
+`pool.select` فقط selection/policy version را در یک commit اتمیک عوض می‌کند و رکورد،
+health یا probe target را نمی‌نویسد. jobهای refresh (و هر job غیر-probe در این دامنه)
+همچنان مالک record set‌اند و انتخاب را می‌بندند؛ `remove` مثل قبل با jobهای همین دامنه
+بسته می‌شود؛ TUN/restart/quit+restore نیز به‌عنوان job انحصاری همه را می‌بندند.
+فایل‌ها: `internal/trayui/controller.go`، `internal/trayui/job_scope_test.go`،
+`docs/requirements.md` (D35/D56)، `docs/contracts.md §۷.۳`، `docs/architecture.md` و
+`README.md`.
+check: `gofmt -l internal cmd` تمیز؛ overlay `go vet ./...` تمیز؛ full overlay suite سبز
+(acceptance ۱۳۴٫۳۹s)؛ `-race ./internal/trayui` سبز؛ تست جدید هر سه probe job
+(Test selected/Test first 20/Check all exits) را پوشش می‌دهد. **بازبینی مستقل:** دور اول
+`Ready with findings` با سه nit (پوشش ناقص ActionPoolTest/Scan، تناقض خلاصهٔ README و
+نبود architecture)؛ هر سه رفع و دور دوم `Ready` بدون یافتهٔ ماده بود. محدودیت: فقط tray؛
+terminal menu job state ندارد و بدون تغییر است؛ interleaving سرویس با یک harness
+throwaway بررسی شد، نه با exit واقعی Xray. قدم بعد: push و انتشار patch.
+
 **پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی/انتشار/نصب انجام؛ runtime-verified).**
 وقتی هاست‌نامهٔ HTTPS مستقیم TCP را می‌پذیرد ولی handshake TLS بی‌پاسخ می‌ماند
 (نمونهٔ واقعی: `coderabbit.link` و `blacksmith.sh` روی Vercel)، قبلاً هیچ پیشنهادی

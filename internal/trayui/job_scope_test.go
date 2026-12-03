@@ -6,14 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"routelatch/internal/contract"
 	"routelatch/internal/control"
 )
 
 // TestRunningJobOnlyBlocksItsOwnDomain covers the per-domain job rule: jobs in
 // different resource domains run together, a running job keeps only its own
 // domain disabled, and an exclusive coverage transition blocks new mutations
-// while it runs. The probe engine is one shared resource, so a second probe job
-// waits even when its own domain is free.
+// while it runs. Pool selection stays available during a probe job because it
+// changes no record or probe target. The probe engine is one shared resource,
+// so a second probe job waits even when its own domain is free.
 func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 	ctx := context.Background()
 
@@ -30,14 +32,16 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			gate:  control.OpPoolTest,
 			enabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
-				"proposals.pending.p-route-2.accept",
+				"proposals.pending.p-route-2.accept", "pool.auto",
+				poolRowKey(fixturePoolID(0)) + ".select",
 				"desktop.refresh", "desktop.toggle", "desktop.restore", "desktop.clear",
 				"envproxy.refresh", "envproxy.mode.on", "coverage.toggle",
 				"data.backup", "diagnostics.doctor", "settings.autostart",
 				"diagnostics.logpath", "quit.now",
 			},
 			disabled: []string{
-				"pool.auto", "pool.scan", "pool.refresh", "pool.rerank", "pool.test.first20",
+				"pool.scan", "pool.refresh", "pool.rerank", "pool.test.first20",
+				poolRowKey(fixturePoolID(0)) + ".test",
 				"proposals.pending.p-route-2.recheck", "advanced.restart",
 			},
 		},
@@ -128,8 +132,51 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 	}
 }
 
+// TestPoolSelectionStaysAvailableDuringEveryProbeJob covers each pool probe
+// kind that shares the selection's domain. A future probeJob classification
+// change cannot silently restore the original block for one of them.
+func TestPoolSelectionStaysAvailableDuringEveryProbeJob(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		start  Action
+		gate   string
+		target Target
+	}{
+		{"test selected exit", ActionPoolTest, control.OpPoolTest, Target{ExitID: contract.ExitID(fixturePoolID(0))}},
+		{"test first 20", ActionPoolTestFirst20, control.OpPoolTest, Target{}},
+		{"check all exits", ActionPoolScan, control.OpPoolScan, Target{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSetup(t, newFixture(), nil)
+			entered, release := s.caller.gateOn(tc.gate)
+			if res, err := s.ctl.Trigger(ctx, tc.start, tc.target); err != nil || res.Status != ResultJobStarted {
+				t.Fatalf("start %s = %+v, %v", tc.start, res, err)
+			}
+			<-entered
+			defer release()
+
+			for _, key := range []string{"pool.auto", poolRowKey(fixturePoolID(0)) + ".select"} {
+				if n, ok := findNode(s.ctl.View().Root, key); !ok || !n.Enabled {
+					t.Fatalf("%s = %+v (found %t), want enabled during %s", key, n, ok, tc.start)
+				}
+			}
+			if res, err := s.ctl.Trigger(ctx, ActionPoolSelectAuto, Target{}); err != nil || res.Status != ResultCompleted {
+				t.Fatalf("selection during %s = %+v, %v", tc.start, res, err)
+			}
+			if got := s.caller.countOp(control.OpPoolSelect); got != 1 {
+				t.Fatalf("pool select requests during %s = %d, want 1", tc.start, got)
+			}
+			release()
+			waitFor(t, tc.name+" job completion", func() bool { return s.ctl.View().Job == nil })
+		})
+	}
+}
+
 // TestJobDomainRejectsClicksAndRunsUnrelatedActions checks the same rule on the
-// click path: a disabled item and a rejected click cannot disagree.
+// click path: a disabled item and a rejected click cannot disagree, and the
+// selection exception holds for both the probe and refresh job kinds.
 func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 	ctx := context.Background()
 	s := newSetup(t, newFixture(), nil)
@@ -140,11 +187,13 @@ func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 	<-entered
 	defer release()
 
-	if _, err := s.ctl.Trigger(ctx, ActionPoolSelectAuto, Target{}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("pool change during a pool job = %v, want ErrBusy", err)
+	// Selection does not conflict with a probe: probes target explicit exits
+	// and pool.select is one atomic selection/policy-version commit.
+	if res, err := s.ctl.Trigger(ctx, ActionPoolSelectAuto, Target{}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("pool selection during a probe job = %+v, %v", res, err)
 	}
-	if got := s.caller.countOp(control.OpPoolSelect); got != 0 {
-		t.Fatalf("blocked pool select reached the socket %d time(s)", got)
+	if got := s.caller.countOp(control.OpPoolSelect); got != 1 {
+		t.Fatalf("pool select reached the socket %d time(s), want 1", got)
 	}
 	if res, err := s.ctl.Trigger(ctx, ActionModeAllProxy, Target{}); err != nil || res.Status != ResultCompleted {
 		t.Fatalf("mode change during a pool job = %+v, %v", res, err)
@@ -153,10 +202,25 @@ func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 		t.Fatalf("proposal accept during a pool job = %+v, %v", res, err)
 	}
 
-	// A coverage transition owns the service mutation lock while it runs: a new
-	// mode change must wait, not race it.
+	// A refresh job still owns the record set, so selection waits for it.
 	release()
 	waitFor(t, "pool test completion", func() bool { return s.ctl.View().Job == nil })
+	refreshEntered, releaseRefresh := s.caller.gateOn(control.OpPoolRefresh)
+	if _, err := s.ctl.Trigger(ctx, ActionPoolRefresh, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	<-refreshEntered
+	if _, err := s.ctl.Trigger(ctx, ActionPoolSelectAuto, Target{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("pool selection during a refresh job = %v, want ErrBusy", err)
+	}
+	if got := s.caller.countOp(control.OpPoolSelect); got != 1 {
+		t.Fatalf("pool select requests = %d, want only the probe-time selection", got)
+	}
+	releaseRefresh()
+	waitFor(t, "pool refresh completion", func() bool { return s.ctl.View().Job == nil })
+
+	// A coverage transition owns the service mutation lock while it runs: a new
+	// mode change must wait, not race it.
 	entered, release = s.caller.gateOn(control.OpTunEnable)
 	if _, err := s.ctl.Trigger(ctx, ActionTunEnable, Target{}); err != nil {
 		t.Fatal(err)

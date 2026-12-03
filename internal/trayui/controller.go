@@ -401,17 +401,21 @@ func (c *Controller) dispatch(ctx context.Context, action Action, target Target)
 
 // jobBlocksLocked is the one rule behind both the disabled menu item and a
 // rejected click while jobs run. At most one job runs per resource domain; a
-// non-job mutation waits for a job in its own domain. Jobs in different
-// domains stay independent, except that the probe engine is shared and a
-// process job needs every other job to finish first. An exclusive job (restart,
-// quit-with-restore or a coverage transition) blocks every mutation while it
-// runs; a coverage transition may itself start beside unrelated jobs.
+// non-job mutation waits for a job in its own domain, except pool selection
+// during a probe job. Jobs in different domains stay independent, except that
+// the probe engine is shared and a process job needs every other job to finish
+// first. An exclusive job (restart, quit-with-restore or a coverage transition)
+// blocks every mutation while it runs; a coverage transition may itself start
+// beside unrelated jobs.
 func (c *Controller) jobBlocksLocked(action Action) bool {
 	if len(c.jobs) == 0 {
 		return false
 	}
 	if c.exclusiveJobLocked() != nil {
 		return true
+	}
+	if c.selectionAllowedDuringJobLocked(action) {
+		return false
 	}
 	if _, isJob := jobName(action); isJob {
 		domain := actionDomain(action)
@@ -432,6 +436,23 @@ func (c *Controller) jobBlocksLocked(action Action) bool {
 		return false
 	}
 	return c.jobForDomainLocked(domain) != nil
+}
+
+// selectionAllowedDuringJobLocked exempts pool selection from the probe job
+// that shares its domain. A probe writes health for explicit exits and never
+// reads or routes through the selection, while pool.select only rewrites the
+// selection in one atomic state commit; records, health and probe targets stay
+// untouched. Any other pool job still owns the record set, so selection waits.
+func (c *Controller) selectionAllowedDuringJobLocked(action Action) bool {
+	if action != ActionPoolSelect && action != ActionPoolSelectAuto {
+		return false
+	}
+	for _, j := range c.jobs {
+		if actionDomain(j.action) == domainPool && !probeJob(j.action) {
+			return false
+		}
+	}
+	return true
 }
 
 // jobForDomainLocked returns the running job that owns domain.

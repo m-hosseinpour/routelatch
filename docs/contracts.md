@@ -2183,7 +2183,9 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر صعودی مرتب
 می‌شوند و ردیف بدون اندازه‌گیری آخر می‌آید؛ هر exit برچسب `· N ms` یا `· delay —`
 دارد. Reachable یعنی endpoint شاهد دارد ولی egress اثبات نشده و Healthy نیست (D36).
-«Check all exits» یک job است و تا پایان آن فقط actionهای دامنهٔ pool و probe مشترک غیرفعال می‌مانند؛
+«Check all exits» یک job است و تا پایان آن actionهای دامنهٔ pool (به‌جز انتخاب خروجی `pool select`/`auto`)
+و probe مشترک غیرفعال می‌مانند؛ انتخاب فقط selection/policy را در یک commit اتمیک عوض می‌کند و نه
+رکورد، health یا هدف probe را، پس با probe job تعارض ندارد؛
 actionهای بی‌ارتباط مثل mode، rules، Coverage، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/first 20» هم یک job است؛
 یک job دیگر proposal recheck هم‌زمان با آن اجرا نمی‌شود چون probe engine مشترک است؛
 اگر batch ناقص (`truncated`) برگردد نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
@@ -2325,7 +2327,9 @@ restore، stop/restart و TUN هم تک‌کلیکی‌اند. منوی huh در
 **jobها و refresh.** jobها بر اساس دامنهٔ منبع گروه‌بندی می‌شوند: در هر دامنه حداکثر یک job
 هم‌زمان اجرا می‌شود و jobهای دامنه‌های مستقل هم‌زمان ادامه می‌یابند؛ ریشه برای هر job یک آیتم
 «Job: … running» (کلید `job` برای اولی و `job.<action>` برای بقیه) نشان می‌دهد. یک job فقط
-actionهای هم‌دامنهٔ خودش را غیرفعال می‌کند. probe engine یک منبع مشترک است، پس probe jobهای
+actionهای هم‌دامنهٔ خودش را غیرفعال می‌کند؛ استثنا: `pool select`/`auto` در طول probe jobها
+(pool test/scan یا proposal recheck) فعال می‌ماند، چون probe هدف صریح دارد و انتخاب رکورد،
+health یا probe target را تغییر نمی‌دهد. probe engine یک منبع مشترک است، پس probe jobهای
 pool و proposal هم‌زمان اجرا نمی‌شوند. jobهای انحصاری restart و quit+restore فقط با job list
 خالی شروع می‌شوند و هنگام اجرا همهٔ mutationها را می‌بندند؛ TUN enable/disable نیز هنگام
 اجرا همهٔ mutationهای جدید را می‌بندند اما می‌توانند در کنار jobهای غیرانحصاری شروع شوند.

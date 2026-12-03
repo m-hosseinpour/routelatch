@@ -545,8 +545,10 @@ shows the explicit restore-and-quit and keep-and-quit choices instead, and
 reads `desktop.status` fresh before a plain-quit click. A running job does not
 freeze the whole menu: each job holds only its own resource domain, jobs in
 independent domains run together, and the menu shows every running job. Pool
-edits wait for a pool check, proposal decisions wait for a recheck, and every
-new mutation waits during a restart, a quit-and-restore or a TUN transition.
+record edits wait for a pool check, while Auto/Pin/Select exit stays usable
+because it changes only the selection; proposal decisions wait for a recheck,
+and every new mutation waits during a restart, a quit-and-restore or a TUN
+transition.
 Changing the mode, a rule, the UDP setting, the coverage toggle, the env or
 desktop proxy, or starting a backup or doctor run while a pool check runs is
 therefore possible, and a backup and a doctor run can run beside each other.
@@ -595,10 +597,12 @@ sanitized and bounded, and notifications/logs carry counts, modes, short IDs
 and paths, never destination hostnames, share URLs or credentials.
 
 `Check all exits` is a job: it walks the usable pool in stable pool order with
-a cursor, shows progress in the job name, and keeps pool edits and the shared
-probe engine disabled until it finishes, so a large pool can take several
-minutes. Mode, rules, UDP, coverage, env/desktop, backup and proposal
-decisions stay usable while it runs. The scan
+a cursor, shows progress in the job name, and keeps other pool edits and the
+shared probe engine disabled until it finishes, so a large pool can take several
+minutes. Auto/Pin/Select exit stays usable during the probe: it changes only the
+selection in one atomic state commit, while probes target explicit exits. Mode,
+rules, UDP, coverage, env/desktop, backup and proposal decisions stay usable
+while it runs. The scan
 order is the stored pool order; best-first applies only to the displayed
 Healthy and Reachable groups. A hysteria2 exit is reached over QUIC/UDP
 through the sidecar and has no honest TCP endpoint to test, so without a
