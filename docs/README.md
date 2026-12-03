@@ -132,7 +132,7 @@ environment for apps»، `deploy/README.md` و `packaging/README.md` است؛ ج
 جفت‌شدن end-to-end پروکسی دسکتاپ→env آزمون نشده، runtime تری با status notifier
 زنده اجرا نشده، و فایل‌های env per-user (نه per-data-dir) بین دو instance مشترک‌اند.**
 
-**گسترش D62 (۲۰۲۶-۱۲-۰۳، در جریان):** همان `env on/auto/off` علاوه بر لایه‌های
+**گسترش D62 (۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.18.0`):** همان `env on/auto/off` علاوه بر لایه‌های
 بالا، Git (include مدیریت‌شده)، npm و pip را هم با بلوک/فایل marker‌دار مدیریت
 می‌کند. یک helper اختیاری root با `sudo routelatch env system setup` نصب می‌شود و
 فقط drop-inهای ثابت APT و DNF5 را می‌نویسد/حذف می‌کند؛ DNF4/pacman/zypper فایل

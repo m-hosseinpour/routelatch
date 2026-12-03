@@ -45,9 +45,11 @@ outbounds and Shadowsocks/VMess outbounds through the pinned core,
 **v1.15.0** adds recoverable pool file sources and the inert VMess raw/tcp host
 rule, and **v1.16.0** runs jobs in independent resource domains together so the
 Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
-usable during a pool check. **v1.17.0**, the current public release, proposes
-approval for an unapproved HTTPS hostname whose direct TLS handshake stays
-silent after a successful TCP connect (D61). The sections
+usable during a pool check. **v1.17.0** proposes approval for an unapproved
+HTTPS hostname whose direct TLS handshake stays silent after a successful TCP
+connect (D61). **v1.18.0**, the current public release, extends the managed
+proxy environment to Git, npm, pip and an optional APT/DNF5 root helper (D62).
+The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
@@ -189,9 +191,18 @@ the review-fix commits `51e930b`, `65f6fef` and `072be8e`.
   shared between data directories, so the D49 multi-instance caveat remains.
   After upgrading the binary, rerun setup to refresh the copied helper; without
   `--proxy` it keeps the recorded listener.
-- **Publication gates:** pending at the time this section was written. The
-  release notes include the required D60 section; tag/CI/release evidence is
-  appended after publication.
+- **Publication gates:** met for `v1.18.0`. CI on `main` (`81f5e28`, run
+  `47128552720`) succeeded before tagging. The annotated tag `v1.18.0` (object
+  `41b6d20c…`, commit `81f5e28`) triggered release run `47129524282`, which
+  succeeded and published public Release id `467892588` at
+  `2026-12-03T14:49:24Z` (not draft, not prerelease) with the unchanged 17
+  assets and `SHA256SUMS` sha256
+  `85b8116a471beea0f837738d7a2d2551b5901bc3ab3fb22604254cf6fee6e592`;
+  the amd64 tarball is
+  `f21d4fec91dca922f2ce1bb301011724ab54be020c388751556b5591d7999770`.
+  The public release body contains the required `## Post-install / migration
+  commands` section. The tag message was created with
+  `git tag -a --cleanup=verbatim -F` so its headings survived.
 
 ## Silent direct TLS handshakes (v1.17.0, 2026-12-02)
 

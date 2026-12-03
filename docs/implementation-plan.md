@@ -199,7 +199,7 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
    نسخهٔ اول» و `architecture.md §۳`)؛ pilot در source پذیرفته شده و در `v1.4.0`
    منتشر نشده بود؛ `v1.5.0` (minor) و patch `v1.5.1` آن را منتشر کردند؛
    `v1.11.0`، `v1.12.0`، `v1.13.0`، `v1.13.1`، `v1.14.0`، `v1.15.0`،
-   `v1.16.0` و `v1.17.0` منتشر شدند و `v1.17.0` آخرین ریلیز عمومی است.
+   `v1.16.0`، `v1.17.0` و `v1.18.0` منتشر شدند و `v1.18.0` آخرین ریلیز عمومی است.
 3. **Android:** `VpnService`/foreground/per-app/protect/socket، VPN coexistence limits،
    یک Go runtime در artifact، policy مشترک و GUI بومی یا چندسکویی پس از تصمیم.
 4. **GUI:** مصرف management contract مشترک؛ انتخاب framework و سرمایه‌گذاری TUI
@@ -349,7 +349,7 @@ TUN on، pool 167/167/78، diagnostics enabled؛ warningها همان قبلی�
 ماند)؛ یک پیشنهاد IP دیگر با `direct_refused` هم دیده شد. این نشان می‌دهد trigger
 خودکار + probe مستقل + eligibility جدید روی سرویس واقعی کار می‌کند.
 
-**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل `Ready with findings`، در انتظار انتشار).**
+**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل `Ready with findings`، منتشرشده با `v1.18.0`).**
 D49 سه لایهٔ per-user (Git include، npm، pip block) و یک helper اختیاری root برای
 APT/DNF5 گرفت. helper با `sudo routelatch env system setup` نصب می‌شود،
 socket-activated است و فقط دو drop-in ثابت را با marker/atomic write مدیریت
@@ -1533,7 +1533,7 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   با مجوز صریح کاربر انجام شد (جزئیات در `docs/release-readiness.md`). در refresh
   پس از نصب، این دو منبع همان خطای فایل غایب را گزارش کردند و دادهٔ سالم قبلی حفظ شد.
 
-### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی، تأییدشده با `Ready with findings`؛ در انتظار انتشار)
+### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی، تأییدشده با `Ready with findings`؛ منتشرشده با `v1.18.0`)
 
 **دامنه:** D49 فقط envهای shell/systemd را می‌نوشت. این task سه ابزار per-user
 (Git/npm/pip) و یک لایهٔ root اختیاری برای APT/DNF5 اضافه می‌کند. تصمیم کاربر:
@@ -1574,7 +1574,9 @@ helper root خودکار (نه فقط دستور sudo جدا) و Git + npm + pip
   باقی‌مانده minor است (در حالت خطای واقعی helper + وجود فایل marker‌دار، هشدار
   stale جای پیام خطا را می‌گیرد؛ warning عملی است و خطا در log path از دست
   نمی‌رود). stop/uninstall log pathها code-verified هستند.
-- **قدم بعد:** انتشار (minor) با release note دارای بخش D60 و ثبت شواهد CI/Release.
+- **انتشار:** `v1.18.0` (minor) از `81f5e28`؛ CI main `47128552720`، Release run
+  `47129524282` و Release عمومی id `467892588` با ۱۷ دارایی و بخش D60. جزئیات در
+  R38 `release-readiness.md`.
 
 ### R36 — یک job به‌ازای هر دامنه در منوی tray (D56 بازنگری‌شده؛ درخواست کاربر ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`؛ منتشرشده با `v1.16.0`)
 
@@ -3701,8 +3703,9 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 بدون سقف و بازبینی egress؛ D57)، `v1.13.1` (full-cone مسیر direct UDP)،
 `v1.14.0` (REALITY برای VLESS/Trojan و Shadowsocks/VMess)، `v1.15.0`
 (بازیابی منبع فایل خراب و VMess inert host)، `v1.16.0` (jobهای دامنه‌های
-مستقل در tray) و `v1.17.0` (پیشنهاد برای TLS stall مستقیم) منتشر شدند؛
-`v1.17.0` آخرین ریلیز عمومی است؛
+مستقل در tray)، `v1.17.0` (پیشنهاد برای TLS stall مستقیم) و `v1.18.0`
+(محیط پروکسی Git/npm/pip و helper پکیج‌منیجرها) منتشر شدند؛ `v1.18.0` آخرین
+ریلیز عمومی است؛
 تنها کار باز بعدی R16-I-1 (DNS، design-only) و R27 (نیازمند تصمیم) است.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
@@ -3978,12 +3981,12 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
 بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
 گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست و یافته‌های بازبینی مستقل آن رفع شده
-است، بازبینی مستقل آن `Ready with findings` گرفت و **در انتظار انتشار (minor)** است. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
+است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
-2. وضعیت مرجع (۲۰۲۶-۱۲-۰۲): **`v1.17.0` آخرین ریلیز عمومی است و R1–R15 و
+2. وضعیت مرجع (۲۰۲۶-۱۲-۰۳): **`v1.18.0` آخرین ریلیز عمومی است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1 تنها کار باز R16 و design-only/شروع‌نشده است؛ هیچ کار باز v1 نمانده
@@ -3996,8 +3999,9 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    R29 (D57؛ مدیریت healthy و بازبینی egress) با `v1.13.0` (minor)، R30
    (full-cone مسیر direct UDP) با `v1.13.1` (patch)، R31/R32 (REALITY و
    Shadowsocks/VMess) با `v1.14.0` (minor)، R33/R34 با `v1.15.0`، R36 با
-   `v1.16.0` و R37 (D61؛ پیشنهاد TLS stall مستقیم) با `v1.17.0` (minor).
-   تنها کار باز طراحی R16-I-1 و R27 (نیازمند تصمیم) است.**
+   `v1.16.0`، R37 (D61؛ پیشنهاد TLS stall مستقیم) با `v1.17.0` (minor) و R38
+   (D62؛ env proxy گسترده) با `v1.18.0` (minor) منتشر شدند. تنها کار باز طراحی
+   R16-I-1 و R27 (نیازمند تصمیم) است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
