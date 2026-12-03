@@ -255,7 +255,7 @@ func TestStoppedDisablesDynamicAndMutationActions(t *testing.T) {
 	view := s.ctl.View()
 	for _, key := range []string{
 		"mode.stop", "proposals.clear", "proposals.clear_all", "rules.r-000.remove",
-		"pool.auto", "pool.pinned", "pool.refresh", "pool.rerank", "pool.scan", "pool.test.first20",
+		"pool.auto", "pool.pinned", "pool.refresh", "pool.rerank", "pool.scan", "pool.test.all", "pool.test.first20",
 		"desktop.toggle", "diagnostics.doctor",
 	} {
 		n, ok := findNode(view.Root, key)

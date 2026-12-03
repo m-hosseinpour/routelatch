@@ -28,7 +28,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 	}{
 		{
 			name:  "pool probe",
-			start: ActionPoolTestFirst20,
+			start: ActionPoolTestAll,
 			gate:  control.OpPoolTest,
 			enabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
@@ -40,7 +40,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 				"diagnostics.logpath", "quit.now",
 			},
 			disabled: []string{
-				"pool.scan", "pool.refresh", "pool.rerank", "pool.test.first20",
+				"pool.scan", "pool.refresh", "pool.rerank", "pool.test.all", "pool.test.first20",
 				poolRowKey(fixturePoolID(0)) + ".test",
 				"proposals.pending.p-route-2.recheck", "advanced.restart",
 			},
@@ -59,7 +59,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			disabled: []string{
 				"proposals.pending.p-route-2.accept", "proposals.pending.p-route-2.reject",
 				"proposals.pending.p-route-2.recheck", "proposals.clear", "proposals.clear_all",
-				"pool.scan", "pool.test.first20", "advanced.restart",
+				"pool.scan", "pool.test.all", "pool.test.first20", "advanced.restart",
 			},
 		},
 		{
@@ -71,7 +71,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			},
 			disabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
-				"pool.auto", "pool.scan", "pool.refresh",
+				"pool.auto", "pool.scan", "pool.refresh", "pool.test.all", "pool.test.first20",
 				"proposals.pending.p-route-2.accept", "coverage.toggle",
 				"desktop.toggle", "envproxy.mode.on", "data.backup", "diagnostics.doctor",
 				"settings.autostart", "advanced.restart",
@@ -83,7 +83,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			gate:  control.OpBackup,
 			enabled: []string{
 				"mode.targeted", "udp.mode.off", "rules.r-116.remove", "pool.auto",
-				"pool.scan", "pool.refresh", "pool.test.first20",
+				"pool.scan", "pool.refresh", "pool.test.all", "pool.test.first20",
 				"proposals.pending.p-route-2.accept", "proposals.pending.p-route-2.recheck",
 				"desktop.refresh", "desktop.toggle", "envproxy.refresh", "envproxy.mode.on",
 				"coverage.toggle", "diagnostics.doctor", "settings.autostart",
@@ -144,6 +144,7 @@ func TestPoolSelectionStaysAvailableDuringEveryProbeJob(t *testing.T) {
 		target Target
 	}{
 		{"test selected exit", ActionPoolTest, control.OpPoolTest, Target{ExitID: contract.ExitID(fixturePoolID(0))}},
+		{"test all usable", ActionPoolTestAll, control.OpPoolTest, Target{}},
 		{"test first 20", ActionPoolTestFirst20, control.OpPoolTest, Target{}},
 		{"check all exits", ActionPoolScan, control.OpPoolScan, Target{}},
 	}

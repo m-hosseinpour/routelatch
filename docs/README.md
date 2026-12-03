@@ -149,6 +149,14 @@ jobهای refresh و remove همچنان مالک record set‌اند و انت�
 TUN/restart/quit+restore هم همهٔ mutationها را می‌بندند. جزئیات در R39 پلن،
 `contracts.md §۷.۳` و بخش R39 در `release-readiness.md`.
 
+**آزمون همهٔ exitها (D63، ۲۰۲۶-۱۲-۰۳):** `pool test` به‌طور پیش‌فرض همهٔ exitهای
+usable را می‌سنجد و `--limit N` یک batch از N مورد اول می‌گیرد؛ منوی تعاملی
+`Test all usable exits` و tray گزینه‌های `Test all usable exits` و `Test first 20 usable`
+را دارند. `Check all exits` با `pool.scan` جدا می‌ماند. `pool test` بودجهٔ probe
+داخلی ۸ دقیقه دارد تا پیش از deadline ۱۰ دقیقه‌ای مدیریت partial را commit کند؛
+probeی که همین بودجه قطعش کند canceled/بدون شاهد است و exit را cooling نمی‌کند.
+جزئیات در D63، `contracts.md §۴.۶/§۷.۳` و R40 پلن است.
+
 | سند | مرجع اصلی برای |
 | --- | --- |
 | [نیازمندی‌ها](requirements.md) | تصمیم‌های کاربر، رفتار محصول و معیارهای پذیرش |

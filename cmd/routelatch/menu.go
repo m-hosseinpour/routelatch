@@ -66,7 +66,7 @@ func menuChoices() []menuChoice {
 		{menuGroupPool, "pool.add", "Add an exit (link or file)"},
 		{menuGroupPool, "import", "Import a source"},
 		{menuGroupPool, "pool.refresh", "Refresh the pool"},
-		{menuGroupPool, "pool.test", "Test the pool"},
+		{menuGroupPool, "pool.test", "Test all usable exits"},
 		{menuGroupPool, "pool.select", "Select an exit"},
 		{menuGroupPool, "pool.rerank", "Re-rank exits now"},
 		{menuGroupPool, "pool.remove", "Remove an exit"},

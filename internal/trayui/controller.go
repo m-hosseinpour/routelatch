@@ -1327,7 +1327,7 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		return envProxySetSummary(data), nil
 	case ActionPoolRefresh:
 		return "Sources refreshed", nil
-	case ActionPoolTest, ActionPoolTestFirst20:
+	case ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20:
 		var data control.PoolTestData
 		if err := decodeData(env, &data); err != nil {
 			return "", err

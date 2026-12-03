@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"strings"
 
@@ -175,6 +176,7 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 	case "test":
 		fs := c.newFlags("pool test")
 		exit := fs.String("exit", "", "one exit id")
+		limit := fs.Int("limit", 0, "test at most N usable exits (default: all)")
 		target := fs.String("target", "", "egress target host:port, tcp://host:port or tls://host:port")
 		if err := fs.Parse(args[1:]); err != nil {
 			return c.localFailure("pool test", usageErr("invalid pool test flags"))
@@ -185,7 +187,19 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 		if fs.NArg() == 1 {
 			*target = fs.Arg(0)
 		}
-		return c.call(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Input: *target})
+		limitSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "limit" {
+				limitSet = true
+			}
+		})
+		if limitSet && *limit <= 0 {
+			return c.localFailure("pool test", usageErr("pool test --limit must be a positive count"))
+		}
+		if *exit != "" && *limit > 0 {
+			return c.localFailure("pool test", usageErr("pool test --limit cannot be combined with --exit"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Input: *target, Limit: *limit})
 	case "select":
 		if len(args) != 2 {
 			return c.localFailure("pool select", usageErr("pool select needs one exit id or 'auto'"))

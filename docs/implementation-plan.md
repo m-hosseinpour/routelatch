@@ -294,6 +294,40 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**آزمون همهٔ exitها و شمارش اختیاری (R40/D63، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور و verdict نهایی `Ready`).**
+`pool test` بدون `--exit` دیگر به ۲۰ مورد اول محدود نیست و همهٔ exitهای usable
+غیر-sidecar را با ترتیب پایدار pool می‌سنجد؛ `--limit N` فقط N مورد اول را
+می‌سنجد، مقدار صفر/منفی یا ترکیب با `--exit` خطای usage است. ثابت قبلی
+`MaxPoolTestExits` با `PoolTestQuickExits = 20` جایگزین شد تا فقط batch سریع
+tray را نام‌گذاری کند. منوی تعاملی `Test all usable exits` را اجرا می‌کند؛ tray
+`Test selected exit`، `Test all usable exits` (بدون limit) و `Test first 20 usable`
+(`limit=20`) را دارد و `Check all exits` با `pool.scan` جدا مانده است. `pool test`
+حالا `PoolTestBudget` (۸ دقیقه) دارد تا پیش از deadline ۱۰ دقیقه‌ای مدیریت متوقف
+شود، measurementهای انجام‌شده را با context معتبر commit کند و rows ناقص را با
+`truncated` برگرداند. خروجی انسانی `pool test` حالا `truncated` را هم روی stderr
+گزارش می‌کند. فایل‌ها:
+`internal/control/ops_pool.go`، `internal/contract/limits.go`،
+`cmd/routelatch/commands.go`، `cmd/routelatch/execute.go`،
+`cmd/routelatch/help.go`، `cmd/routelatch/menu.go`، `internal/trayui/*`،
+تست‌های `pool_test_batch_test.go`/`cli_test.go`/`pool_menu_test.go`،
+`docs/requirements.md` (D63)، `docs/contracts.md §۴.۶/§۷.۳`، `README.md` و
+`docs/README.md`.
+check: `gofmt -l cmd/routelatch internal/control internal/trayui internal/contract`
+تمیز؛ overlay `go vet ./...` و `go build ./...` exit 0؛ overlay full suite سبز
+(`go test -count=1 ./...`، acceptance ۱۲۸٫۵۵۴s)؛ overlay
+`go test -race ./internal/control ./internal/trayui ./cmd/routelatch` سبز؛ تست
+budget دو حالت cutoff میان‌batch و روی آخرین exit را پوشش می‌دهد و ثابت می‌کند
+probe قطع‌شده canceled/بدون‌شاهد است.
+**بازبینی مستقل:** دور اول `Ready with findings` (deadline می‌توانست partial را
+پیش از commit از دست بدهد)؛ رفع با `PoolTestBudget` ۸ دقیقه و `poolTestWithBudget`.
+دور دوم `Not ready` (اگر cutoff روی آخرین exit می‌افتاد `truncated=false` می‌ماند و
+probe قطع‌شده timeout/cooling ثبت می‌شد)؛ رفع با بررسی post-measurement و ثبت
+canceled/بدون‌شاهد؛ تست دو حالت mid/final اضافه شد. دور سوم **`Ready`** بدون یافتهٔ
+ماده. محدودیت: بودجهٔ ثابت ۱۰ دقیقه‌ای management و بودجهٔ probe داخلی ۸ دقیقه حفظ
+شده‌اند؛ برای pool بزرگ یا exitهای کند، batch کامل ممکن است `truncated` برگرداند
+و «کامل» اعلام نشود. قدم بعد: commit/push و در صورت واجدشرایط‌بودن gateها انتشار
+patch/minor طبق سیاست `AGENTS.md`.
+
 **انتخاب exit در طول probe jobها (R39/D56 بازنگری‌شده، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور با verdict نهایی `Ready`؛ منتشرشده با `v1.18.1`).**
 شکایت کاربر: وقتی «Test selected exit»/«Test first 20»/«Check all exits» در حال اجراست،
 `Select exit` و `Auto select` در منوی tray غیرفعال می‌شوند، ولی این دو با probe تعارض

@@ -640,9 +640,12 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 	if c.snap.Status.SelectedExit != "" {
 		children = append(children, c.actionItem("pool.test.selected", "Test selected exit", ActionPoolTest, Target{ExitID: c.snap.Status.SelectedExit}))
 	}
-	// The label carries the service cap so the menu never claims to test more
-	// than pool.test accepts (docs/contracts.md §7.3, §4.6).
-	children = append(children, c.actionItem("pool.test.first20", fmt.Sprintf("Test first %d usable", contract.MaxPoolTestExits), ActionPoolTestFirst20, Target{}))
+	// The full batch is the default; the quick batch asks the service for a
+	// smaller --limit so a large pool can still be sampled from one click.
+	children = append(children,
+		c.actionItem("pool.test.all", "Test all usable exits", ActionPoolTestAll, Target{}),
+		c.actionItem("pool.test.first20", fmt.Sprintf("Test first %d usable", contract.PoolTestQuickExits), ActionPoolTestFirst20, Target{}),
+	)
 	children = append(children, c.actionItem("pool.import.terminal", "Add/import… (Terminal menu)", ActionTerminalMenu, Target{}))
 	return submenu("pool", "Pool", children...)
 }

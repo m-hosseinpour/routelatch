@@ -856,13 +856,17 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   وگرنه بستن + `peer_rejected` (فقط uid لاگ می‌شود، نه دادهٔ درخواست). root و
   هم‌uid خارج از مرز امنیتی ما هستند و همین‌طور مستند می‌شود.
 - deadline هر درخواست ۵s است و هر فرمان بودجهٔ ثابت خودش را دارد: `pool test` و
-  `pool.scan` ۱۰ دقیقه (بدون فرمول وابسته به تعداد exit؛ `pool test` با
-  `MaxPoolTestExits = 20` بریده می‌شود و هر `pool.scan` یک batch حداکثر ۱۰۰ exit و
-  بودجهٔ probe ۸ دقیقه دارد تا فراخوانی‌های cursorدار از deadline سوکت بیرون نزنند)،
+  `pool.scan` ۱۰ دقیقه (بدون فرمول وابسته به تعداد exit؛ `pool test` بدون `--limit`
+  همهٔ exitهای usable قابل‌سنجش با transport را می‌سنجد — بدون target، sidecar کنار
+  می‌رود — و `--limit N` فقط N مورد اول را؛ `pool test` و هر `pool.scan` بودجهٔ
+  probe داخلی ۸ دقیقه دارند تا پیش از deadline سوکت متوقف شوند و نتیجهٔ partial را
+  با context معتبر commit کنند؛ هر `pool.scan` یک batch حداکثر ۱۰۰ exit هم دارد)،
   `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint`/`pool remove-source` ۶۰s، و
   `desktop set|restore|clear`/`backup`/`restore`/`env set` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
   deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
-  deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. درخواست بدون پاسخ هرگز state را نیمه‌کاره
+  deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. probeی که بودجهٔ batch
+  `pool test` آن را قطع کند `canceled` و بدون شاهد سلامت ثبت می‌شود و exit را cooling
+  نمی‌کند؛ شاهدهای کامل‌شده هم با context معتبر commit می‌شوند. درخواست بدون پاسخ هرگز state را نیمه‌کاره
   رها نمی‌کند (mutation اتمیک است).
 - پاسخ هیچ secret، URL منبع یا share link ندارد.
 
@@ -1626,7 +1630,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | حد سوییچ | بهبود ≥ ۲۰٪ و ≥ ۲ نمونهٔ موفق | D16: ضد flapping |
 | حد اقامت | ۵ دقیقه | بین دو سوییچ |
 | deadline probe | ۲۰s کل، ۸s انتظار اولین بایت/handshake | dial ≤۱۰s + first byte ≤۸s |
-| سقف `pool test` | ۲۰ exit در هر فراخوانی | deadline سوکت متناسب با تعداد؛ partial مجاز |
+| batch `pool test` | همهٔ exitهای usable که transport probe می‌تواند بسنجد (بدون target، sidecar کنار می‌رود)؛ `--limit N` فقط N مورد اول | بودجهٔ probe ۸ دقیقه و deadline سوکت ۱۰ دقیقه؛ توقف پیش از پایان `truncated` است، partial commit می‌شود و «کامل» اعلام نمی‌شود |
 | batch چرخهٔ خودکار | ۱۰۰ exit | با target egress-only و healthy تازه skip؛ بدون target transport؛ unseen/قدیمی‌ترین شاهد سپس آخرین تلاش |
 | بودجهٔ چرخهٔ خودکار | ۵ دقیقه | فقط شروع probe تازه را می‌بندد؛ باقی‌مانده دست‌نخورده برای چرخهٔ بعد |
 | هم‌زمانی چرخه | ۲ (همان healthSem) | استخر کارگر محدود؛ چرخه بعدی روی قبلی سوار نمی‌شود |
@@ -1742,7 +1746,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool remove-source <source-id> [--purge-records]` | `removed, records_removed, closed` | 0، 1، 2، 3، 5، 6، 8 | — |
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |
-| `pool test [--exit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}]`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |
+| `pool test [--exit\|--limit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}], truncated`؛ پیش‌فرض همهٔ exitهای usable، `--limit N` (N مثبت) فقط N مورد اول و بدون `--exit`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
@@ -2033,7 +2037,8 @@ RouteLatch
     Check all exits                             job
     Refresh all sources                          job
     Re-rank now
-    Test selected exit | Test first 20 usable    job (a sidecar exit needs a target)
+    Test selected exit | Test all usable exits | Test first 20 usable
+                                                    job (a sidecar exit needs a target)
     Add/import… (Terminal menu)
   Desktop proxy ▸
     Desktop proxy: <state>                       disabled
@@ -2186,13 +2191,14 @@ Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر 
 «Check all exits» یک job است و تا پایان آن actionهای دامنهٔ pool (به‌جز انتخاب خروجی `pool select`/`auto`)
 و probe مشترک غیرفعال می‌مانند؛ انتخاب فقط selection/policy را در یک commit اتمیک عوض می‌کند و نه
 رکورد، health یا هدف probe را، پس با probe job تعارض ندارد؛
-actionهای بی‌ارتباط مثل mode، rules، Coverage، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/first 20» هم یک job است؛
+actionهای بی‌ارتباط مثل mode، rules، Coverage، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/all/first 20» هم یک job است؛
 یک job دیگر proposal recheck هم‌زمان با آن اجرا نمی‌شود چون probe engine مشترک است؛
 اگر batch ناقص (`truncated`) برگردد نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
 Stop listening هر job وابسته به probe engine را interrupted می‌کند و نتیجه را کامل اعلام نمی‌کند.
-برخلاف «Test first 20 usable» (همان سقف `MaxPoolTestExits`) کل pool قابل‌dial را با
-cursor به ترتیب پایدار pool (همان order کاربر از `pool.Build`، نه بهترین‌تأخیر)
-پوشش می‌دهد. مرتب‌سازی best-first فقط در گروه‌های نمایشی Healthy/Reachable است.
+برخلاف «Test all usable exits» و «Test first 20 usable» که از `pool.test` استفاده می‌کنند،
+«Check all exits» کل pool قابل‌dial را با cursor و در صورت وجود targetهای پیکربندی
+شده با egress probe به ترتیب پایدار pool (همان order کاربر از `pool.Build`، نه
+بهترین‌تأخیر) پوشش می‌دهد. مرتب‌سازی best-first فقط در گروه‌های نمایشی Healthy/Reachable است.
 بررسی کامل، اتصال‌های کاربر را قطع نمی‌کند و mode/selected exit را تغییر نمی‌دهد.
 رکورد sidecar بدون target قابل تأیید نیست؛ scan آن را `skipped` می‌شمارد، health
 نمی‌نویسد و job نتیجه را `Pool checked (T of N exits; K unverified: no egress target)`
@@ -2280,7 +2286,7 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Pool Auto/Pin | `pool.select` با `auto` یا id | نه |
 | Pool Remove | `pool.remove` | نه |
 | Pool Refresh all | `pool.refresh` با `all=true` | بله |
-| Pool Test selected / first 20 | `pool.test` با id یا بدون id | بله |
+| Pool Test selected / all / first 20 | `pool.test` با id، بدون id، یا با `limit=20` | بله |
 | Pool Check all exits | `pool.scan` با cursor تا `next=-1` | بله |
 | Pool Re-rank | `pool.rerank` | نه |
 | Desktop Refresh status | `desktop.status` | نه |

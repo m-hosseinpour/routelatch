@@ -105,6 +105,10 @@ const (
 	// PoolScanBudget bounds the probe work in one `pool.scan` call so a large
 	// pool cannot exceed the management socket deadline.
 	PoolScanBudget = 8 * time.Minute
+	// PoolTestBudget bounds the probe work in one `pool test` call. The full
+	// batch has no exit cap, so it must stop before the 10-minute request
+	// deadline and commit its partial rows with a still-valid context.
+	PoolTestBudget = 8 * time.Minute
 	// ProbeCooldownBase is the first cooldown after a transport-level failure.
 	ProbeCooldownBase = 60 * time.Second
 	// ProbeCooldownMax caps exponential cooldown.
@@ -129,10 +133,10 @@ const (
 	SwitchMinSamples = 2
 	// EWMAAlpha weights the newest latency sample.
 	EWMAAlpha = 0.30
-	// MaxPoolTestExits bounds one `pool test` invocation; a larger pool needs
-	// repeated or filtered runs. It keeps the command inside the socket
-	// deadline.
-	MaxPoolTestExits = 20
+	// PoolTestQuickExits is the fixed quick batch the tray offers next to the
+	// full test. `pool test` without --limit checks every usable exit; the
+	// caller asks for a smaller batch explicitly.
+	PoolTestQuickExits = 20
 
 	// Subscription limits (§5.6).
 	MaxSourceBytes       = 4 << 20 // 4 MiB

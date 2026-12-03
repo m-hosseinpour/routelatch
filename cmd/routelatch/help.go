@@ -316,13 +316,14 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "pool test",
-		summary: "probe pool exits or one egress target",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] pool test [--exit ID] [--target HOST:PORT] [HOST:PORT]"},
+		summary: "probe every usable pool exit or one egress target",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool test [--exit ID] [--limit N] [--target HOST:PORT] [HOST:PORT]"},
 		args: []helpField{
 			{"[HOST:PORT]", "optional egress target; same as --target (at most one positional)"},
 		},
 		flags: []helpField{
 			{"--exit ID", "test only this exit (default: every usable exit)"},
+			{"--limit N", "positive count: test only the first N usable exits in stable pool order (default: all; cannot be combined with --exit)"},
 			{"--target HOST:PORT", "egress target host:port, tcp://host:port or tls://host:port (default: the built-in probe transport)"},
 		},
 	},

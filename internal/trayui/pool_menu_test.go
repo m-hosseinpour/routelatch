@@ -231,10 +231,10 @@ func TestPoolSelectAndRemoveReachTheSocketOnce(t *testing.T) {
 	}
 }
 
-// TestPoolTestJobsUseTheCappedBatchOnce covers the job classification, the
-// documented 20-exit cap request shape, the duplicate-job rule, and the
-// selected-exit variant.
-func TestPoolTestJobsUseTheCappedBatchOnce(t *testing.T) {
+// TestPoolTestJobsUseTheBatchAndQuickFormsOnce covers the job classification,
+// the full-batch request shape, the quick --limit request, the duplicate-job
+// rule, and the selected-exit variant.
+func TestPoolTestJobsUseTheBatchAndQuickFormsOnce(t *testing.T) {
 	fx := newFixture()
 	selected := fixturePoolID(0)
 	fx.status["selected_exit"] = string(selected)
@@ -242,12 +242,13 @@ func TestPoolTestJobsUseTheCappedBatchOnce(t *testing.T) {
 	ctx := context.Background()
 	view := s.ctl.View()
 
-	first, ok := findNode(view.Root, "pool.test.first20")
-	if !ok || first.Label != fmt.Sprintf("Test first %d usable", contract.MaxPoolTestExits) {
-		t.Fatalf("first-20 node = %+v", first)
+	all, ok := findNode(view.Root, "pool.test.all")
+	if !ok || all.Label != "Test all usable exits" {
+		t.Fatalf("all-exits node = %+v", all)
 	}
-	if contract.MaxPoolTestExits != 20 {
-		t.Fatalf("MaxPoolTestExits = %d, want 20", contract.MaxPoolTestExits)
+	first, ok := findNode(view.Root, "pool.test.first20")
+	if !ok || first.Label != fmt.Sprintf("Test first %d usable", contract.PoolTestQuickExits) {
+		t.Fatalf("first-20 node = %+v", first)
 	}
 	selectedNode, ok := findNode(view.Root, "pool.test.selected")
 	if !ok || selectedNode.Target.ExitID != contract.ExitID(selected) {
@@ -255,9 +256,9 @@ func TestPoolTestJobsUseTheCappedBatchOnce(t *testing.T) {
 	}
 
 	entered, release := s.caller.gateOn(control.OpPoolTest)
-	res, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{})
+	res, err := s.ctl.Trigger(ctx, ActionPoolTestAll, Target{})
 	if err != nil || res.Status != ResultJobStarted {
-		t.Fatalf("first-20 trigger = %+v, %v", res, err)
+		t.Fatalf("all-exits trigger = %+v, %v", res, err)
 	}
 	select {
 	case <-entered:
@@ -268,10 +269,11 @@ func TestPoolTestJobsUseTheCappedBatchOnce(t *testing.T) {
 	if view.Job == nil || view.Job.Name != "pool test" {
 		t.Fatalf("job = %+v", view.Job)
 	}
-	// The batch request carries no id: the service owns the documented cap.
+	// The full batch carries no id and no limit: the service tests every
+	// usable exit.
 	req := poolLastRequest(t, s, control.OpPoolTest)
-	if req.ID != "" {
-		t.Fatalf("first-20 request id = %q, want the capped no-id form", req.ID)
+	if req.ID != "" || req.Limit != 0 {
+		t.Fatalf("all-exits request = %+v, want the no-id, no-limit form", req)
 	}
 	if s.caller.countOp(control.OpPoolTest) != 1 {
 		t.Fatal("duplicate pool test request was sent")
@@ -296,7 +298,16 @@ func TestPoolTestJobsUseTheCappedBatchOnce(t *testing.T) {
 		t.Fatalf("unsafe pool test notification: %q", notes[len(notes)-1].Body)
 	}
 
-	// A selected-exit test is one targeted request, not a second batch.
+	// The quick form asks the service for a bounded batch.
+	if _, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "quick pool test job", func() bool { return s.ctl.View().Job == nil })
+	if got := poolLastRequest(t, s, control.OpPoolTest); got.Limit != contract.PoolTestQuickExits {
+		t.Fatalf("quick test request limit = %d, want %d", got.Limit, contract.PoolTestQuickExits)
+	}
+
+	// A selected-exit test is one targeted request, not another batch.
 	if _, err := s.ctl.Trigger(ctx, ActionPoolTest, Target{ExitID: contract.ExitID(selected)}); err != nil {
 		t.Fatal(err)
 	}

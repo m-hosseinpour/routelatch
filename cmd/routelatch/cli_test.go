@@ -170,6 +170,17 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	if !ok || strings.Join(args, " ") != "config set log_level debug" {
 		t.Fatalf("config.set mapping = %v", args)
 	}
+	args, ok = menuCommand("pool.test", "", "", "")
+	if !ok || strings.Join(args, " ") != "pool test" {
+		t.Fatalf("pool.test mapping = %v", args)
+	}
+	labels := map[string]string{}
+	for _, choice := range menuChoices() {
+		labels[choice.Key] = choice.Label
+	}
+	if labels["pool.test"] != "Test all usable exits" {
+		t.Fatalf("pool.test label = %q, want all exits", labels["pool.test"])
+	}
 	if _, ok := menuCommand("quit", "", "", ""); ok {
 		t.Fatal("quit mapped to a command")
 	}
@@ -183,6 +194,45 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	}
 	if got := menuLabel("node\x1b[2Jname"); strings.ContainsRune(got, 0x1b) {
 		t.Fatalf("menu label kept an escape: %q", got)
+	}
+}
+
+// TestPoolTestLimitFlags covers the optional batch count: a negative count and
+// a count combined with one explicit exit are usage errors before any request.
+func TestPoolTestLimitFlags(t *testing.T) {
+	dir := startInProcess(t)
+
+	for _, args := range [][]string{
+		{"pool", "test", "--limit=0"},
+		{"pool", "test", "--limit=-1"},
+		{"pool", "test", "--exit", "x-1", "--limit", "2"},
+	} {
+		got := runCLI(t, dir, args...)
+		if got.code != 2 || got.env.Error == nil || got.env.Error.Kind != contract.InvalidDestination {
+			t.Fatalf("%v = exit %d, envelope %+v; want usage exit 2", args, got.code, got.env)
+		}
+	}
+}
+
+func TestPoolTestHumanReportsTruncated(t *testing.T) {
+	var out, errOut bytes.Buffer
+	c := &cli{stdout: &out, stderr: &errOut}
+	c.human(contract.Envelope{
+		OK:      true,
+		Command: "pool test",
+		Data: map[string]any{
+			"results": []any{map[string]any{
+				"exit": "x-1", "kind": "transport", "outcome": "success",
+				"duration_ms": float64(4), "bytes_down": float64(0),
+			}},
+			"truncated": true,
+		},
+	})
+	if !strings.Contains(out.String(), "x-1") {
+		t.Fatalf("human output = %q, want the result row", out.String())
+	}
+	if !strings.Contains(errOut.String(), "stopped early") {
+		t.Fatalf("stderr = %q, want the truncated warning", errOut.String())
 	}
 }
 

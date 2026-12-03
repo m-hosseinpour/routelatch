@@ -632,6 +632,9 @@ func (c *cli) human(env contract.Envelope) {
 					}
 				}
 			}
+			if truncated, _ := d["truncated"].(bool); truncated {
+				fmt.Fprintln(c.stderr, "pool test stopped early; some probes were canceled or timed out")
+			}
 			return
 		}
 	case "pool add", "import":

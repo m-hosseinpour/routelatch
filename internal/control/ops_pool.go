@@ -745,6 +745,14 @@ type PoolTestData struct {
 }
 
 func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, error) {
+	return s.poolTestWithBudget(ctx, req, contract.PoolTestBudget)
+}
+
+// poolTestWithBudget is poolTest with an injectable probe budget so tests can
+// exercise the cutoff deterministically. The budget stops new and in-flight
+// probes before the management deadline; the final state commit still uses the
+// caller's context.
+func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget time.Duration) (PoolTestData, error) {
 	s.opMu.Lock()
 	stopped := s.stopped
 	s.opMu.Unlock()
@@ -753,6 +761,12 @@ func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, erro
 	}
 	if s.prober == nil {
 		return PoolTestData{}, &contract.Failure{Kind: contract.Stopped, Path: contract.PathLocal, Op: "pool.test", Message: "the probe engine is not running"}
+	}
+	if req.Limit < 0 {
+		return PoolTestData{}, usage("pool test count must be positive")
+	}
+	if req.ID != "" && req.Limit > 0 {
+		return PoolTestData{}, usage("pool test --limit cannot be combined with --exit")
 	}
 	var target contract.Destination
 	kind := contract.ProbeTransport
@@ -797,14 +811,22 @@ func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, erro
 		// pool has no exit, and point at the target that would make it testable.
 		return PoolTestData{}, usage("the usable exits are hysteria2 only and have no TCP endpoint; test them with an egress target: pool test <host:port>")
 	}
-	if len(exits) > contract.MaxPoolTestExits {
-		exits = exits[:contract.MaxPoolTestExits]
+	// The default batch is every usable exit. --limit asks for the first N in
+	// the same stable pool order; a caller-supplied limit is not truncation.
+	if req.Limit > 0 && len(exits) > req.Limit {
+		exits = exits[:req.Limit]
 	}
 	results := make([]ProbeTestResult, 0, len(exits))
 	var measurements []probes.Measurement
 	truncated := false
-	for _, exit := range exits {
-		probeCtx, cancel := context.WithTimeout(ctx, contract.ProbeTimeout+2*time.Second)
+	batchCtx, cancelBatch := context.WithTimeout(ctx, budget)
+	defer cancelBatch()
+	for i, exit := range exits {
+		if batchCtx.Err() != nil {
+			truncated = true
+			break
+		}
+		probeCtx, cancel := context.WithTimeout(batchCtx, contract.ProbeTimeout+2*time.Second)
 		m, err := s.prober.RunMeasurement(probeCtx, contract.ProbeRequest{
 			Kind: kind, Exit: exit, Destination: target, Trigger: contract.TriggerManual,
 			PolicyVersion: snap.State.PolicyVersion,
@@ -814,22 +836,34 @@ func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, erro
 			truncated = true
 			outcome := contract.OutcomeCanceled
 			failure := contract.Canceled
-			if errors.Is(err, context.DeadlineExceeded) {
+			if batchCtx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 				outcome = contract.OutcomeTimeout
 				failure = contract.Timeout
 			}
 			results = append(results, ProbeTestResult{Exit: exit, Kind: kind, Outcome: outcome, Failure: failure})
-			if ctx.Err() != nil {
+			if batchCtx.Err() != nil {
 				break
 			}
 			continue
 		}
+		if batchCtx.Err() != nil {
+			// The batch budget cut this probe short. A timeout or cancel here is
+			// not exit evidence, so it must not cool the exit; a definitive
+			// result that arrived before the cutoff is still usable.
+			if m.Result.Outcome == contract.OutcomeTimeout || m.Result.Outcome == contract.OutcomeCanceled {
+				truncated = true
+				results = append(results, ProbeTestResult{Exit: exit, Kind: kind, Outcome: contract.OutcomeCanceled, Failure: contract.Canceled})
+				break
+			}
+			measurements = append(measurements, m)
+			results = append(results, probeResultRow(exit, m))
+			if i != len(exits)-1 {
+				truncated = true
+			}
+			break
+		}
 		measurements = append(measurements, m)
-		results = append(results, ProbeTestResult{
-			Exit: exit, Kind: m.Result.Kind, Outcome: m.Result.Outcome,
-			DurationMS: m.Result.Duration.Milliseconds(), BytesDown: m.Result.BytesDown,
-			Failure: m.Result.Failure,
-		})
+		results = append(results, probeResultRow(exit, m))
 	}
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()

@@ -33,6 +33,7 @@ const (
 	ActionPoolRefresh
 	ActionPoolRerank
 	ActionPoolTest
+	ActionPoolTestAll
 	ActionPoolTestFirst20
 	ActionPoolScan
 	ActionDesktopRefresh
@@ -78,6 +79,7 @@ var allActions = []Action{
 	ActionPoolRefresh,
 	ActionPoolRerank,
 	ActionPoolTest,
+	ActionPoolTestAll,
 	ActionPoolTestFirst20,
 	ActionPoolScan,
 	ActionDesktopRefresh,
@@ -146,6 +148,8 @@ func (a Action) String() string {
 		return "pool.rerank"
 	case ActionPoolTest:
 		return "pool.test"
+	case ActionPoolTestAll:
+		return "pool.test-all"
 	case ActionPoolTestFirst20:
 		return "pool.test-first20"
 	case ActionPoolScan:
@@ -224,7 +228,7 @@ func kindOf(a Action) actionKind {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening,
 		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
 		ActionRuleRemove, ActionRuleSetKind, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
-		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan,
+		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
 		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
 		return kindRequest
@@ -291,8 +295,10 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpPoolRerank}, true
 	case ActionPoolTest:
 		return control.Request{Op: control.OpPoolTest, ID: string(t.ExitID)}, true
-	case ActionPoolTestFirst20:
+	case ActionPoolTestAll:
 		return control.Request{Op: control.OpPoolTest}, true
+	case ActionPoolTestFirst20:
+		return control.Request{Op: control.OpPoolTest, Limit: contract.PoolTestQuickExits}, true
 	case ActionPoolScan:
 		return control.Request{Op: control.OpPoolScan, Limit: contract.PoolScanBatch}, true
 	case ActionDesktopRefresh:
@@ -355,7 +361,7 @@ func actionDomain(a Action) jobDomain {
 	case ActionRuleRemove, ActionRuleSetKind:
 		return domainRules
 	case ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh,
-		ActionPoolRerank, ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan:
+		ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan:
 		return domainPool
 	case ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear:
 		return domainDesktop
@@ -395,7 +401,7 @@ func processJob(a Action) bool {
 // reporting a completed check.
 func probeJob(a Action) bool {
 	switch a {
-	case ActionPoolTest, ActionPoolTestFirst20, ActionPoolScan, ActionProposalRecheck:
+	case ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan, ActionProposalRecheck:
 		return true
 	default:
 		return false
@@ -418,7 +424,7 @@ func jobName(a Action) (string, bool) {
 		return "quit and restore desktop proxy", true
 	case ActionPoolRefresh:
 		return "pool refresh", true
-	case ActionPoolTest, ActionPoolTestFirst20:
+	case ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20:
 		return "pool test", true
 	case ActionPoolScan:
 		return "pool check", true

@@ -525,7 +525,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Coverage | Coverage state, helper/interface status and fixed warnings, plus one `System-wide coverage (TUN)` checkbox: unchecked enables coverage, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
-| Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/first 20, and remove. Imports stay in the Terminal menu. |
+| Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/all usable/first 20, and remove. Imports stay in the Terminal menu. |
 | Desktop proxy | Status and refresh, a `Desktop proxy (system settings)` checkbox (unchecked applies, checked restores), plus `Restore previous settings…` and `Clear without restoring…` (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
 | Env proxy | Derived status (`Env proxy: <mode> · applied\|not applied`), three single-click radios `Follow desktop proxy` / `Always on` / `Off`, a Refresh status item, and the read-only managed-file view. The files carry no value and the submenu never claims coverage for an already-running process. |
 | Diagnostics | Run doctor, doctor results, warnings, the log path, and the launcher proxy environment (the values `routelatch env` prints). |
@@ -597,10 +597,14 @@ disabled while the engine is unavailable or stopped. Dynamic labels are
 sanitized and bounded, and notifications/logs carry counts, modes, short IDs
 and paths, never destination hostnames, share URLs or credentials.
 
-`Check all exits` is a job: it walks the usable pool in stable pool order with
-a cursor, shows progress in the job name, and keeps other pool edits and the
-shared probe engine disabled until it finishes, so a large pool can take several
-minutes. Auto/Pin/Select exit stays usable during the probe: it changes only the
+`Test all usable exits` runs one `pool test` batch over every usable exit in
+stable pool order (a hysteria2 sidecar exit still needs an egress target); the
+`Test first 20 usable` item asks the service for that smaller batch with
+`--limit`. Both test forms are jobs in the pool domain and share the probe
+engine. `Check all exits` is a job too: it walks the usable
+pool in stable pool order with a cursor, shows progress in the job name, and
+keeps other pool edits and the shared probe engine disabled until it finishes,
+so a large pool can take several minutes. Auto/Pin/Select exit stays usable during the probe: it changes only the
 selection in one atomic state commit, while probes target explicit exits. Mode,
 rules, UDP, coverage, env/desktop, backup and proposal decisions stay usable
 while it runs. The scan
