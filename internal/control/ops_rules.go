@@ -130,6 +130,8 @@ func (s *Service) setMode(ctx context.Context, raw string) (ModeData, error) {
 		// The listener is gone: new processes must not point at it (D49).
 		if notice, err := s.revertProxyEnvLocked(ctx, false, "stopped"); err != nil {
 			s.logger.Logf(levelWarning, "env.stopped_revert", "%s", notice)
+		} else if notice != "" {
+			s.logger.Logf(levelWarning, "env.stopped_revert_notice", "%s", notice)
 		}
 		s.logger.Logf(levelInfo, "mode.change", "mode=stopped policy=%d closed=%d pending=%d kept=%d", nextVersion, report.Closed, report.PendingCancel, report.Kept)
 		return modeResult(mode, nextVersion, report), nil

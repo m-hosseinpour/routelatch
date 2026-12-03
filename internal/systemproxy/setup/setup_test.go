@@ -101,14 +101,36 @@ func TestInstallAndUninstallConverge(t *testing.T) {
 	if !strings.Contains(string(config), `"allowed_uid":1000`) || !strings.Contains(string(config), `"managed_by":"routelatch"`) || !strings.Contains(string(config), `"proxy":"http://127.0.0.1:8317"`) {
 		t.Fatalf("config = %s", config)
 	}
-	var sawTmpfiles bool
+	var sawTmpfiles, sawReload, sawEnable bool
 	for _, call := range runner.calls {
 		if len(call) > 1 && call[1] == "--create" {
 			sawTmpfiles = true
 		}
+		if len(call) > 1 && call[1] == "daemon-reload" {
+			sawReload = true
+		}
+		if len(call) > 3 && call[1] == "enable" && call[2] == "--now" && call[3] == SocketUnitName {
+			sawEnable = true
+		}
 	}
-	if !sawTmpfiles {
-		t.Fatalf("systemd-tmpfiles --create was not called: %v", runner.calls)
+	if !sawTmpfiles || !sawReload || !sawEnable {
+		t.Fatalf("install calls = %v (tmpfiles=%t reload=%t enable=%t)", runner.calls, sawTmpfiles, sawReload, sawEnable)
+	}
+
+	// Setup owns the installed files, so a permissive or drifted mode is
+	// corrected rather than preserved.
+	if err := os.Chmod(paths.Config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	drifted, err := manager.Install(context.Background())
+	if err != nil {
+		t.Fatalf("mode repair install: %v", err)
+	}
+	if !drifted.Changed {
+		t.Fatal("mode drift was not repaired")
+	}
+	if info, err := os.Stat(paths.Config); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("config mode = %v (err=%v), want 0644", info.Mode().Perm(), err)
 	}
 
 	// A second install is idempotent.
@@ -135,6 +157,29 @@ func TestInstallAndUninstallConverge(t *testing.T) {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s remains after uninstall (err=%v)", path, err)
 		}
+	}
+}
+
+func TestInstallPreservesTheConfiguredListenerOnUpgradeRerun(t *testing.T) {
+	manager, paths, _ := setupFixture(t)
+	manager.Proxy = "http://127.0.0.1:9317"
+	if _, err := manager.Install(context.Background()); err != nil {
+		t.Fatalf("first install: %v", err)
+	}
+	manager.Proxy = ""
+	status, err := manager.Install(context.Background())
+	if err != nil {
+		t.Fatalf("rerun install: %v", err)
+	}
+	if status.Proxy != "http://127.0.0.1:9317" {
+		t.Fatalf("status proxy = %q", status.Proxy)
+	}
+	raw, err := os.ReadFile(paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"proxy":"http://127.0.0.1:9317"`) {
+		t.Fatalf("config = %s", raw)
 	}
 }
 

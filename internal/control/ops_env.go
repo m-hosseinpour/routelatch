@@ -135,6 +135,13 @@ func (s *Service) envStateLocked(notice string) EnvStateData {
 		notice = proxyEnvNotice(mode, s.listenersOpen, out.DesktopApplied, out.Applied,
 			hasEnvDrift(inspection.Files), envForeignFile(inspection.Files))
 	}
+	if mode == contract.ProxyEnvOff && !out.System.Installed {
+		if systemProxyManagedFilesPresent() {
+			out.System.Notice = "the system package-manager proxy helper is not available and marked drop-ins may remain; run 'sudo routelatch env system uninstall'"
+		} else {
+			out.System.Notice = ""
+		}
+	}
 	// The restore point can hold a previous proxy URL with credentials. Status
 	// names the recorded variables only; their values never leave the 0600 file.
 	if keys, keyErr := s.proxyEnv.RestorePointKeys(); keyErr == nil && len(keys) > 0 {
@@ -373,11 +380,19 @@ func (s *Service) applySystemProxyLocked(ctx context.Context, proxy string) stri
 		if errors.Is(err, systemproxy.ErrUnavailable) {
 			return "the system package-manager proxy helper is not installed or not running; user-level files were still applied (install with 'sudo routelatch env system setup')"
 		}
+		var remote *systemproxy.RemoteError
+		if errors.As(err, &remote) {
+			return "the system package-manager proxy could not be updated: " + SanitizeTerminal(remote.Message)
+		}
 		s.logger.Logf(levelWarning, "env.system_proxy_failed", "op=apply")
 		return "the system package-manager proxy could not be updated; user-level files were still applied"
 	}
 	return SanitizeTerminal(result.Notice)
 }
+
+// systemProxyManagedFilesPresent is a test seam for the read-only stale-file
+// check used when the helper socket is unavailable.
+var systemProxyManagedFilesPresent = systemproxy.ManagedFilesPresent
 
 func (s *Service) revertSystemProxyLocked(ctx context.Context) string {
 	if s.systemProxy == nil {
@@ -386,6 +401,9 @@ func (s *Service) revertSystemProxyLocked(ctx context.Context) string {
 	result, err := s.systemProxy.Revert(ctx)
 	if err != nil {
 		if errors.Is(err, systemproxy.ErrUnavailable) {
+			if systemProxyManagedFilesPresent() {
+				return "the system package-manager proxy helper is not available, so its APT/DNF5 drop-ins could not be removed; run 'sudo routelatch env system uninstall' or remove the marked files"
+			}
 			return ""
 		}
 		s.logger.Logf(levelWarning, "env.system_proxy_failed", "op=revert")

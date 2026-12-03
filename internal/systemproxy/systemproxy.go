@@ -168,6 +168,27 @@ func dirExists(dir string) func() (bool, error) {
 	}
 }
 
+// ManagedFilesPresent reports whether either fixed path exists with the
+// RouteLatch marker. It is a read-only check the engine can use when the helper
+// socket is unavailable, so a revert can warn about a drop-in that may remain.
+func ManagedFilesPresent() bool {
+	return ManagedFilesPresentAt(DefaultPaths())
+}
+
+// ManagedFilesPresentAt is ManagedFilesPresent with injectable paths for tests.
+func ManagedFilesPresentAt(paths Paths) bool {
+	result, err := Inspect(paths, "")
+	if err != nil {
+		return false
+	}
+	for _, file := range result.Files {
+		if file.Present && file.Managed {
+			return true
+		}
+	}
+	return false
+}
+
 // Inspect reads the two fixed paths without changing anything. proxy may be
 // empty when the caller has no current listener; in that case drift cannot be
 // computed and is left false.

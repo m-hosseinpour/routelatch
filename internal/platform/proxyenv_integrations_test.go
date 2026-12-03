@@ -95,6 +95,65 @@ func TestProxyEnvUserToolIntegrationsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestProxyEnvPipLeavesAnExistingProxyAlone(t *testing.T) {
+	f := newProxyEnvFixture(t)
+	pip := filepath.Join(f.home, ".config", "pip", "pip.conf")
+	original := "[global]\nproxy = http://user.example:8080\nindex-url = https://pypi.org/simple\n"
+	f.write(t, pip, original)
+	result, err := f.manager.Apply(context.Background(), f.values)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(result.Notice, "pip config already sets proxy") {
+		t.Fatalf("notice = %q", result.Notice)
+	}
+	if got := f.read(t, pip); got != original {
+		t.Fatalf("pip config changed: %q", got)
+	}
+	inspection, err := f.manager.Inspect(f.values)
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	for _, file := range inspection.Files {
+		if file.Scope == ProxyEnvScopePip && file.Managed {
+			t.Fatalf("pip was reported managed despite the user proxy: %+v", file)
+		}
+	}
+	if _, err := f.manager.Revert(context.Background()); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	if got := f.read(t, pip); got != original {
+		t.Fatalf("pip config was not preserved on revert: %q", got)
+	}
+}
+
+func TestProxyEnvPipRemovesAConflictingBlock(t *testing.T) {
+	f := newProxyEnvFixture(t)
+	pip := filepath.Join(f.home, ".config", "pip", "pip.conf")
+	if _, err := f.manager.Apply(context.Background(), f.values); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	// The user adds their own proxy while RouteLatch is active. The next apply
+	// must remove our block rather than leave two proxy options.
+	content := f.read(t, pip)
+	content += "proxy = http://user.example:8080\n"
+	f.write(t, pip, content)
+	result, err := f.manager.Apply(context.Background(), f.values)
+	if err != nil {
+		t.Fatalf("repair apply: %v", err)
+	}
+	if !strings.Contains(result.Notice, "removed its conflicting block") {
+		t.Fatalf("notice = %q", result.Notice)
+	}
+	repaired := f.read(t, pip)
+	if strings.Contains(repaired, proxyEnvBlockStart) || strings.Count(repaired, "proxy") != 1 {
+		t.Fatalf("repaired pip config = %q", repaired)
+	}
+	if !strings.Contains(repaired, "http://user.example:8080") {
+		t.Fatalf("user proxy was lost: %q", repaired)
+	}
+}
+
 func TestProxyEnvPipCreatesOneGlobalSectionWhenMissing(t *testing.T) {
 	f := newProxyEnvFixture(t)
 	pip := filepath.Join(f.home, ".config", "pip", "pip.conf")

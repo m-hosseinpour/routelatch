@@ -111,6 +111,28 @@ func TestApplyInspectRevertRoundTrip(t *testing.T) {
 	}
 }
 
+func TestManagedFilesPresentIsReadOnlyAndMarkerAware(t *testing.T) {
+	paths := testPaths(t)
+	if ManagedFilesPresentAt(paths) {
+		t.Fatal("empty tree reported managed files")
+	}
+	if _, err := Apply(paths, "http://127.0.0.1:8317"); err != nil {
+		t.Fatal(err)
+	}
+	if !ManagedFilesPresentAt(paths) {
+		t.Fatal("applied files were not detected")
+	}
+	if err := os.Remove(paths.APT); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.DNF5, []byte("[main]\nproxy=http://foreign:1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ManagedFilesPresentAt(paths) {
+		t.Fatal("a foreign file was treated as managed")
+	}
+}
+
 func TestForeignFileIsNeverOverwrittenOrRemoved(t *testing.T) {
 	paths := testPaths(t)
 	if err := os.WriteFile(paths.APT, []byte("Acquire::http::Proxy \"http://foreign:1/\";\n"), 0o644); err != nil {

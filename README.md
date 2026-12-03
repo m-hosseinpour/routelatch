@@ -314,7 +314,10 @@ root-helper layer and a best-effort call:
   listener). It never edits `/etc/apt/apt.conf`, `/etc/dnf/dnf.conf`, pacman or
   zypper configuration. DNF4, pacman and zypper use the environment variables
   (or their own documented settings) instead. The helper is not installed by a
-  package.
+  package. After upgrading the RouteLatch binary, rerun
+  `sudo routelatch env system setup` (idempotent) so the copied helper binary
+  and units are refreshed; without `--proxy` it keeps the listener recorded by
+  the earlier setup.
 
 Only **new processes** read these variables. An already-running program keeps
 the environment it was started with, and RouteLatch cannot change it. Use
@@ -329,17 +332,19 @@ the files are never left half-applied. A symlinked whole file (`env.sh` or the
 file rather than its target; rc files may stay symlinked because only the
 guarded block is edited there. A path without the marker is never overwritten:
 `env status` reports it, the saved mode still changes, and no file is written
-until the path is moved or removed. `env off` removes the base files and guarded blocks, restores the saved
-user-manager values, leaves the rest of each file byte-identical, removes the
-Git/npm/pip blocks, and asks the installed helper to remove its APT/DNF5
-drop-ins. It is the one command that removes every file and variable the feature
-wrote. On a clean stop or shutdown, the engine reverts the environment that its
-own state recorded applying, so new processes are never pointed at a dead
-listener; the next start applies the saved mode again. A crash cannot run that
-revert, so the files can outlive the process; restarting the app or service
-applies the current values again. `routelatch env off` needs the service
-running: without a service, the bare `env` command is a management operation and
-exits `3`. If the helper itself should be removed, run
+until the path is moved or removed. `env off` removes the base files and guarded
+blocks, restores the saved user-manager values, leaves the rest of each file
+byte-identical, removes the Git/npm/pip blocks, and asks the installed helper to
+remove its APT/DNF5 drop-ins. It removes every proxy setting the feature wrote.
+If a tool config file did not exist, apply creates it; after off an empty
+`.gitconfig`/`.npmrc` or a `[global]`-only pip config may remain, but it contains
+no proxy setting. On a clean stop or shutdown, the engine reverts the
+environment that its own state recorded applying, so new processes are never
+pointed at a dead listener; the next start applies the saved mode again. A crash
+cannot run that revert, so the files can outlive the process; restarting the app
+or service applies the current values again. `routelatch env off` needs the
+service running: without a service, the bare `env` command is a management
+operation and exits `3`. If the helper itself should be removed, run
 `sudo routelatch env system uninstall` while the service is running or after
 `env off`; it also removes the helper's drop-ins.
 

@@ -190,14 +190,6 @@ func (m *Manager) Install(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, internalFailure("cannot build the system proxy tmpfiles entry", err)
 	}
-	desiredConfig, err := json.Marshal(systemproxy.ServiceConfig{
-		ManagedBy: systemproxy.ConfigManagedBy, AllowedUID: uid, Proxy: proxy,
-	})
-	if err != nil {
-		return Status{}, internalFailure("cannot build the system proxy helper config", err)
-	}
-	desiredConfig = append(desiredConfig, '\n')
-
 	if service.Exists && (!service.Safe || !service.Managed) {
 		return Status{}, conflict("the system proxy service unit is a symlink, foreign file or lacks the RouteLatch marker; nothing was changed", nil)
 	}
@@ -207,12 +199,28 @@ func (m *Manager) Install(ctx context.Context) (Status, error) {
 	if tmpfiles.Exists && (!tmpfiles.Safe || !tmpfiles.Managed) {
 		return Status{}, conflict("the system proxy tmpfiles entry is a symlink, foreign file or lacks the RouteLatch marker; nothing was changed", nil)
 	}
+	var existingConfig systemproxy.ServiceConfig
 	if config.Exists {
-		var existing systemproxy.ServiceConfig
-		if !config.Safe || json.Unmarshal(config.Content, &existing) != nil || existing.Validate() != nil || existing.AllowedUID != uid {
+		if !config.Safe || json.Unmarshal(config.Content, &existingConfig) != nil ||
+			existingConfig.Validate() != nil || existingConfig.AllowedUID != uid {
 			return Status{}, conflict("an existing system proxy helper config is not the RouteLatch config for this user; nothing was changed", nil)
 		}
+		// An upgrade rerun without --proxy keeps the listener fixed by the
+		// earlier root setup instead of silently resetting it to the default.
+		if strings.TrimSpace(m.Proxy) == "" {
+			if normalized, err := systemproxy.ValidateProxy(existingConfig.Proxy); err == nil {
+				proxy = normalized
+			}
+		}
 	}
+
+	desiredConfig, err := json.Marshal(systemproxy.ServiceConfig{
+		ManagedBy: systemproxy.ConfigManagedBy, AllowedUID: uid, Proxy: proxy,
+	})
+	if err != nil {
+		return Status{}, internalFailure("cannot build the system proxy helper config", err)
+	}
+	desiredConfig = append(desiredConfig, '\n')
 
 	serviceChanged := fileChanged(service, desiredService, unitMode)
 	socketChanged := fileChanged(socket, desiredSocket, unitMode)
@@ -333,6 +341,8 @@ func (m *Manager) Uninstall(ctx context.Context) (Status, error) {
 		// an interrupted or manual run.
 		if result, err := systemproxy.Revert(m.proxyPaths()); err == nil {
 			status.Notice = result.Notice
+		} else {
+			status.Notice = "the helper units are gone but the package-manager proxy drop-ins could not be reverted"
 		}
 		if tmpfiles, err := m.readState(m.Paths.Tmpfiles); err == nil && tmpfiles.Exists && tmpfiles.Safe && tmpfiles.Managed {
 			if ok, err := m.removeOwned(m.Paths.Tmpfiles); err == nil && ok {
@@ -859,7 +869,8 @@ func writeFile(path string, content []byte, mode os.FileMode) error {
 	case err == nil && !info.Mode().IsRegular():
 		return &systemproxy.ConflictError{Path: path}
 	case err == nil:
-		mode = info.Mode().Perm()
+		// Setup owns these installed paths; always enforce the documented mode
+		// instead of silently preserving a permissive or drifted one.
 	case !errors.Is(err, os.ErrNotExist):
 		return err
 	}

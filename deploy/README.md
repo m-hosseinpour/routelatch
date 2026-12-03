@@ -222,8 +222,10 @@ For APT/DNF5 there is an optional root helper. Install it once with
 `sudo routelatch env system setup` (default listener
 `http://127.0.0.1:8317`; pass `--proxy` if you changed the HTTP listen address);
 it is not installed by the package. It writes only the two fixed drop-ins and is
-removed with `sudo routelatch env system uninstall`. DNF4, pacman and zypper
-keep their own environment-based path.
+removed with `sudo routelatch env system uninstall`. Rerun setup after upgrading
+the RouteLatch binary so the copied helper and units are refreshed; without
+`--proxy` it keeps the listener recorded by the earlier setup. DNF4, pacman and
+zypper keep their own environment-based path.
 
 - **With the opt-in service or autostart:** on a clean stop or shutdown the
   engine reverts the environment, so a new login does not inherit a proxy that

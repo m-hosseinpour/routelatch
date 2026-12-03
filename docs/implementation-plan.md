@@ -349,7 +349,7 @@ TUN on، pool 167/167/78، diagnostics enabled؛ warningها همان قبلی�
 ماند)؛ یک پیشنهاد IP دیگر با `direct_refused` هم دیده شد. این نشان می‌دهد trigger
 خودکار + probe مستقل + eligibility جدید روی سرویس واقعی کار می‌کند.
 
-**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ طراحی/پیاده‌سازی در جریان).**
+**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی مستقل، در انتظار دور تأیید/انتشار).**
 D49 سه لایهٔ per-user (Git include، npm، pip block) و یک helper اختیاری root برای
 APT/DNF5 گرفت. helper با `sudo routelatch env system setup` نصب می‌شود،
 socket-activated است و فقط دو drop-in ثابت را با marker/atomic write مدیریت
@@ -1533,7 +1533,7 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   با مجوز صریح کاربر انجام شد (جزئیات در `docs/release-readiness.md`). در refresh
   پس از نصب، این دو منبع همان خطای فایل غایب را گزارش کردند و دادهٔ سالم قبلی حفظ شد.
 
-### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ در جریان)
+### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی، در انتظار تأیید)
 
 **دامنه:** D49 فقط envهای shell/systemd را می‌نوشت. این task سه ابزار per-user
 (Git/npm/pip) و یک لایهٔ root اختیاری برای APT/DNF5 اضافه می‌کند. تصمیم کاربر:
@@ -1554,15 +1554,21 @@ helper root خودکار (نه فقط دستور sudo جدا) و Git + npm + pip
   `__systemproxy-service`، `env system setup|uninstall` قبل از resolve شدن
   instance، help و خروجی انسانی. `internal/trayui`: یک ردیف وضعیت helper و
   فایل‌های system در نمای files.
-- **محدودیت‌ها:** DNF4 و pacman/zypper فایل config اصلی‌شان ویرایش نمی‌شود؛ helper
-  نصب واقعی root/systemd در این جلسه انجام نشد (فقط unit/fake-manager تست شد).
-  فایل‌های per-user بین data-dirها share می‌شوند و caveat چند-instance D49
-  برای این لایه‌ها هم برقرار است.
+- **بازبینی مستقل (دور اول):** `Not ready` با pip blocker (duplicate `proxy` در
+  `[global]` که configparser رد می‌کند)، major (revert helper-unavailable بی‌صدا)
+  و چند nit (mode drift، leftover skeleton، upgrade story، contract URL). رفع:
+  pip حالا `proxy` موجود کاربر را دست‌نمی‌زند/بلوک متعارض را برمی‌دارد، revert
+  unavailable با خواندن read-only فایل‌های marker‌دار هشدار می‌دهد و stop آن را
+  log می‌کند، setup modeها را می‌نویسد و listener قبلی را در rerun حفظ می‌کند؛
+  تست‌های pip-existing-proxy، revert-unavailable، mode repair و listener
+  preservation اضافه شدند. محدودیت‌ها: DNF4/pacman/zypper فایل اصلی‌شان ویرایش
+  نمی‌شود؛ نصب واقعی root/systemd در این جلسه انجام نشد (unit/fake-manager و
+  `systemd-analyze verify`). فایل‌های per-user بین data-dirها share می‌شوند.
 - **Checkهای اجراشده:** `gofmt`؛ `go vet` و `go build` با overlay؛
   `go test -modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json ./...`
   (۲۷ پکیج سبز؛ acceptance ۱۳۵٫۹s)؛ تست‌های هدفمند systemproxy/setup/platform/control/tray.
-- **قدم بعد:** بازبینی مستقل تغییر (خصوصاً helper root و protocol)، سپس رفع
-  یافته‌ها، به‌روزرسانی release note با بخش D60 و انتشار در batch بعدی.
+- **قدم بعد:** دور تأیید بازبینی مستقل روی commit رفع، سپس release note با بخش
+  D60 و انتشار (minor) در batch بعدی.
 
 ### R36 — یک job به‌ازای هر دامنه در منوی tray (D56 بازنگری‌شده؛ درخواست کاربر ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`؛ منتشرشده با `v1.16.0`)
 
@@ -3965,8 +3971,8 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 شده بود. وضعیت انتشار همه در بخش‌های R29/R28/R26 و «کار جاری» آمده است.
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
 بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
-گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست شده و **در انتظار بازبینی مستقل، رفع
-یافته و انتشار (minor)** است. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
+گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست و یافته‌های بازبینی مستقل آن رفع شده
+است و **در انتظار دور تأیید بازبینی و انتشار (minor)** است. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛

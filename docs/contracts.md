@@ -1003,7 +1003,8 @@ authentication دست‌نخورده‌اند.
   بالای payload همچنان فقط لایهٔ per-user را نشان می‌دهد؛ helper جدا گزارش می‌شود.
 - `env system setup|uninstall` (sudo، CLI-only؛ setup فلگ اختیاری `--proxy URL` دارد)
   در envelope خود `unit/socket_unit/config/binary/tmpfiles/allowed_uid/proxy?/changed/managed` و در uninstall
-  `removed` و در صورت وجود `notice` را برمی‌گرداند؛ مقدار URL در آن نیست.
+  `removed` و در صورت وجود `notice` را برمی‌گرداند. `proxy?` همان listener لوپ‌بک
+  ثابت‌شده است و secret نیست؛ هیچ credential/query در آن وجود ندارد.
 - `keys` همان هشت نام ثابت (چهار بزرگ و چهار کوچک) به همان ترتیبی است که در
   فایل‌ها و `systemctl --user set-environment` نوشته می‌شوند.
 - `notice` متن ثابت و بدون مقدار است: فایل غیرمالک، drift، listener بسته،

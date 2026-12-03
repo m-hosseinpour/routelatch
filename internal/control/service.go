@@ -655,6 +655,8 @@ func (s *Service) Close(ctx context.Context) error {
 	// again from the persisted mode.
 	if notice, err := s.revertProxyEnvLocked(ctx, false, "shutdown"); err != nil {
 		s.logger.Logf(levelWarning, "env.shutdown_revert", "%s", notice)
+	} else if notice != "" {
+		s.logger.Logf(levelWarning, "env.shutdown_revert_notice", "%s", notice)
 	}
 	if err := s.stopTunForShutdown(ctx); err != nil {
 		return err

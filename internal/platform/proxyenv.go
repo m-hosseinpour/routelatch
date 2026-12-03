@@ -553,10 +553,15 @@ func (m *ProxyEnvManager) Apply(ctx context.Context, values ProxyEnvValues) (Pro
 	if err != nil {
 		return ProxyEnvResult{}, err
 	}
+	pipOutsideProxy := false
 	if pipPresent {
 		if _, _, _, regionErr := proxyEnvBlockRegion(pipContent); regionErr != nil {
 			return ProxyEnvResult{}, &ProxyEnvConflict{Path: paths.PipConfig}
 		}
+		// pip's configparser rejects a duplicate option as well as a duplicate
+		// section. Never add a second proxy; an existing user proxy is left
+		// alone and named in the notice.
+		pipOutsideProxy = pipProxyOutsideBlock(pipContent)
 	}
 
 	writer := m.WriteFile
@@ -630,7 +635,24 @@ func (m *ProxyEnvManager) Apply(ctx context.Context, values ProxyEnvValues) (Pro
 		}
 		changed = true
 	}
-	if next, blockChanged := upsertPipBlock(pipContent, rendered.Pip); blockChanged {
+	integrationNotice := ""
+	if pipOutsideProxy {
+		// A previous RouteLatch block plus a hand-added proxy would be a
+		// duplicate option. Remove our block so pip keeps loading, and leave the
+		// user's own proxy untouched.
+		if _, _, ok, _ := proxyEnvBlockRegion(pipContent); ok {
+			next, removed, _ := removePipBlock(pipContent)
+			if removed {
+				if err := write(paths.PipConfig, next); err != nil {
+					return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
+				}
+				changed = true
+			}
+			integrationNotice = "pip config already sets proxy; RouteLatch removed its conflicting block and left the user value unchanged"
+		} else {
+			integrationNotice = "pip config already sets proxy; RouteLatch left it unchanged"
+		}
+	} else if next, blockChanged := upsertPipBlock(pipContent, rendered.Pip); blockChanged {
 		if err := write(paths.PipConfig, next); err != nil {
 			return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
 		}
@@ -644,6 +666,13 @@ func (m *ProxyEnvManager) Apply(ctx context.Context, values ProxyEnvValues) (Pro
 		return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
 	}
 	notice := m.applyUserEnvironment(ctx, values)
+	if integrationNotice != "" {
+		if notice == "" {
+			notice = integrationNotice
+		} else {
+			notice += "; " + integrationNotice
+		}
+	}
 	return ProxyEnvResult{Inspection: inspection, Changed: changed, Notice: notice}, nil
 }
 
@@ -1293,6 +1322,50 @@ func insertPipBlock(content, block string) string {
 
 func removePipBlock(content string) (string, bool, error) {
 	return removeGuardedBlock(content)
+}
+
+// pipProxyOutsideBlock reports a proxy option in the [global] section that is
+// not inside RouteLatch's guarded block. pip rejects duplicate options, so the
+// caller must not add another one.
+func pipProxyOutsideBlock(content string) bool {
+	regionStart, regionEnd := -1, -1
+	if start, end, ok, _ := proxyEnvBlockRegion(content); ok {
+		regionStart = blockStartWithSeparator(content, start)
+		regionEnd = end
+	}
+	section := ""
+	pos := 0
+	for pos <= len(content) {
+		lineEnd := strings.IndexByte(content[pos:], '\n')
+		var line string
+		next := len(content)
+		if lineEnd < 0 {
+			line = content[pos:]
+		} else {
+			line = content[pos : pos+lineEnd]
+			next = pos + lineEnd + 1
+		}
+		insideBlock := regionStart >= 0 && pos >= regionStart && pos < regionEnd
+		if !insideBlock {
+			trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+			switch {
+			case strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]"):
+				section = strings.ToLower(strings.TrimSpace(trimmed[1 : len(trimmed)-1]))
+			case section == "global" && trimmed != "" &&
+				!strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, ";"):
+				if i := strings.IndexAny(trimmed, "=:"); i > 0 {
+					if strings.EqualFold(strings.TrimSpace(trimmed[:i]), "proxy") {
+						return true
+					}
+				}
+			}
+		}
+		if next >= len(content) {
+			break
+		}
+		pos = next
+	}
+	return false
 }
 
 // pipGlobalSection returns the byte range of the [global] section body. The
