@@ -301,6 +301,7 @@ and use the package manager:
 ```sh
 routelatch desktop proxy restore
 routelatch env off               # only if the proxy environment was applied
+sudo routelatch env system uninstall  # only if the package-manager helper was installed
 routelatch service uninstall     # only if installed
 routelatch autostart disable     # only if enabled
 rm -f "$HOME/.local/share/applications/routelatch.desktop"          # tarball install

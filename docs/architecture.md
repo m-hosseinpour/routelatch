@@ -692,6 +692,39 @@ stopped بالا آمده محیط instance دیگری را پاک نکند؛ `o
 می‌گیرد و «interception» نیست؛ برنامه‌های باز همچنان کار پروکسی دسکتاپ‌اند و
 هیچ ادعای پوشش برای آن‌ها مجاز نیست.
 
+**گسترش D62 — ابزارهای کاربر و پکیج‌منیجرهای سیستمی.** D49 سه لایهٔ per-user دیگر
+هم دارد و همه از همان `ProxyEnvValues` می‌آیند: فایل کامل
+`$XDG_CONFIG_HOME/routelatch/gitconfig` که یک بلوک marker‌دار `[include]` در
+`~/.gitconfig` آن را include می‌کند؛ بلوک marker‌دار در `~/.npmrc`؛ و بلوک
+marker‌دار داخل `[global]` در `$XDG_CONFIG_HOME/pip/pip.conf`. pip عمداً بلوک را
+داخل section موجود می‌گذارد چون configparser آن section تکراری را رد می‌کند؛ اگر
+`[global]` نباشد یک section ساخته می‌شود. این سه فایل در حالت عادی «present without
+our block» هستند، پس فقط بلوک خودمان حذف/جایگزین می‌شود و rest فایل بایت‌به‌بایت
+می‌ماند؛ `applied` پایه (environment.d + env.sh + rc) به این سه وابسته نمی‌شود تا
+نبود یک ابزار، لایهٔ shell/systemd را نیمه‌کاره نشان ندهد.
+
+لایهٔ **پکیج‌منیجر سیستمی** اختیاری و root-owned است و از engine جدا می‌ماند. کاربر
+یک‌بار `sudo routelatch env system setup [--proxy URL]` را اجرا می‌کند؛ این فرمان یک
+systemd socket-activated service (یک process به‌ازای هر request) زیر
+`routelatch-proxy.socket`/`routelatch-proxy@.service`، binary زیر
+`/usr/libexec/routelatch/`، config root-owned و یک tmpfiles.d entry نصب می‌کند.
+سوکت `0600` به uid کاربر engine تعلق دارد؛ helper با `SO_PEERCRED` همان uid را
+بررسی می‌کند و root یا کاربر دیگر را رد می‌کند. URL loopback HTTP در setup در همان
+config root-owned تثبیت می‌شود و درخواست listener دیگر رد می‌شود. request فقط
+`apply`، `revert` یا `status` است؛ helper هیچ path، متن یا کلید دلخواهی نمی‌گیرد. خروجی فقط دو drop-in ثابت است: APT
+(`/etc/apt/apt.conf.d/95-routelatch-proxy.conf`) و DNF5
+(`/etc/dnf/libdnf5.conf.d/95-routelatch-proxy.conf`). فایل‌های اصلی
+`/etc/apt/apt.conf`، `/etc/dnf/dnf.conf` و configهای pacman/zypper هرگز ویرایش
+نمی‌شوند؛ DNF4 و pacman/zypper به همان env یا تنظیم مستند خودشان تکیه می‌کنند.
+helper فایل بدون marker را overwrite یا حذف نمی‌کند، با temp هم‌دایرکتوری +
+`rename` + `fsync` می‌نویسد و در systemd sandbox با `ProtectSystem=strict` فقط
+دو directory مجاز را writable می‌بیند. `env on`/`env auto` پس از فایل‌های کاربر
+همان URL را به helper می‌دهند؛ `env off` و stop/shutdown هم لایهٔ کاربر و هم
+helper را revert می‌کنند. نبود helper یا خطای آن فقط notice/status است و routing
+را unavailable نمی‌کند؛ `env system uninstall` helper و drop-inهایش را پاک می‌کند.
+`env.status`/`env.set` فیلد additive `system {installed,applied,files,notice}` را
+برمی‌گردانند و مقدار URL/secret را افشا نمی‌کنند.
+
 لایهٔ `systemctl --user set-environment`/`unset-environment` **best-effort** است:
 اگر user bus/systemctl نباشد فقط notice می‌آید و فایل‌ها برای shellهای جدید کار
 می‌کنند؛ این خطا هرگز routing یا engine را unavailable نمی‌کند. پیش از اولین set،

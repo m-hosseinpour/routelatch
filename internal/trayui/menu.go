@@ -736,7 +736,13 @@ func (c *Controller) desktopMenuLocked(engine EngineState) Node {
 // submenu never claims coverage for already-running processes.
 func (c *Controller) envProxyMenuLocked() Node {
 	e := c.snap.ProxyEnv
-	children := []Node{disabledItem("envproxy.status", envProxyStatusLabel(e))}
+	children := []Node{
+		disabledItem("envproxy.status", envProxyStatusLabel(e)),
+		disabledItem("envproxy.system", envProxySystemLabel(e)),
+	}
+	if e.SystemNotice != "" {
+		children = append(children, disabledItem("envproxy.system.notice", e.SystemNotice))
+	}
 	for _, mode := range contract.ProxyEnvModes() {
 		children = append(children, c.envProxyModeNode(mode))
 	}
@@ -755,6 +761,21 @@ func (c *Controller) envProxyModeNode(mode contract.ProxyEnvMode) Node {
 		n.Checked = true
 	}
 	return n
+}
+
+func envProxySystemLabel(e EnvProxyView) string {
+	switch {
+	case e.Err:
+		return "System package managers: status read failed"
+	case !e.Known:
+		return "System package managers: loading…"
+	case !e.SystemInstalled:
+		return "System package managers: helper not installed"
+	case e.SystemApplied:
+		return "System package managers: applied"
+	default:
+		return "System package managers: not applied"
+	}
 }
 
 func envProxyModeLabel(mode contract.ProxyEnvMode) string {

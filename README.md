@@ -262,6 +262,7 @@ routelatch env status     # mode, applied state, managed files and drift
 routelatch env on         # apply and keep it on
 routelatch env auto       # follow the desktop proxy (default)
 routelatch env off        # revert everything RouteLatch wrote
+sudo routelatch env system setup  # optional: also configure APT/DNF5 (one-time)
 ```
 
 `routelatch env` with no subcommand is unchanged: it still prints the four
@@ -280,7 +281,8 @@ overrides it, and `auto` is the only mode that follows the desktop. In every
 mode the files are written only while a traffic listener is running, so a
 stopped engine does not point new processes at a closed port.
 
-The managed state is two files, one guarded block and a best-effort call:
+The managed state is two base files, guarded user-tool blocks, an optional
+root-helper layer and a best-effort call:
 
 - `~/.config/environment.d/90-routelatch-proxy.conf` — read by the user's
   systemd manager when the session starts, so user units started afterwards
@@ -290,6 +292,12 @@ The managed state is two files, one guarded block and a best-effort call:
   `.bash_profile` and `.profile` that sources `env.sh`. Missing rc files are
   not created; `.profile` is created only as the fallback when none of the four
   exists.
+- `~/.config/routelatch/gitconfig` plus a guarded `[include]` block in
+  `~/.gitconfig` for Git's `http.proxy`/`https.proxy`; `~/.npmrc` with
+  `proxy`, `https-proxy` and `noproxy`; and a `proxy` block inside the existing
+  `[global]` section of `~/.config/pip/pip.conf`. These files are optional:
+  an existing foreign file is never overwritten, and a missing tool cannot make
+  the base environment look unapplied.
 - `systemctl --user set-environment` — makes the values available to user units
   started after the call. Before the first set, the previous values of any of
   these eight names and the exact values this instance wrote are saved in a
@@ -298,6 +306,15 @@ The managed state is two files, one guarded block and a best-effort call:
   while the feature is active is left untouched on revert and only reported by
   name. A missing `systemctl` or user bus is reported as a notice, not a routing
   failure; the files still serve new login shells.
+- If you opt in to the root helper with `sudo routelatch env system setup`, the
+  same apply also writes `/etc/apt/apt.conf.d/95-routelatch-proxy.conf` for APT
+  and `/etc/dnf/libdnf5.conf.d/95-routelatch-proxy.conf` for DNF5. The helper is
+  socket-activated and only accepts the loopback HTTP listener fixed at setup
+  time (default `http://127.0.0.1:8317`; pass `--proxy` if you changed the HTTP
+  listener). It never edits `/etc/apt/apt.conf`, `/etc/dnf/dnf.conf`, pacman or
+  zypper configuration. DNF4, pacman and zypper use the environment variables
+  (or their own documented settings) instead. The helper is not installed by a
+  package.
 
 Only **new processes** read these variables. An already-running program keeps
 the environment it was started with, and RouteLatch cannot change it. Use
@@ -312,16 +329,19 @@ the files are never left half-applied. A symlinked whole file (`env.sh` or the
 file rather than its target; rc files may stay symlinked because only the
 guarded block is edited there. A path without the marker is never overwritten:
 `env status` reports it, the saved mode still changes, and no file is written
-until the path is moved or removed. `env off` removes the two managed files and
-the guarded block, restores the saved user-manager values, leaves the rest of
-each rc file byte-identical, and is the one command that removes every file and
-variable the feature wrote. On a clean stop or shutdown, the engine reverts the
-environment that its own state recorded applying, so new processes are never
-pointed at a dead listener; the next start applies the saved mode again. A crash
-cannot run that revert, so the files can outlive the process; restarting the app
-or service applies the current values again. `routelatch env off` needs the
-service running: without a service, the bare `env` command is a management
-operation and exits `3`.
+until the path is moved or removed. `env off` removes the base files and guarded blocks, restores the saved
+user-manager values, leaves the rest of each file byte-identical, removes the
+Git/npm/pip blocks, and asks the installed helper to remove its APT/DNF5
+drop-ins. It is the one command that removes every file and variable the feature
+wrote. On a clean stop or shutdown, the engine reverts the environment that its
+own state recorded applying, so new processes are never pointed at a dead
+listener; the next start applies the saved mode again. A crash cannot run that
+revert, so the files can outlive the process; restarting the app or service
+applies the current values again. `routelatch env off` needs the service
+running: without a service, the bare `env` command is a management operation and
+exits `3`. If the helper itself should be removed, run
+`sudo routelatch env system uninstall` while the service is running or after
+`env off`; it also removes the helper's drop-ins.
 
 After upgrading to a build with this feature, the first start uses the default
 `auto` mode: if a desktop-proxy marker is already applied, RouteLatch writes the

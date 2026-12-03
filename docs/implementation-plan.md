@@ -349,6 +349,14 @@ TUN on، pool 167/167/78، diagnostics enabled؛ warningها همان قبلی�
 ماند)؛ یک پیشنهاد IP دیگر با `direct_refused` هم دیده شد. این نشان می‌دهد trigger
 خودکار + probe مستقل + eligibility جدید روی سرویس واقعی کار می‌کند.
 
+**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ طراحی/پیاده‌سازی در جریان).**
+D49 سه لایهٔ per-user (Git include، npm، pip block) و یک helper اختیاری root برای
+APT/DNF5 گرفت. helper با `sudo routelatch env system setup` نصب می‌شود،
+socket-activated است و فقط دو drop-in ثابت را با marker/atomic write مدیریت
+می‌کند؛ `env on/auto/off` و stop/shutdown همهٔ لایه‌ها را همگام می‌کنند. فایل‌های
+اصلی apt/dnf/pacman/zypper ویرایش نمی‌شوند. جزئیات، checks و محدودیت‌ها در بخش
+R38 همین سند و D62 ثبت می‌شوند.
+
 **یک job به‌ازای هر دامنه در منوی tray (R36، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ انجام، بازبینی مستقل سه دور `Ready` و منتشرشده با `v1.16.0`).**
 زیرمنوی Coverage هنگام «Check/Test all exits» بسته می‌ماند چون TUN خودش job بود و
 قاعدهٔ slot تکی آن را می‌بست. مدل به «هر دامنه حداکثر یک job و اجرای هم‌زمان
@@ -1524,6 +1532,37 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   `23ad61f` و `e344f0e` روی `main` هستند؛ CI سبز، تگ/انتشار `v1.15.0` و نصب/restart
   با مجوز صریح کاربر انجام شد (جزئیات در `docs/release-readiness.md`). در refresh
   پس از نصب، این دو منبع همان خطای فایل غایب را گزارش کردند و دادهٔ سالم قبلی حفظ شد.
+
+### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ در جریان)
+
+**دامنه:** D49 فقط envهای shell/systemd را می‌نوشت. این task سه ابزار per-user
+(Git/npm/pip) و یک لایهٔ root اختیاری برای APT/DNF5 اضافه می‌کند. تصمیم کاربر:
+helper root خودکار (نه فقط دستور sudo جدا) و Git + npm + pip.
+
+**پیاده‌سازی:**
+- `internal/platform/proxyenv.go`: سه integration جدید با همان marker/atomic
+  transaction؛ Git include در `~/.gitconfig` به فایل کامل
+  `$XDG_CONFIG_HOME/routelatch/gitconfig`؛ npm block در `~/.npmrc`؛ pip block
+  داخل `[global]` موجود یا ساخته‌شده (بدون section تکراری). `applied` پایه
+  تغییر نمی‌کند؛ status هر integration را جدا نشان می‌دهد.
+- `internal/systemproxy`: render/inspect/apply/revert دو drop-in ثابت، اعتبارسنجی
+  URL loopback، marker و نوشتن اتمیک. `internal/systemproxy/setup`: نصب/حذف helper
+  با unitهای socket-activated، config root-owned، tmpfiles، binary زیر
+  `/usr/libexec/routelatch/` و sandbox سخت‌گیرانه.
+- `internal/control/ops_env.go`: `system` در payload، apply/revert همگام با
+  `SystemProxy` و notice در نبود/خطای helper؛ `cmd/routelatch`: hidden
+  `__systemproxy-service`، `env system setup|uninstall` قبل از resolve شدن
+  instance، help و خروجی انسانی. `internal/trayui`: یک ردیف وضعیت helper و
+  فایل‌های system در نمای files.
+- **محدودیت‌ها:** DNF4 و pacman/zypper فایل config اصلی‌شان ویرایش نمی‌شود؛ helper
+  نصب واقعی root/systemd در این جلسه انجام نشد (فقط unit/fake-manager تست شد).
+  فایل‌های per-user بین data-dirها share می‌شوند و caveat چند-instance D49
+  برای این لایه‌ها هم برقرار است.
+- **Checkهای اجراشده:** `gofmt`؛ `go vet` و `go build` با overlay؛
+  `go test -modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json ./...`
+  (۲۷ پکیج سبز؛ acceptance ۱۳۵٫۹s)؛ تست‌های هدفمند systemproxy/setup/platform/control/tray.
+- **قدم بعد:** بازبینی مستقل تغییر (خصوصاً helper root و protocol)، سپس رفع
+  یافته‌ها، به‌روزرسانی release note با بخش D60 و انتشار در batch بعدی.
 
 ### R36 — یک job به‌ازای هر دامنه در منوی tray (D56 بازنگری‌شده؛ درخواست کاربر ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`؛ منتشرشده با `v1.16.0`)
 
@@ -3925,8 +3964,9 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 در طول job؛ D56) پیش‌تر با `v1.12.0` و R26 (آلیاس‌های CLI) با `v1.10.0` منتشر
 شده بود. وضعیت انتشار همه در بخش‌های R29/R28/R26 و «کار جاری» آمده است.
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
-بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. کار باز
-تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
+بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
+گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست شده و **در انتظار بازبینی مستقل، رفع
+یافته و انتشار (minor)** است. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛

@@ -9,6 +9,7 @@ import (
 
 	"routelatch/internal/contract"
 	"routelatch/internal/platform"
+	"routelatch/internal/systemproxy"
 )
 
 // This file owns the system-wide proxy environment surface (D49). The mode is a
@@ -26,6 +27,16 @@ type EnvFileData struct {
 	Drifted bool   `json:"drifted"`
 }
 
+// EnvSystemData is the optional root-helper layer for APT/DNF5 (D62). Applied
+// is derived from the helper's files, not from the mode; installed is false
+// when the helper socket is absent.
+type EnvSystemData struct {
+	Installed bool          `json:"installed"`
+	Applied   bool          `json:"applied"`
+	Files     []EnvFileData `json:"files"`
+	Notice    string        `json:"notice"`
+}
+
 // EnvStateData is the stable `env.status` / `env.set` payload. Every field is
 // always present so the tray can render the same shape for both operations.
 type EnvStateData struct {
@@ -35,6 +46,7 @@ type EnvStateData struct {
 	AppliedAt      string                `json:"applied_at"`
 	DesktopApplied bool                  `json:"desktop_applied"`
 	Files          []EnvFileData         `json:"files"`
+	System         EnvSystemData         `json:"system"`
 	Keys           []string              `json:"keys"`
 	Notice         string                `json:"notice"`
 }
@@ -96,18 +108,22 @@ func (s *Service) envStateLocked(notice string) EnvStateData {
 	}
 	if s.proxyEnv == nil {
 		out.Notice = "the managed proxy environment is not available in this process; use the running service ('routelatch run')"
+		out.System = s.systemProxyState("")
 		return out
 	}
 	values, valueErr := s.proxyEnvValues(snap)
 	if valueErr != nil {
+		out.System = s.systemProxyState("")
 		out.Notice = "the listener configuration is not usable for the proxy environment"
 		return out
 	}
 	inspection, err := s.proxyEnv.Inspect(values)
 	if err != nil {
+		out.System = s.systemProxyState(values.HTTPProxy)
 		out.Notice = "the managed proxy environment files could not be inspected"
 		return out
 	}
+	out.System = s.systemProxyState(values.HTTPProxy)
 	out.Applied = inspection.Applied
 	for _, file := range inspection.Files {
 		out.Files = append(out.Files, EnvFileData{
@@ -147,12 +163,24 @@ func hasEnvDrift(files []platform.ProxyEnvFileState) bool {
 // are excluded: their normal state is "present but no block".
 func envForeignFile(files []platform.ProxyEnvFileState) string {
 	for _, file := range files {
-		if file.Scope == platform.ProxyEnvScopeShellRC || !file.Present || file.Managed {
+		if isProxyEnvBlockScope(file.Scope) || !file.Present || file.Managed {
 			continue
 		}
 		return filepath.Base(file.Path)
 	}
 	return ""
+}
+
+// isProxyEnvBlockScope reports files whose normal state is "present without
+// our block". Only whole files can be foreign and block a write.
+func isProxyEnvBlockScope(scope string) bool {
+	switch scope {
+	case platform.ProxyEnvScopeShellRC, platform.ProxyEnvScopeGitInclude,
+		platform.ProxyEnvScopeNpm, platform.ProxyEnvScopePip:
+		return true
+	default:
+		return false
+	}
 }
 
 func proxyEnvNotice(mode contract.ProxyEnvMode, listenersOpen, desktopApplied, applied, drifted bool, foreign string) string {
@@ -244,14 +272,21 @@ func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHe
 	}
 	var result platform.ProxyEnvResult
 	var err error
+	systemNotice := ""
 	if desired {
 		values, valueErr := s.proxyEnvValues(snap)
 		if valueErr != nil {
 			return "the listener configuration is not usable for the proxy environment", valueErr
 		}
 		result, err = s.proxyEnv.Apply(ctx, values)
+		if err == nil {
+			systemNotice = s.applySystemProxyLocked(ctx, values.HTTPProxy)
+		}
 	} else {
 		result, err = s.proxyEnv.Revert(ctx)
+		// A user-file revert failure must not leave APT/DNF5 pointing at a
+		// listener this process is about to close.
+		systemNotice = s.revertSystemProxyLocked(ctx)
 	}
 	if err != nil {
 		var conflict *platform.ProxyEnvConflict
@@ -261,7 +296,7 @@ func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHe
 			return notice, nil
 		}
 		s.logger.Logf(levelWarning, "env.reconcile_failed", "cause=%s", cause)
-		return "the proxy environment could not be updated; no file was left half-written", err
+		return mergeProxyEnvNotices("the proxy environment could not be updated; no file was left half-written", systemNotice), err
 	}
 	// AppliedAt is the last successful apply; revert clears it. Every write is
 	// per-file atomic, so a failure above cannot leave a partial file.
@@ -281,6 +316,7 @@ func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHe
 				s.logger.Logf(levelWarning, "env.rollback_failed", "cause=%s", cause)
 				return "the proxy environment could not record its applied time and the rollback failed; new processes may still point at the listener", errors.Join(persistErr, revertErr)
 			}
+			reverted.Notice = mergeProxyEnvNotices(reverted.Notice, s.revertSystemProxyLocked(ctx))
 			if reverted.Notice != "" {
 				// The files came back but the user manager kept the values
 				// (the restore point is kept for a retry), so this is not a
@@ -294,7 +330,79 @@ func (s *Service) applyProxyEnvDesiredLocked(ctx context.Context, desired, pubHe
 	}
 	s.logger.Logf(levelInfo, "env.reconcile", "cause=%s desired=%t applied=%t changed=%t",
 		cause, desired, result.Inspection.Applied, result.Changed)
-	return result.Notice, nil
+	return mergeProxyEnvNotices(result.Notice, systemNotice), nil
+}
+
+// systemProxyState reads the optional root-helper layer. A missing helper is a
+// normal not-installed state, never a reason to fail env.status.
+func (s *Service) systemProxyState(proxy string) EnvSystemData {
+	out := EnvSystemData{Files: []EnvFileData{}}
+	if s.systemProxy == nil {
+		out.Notice = "the system package-manager proxy is not available in this process"
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	result, err := s.systemProxy.Status(ctx, proxy)
+	if err != nil {
+		if errors.Is(err, systemproxy.ErrUnavailable) {
+			out.Notice = "the system package-manager proxy helper is not installed or not running; install it with 'sudo routelatch env system setup'"
+		} else {
+			out.Notice = "the system package-manager proxy status could not be read"
+		}
+		return out
+	}
+	out.Installed = true
+	out.Applied = result.Applied
+	for _, file := range result.Files {
+		out.Files = append(out.Files, EnvFileData{
+			Path: SanitizeTerminal(file.Path), Scope: file.Scope,
+			Present: file.Present, Managed: file.Managed, Drifted: file.Drifted,
+		})
+	}
+	out.Notice = SanitizeTerminal(result.Notice)
+	return out
+}
+
+func (s *Service) applySystemProxyLocked(ctx context.Context, proxy string) string {
+	if s.systemProxy == nil {
+		return ""
+	}
+	result, err := s.systemProxy.Apply(ctx, proxy)
+	if err != nil {
+		if errors.Is(err, systemproxy.ErrUnavailable) {
+			return "the system package-manager proxy helper is not installed or not running; user-level files were still applied (install with 'sudo routelatch env system setup')"
+		}
+		s.logger.Logf(levelWarning, "env.system_proxy_failed", "op=apply")
+		return "the system package-manager proxy could not be updated; user-level files were still applied"
+	}
+	return SanitizeTerminal(result.Notice)
+}
+
+func (s *Service) revertSystemProxyLocked(ctx context.Context) string {
+	if s.systemProxy == nil {
+		return ""
+	}
+	result, err := s.systemProxy.Revert(ctx)
+	if err != nil {
+		if errors.Is(err, systemproxy.ErrUnavailable) {
+			return ""
+		}
+		s.logger.Logf(levelWarning, "env.system_proxy_failed", "op=revert")
+		return "the system package-manager proxy could not be reverted"
+	}
+	return SanitizeTerminal(result.Notice)
+}
+
+func mergeProxyEnvNotices(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	default:
+		return a + "; " + b
+	}
 }
 
 func (s *Service) persistProxyEnvAppliedAtLocked(ctx context.Context, at time.Time, pubHeld bool) error {

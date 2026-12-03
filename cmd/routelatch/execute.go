@@ -82,11 +82,20 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if rest[0] == "__tun-service" {
 		return c.tunService(ctx, rest[1:])
 	}
+	// The privileged system-proxy helper is a unit entrypoint as well.
+	if rest[0] == "__systemproxy-service" {
+		return c.systemProxyService(ctx, rest[1:])
+	}
 	// The TUN helper installer is privileged CLI-only and never uses instance
 	// paths or the management socket. Intercept it before ResolvePaths so sudo's
 	// root home cannot choose a data directory (docs/contracts.md §10.3–§10.4).
 	if rest[0] == "tun" && len(rest) > 1 && (rest[1] == "setup" || rest[1] == "uninstall") {
 		return c.tunPrivileged(ctx, rest[1:])
+	}
+	// System package-manager setup is also privileged CLI-only and must run
+	// without resolving the invoking user's instance (D62).
+	if rest[0] == "env" && len(rest) > 2 && rest[1] == "system" && (rest[2] == "setup" || rest[2] == "uninstall") {
+		return c.envSystem(ctx, rest[2:])
 	}
 	paths, err := store.ResolvePaths(c.dataDir)
 	if err != nil {
@@ -369,8 +378,11 @@ func (c *cli) env(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		return c.call(ctx, control.Request{Op: control.OpEnv})
 	}
+	if args[0] == "system" {
+		return c.envSystem(ctx, args[1:])
+	}
 	if len(args) != 1 {
-		return c.localFailure("env", usageErr("env takes no arguments, or one of status, on, off or auto"))
+		return c.localFailure("env", usageErr("env takes no arguments, or one of status, on, off, auto or system"))
 	}
 	switch args[0] {
 	case "status":
@@ -378,7 +390,7 @@ func (c *cli) env(ctx context.Context, args []string) int {
 	case "on", "off", "auto":
 		return c.call(ctx, control.Request{Op: control.OpEnvSet, Mode: args[0]})
 	default:
-		return c.localFailure("env", usageErr("env takes status, on, off or auto; run 'routelatch help env'"))
+		return c.localFailure("env", usageErr("env takes status, on, off, auto or system; run 'routelatch help env'"))
 	}
 }
 
@@ -760,6 +772,29 @@ func (c *cli) human(env contract.Envelope) {
 			c.printEnvState(d)
 			return
 		}
+	case "env system setup":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "System package-manager proxy helper installed for uid %v (changed: %v)\n", d["allowed_uid"], yesNo(d["changed"]))
+			fmt.Fprintf(c.stdout, "unit: %v\nsocket: %v\nconfig: %v\nbinary: %v\ntmpfiles: %v\n",
+				d["unit"], d["socket_unit"], d["config"], d["binary"], d["tmpfiles"])
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, "notice:", control.SanitizeTerminal(notice))
+			}
+			return
+		}
+	case "env system uninstall":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "System package-manager proxy helper removed (changed: %v)\n", yesNo(d["changed"]))
+			if removed, ok := d["removed"].([]any); ok {
+				for _, item := range removed {
+					fmt.Fprintf(c.stdout, "removed: %v\n", item)
+				}
+			}
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, "notice:", control.SanitizeTerminal(notice))
+			}
+			return
+		}
 	case "backup":
 		if d, ok := env.Data.(map[string]any); ok {
 			if ref, ok := d["ref"].(map[string]any); ok {
@@ -865,6 +900,24 @@ func (c *cli) printEnvState(d map[string]any) {
 	}
 	fmt.Fprintln(c.stdout, applied)
 	fmt.Fprintf(c.stdout, "desktop proxy applied: %v\n", yesNo(d["desktop_applied"]))
+	if system, ok := d["system"].(map[string]any); ok {
+		fmt.Fprintf(c.stdout, "system package managers: installed=%v applied=%v\n",
+			yesNo(system["installed"]), yesNo(system["applied"]))
+		if files, ok := system["files"].([]any); ok {
+			for _, item := range files {
+				file, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				fmt.Fprintf(c.stdout, "system file: %v (%v) present=%v managed=%v drifted=%v\n",
+					control.SanitizeTerminal(fmt.Sprint(file["path"])), control.SanitizeTerminal(fmt.Sprint(file["scope"])),
+					file["present"], file["managed"], file["drifted"])
+			}
+		}
+		if notice, _ := system["notice"].(string); notice != "" {
+			fmt.Fprintln(c.stderr, "system notice:", control.SanitizeTerminal(notice))
+		}
+	}
 	if files, ok := d["files"].([]any); ok {
 		for _, item := range files {
 			file, ok := item.(map[string]any)

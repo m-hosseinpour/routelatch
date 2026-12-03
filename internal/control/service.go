@@ -37,7 +37,16 @@ import (
 	"routelatch/internal/proposals"
 	"routelatch/internal/routing"
 	"routelatch/internal/store"
+	"routelatch/internal/systemproxy"
 )
+
+// SystemProxyClient is the engine-side seam for the optional root helper. It is
+// intentionally small so tests can provide a fake without touching /etc.
+type SystemProxyClient interface {
+	Apply(ctx context.Context, proxy string) (systemproxy.Result, error)
+	Revert(ctx context.Context) (systemproxy.Result, error)
+	Status(ctx context.Context, proxy string) (systemproxy.Result, error)
+}
 
 // Options wires the service. Store is the single writer; Direct is an optional
 // test seam (production builds the loopback-aware direct dialer).
@@ -70,6 +79,10 @@ type Options struct {
 	// process (offline helpers and unit tests), and the env operations report
 	// that instead of touching an unknown home directory.
 	ProxyEnv *platform.ProxyEnvManager
+	// SystemProxy is the optional root-helper layer for APT/DNF5 (D62).
+	// Production passes systemproxy.NewClient(); nil reports the layer as
+	// unavailable without changing the user-level applied state.
+	SystemProxy SystemProxyClient
 	// Tun is the TUN control seam. Production passes the internal/tun client;
 	// a nil runtime keeps the honest R16-B fallback (off/unavailable, enable
 	// unsupported) and the TUN lifecycle becomes a no-op.
@@ -197,6 +210,9 @@ type Service struct {
 	// proxyEnv is nil when this process does not own the user environment
 	// (offline helpers, tests). env.status then reports unavailable.
 	proxyEnv *platform.ProxyEnvManager
+	// systemProxy is nil when this process was not wired with the optional
+	// root helper client; env.status reports the layer as unavailable.
+	systemProxy SystemProxyClient
 	// desktopAdapter is a test seam for the desktop proxy adapter. Production
 	// code leaves it nil and gets the platform ExecRunner.
 	desktopAdapter func(platform.HealthChecker) *platform.DesktopAdapter
@@ -297,7 +313,8 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		httpListen:            snap.Config.HTTPListen, socksListen: snap.Config.SOCKSListen,
 		stopped:   snap.State.Mode == contract.ModeStopped,
 		trayProbe: opts.TrayProbe, pidfdProbe: opts.PIDFDProbe,
-		proxyEnv: opts.ProxyEnv,
+		proxyEnv:    opts.ProxyEnv,
+		systemProxy: opts.SystemProxy,
 	}
 	s.snap.Store(&snap)
 	s.policy.Store(policy)

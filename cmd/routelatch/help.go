@@ -520,15 +520,52 @@ var helpEntries = []helpEntry{
 	{
 		path:    "env",
 		summary: "print the launcher proxy environment",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] env [status|on|off|auto]"},
+		usage: []string{
+			"routelatch [--json] [--data-dir DIR] env [status|on|off|auto]",
+			"routelatch [--json] [--data-dir DIR] env system setup|uninstall",
+		},
 		global: []string{
 			"env                       print the launcher proxy environment",
 			"env status|on|off|auto    managed system-wide proxy environment for new processes",
+			"env system setup|uninstall install/remove the privileged package-manager helper (CLI only, sudo)",
 		},
 		notes: []string{
 			"With no argument it prints HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for one child; it exits 3 when RouteLatch is not running and is unchanged by the managed environment.",
-			"The managed subcommands write ~/.config/environment.d/90-routelatch-proxy.conf, ~/.config/routelatch/env.sh and a guarded block in the user's existing shell rc files. auto (the default) follows the desktop proxy, on and off are explicit and are not overridden by desktop changes.",
+			"The managed subcommands write ~/.config/environment.d/90-routelatch-proxy.conf, ~/.config/routelatch/env.sh and a guarded block in the user's existing shell rc files, ~/.gitconfig (through a managed include), ~/.npmrc and the user pip config. auto (the default) follows the desktop proxy, on and off are explicit and are not overridden by desktop changes.",
+			"When the optional root helper is installed, the same apply writes the APT and DNF5 drop-ins and off removes them. Install it once with 'sudo routelatch env system setup'.",
 			"Only new processes read the variables. Already-running programs keep their environment; the desktop proxy covers applications that read system settings instead.",
+		},
+	},
+	{
+		path:    "env system",
+		summary: "install or remove the privileged package-manager proxy helper",
+		usage: []string{
+			"sudo routelatch env system setup [--proxy http://127.0.0.1:8317]",
+			"sudo routelatch env system uninstall",
+		},
+		notes: []string{
+			"setup writes root-owned /etc/systemd/system/routelatch-proxy.socket, the per-request routelatch-proxy@.service, /etc/routelatch/proxy.json, /etc/tmpfiles.d/routelatch-proxy.conf and a helper binary under /usr/libexec/routelatch/. It records the invoking user's uid from SUDO_UID, refuses to install for root, and fixes the accepted proxy listener (default http://127.0.0.1:8317) in the root-owned config.",
+			"The helper is socket-activated, runs as root in a strict systemd sandbox, accepts only one fixed request over a 0600 Unix socket and writes only /etc/apt/apt.conf.d/95-routelatch-proxy.conf and /etc/dnf/libdnf5.conf.d/95-routelatch-proxy.conf. It never edits /etc/dnf/dnf.conf, /etc/apt/apt.conf or another package manager's main file. A later request for a different listener is refused; rerun setup with --proxy after changing the HTTP listener.",
+			"After setup, 'routelatch env on' and 'routelatch env auto' apply the package-manager proxy when a listener is running; 'env off' and a clean stop remove it. 'env system uninstall' stops the helper, removes its drop-ins and deletes only files carrying the RouteLatch marker.",
+		},
+	},
+	{
+		path:    "env system setup",
+		summary: "install the privileged package-manager proxy helper (sudo; CLI only)",
+		usage:   []string{"sudo routelatch env system setup [--proxy http://127.0.0.1:8317]"},
+		flags: []helpField{
+			{"--proxy URL", "loopback HTTP listener fixed in the root-owned config (default: http://127.0.0.1:8317)"},
+		},
+		notes: []string{
+			"Requires root and systemd. A foreign unit, config or tmpfiles entry at the fixed paths is refused rather than overwritten. A failed install restores the previous files. The listener is fixed so a later same-uid process cannot point root package-manager traffic at a different loopback port.",
+		},
+	},
+	{
+		path:    "env system uninstall",
+		summary: "remove the helper and its package-manager drop-ins (sudo; CLI only)",
+		usage:   []string{"sudo routelatch env system uninstall"},
+		notes: []string{
+			"Stops and disables the socket, reverts only managed package-manager drop-ins, then removes only files carrying the RouteLatch marker plus the proven helper binary/config. It never removes user state or unrelated settings.",
 		},
 	},
 	{

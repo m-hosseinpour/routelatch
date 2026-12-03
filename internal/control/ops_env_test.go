@@ -123,8 +123,8 @@ func TestEnvStatusSetRoundTripAndPersistence(t *testing.T) {
 	if status.Applied {
 		t.Fatalf("default status claims applied")
 	}
-	if len(status.Files) != 6 {
-		t.Fatalf("files = %d, want 2 whole files + 4 rc candidates", len(status.Files))
+	if len(status.Files) != 10 {
+		t.Fatalf("files = %d, want 2 whole files + 4 rc candidates + 4 user-tool entries", len(status.Files))
 	}
 	if len(status.Keys) != len(platform.ProxyEnvKeys()) {
 		t.Fatalf("keys = %v", status.Keys)
@@ -650,7 +650,7 @@ func TestEnvStatusJSONShape(t *testing.T) {
 	}
 	want := []string{
 		"applied", "applied_at", "desktop_applied", "files", "follow_desktop",
-		"keys", "mode", "notice",
+		"keys", "mode", "notice", "system",
 	}
 	var got []string
 	for key := range top {

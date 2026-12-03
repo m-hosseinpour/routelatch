@@ -253,15 +253,18 @@ type EnvView struct {
 // only the app-owned paths and their ownership/drift state. No value and no
 // secret is kept here.
 type EnvProxyView struct {
-	Known          bool
-	Err            bool
-	Mode           contract.ProxyEnvMode
-	FollowDesktop  bool
-	Applied        bool
-	AppliedAt      string
-	DesktopApplied bool
-	Files          []EnvProxyFile
-	Notice         string
+	Known           bool
+	Err             bool
+	Mode            contract.ProxyEnvMode
+	FollowDesktop   bool
+	Applied         bool
+	AppliedAt       string
+	DesktopApplied  bool
+	Files           []EnvProxyFile
+	SystemInstalled bool
+	SystemApplied   bool
+	SystemNotice    string
+	Notice          string
 }
 
 // EnvProxyFile is one managed proxy-environment path. Path and Scope are
@@ -577,23 +580,30 @@ func envFromData(d control.EnvData) EnvView {
 // RFC3339 instant.
 func proxyEnvFromData(d control.EnvStateData) EnvProxyView {
 	out := EnvProxyView{
-		Known:          true,
-		Mode:           d.Mode.Effective(),
-		FollowDesktop:  d.FollowDesktop,
-		Applied:        d.Applied,
-		DesktopApplied: d.DesktopApplied,
-		Notice:         SanitizeHeader(d.Notice),
-		Files:          make([]EnvProxyFile, 0, len(d.Files)),
+		Known:           true,
+		Mode:            d.Mode.Effective(),
+		FollowDesktop:   d.FollowDesktop,
+		Applied:         d.Applied,
+		DesktopApplied:  d.DesktopApplied,
+		SystemInstalled: d.System.Installed,
+		SystemApplied:   d.System.Applied,
+		SystemNotice:    SanitizeHeader(d.System.Notice),
+		Notice:          SanitizeHeader(d.Notice),
+		Files:           make([]EnvProxyFile, 0, len(d.Files)+len(d.System.Files)),
 	}
 	if at := alertInstant(d.AppliedAt); !at.IsZero() {
 		out.AppliedAt = at.Format(time.RFC3339)
 	}
-	for _, f := range d.Files {
-		out.Files = append(out.Files, EnvProxyFile{
-			Path: SanitizeHeader(f.Path), Scope: SanitizeLabel(f.Scope),
-			Present: f.Present, Managed: f.Managed, Drifted: f.Drifted,
-		})
+	appendFiles := func(files []control.EnvFileData) {
+		for _, f := range files {
+			out.Files = append(out.Files, EnvProxyFile{
+				Path: SanitizeHeader(f.Path), Scope: SanitizeLabel(f.Scope),
+				Present: f.Present, Managed: f.Managed, Drifted: f.Drifted,
+			})
+		}
 	}
+	appendFiles(d.Files)
+	appendFiles(d.System.Files)
 	return out
 }
 

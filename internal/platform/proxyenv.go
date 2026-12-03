@@ -44,6 +44,12 @@ const (
 	ProxyEnvScopeShellEnv = "shell-env"
 	// ProxyEnvScopeShellRC is one user rc file carrying the guarded block.
 	ProxyEnvScopeShellRC = "shell-rc"
+	// User tool integrations added by D62. The two Git entries are the managed
+	// include target and the guarded include block in the user's global file.
+	ProxyEnvScopeGitConfig  = "git-config"
+	ProxyEnvScopeGitInclude = "git-include"
+	ProxyEnvScopeNpm        = "npm"
+	ProxyEnvScopePip        = "pip"
 )
 
 // ErrProxyEnvUnavailable means HOME is not set, so no user environment path can
@@ -143,6 +149,10 @@ type ProxyEnvPaths struct {
 	EnvironmentD string
 	ShellEnv     string
 	RCFiles      []string
+	GitConfig    string
+	GitManaged   string
+	NpmRC        string
+	PipConfig    string
 }
 
 // ProxyEnvFileState is the truthful per-file view. Scope is one of the
@@ -221,6 +231,10 @@ func (m *ProxyEnvManager) Paths() ProxyEnvPaths {
 			filepath.Join(m.Home, ".bash_profile"),
 			filepath.Join(m.Home, ".profile"),
 		},
+		GitConfig:  filepath.Join(m.Home, ".gitconfig"),
+		GitManaged: filepath.Join(configHome, "routelatch", "gitconfig"),
+		NpmRC:      filepath.Join(m.Home, ".npmrc"),
+		PipConfig:  filepath.Join(configHome, "pip", "pip.conf"),
 	}
 }
 
@@ -231,7 +245,7 @@ func (m *ProxyEnvManager) Inspect(values ProxyEnvValues) (ProxyEnvInspection, er
 		return ProxyEnvInspection{}, ErrProxyEnvUnavailable
 	}
 	paths := m.Paths()
-	expected := proxyEnvRenderedFiles(values)
+	expected := proxyEnvRenderedFiles(values, paths)
 	out := ProxyEnvInspection{Keys: ProxyEnvKeys()}
 
 	environmentD, err := inspectProxyEnvFile(paths.EnvironmentD, ProxyEnvScopeEnvironmentD, expected.EnvironmentD)
@@ -255,8 +269,37 @@ func (m *ProxyEnvManager) Inspect(values ProxyEnvValues) (ProxyEnvInspection, er
 		}
 		out.Files = append(out.Files, state)
 	}
+	integrations, err := inspectProxyEnvIntegrations(paths, expected)
+	if err != nil {
+		return ProxyEnvInspection{}, err
+	}
+	out.Files = append(out.Files, integrations...)
 	out.Applied = environmentD.Managed && shellEnv.Managed && rcWithBlock > 0
 	return out, nil
+}
+
+// inspectProxyEnvIntegrations reads the optional user-tool files. Their
+// applied-ness is reported per file and deliberately does not change the base
+// Applied flag: an unavailable tool must not make the shell/systemd layer look
+// half-written.
+func inspectProxyEnvIntegrations(paths ProxyEnvPaths, expected proxyEnvRendered) ([]ProxyEnvFileState, error) {
+	gitConfig, err := inspectProxyEnvFile(paths.GitManaged, ProxyEnvScopeGitConfig, expected.GitConfig)
+	if err != nil {
+		return nil, err
+	}
+	gitInclude, err := inspectProxyEnvBlock(paths.GitConfig, ProxyEnvScopeGitInclude, expected.GitInclude)
+	if err != nil {
+		return nil, err
+	}
+	npm, err := inspectProxyEnvBlock(paths.NpmRC, ProxyEnvScopeNpm, expected.Npm)
+	if err != nil {
+		return nil, err
+	}
+	pip, err := inspectProxyEnvBlock(paths.PipConfig, ProxyEnvScopePip, expected.Pip)
+	if err != nil {
+		return nil, err
+	}
+	return []ProxyEnvFileState{gitConfig, gitInclude, npm, pip}, nil
 }
 
 // proxyEnvRendered is the exact byte content for each whole file. It is kept
@@ -264,9 +307,13 @@ func (m *ProxyEnvManager) Inspect(values ProxyEnvValues) (ProxyEnvInspection, er
 type proxyEnvRendered struct {
 	EnvironmentD string
 	ShellEnv     string
+	GitConfig    string
+	GitInclude   string
+	Npm          string
+	Pip          string
 }
 
-func proxyEnvRenderedFiles(values ProxyEnvValues) proxyEnvRendered {
+func proxyEnvRenderedFiles(values ProxyEnvValues, paths ProxyEnvPaths) proxyEnvRendered {
 	var env strings.Builder
 	env.WriteString(ProxyEnvFileMarker + "\n")
 	env.WriteString("# systemd reads this drop-in for new user units. Only new processes\n")
@@ -282,20 +329,68 @@ func proxyEnvRenderedFiles(values ProxyEnvValues) proxyEnvRendered {
 	for _, pair := range values.assignments() {
 		shell.WriteString("export " + pair[0] + "='" + pair[1] + "'\n")
 	}
-	return proxyEnvRendered{EnvironmentD: env.String(), ShellEnv: shell.String()}
+
+	var git strings.Builder
+	git.WriteString(ProxyEnvFileMarker + "\n")
+	git.WriteString("# Included by the guarded block in the user's global Git config.\n")
+	git.WriteString("[http]\n")
+	git.WriteString("\tproxy = " + values.HTTPProxy + "\n")
+	git.WriteString("[https]\n")
+	git.WriteString("\tproxy = " + values.HTTPProxy + "\n")
+
+	var npm strings.Builder
+	npm.WriteString("proxy=" + values.HTTPProxy + "\n")
+	npm.WriteString("https-proxy=" + values.HTTPProxy + "\n")
+	npm.WriteString("noproxy=" + values.NoProxy + "\n")
+
+	var pip strings.Builder
+	pip.WriteString("proxy = " + values.HTTPProxy + "\n")
+
+	return proxyEnvRendered{
+		EnvironmentD: env.String(),
+		ShellEnv:     shell.String(),
+		GitConfig:    git.String(),
+		GitInclude: renderGuardedBlock([]string{
+			"[include]",
+			"\tpath = " + gitConfigQuote(paths.GitManaged),
+		}),
+		Npm: renderGuardedBlock(strings.Split(strings.TrimSuffix(npm.String(), "\n"), "\n")),
+		Pip: renderGuardedBlock(strings.Split(strings.TrimSuffix(pip.String(), "\n"), "\n")),
+	}
+}
+
+// renderGuardedBlock builds a leading-newline marker block. The leading
+// newline makes removal restore the previous bytes exactly, including a file
+// that had no trailing newline.
+func renderGuardedBlock(body []string) string {
+	var b strings.Builder
+	b.WriteString("\n" + proxyEnvBlockStart + "\n")
+	for _, line := range body {
+		b.WriteString(line + "\n")
+	}
+	b.WriteString(proxyEnvBlockEnd + "\n")
+	return b.String()
 }
 
 func renderProxyEnvBlock() string {
-	// The leading newline is part of the block so removal restores the previous
-	// bytes exactly, including a file that had no trailing newline.
-	var b strings.Builder
-	b.WriteString("\n" + proxyEnvBlockStart + "\n")
-	b.WriteString("# Managed by RouteLatch; only new terminals read it.\n")
-	b.WriteString("if [ -r \"${XDG_CONFIG_HOME:-$HOME/.config}/routelatch/env.sh\" ]; then\n")
-	b.WriteString("  . \"${XDG_CONFIG_HOME:-$HOME/.config}/routelatch/env.sh\"\n")
-	b.WriteString("fi\n")
-	b.WriteString(proxyEnvBlockEnd + "\n")
-	return b.String()
+	return renderGuardedBlock([]string{
+		"# Managed by RouteLatch; only new terminals read it.",
+		"if [ -r \"${XDG_CONFIG_HOME:-$HOME/.config}/routelatch/env.sh\" ]; then",
+		"  . \"${XDG_CONFIG_HOME:-$HOME/.config}/routelatch/env.sh\"",
+		"fi",
+	})
+}
+
+// gitConfigQuote renders one Git config string value. Git accepts a quoted
+// value with backslash escapes; the managed path is local and normally needs no
+// quoting at all.
+func gitConfigQuote(value string) string {
+	escaped := strings.ReplaceAll(value, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	escaped = strings.ReplaceAll(escaped, "\n", `\n`)
+	escaped = strings.ReplaceAll(escaped, "\r", `\r`)
+	escaped = strings.ReplaceAll(escaped, "\t", `\t`)
+	return `"` + escaped + `"`
 }
 
 func inspectProxyEnvFile(path, scope, expected string) (ProxyEnvFileState, error) {
@@ -334,6 +429,27 @@ func inspectProxyEnvRC(path string) (ProxyEnvFileState, error) {
 	return state, nil
 }
 
+func inspectProxyEnvBlock(path, scope, expected string) (ProxyEnvFileState, error) {
+	state := ProxyEnvFileState{Path: path, Scope: scope}
+	content, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return state, nil
+	}
+	if err != nil {
+		return ProxyEnvFileState{}, err
+	}
+	state.Present = true
+	start, end, ok, regionErr := proxyEnvBlockRegion(string(content))
+	if regionErr != nil {
+		return state, nil
+	}
+	state.Managed = ok
+	if ok {
+		state.Drifted = string(content[start:end]) != expected[1:]
+	}
+	return state, nil
+}
+
 func isWholeFileManaged(content string) bool {
 	if content == "" {
 		return false
@@ -360,7 +476,7 @@ func (m *ProxyEnvManager) Apply(ctx context.Context, values ProxyEnvValues) (Pro
 		return ProxyEnvResult{}, err
 	}
 	paths := m.Paths()
-	rendered := proxyEnvRenderedFiles(values)
+	rendered := proxyEnvRenderedFiles(values, paths)
 
 	// Preflight. Nothing is written unless every managed target is either
 	// absent or ours. A symlinked whole file is refused because revert removes
@@ -402,6 +518,45 @@ func (m *ProxyEnvManager) Apply(ctx context.Context, values ProxyEnvValues) (Pro
 		profile := paths.RCFiles[len(paths.RCFiles)-1]
 		rcTargets = append(rcTargets, profile)
 		rcContents[profile] = ""
+	}
+
+	// Optional user-tool integrations. A whole managed file is refused if a
+	// foreign file already occupies the RouteLatch-owned path; block-based
+	// files only refuse an incomplete RouteLatch marker pair, so an unrelated
+	// user config is never overwritten.
+	gitConfigContent, gitConfigPresent, err := readWholeFileForApply(paths.GitManaged)
+	if err != nil {
+		return ProxyEnvResult{}, err
+	}
+	if gitConfigPresent && !isWholeFileManaged(gitConfigContent) {
+		return ProxyEnvResult{}, &ProxyEnvConflict{Path: paths.GitManaged}
+	}
+	gitIncludeContent, gitIncludePresent, err := readOptional(paths.GitConfig)
+	if err != nil {
+		return ProxyEnvResult{}, err
+	}
+	if gitIncludePresent {
+		if _, _, _, regionErr := proxyEnvBlockRegion(gitIncludeContent); regionErr != nil {
+			return ProxyEnvResult{}, &ProxyEnvConflict{Path: paths.GitConfig}
+		}
+	}
+	npmContent, npmPresent, err := readOptional(paths.NpmRC)
+	if err != nil {
+		return ProxyEnvResult{}, err
+	}
+	if npmPresent {
+		if _, _, _, regionErr := proxyEnvBlockRegion(npmContent); regionErr != nil {
+			return ProxyEnvResult{}, &ProxyEnvConflict{Path: paths.NpmRC}
+		}
+	}
+	pipContent, pipPresent, err := readOptional(paths.PipConfig)
+	if err != nil {
+		return ProxyEnvResult{}, err
+	}
+	if pipPresent {
+		if _, _, _, regionErr := proxyEnvBlockRegion(pipContent); regionErr != nil {
+			return ProxyEnvResult{}, &ProxyEnvConflict{Path: paths.PipConfig}
+		}
 	}
 
 	writer := m.WriteFile
@@ -453,6 +608,30 @@ func (m *ProxyEnvManager) Apply(ctx context.Context, values ProxyEnvValues) (Pro
 			continue
 		}
 		if err := write(path, next); err != nil {
+			return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
+		}
+		changed = true
+	}
+	if !gitConfigPresent || gitConfigContent != rendered.GitConfig {
+		if err := write(paths.GitManaged, rendered.GitConfig); err != nil {
+			return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
+		}
+		changed = true
+	}
+	if next, blockChanged := upsertGuardedBlock(gitIncludeContent, rendered.GitInclude); blockChanged {
+		if err := write(paths.GitConfig, next); err != nil {
+			return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
+		}
+		changed = true
+	}
+	if next, blockChanged := upsertGuardedBlock(npmContent, rendered.Npm); blockChanged {
+		if err := write(paths.NpmRC, next); err != nil {
+			return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
+		}
+		changed = true
+	}
+	if next, blockChanged := upsertPipBlock(pipContent, rendered.Pip); blockChanged {
+		if err := write(paths.PipConfig, next); err != nil {
 			return ProxyEnvResult{}, m.rollbackFailure(err, rollback)
 		}
 		changed = true
@@ -564,6 +743,52 @@ func (m *ProxyEnvManager) Revert(ctx context.Context) (ProxyEnvResult, error) {
 			continue
 		}
 		if err := writeManagedFile(path, []byte(next)); err != nil {
+			return ProxyEnvResult{}, err
+		}
+		changed = true
+	}
+
+	// The managed Git include target is a whole file; the include line, npm
+	// block and pip block live in the user's own files and are removed without
+	// touching anything else.
+	gitConfigContent, gitConfigPresent, err := readOptional(paths.GitManaged)
+	if err != nil {
+		return ProxyEnvResult{}, err
+	}
+	if gitConfigPresent {
+		if isWholeFileManaged(gitConfigContent) {
+			if err := os.Remove(paths.GitManaged); err != nil {
+				return ProxyEnvResult{}, err
+			}
+			changed = true
+		} else {
+			notices = append(notices, filepath.Base(paths.GitManaged)+" was left untouched because it is not managed by RouteLatch")
+		}
+	}
+	for _, item := range []struct {
+		path string
+		rm   func(string) (string, bool, error)
+	}{
+		{paths.GitConfig, removeGuardedBlock},
+		{paths.NpmRC, removeGuardedBlock},
+		{paths.PipConfig, removePipBlock},
+	} {
+		content, present, err := readOptional(item.path)
+		if err != nil {
+			return ProxyEnvResult{}, err
+		}
+		if !present {
+			continue
+		}
+		next, removed, regionErr := item.rm(content)
+		if regionErr != nil {
+			notices = append(notices, filepath.Base(item.path)+" has incomplete RouteLatch markers and was left untouched")
+			continue
+		}
+		if !removed {
+			continue
+		}
+		if err := writeManagedFile(item.path, []byte(next)); err != nil {
 			return ProxyEnvResult{}, err
 		}
 		changed = true
@@ -1004,7 +1229,13 @@ func blockStartWithSeparator(content string, start int) int {
 // upsertProxyEnvBlock returns the new content and whether it differs. It never
 // appends a second block: an existing block is replaced in place.
 func upsertProxyEnvBlock(content string) (string, bool) {
-	block := renderProxyEnvBlock()
+	return upsertGuardedBlock(content, renderProxyEnvBlock())
+}
+
+// upsertGuardedBlock is the shared append-or-replace operation for every
+// marker block. The block always starts with a newline so removal can restore a
+// file that had no trailing newline.
+func upsertGuardedBlock(content, block string) (string, bool) {
 	start, end, ok, err := proxyEnvBlockRegion(content)
 	if err != nil {
 		return content, false
@@ -1018,7 +1249,7 @@ func upsertProxyEnvBlock(content string) (string, bool) {
 	return next, next != content
 }
 
-func removeProxyEnvBlock(content string) (string, bool, error) {
+func removeGuardedBlock(content string) (string, bool, error) {
 	start, end, ok, err := proxyEnvBlockRegion(content)
 	if err != nil {
 		return content, false, err
@@ -1028,4 +1259,71 @@ func removeProxyEnvBlock(content string) (string, bool, error) {
 	}
 	regionStart := blockStartWithSeparator(content, start)
 	return content[:regionStart] + content[end:], true, nil
+}
+
+func removeProxyEnvBlock(content string) (string, bool, error) {
+	return removeGuardedBlock(content)
+}
+
+// upsertPipBlock keeps the RouteLatch keys inside the existing [global]
+// section. pip rejects duplicate sections, so appending a second [global] would
+// break the user's whole pip configuration.
+func upsertPipBlock(content, block string) (string, bool) {
+	cleaned, _, err := removeGuardedBlock(content)
+	if err != nil {
+		return content, false
+	}
+	next := insertPipBlock(cleaned, block)
+	return next, next != content
+}
+
+func insertPipBlock(content, block string) string {
+	_, end, ok := pipGlobalSection(content)
+	if !ok {
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		return content + "[global]\n" + block
+	}
+	if end > 0 && content[end-1] != '\n' {
+		return content[:end] + "\n" + block + content[end:]
+	}
+	return content[:end] + block + content[end:]
+}
+
+func removePipBlock(content string) (string, bool, error) {
+	return removeGuardedBlock(content)
+}
+
+// pipGlobalSection returns the byte range of the [global] section body. The
+// range ends at the next section header or at EOF.
+func pipGlobalSection(content string) (start, end int, ok bool) {
+	pos := 0
+	headerEnd := -1
+	for pos <= len(content) {
+		lineEnd := strings.IndexByte(content[pos:], '\n')
+		next := len(content)
+		line := content[pos:]
+		if lineEnd >= 0 {
+			line = content[pos : pos+lineEnd]
+			next = pos + lineEnd + 1
+		}
+		trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			if headerEnd >= 0 {
+				return headerEnd, pos, true
+			}
+			if trimmed == "[global]" {
+				headerEnd = next
+			}
+		}
+		if next >= len(content) {
+			break
+		}
+		pos = next
+	}
+	if headerEnd >= 0 {
+		return headerEnd, len(content), true
+	}
+	return 0, 0, false
 }

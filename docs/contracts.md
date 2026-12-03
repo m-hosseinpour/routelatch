@@ -962,8 +962,20 @@ authentication دست‌نخورده‌اند.
   "files": [
     { "path": "/home/u/.config/environment.d/90-routelatch-proxy.conf", "scope": "environment.d", "present": true, "managed": true, "drifted": false },
     { "path": "/home/u/.config/routelatch/env.sh", "scope": "shell-env", "present": true, "managed": true, "drifted": false },
-    { "path": "/home/u/.zshrc", "scope": "shell-rc", "present": true, "managed": true, "drifted": false }
+    { "path": "/home/u/.zshrc", "scope": "shell-rc", "present": true, "managed": true, "drifted": false },
+    { "path": "/home/u/.config/routelatch/gitconfig", "scope": "git-config", "present": true, "managed": true, "drifted": false },
+    { "path": "/home/u/.gitconfig", "scope": "git-include", "present": true, "managed": true, "drifted": false },
+    { "path": "/home/u/.npmrc", "scope": "npm", "present": true, "managed": true, "drifted": false },
+    { "path": "/home/u/.config/pip/pip.conf", "scope": "pip", "present": true, "managed": true, "drifted": false }
   ],
+  "system": {
+    "installed": true,
+    "applied": true,
+    "files": [
+      { "path": "/etc/apt/apt.conf.d/95-routelatch-proxy.conf", "scope": "system-apt", "present": true, "managed": true, "drifted": false }
+    ],
+    "notice": ""
+  },
   "keys": ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"],
   "notice": ""
 }
@@ -972,17 +984,26 @@ authentication دست‌نخورده‌اند.
 - `mode` همیشه `auto|on|off` است (مقدار ذخیره‌شدهٔ غایب/نامعتبر به `auto` می‌رسد) و
   `follow_desktop` فقط برای `auto` مقدار true دارد. `on`/`off` صریح با گذار پروکسی
   دسکتاپ بازنویسی نمی‌شود.
-- `applied` مشتق از فایل‌هاست، نه از `mode`: فقط وقتی true است که هر دو فایل کامل
-  (`environment.d` و `shell-env`) marker مالکانه داشته باشند و حداقل یک فایل
-  `shell-rc` بلوک مالکانه داشته باشد. `applied_at` زمان آخرین apply موفق است و
-  مستقل از inspection؛ حذف دستی فایل‌ها آن را پاک نمی‌کند.
+- `applied` مشتق از فایل‌های پایه است، نه از `mode` و نه از ابزارهای D62: فقط وقتی
+  true است که هر دو فایل کامل (`environment.d` و `shell-env`) marker مالکانه داشته
+  باشند و حداقل یک فایل `shell-rc` بلوک مالکانه داشته باشد. Git/npm/pip هر کدام
+  وضعیت خودشان را در `files` دارند و `system` جدا گزارش می‌شود. `applied_at` زمان
+  آخرین apply موفق پایه است و مستقل از inspection؛ حذف دستی فایل‌ها آن را پاک
+  نمی‌کند.
 - `desktop_applied` همان `desktop.applied && !desktop.cleared` سرویس است؛ `auto`
   از همین مقدار پیروی می‌کند.
-- `files` همیشه دو فایل کامل و چهار نامزد rc را (حتی وقتی وجود ندارند) با
-  `scope=environment.d|shell-env|shell-rc` فهرست می‌کند (نمونهٔ بالا کوتاه شده و همهٔ
-  چهار rc را نشان نمی‌دهد). `present` وجود مسیر،
-  `managed` وجود marker دقیق و `drifted` تفاوت بایت/بلوک با مقدار فعلی است. مسیرها
-  فقط مسیر محلی‌اند و هیچ محتوا/مقدار/secret در payload نیست.
+- `files` همیشه دو فایل کامل، چهار نامزد rc و چهار ورودی ابزار کاربر را (حتی وقتی
+  وجود ندارند) با `scope=environment.d|shell-env|shell-rc|git-config|git-include|npm|pip`
+  فهرست می‌کند (نمونهٔ بالا کوتاه شده و همهٔ rcها را نشان نمی‌دهد). `present` وجود
+  مسیر، `managed` وجود marker دقیق و `drifted` تفاوت بایت/بلوک با مقدار فعلی است.
+  مسیرها فقط مسیر محلی‌اند و هیچ محتوا/مقدار/secret در payload نیست.
+- `system` لایهٔ اختیاری root-helper است (D62): `installed` یعنی سوکت helper موجود و
+  قابل‌خواندن است، `applied` از drop-inهای helper مشتق می‌شود، `files` فقط
+  `system-apt|system-dnf5` را فهرست می‌کند و `notice` متن ثابت بدون URL است. `applied`
+  بالای payload همچنان فقط لایهٔ per-user را نشان می‌دهد؛ helper جدا گزارش می‌شود.
+- `env system setup|uninstall` (sudo، CLI-only؛ setup فلگ اختیاری `--proxy URL` دارد)
+  در envelope خود `unit/socket_unit/config/binary/tmpfiles/allowed_uid/proxy?/changed/managed` و در uninstall
+  `removed` و در صورت وجود `notice` را برمی‌گرداند؛ مقدار URL در آن نیست.
 - `keys` همان هشت نام ثابت (چهار بزرگ و چهار کوچک) به همان ترتیبی است که در
   فایل‌ها و `systemctl --user set-environment` نوشته می‌شوند.
 - `notice` متن ثابت و بدون مقدار است: فایل غیرمالک، drift، listener بسته،
@@ -1729,7 +1750,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY` | 0، 3، 7 | «اجرای برنامه» |
-| `env status\|on\|off\|auto` | `mode, follow_desktop, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
+| `env status\|on\|off\|auto` | `mode, follow_desktop, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], system{installed,applied,files[],notice}, keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
+| `env system setup\|uninstall` (sudo، CLI-only؛ `--proxy URL`) | `unit, socket_unit, config, binary, tmpfiles, allowed_uid, proxy?, changed, managed, removed?, notice?` | 0، 1، 2، 6، 7، 9 | — |
 | `exec -- <cmd>` | child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
 | `desktop proxy status\|set\|restore` | `environment, supported, applied, cleared, previous_set, conflict` | 0، 1، 3، 6، 7، 8، 10، 12 | «پروکسی دسکتاپ» |
 | `desktop entry install\|status\|remove` | `path, present, managed, exec` | 0، 1، 2، 6 | — |
@@ -1759,9 +1781,12 @@ service وابسته است (exit `3` وقتی سرویس نیست) و از فا
 است. `env status|on|off|auto` زیرفرمان‌های تازه‌اند: `status` فقط می‌خواند و
 `on|off|auto` همان `env.set` را با mode صریح صدا می‌زند؛ شکل داده و semantics در
 §۴.۹ است. رادیوهای زیرمنوی `Env proxy` در tray دقیقاً همان `env.set` را با
-`Target.ProxyEnvMode` می‌فرستند و Refresh فقط `env.status` است. `exec -- <cmd>`
-رفتار قبلی خود را دارد و proxy variables محیط فرزند را عوض می‌کند، نه فایل‌های
-مدیریت‌شده.
+`Target.ProxyEnvMode` می‌فرستند و Refresh فقط `env.status` است. `env system
+setup|uninstall` (D62) برخلاف بقیهٔ زیرفرمان‌ها root و CLI-only است، قبل از
+ResolvePaths اجرا می‌شود، از management socket استفاده نمی‌کند و فقط helper ثابت
+root را نصب/حذف می‌کند؛ drop-inهای APT/DNF5 پس از نصب از همان `env.set`/stop
+مدیریت می‌شوند. `exec -- <cmd>` رفتار قبلی خود را دارد و proxy variables محیط
+فرزند را عوض می‌کند، نه فایل‌های مدیریت‌شده.
 
 **`desktop entry install|status|remove` (D52).** فایل user-level در
 `$XDG_DATA_HOME/applications/routelatch.desktop` (fallback

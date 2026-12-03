@@ -211,11 +211,19 @@ free the port, repair or restore the state), then
 ## Proxy environment for new processes
 
 `routelatch env status|on|off|auto` manages the standard proxy variables for
-new processes (D49). The engine writes
+new processes (D49/D62). The engine writes
 `~/.config/environment.d/90-routelatch-proxy.conf`,
-`~/.config/routelatch/env.sh` and a guarded block in the existing shell rc
-files, and calls `systemctl --user set-environment` as a best effort. The exact
-files, values and modes are in "Proxy environment for apps" in `README.md`.
+`~/.config/routelatch/env.sh`, guarded blocks for the shell rc files, Git, npm
+and pip, and calls `systemctl --user set-environment` as a best effort. The
+exact files, values and modes are in "Proxy environment for apps" in
+`README.md`.
+
+For APT/DNF5 there is an optional root helper. Install it once with
+`sudo routelatch env system setup` (default listener
+`http://127.0.0.1:8317`; pass `--proxy` if you changed the HTTP listen address);
+it is not installed by the package. It writes only the two fixed drop-ins and is
+removed with `sudo routelatch env system uninstall`. DNF4, pacman and zypper
+keep their own environment-based path.
 
 - **With the opt-in service or autostart:** on a clean stop or shutdown the
   engine reverts the environment, so a new login does not inherit a proxy that
@@ -253,6 +261,7 @@ not a running service.
 ```sh
 routelatch desktop proxy restore
 routelatch env off              # only if the proxy environment was applied
+sudo routelatch env system uninstall  # only if the package-manager helper was installed
 routelatch service uninstall    # only if you installed the opt-in service
 routelatch autostart disable    # only if you enabled login autostart
 rm -f "$HOME/.local/bin/rlch"
