@@ -349,7 +349,7 @@ TUN on، pool 167/167/78، diagnostics enabled؛ warningها همان قبلی�
 ماند)؛ یک پیشنهاد IP دیگر با `direct_refused` هم دیده شد. این نشان می‌دهد trigger
 خودکار + probe مستقل + eligibility جدید روی سرویس واقعی کار می‌کند.
 
-**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی مستقل، در انتظار دور تأیید/انتشار).**
+**گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (R38/D62، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل `Ready with findings`، در انتظار انتشار).**
 D49 سه لایهٔ per-user (Git include، npm، pip block) و یک helper اختیاری root برای
 APT/DNF5 گرفت. helper با `sudo routelatch env system setup` نصب می‌شود،
 socket-activated است و فقط دو drop-in ثابت را با marker/atomic write مدیریت
@@ -1533,7 +1533,7 @@ VMess از مجموعهٔ unsupported بیرون می‌آیند و روی هم�
   با مجوز صریح کاربر انجام شد (جزئیات در `docs/release-readiness.md`). در refresh
   پس از نصب، این دو منبع همان خطای فایل غایب را گزارش کردند و دادهٔ سالم قبلی حفظ شد.
 
-### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی، در انتظار تأیید)
+### R38 — گسترش env proxy به Git/npm/pip و پکیج‌منیجرهای سیستمی (D62؛ ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، رفع یافته‌های بازبینی، تأییدشده با `Ready with findings`؛ در انتظار انتشار)
 
 **دامنه:** D49 فقط envهای shell/systemd را می‌نوشت. این task سه ابزار per-user
 (Git/npm/pip) و یک لایهٔ root اختیاری برای APT/DNF5 اضافه می‌کند. تصمیم کاربر:
@@ -1564,11 +1564,17 @@ helper root خودکار (نه فقط دستور sudo جدا) و Git + npm + pip
   preservation اضافه شدند. محدودیت‌ها: DNF4/pacman/zypper فایل اصلی‌شان ویرایش
   نمی‌شود؛ نصب واقعی root/systemd در این جلسه انجام نشد (unit/fake-manager و
   `systemd-analyze verify`). فایل‌های per-user بین data-dirها share می‌شوند.
-- **Checkهای اجراشده:** `gofmt`؛ `go vet` و `go build` با overlay؛
-  `go test -modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json ./...`
-  (۲۷ پکیج سبز؛ acceptance ۱۳۵٫۹s)؛ تست‌های هدفمند systemproxy/setup/platform/control/tray.
-- **قدم بعد:** دور تأیید بازبینی مستقل روی commit رفع، سپس release note با بخش
-  D60 و انتشار (minor) در batch بعدی.
+- **Checkهای اجراشده:** `gofmt -l cmd internal` تمیز؛ `go vet` و `go build` با
+  overlay تمیز؛ full overlay suite در `072be8e` سبز (acceptance ۱۲۹٫۳s؛ یک flake
+  unrelated `internal/app` session-bus در اجرای implementation یک‌بار دیده و در
+  rerun سبز شد)؛ تست‌های هدفمند systemproxy/setup/platform/control/tray و CLI
+  handoff. بازبین `systemd-analyze verify` روی unitها و پذیرش tmpfiles را اجرا
+  کرد؛ pip 25.1.1 فایل‌های repair‌شده را parse کرد.
+- **بازبینی نهایی:** دور ۳ روی `072be8e` verdict **`Ready with findings`**؛ یافتهٔ
+  باقی‌مانده minor است (در حالت خطای واقعی helper + وجود فایل marker‌دار، هشدار
+  stale جای پیام خطا را می‌گیرد؛ warning عملی است و خطا در log path از دست
+  نمی‌رود). stop/uninstall log pathها code-verified هستند.
+- **قدم بعد:** انتشار (minor) با release note دارای بخش D60 و ثبت شواهد CI/Release.
 
 ### R36 — یک job به‌ازای هر دامنه در منوی tray (D56 بازنگری‌شده؛ درخواست کاربر ۲۰۲۶-۱۲-۰۲؛ انجام شد؛ بازبینی مستقل سه دور، verdict نهایی `Ready`؛ منتشرشده با `v1.16.0`)
 
@@ -3972,7 +3978,7 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
 بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
 گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست و یافته‌های بازبینی مستقل آن رفع شده
-است و **در انتظار دور تأیید بازبینی و انتشار (minor)** است. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
+است، بازبینی مستقل آن `Ready with findings` گرفت و **در انتظار انتشار (minor)** است. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛

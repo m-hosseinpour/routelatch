@@ -137,6 +137,62 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
+## R38 — managed Git/npm/pip and package-manager proxies (v1.18.0, 2026-12-03)
+
+Minor release `v1.18.0` from `v1.17.0`: R38 implements D62, extending the
+managed proxy environment (D49). Code and docs are on `main` as `c3b05da` plus
+the review-fix commits `51e930b`, `65f6fef` and `072be8e`.
+
+- **Scope:** Git gets a managed include file and a guarded `[include]` block;
+  npm gets a guarded `~/.npmrc` block; pip gets a guarded block inside the
+  existing `[global]` section (or one new section); an optional socket-activated
+  root helper manages only the APT and DNF5 drop-ins. There is no state or
+  config schema change.
+- **What changed for users:** `env on`/`env auto` now also apply the three
+  per-user tools and, when installed, the package-manager drop-ins; `env off`
+  and clean stop/shutdown revert every layer. `env status` gains an additive
+  `system` object and the tray shows the helper state. Git/npm/pip files are
+  marker-guarded and revert removes only RouteLatch's block; an existing pip
+  `proxy` is left untouched (or a conflicting RouteLatch block is removed), so
+  configparser never sees a duplicate option. The optional helper is installed
+  with `sudo routelatch env system setup [--proxy URL]`, fixes the loopback
+  listener at setup time, checks the peer uid, writes only the two marked
+  drop-ins, and is removed with `sudo routelatch env system uninstall`.
+  `/etc/apt/apt.conf`, `/etc/dnf/dnf.conf`, pacman and zypper main files are
+  never edited; DNF4/pacman/zypper keep their environment-based path.
+- **Artifact impact:** none in the package paths or 17-asset layout. The root
+  helper units/config/binary are created only by the explicit sudo command and
+  are not shipped by the package. The `.deb`/RPM/tarball contents are unchanged.
+- **Checks run:** `gofmt -l cmd internal` clean; `go build`/`go vet` with the
+  project overlay clean; full overlay suite green at `072be8e` (acceptance
+  129.3s, reviewer run; one unrelated `internal/app` session-bus flake was seen
+  and passed on rerun in the implementation run). Focused tests cover
+  pip-existing/repair/drift, helper-unavailable revert/status notices, setup
+  mode repair, listener preservation and the CLI handoff. The independent
+  reviewer also ran `systemd-analyze verify` against the generated units and
+  confirmed `systemd-tmpfiles` accepts the runtime entry; pip 25.1.1 parsed the
+  repaired configs.
+- **Independent review:** first round `Not ready` (pip duplicate blocker and a
+  silent helper-unavailable revert); fixes in `51e930b`. Second round `Not
+  ready` for the `51e930b` CLI handoff (omitted `--proxy` reset a custom
+  listener); fixed in `65f6fef`. Confirmation at `072be8e`: **Ready with
+  findings**. The one remaining minor is that a real helper status error is
+  replaced by the stale-drop-in warning when marked files are present; the
+  warning is actionable and the error is not lost from the log path. This is
+  documented, not a release blocker. Stop/shutdown log paths and the no-units
+  setup-uninstall error notice are code-verified only.
+- **Limits:** no real `sudo routelatch env system setup`, systemd activation,
+  socket ownership/`SO_PEERCRED` via `Accept=yes`, sandbox/drop-in writes, live
+  apt/dnf fetch or tray visual run was performed in this workspace. The helper
+  path is unit/fake-manager and source-verified; the user-level Git/npm/pip path
+  was exercised with temp files and pip/configparser. Files are per-user and
+  shared between data directories, so the D49 multi-instance caveat remains.
+  After upgrading the binary, rerun setup to refresh the copied helper; without
+  `--proxy` it keeps the recorded listener.
+- **Publication gates:** pending at the time this section was written. The
+  release notes include the required D60 section; tag/CI/release evidence is
+  appended after publication.
+
 ## Silent direct TLS handshakes (v1.17.0, 2026-12-02)
 
 Minor release `v1.17.0` from `v1.16.0`: D61 proposes approval for an unapproved
