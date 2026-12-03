@@ -47,15 +47,17 @@ rule, and **v1.16.0** runs jobs in independent resource domains together so the
 Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
 usable during a pool check. **v1.17.0** proposes approval for an unapproved
 HTTPS hostname whose direct TLS handshake stays silent after a successful TCP
-connect (D61). **v1.18.0**, the current public release, extends the managed
-proxy environment to Git, npm, pip and an optional APT/DNF5 root helper (D62).
+connect (D61). **v1.18.0** extended the managed proxy environment to Git, npm,
+pip and an optional APT/DNF5 root helper (D62). **v1.18.1**, the current public
+release, keeps Auto/Pin/Select exit usable while a pool test or scan runs
+(D56 revision, R39).
 The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.17.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.18.1 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -138,6 +140,45 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## R39 — pool selection during probe jobs (v1.18.1, 2026-12-03)
+
+Patch release `v1.18.1` from `v1.18.0`: R39 revises D56 so the tray's
+`Auto select`, `Pin` and per-row `Select exit` stay usable while `Test selected
+exit`, `Test first 20 usable` or `Check all exits` runs. A pool probe tests an
+explicit exit and does not read the selection; `pool select` only changes the
+selection and policy version in one atomic state commit and writes no record,
+health sample or probe target. Pool refresh and other non-probe pool jobs still
+own the record set and block selection; TUN, restart and quit-with-restore still
+block every new mutation.
+
+- **Scope:** `internal/trayui/controller.go` adds the probe-only selection
+  exception; `internal/trayui/job_scope_test.go` covers all three probe jobs and
+  the refresh counter-case. D35/D56, contracts §7.3, architecture, README and
+  the plan were updated. No CLI, management op, state, config, routing, pool
+  format, package path or 17-asset layout changed.
+- **Checks run:** `gofmt -l internal cmd` clean; overlay `go vet ./...` clean;
+  full overlay suite green (acceptance 134.393s); `-race ./internal/trayui`
+  green. The new table test asserts menu enablement and exactly one
+  `pool.select` request for selected, first-20 and check-all; the refresh job
+  still rejects selection.
+- **Independent review:** two read-only rounds. Round 1 was `Ready with
+  findings` with three nits (probe-kind test coverage, a README summary
+  contradiction and the stale architecture summary); all three were fixed and
+  round 2 was `Ready` with no material findings. The reviewer did not run the
+  full acceptance suite or a real D-Bus tray session; the service interleaving
+  was checked with a throwaway harness, not a live Xray exit.
+- **Publication gates:** CI on `main` for `f95f501` succeeded (run
+  `47145258406`). The annotated tag `v1.18.1` (object
+  `286df93ccb2ba7cecebe84f61c27894e33a86829`) points at `f95f501` and carries
+  the required `## Post-install / migration commands` section. Release workflow
+  run `47146637190` succeeded and published release id `468009783`
+  (`2026-12-03T16:14:59Z`) with 17 assets, no draft and no prerelease.
+  `SHA256SUMS` sha256 is `261ccab0807cada7dcd78fb825fd04f8e7226d6c9daec7d090e69b2c63dedeb7`;
+  the amd64 tarball `5105cc5f…` was downloaded and verified against it, and its
+  binary reports `v1.18.1` at commit `f95f501` with sha256 `79b94b58…`.
+  The `.deb`/RPM/amd64 hashes are `cec99b03…` and `1be92b38…`. No local install
+  was needed for this tray-only patch.
 
 ## R38 — managed Git/npm/pip and package-manager proxies (v1.18.0, 2026-12-03)
 

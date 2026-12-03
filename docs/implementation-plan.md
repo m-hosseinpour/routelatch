@@ -199,7 +199,8 @@ D29 (۲۰۲۶-۱۱-۲۶) به‌عنوان **پوشش** پس از v1 تعریف 
    نسخهٔ اول» و `architecture.md §۳`)؛ pilot در source پذیرفته شده و در `v1.4.0`
    منتشر نشده بود؛ `v1.5.0` (minor) و patch `v1.5.1` آن را منتشر کردند؛
    `v1.11.0`، `v1.12.0`، `v1.13.0`، `v1.13.1`، `v1.14.0`، `v1.15.0`،
-   `v1.16.0`، `v1.17.0` و `v1.18.0` منتشر شدند و `v1.18.0` آخرین ریلیز عمومی است.
+   `v1.16.0`، `v1.17.0`، `v1.18.0` و `v1.18.1` منتشر شدند و `v1.18.1` آخرین
+   ریلیز عمومی است.
 3. **Android:** `VpnService`/foreground/per-app/protect/socket، VPN coexistence limits،
    یک Go runtime در artifact، policy مشترک و GUI بومی یا چندسکویی پس از تصمیم.
 4. **GUI:** مصرف management contract مشترک؛ انتخاب framework و سرمایه‌گذاری TUI
@@ -293,7 +294,7 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**انتخاب exit در طول probe jobها (R39/D56 بازنگری‌شده، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور با verdict نهایی `Ready`).**
+**انتخاب exit در طول probe jobها (R39/D56 بازنگری‌شده، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور با verdict نهایی `Ready`؛ منتشرشده با `v1.18.1`).**
 شکایت کاربر: وقتی «Test selected exit»/«Test first 20»/«Check all exits» در حال اجراست،
 `Select exit` و `Auto select` در منوی tray غیرفعال می‌شوند، ولی این دو با probe تعارض
 ندارند. اکنون `Controller.selectionAllowedDuringJobLocked` انتخاب را در طول probe job
@@ -311,7 +312,13 @@ check: `gofmt -l internal cmd` تمیز؛ overlay `go vet ./...` تمیز؛ full
 `Ready with findings` با سه nit (پوشش ناقص ActionPoolTest/Scan، تناقض خلاصهٔ README و
 نبود architecture)؛ هر سه رفع و دور دوم `Ready` بدون یافتهٔ ماده بود. محدودیت: فقط tray؛
 terminal menu job state ندارد و بدون تغییر است؛ interleaving سرویس با یک harness
-throwaway بررسی شد، نه با exit واقعی Xray. قدم بعد: push و انتشار patch.
+throwaway بررسی شد، نه با exit واقعی Xray. **انتشار:** commit `f95f501` روی هر دو
+remote؛ CI main `47145258406` سبز؛ tag annotated `v1.18.1` (object
+`286df93c…`) روی `f95f501`؛ Release run `47146637190`؛ Release عمومی id
+`468009783` (published `2026-12-03T16:14:59Z`) با ۱۷ دارایی، بدون draft/prerelease؛
+`SHA256SUMS` با sha256 `261ccab0…`؛ tarball amd64 `5105cc5f…` دانلود و تأیید شد و
+باینری آن `v1.18.1` روی `f95f501` را گزارش کرد. D60 در پیام تگ موجود بود؛ نصب
+محلی لازم نبود. قدم بعد: ندارد.
 
 **پیشنهاد TLS stall مستقیم (R37، ۲۰۲۶-۱۲-۰۲؛ درخواست کاربر؛ پیاده‌سازی/تست/بازبینی/انتشار/نصب انجام؛ runtime-verified).**
 وقتی هاست‌نامهٔ HTTPS مستقیم TCP را می‌پذیرد ولی handshake TLS بی‌پاسخ می‌ماند
@@ -3723,9 +3730,9 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 بدون سقف و بازبینی egress؛ D57)، `v1.13.1` (full-cone مسیر direct UDP)،
 `v1.14.0` (REALITY برای VLESS/Trojan و Shadowsocks/VMess)، `v1.15.0`
 (بازیابی منبع فایل خراب و VMess inert host)، `v1.16.0` (jobهای دامنه‌های
-مستقل در tray)، `v1.17.0` (پیشنهاد برای TLS stall مستقیم) و `v1.18.0`
-(محیط پروکسی Git/npm/pip و helper پکیج‌منیجرها) منتشر شدند؛ `v1.18.0` آخرین
-ریلیز عمومی است؛
+مستقل در tray)، `v1.17.0` (پیشنهاد برای TLS stall مستقیم)، `v1.18.0`
+(محیط پروکسی Git/npm/pip و helper پکیج‌منیجرها) و `v1.18.1` (انتخاب exit در
+طول probe jobها) منتشر شدند؛ `v1.18.1` آخرین ریلیز عمومی است؛
 تنها کار باز بعدی R16-I-1 (DNS، design-only) و R27 (نیازمند تصمیم) است.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
@@ -4001,12 +4008,12 @@ policy-excluded است؛ SS/VMess هم در این batch فقط TCP‌اند و 
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
 بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
 گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست و یافته‌های بازبینی مستقل آن رفع شده
-است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
+است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. R39 (بازنگری D56؛ انتخاب exit در طول probe jobها) در همان روز پیاده/تست و با `v1.18.1` (patch) منتشر شد. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
    تغییر/دادهٔ کاربر را حفظ کن.
-2. وضعیت مرجع (۲۰۲۶-۱۲-۰۳): **`v1.18.0` آخرین ریلیز عمومی است و R1–R15 و
+2. وضعیت مرجع (۲۰۲۶-۱۲-۰۳): **`v1.18.1` آخرین ریلیز عمومی است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1 تنها کار باز R16 و design-only/شروع‌نشده است؛ هیچ کار باز v1 نمانده
@@ -4019,8 +4026,9 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    R29 (D57؛ مدیریت healthy و بازبینی egress) با `v1.13.0` (minor)، R30
    (full-cone مسیر direct UDP) با `v1.13.1` (patch)، R31/R32 (REALITY و
    Shadowsocks/VMess) با `v1.14.0` (minor)، R33/R34 با `v1.15.0`، R36 با
-   `v1.16.0`، R37 (D61؛ پیشنهاد TLS stall مستقیم) با `v1.17.0` (minor) و R38
-   (D62؛ env proxy گسترده) با `v1.18.0` (minor) منتشر شدند. تنها کار باز طراحی
+   `v1.16.0`، R37 (D61؛ پیشنهاد TLS stall مستقیم) با `v1.17.0` (minor)، R38
+   (D62؛ env proxy گسترده) با `v1.18.0` (minor) و R39 (بازنگری D56؛ انتخاب exit
+   در طول probe) با `v1.18.1` (patch) منتشر شدند. تنها کار باز طراحی
    R16-I-1 و R27 (نیازمند تصمیم) است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
