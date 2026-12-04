@@ -52,15 +52,18 @@ pip and an optional APT/DNF5 root helper (D62). **v1.18.1** keeps
 Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
 **v1.19.0** tests every usable pool exit by default, adds `pool test --limit N`,
 commits partial evidence at the internal probe budget, and exposes the matching
-terminal/tray entries (D63, R40). **v1.20.0**, the current public release, adds
-the user-managed direct `bypass` list (D64, R41).
+terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
+`bypass` list (D64, R41). **v1.21.0**, the current public release, derives the
+registrable domain (eTLD+1) when a hostname proposal is accepted as a domain
+suffix, shows the operand in the tray item, and exposes it as an additive
+`proposals list` hint (D34 revision, R42).
 The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.20.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.21.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -143,6 +146,60 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## R42 — registrable-domain suffix acceptance (v1.21.0, 2026-12-04)
+
+Minor release `v1.21.0` from `v1.20.0`: the revised D34 makes the tray's
+"Accept as domain suffix" action derive the proposal hostname's registrable
+domain (eTLD+1) and create the suffix rule on that operand. Accepting
+`shared.akamai.steamstatic.com:443` now creates `steamstatic.com`; plain
+"Accept" still creates the exact hostname rule. Derivation uses the pinned
+Public Suffix List. A private PSL tenant keeps its own boundary
+(`user.github.io`, `raw.githubusercontent.com`), and a host that is itself a
+private PSL entry such as `github.io` stays unchanged because it has no eTLD+1.
+
+The derived operand is validated before the proposal is consumed, so a refused
+request leaves the proposal pending; an expired or already-decided proposal
+still reports its status error. The tray label shows the derived operand, and
+`proposals list` gains an additive `suffix` field only for hostname route
+proposals. The field and label are live views: no destination is written to
+state, config, backups or logs, and notifications stay destination-free (D21).
+IP/CIDR and unroute proposals still offer no suffix action. No routing policy,
+pool format, state/config schema, TUN helper, service unit or environment file
+changed.
+
+- **Scope:** `internal/routing` (new `suffix.go`),
+  `internal/control/ops_props.go`, `internal/trayui/types.go`/`menu.go`, focused
+  tests, `docs/requirements.md` (D34), `docs/contracts.md`, `README.md` and the
+  implementation plan. No package path, 17-asset layout, helper or unit content
+  changed.
+- **Checks run:** `gofmt` clean; overlay `go build ./...` and `go vet ./...`
+  green; full overlay `go test -count=1 ./...` green (acceptance 138.226s);
+  `-race` green on routing, control, trayui and `cmd/routelatch`. New tests
+  cover eTLD+1 and private-PSL derivation, refusal before consumption with the
+  proposal pending, decided-status precedence, reuse of an existing suffix rule
+  for two endpoints under one registrable domain, the list hint, and the tray
+  label with and without the hint.
+- **Independent review:** three read-only rounds. Round 1 `Ready with findings`
+  (two Important test gaps: the pre-Accept pending invariant and the
+  existing-rule RuleID branch; minor documentation/test items). Round 2
+  `Ready with findings` (status-error precedence for a non-pending proposal with
+  an invalid derived operand); fixed by validating before consumption only for
+  pending proposals. Round 3 **`Ready`** with no material finding. No rules,
+  state or proposal status is mutated on a refused path.
+- **Limits:** a real tray/D-Bus session was not run for this entry; the change
+  is a label plus a service-side rule operand, and the service behavior is
+  covered by tests. Mixed-version tray/service combinations are not a supported
+  runtime mode; an empty `suffix` hint keeps the base label and action.
+- **Publication:** annotated tag `v1.21.0` (object
+  `a1949caf1a798aae929345152798de4cd6e140dd`) on commit
+  `19b40ebd82d3d33d3b11e19424014204cf61c613`, pushed to both remotes. Main CI
+  run `47233092295` was green on that commit (all six jobs). Release run
+  `47233999383` succeeded and published public release id `468522104`
+  (`2026-12-04T00:18:04Z`), neither draft nor prerelease, with 17 assets and a
+  body containing the D60 `## Post-install / migration commands` heading. The
+  downloaded amd64 tarball passed its `SHA256SUMS` line and reports
+  `RouteLatch v1.21.0` at commit `19b40eb`. No local build or upload was used.
 
 ## R41 — direct bypass list (v1.20.0, 2026-12-04)
 
