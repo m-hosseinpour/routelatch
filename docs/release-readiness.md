@@ -53,7 +53,9 @@ Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
 **v1.19.0** tests every usable pool exit by default, adds `pool test --limit N`,
 commits partial evidence at the internal probe budget, and exposes the matching
 terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
-`bypass` list (D64, R41). **v1.21.1**, the current public release, keeps IPv6
+`bypass` list (D64, R41). **v1.21.2**, the current public release, stops
+diagnostics from proposing a pool exit's own server address and refuses stale or
+suffix acceptances that would cover an exit (D65, R44). **v1.21.1** keeps IPv6
 CIDR prefixes out of the managed `NO_PROXY` so httpx-based programs can start.
 **v1.21.0** derives the registrable domain (eTLD+1) when a hostname proposal is
 accepted as a domain suffix, shows the operand in the tray item, and exposes it
@@ -64,7 +66,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.21.1 under the standing authorization recorded in
+the project owner (v1.2.0–v1.21.2 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -137,6 +139,56 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## Pool exit endpoint proposal guard (v1.21.2, 2026-12-04)
+
+Patch release `v1.21.2` from `v1.21.1`: diagnostic route proposals are no
+longer created for a destination that is exactly one of the imported pool
+exits' `server` addresses. Such a proposal could not repair the exit (the
+engine's exit dial is direct/bypass) and accepting it could route the endpoint
+through the pool, including a possible self-loop or a subscription path that
+depends on the pool it configures. The guard matches only `Record.Server`
+(hostname case-insensitive, IP after unmapping, port-agnostic, no DNS
+resolution); `SNI`, `Host` and `VerifyPeerCertByName` stay out because they can
+be camouflage or shared names.
+
+Automatic diagnosis skips the probe and reports the stable `pool_endpoint`
+refusal in eligibility. Manual `diagnose` keeps its bounded attempts but
+returns `eligible=false`, `reason=pool_endpoint` and no `proposal_id`. A stale
+pending proposal for an endpoint cannot be accepted (`policy_denied`), and a
+pending `domain_suffix` acceptance is refused when the derived registrable
+operand would cover an exit server; exact acceptance of a normal proposal stays
+available. Non-pending proposals keep their status error and invalid kinds keep
+usage precedence. `proposals recheck` remains a manual probe of a stale proposal
+but cannot lead to acceptance. Routing, pool health/cooldown, state, retention
+and D21 are unchanged.
+
+- **Scope:** `internal/pool` (endpoint matching and suffix coverage),
+  `internal/diagnostics` (eligibility, manual result reason, repeated record
+  guards), `internal/control` (production wiring, accept guard, diagnose
+  reason), `cmd/routelatch` human/help output, focused tests, and
+  `README.md`/`docs/{requirements,contracts,architecture,implementation-plan}.md`.
+- **Checks run:** `gofmt` and `git diff --check` clean; overlay full
+  `go test -count=1 ./...` green (acceptance 127.16s); `-race` on pool,
+  diagnostics, control and `cmd/routelatch` green; `go vet` on those packages
+  green.
+- **Independent review:** three read-only rounds. Round 1 `Ready with findings`
+  (suffix acceptance could widen over an exit); fixed. Round 2 `Ready with
+  findings` (test/docs nits); fixed. Round 3 **`Ready`** with no material
+  finding. Residual limits: the accept check is point-in-time if a pool import
+  races it, and explicit `rules add`/`set-kind` remains user-authored routing
+  outside `proposals.accept`; no live public exit, real import, tray or browser
+  flow was exercised.
+- **Publication:** annotated tag `v1.21.2` (object
+  `0db746edd334bdbe1de6e5e2d5fa477b65ca6658`) on commit
+  `28f8e944060f9a9e209774253438f63a12bb4678`, pushed to both remotes. Main CI
+  run `47377374215` was green on that commit. Release run `47381561219`
+  succeeded and published public release id `469462944`
+  (`2026-12-04T17:04:25Z`), neither draft nor prerelease, with 17 assets. The
+  downloaded amd64 tarball passed its `SHA256SUMS` line
+  (`6c268ef1818925bfbfd3a66a344e675be6bee615e4b7783cdb9a0eca8e714f27`) and
+  reports `RouteLatch v1.21.2` at commit `28f8e94`. No local build or upload
+  was used, and no post-install/migration command is required (no D60 section).
 
 ## NO_PROXY client compatibility (v1.21.1, 2026-12-04)
 
