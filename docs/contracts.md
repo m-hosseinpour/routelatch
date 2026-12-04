@@ -1052,10 +1052,13 @@ authentication دست‌نخورده‌اند.
   وضعیت خودشان را در `files` دارند و `system` جدا گزارش می‌شود. `applied_at` زمان
   آخرین apply موفق پایه است و مستقل از inspection؛ حذف دستی فایل‌ها آن را پاک
   نمی‌کند.
-- `NO_PROXY` یک مقدار ثابت نیست (D64): فهرست local/LAN همیشه می‌ماند و
-  `domain_suffix`/IP/CIDRهای bypass به آن اضافه می‌شوند. یک domain دقیق عمداً
+- `NO_PROXY` یک مقدار ثابت نیست (D64): entryهای local/LAN همیشه می‌مانند و
+  `domain_suffix`/IP/IPv4 CIDRهای bypass به آن اضافه می‌شوند. یک domain دقیق عمداً
   اضافه نمی‌شود چون NO_PROXY مفهوم exact-host ندارد و کلاینت‌ها آن را suffix
-  می‌فهمند؛ آن entry فقط در router اعمال می‌شود. `NO_PROXY` ارث‌رسیده همچنان دور
+  می‌فهمند. یک IPv6 CIDR هم اضافه نمی‌شود چون httpx 0.27–0.29 هنگام ساخت کلاینت
+  روی چنین entry‌ای با `InvalidURL` شکست می‌خورد؛ هر دو فقط در router اعمال
+  می‌شوند. فهرست ثابت هم IPv6 prefix ندارد و فقط `::1` از IPv6 می‌ماند.
+  `NO_PROXY` ارث‌رسیده همچنان دور
   ریخته می‌شود. تغییر bypass، اگر env mode واقعاً فعال باشد، همان reconcile را
   اجرا می‌کند؛ npm `noproxy` و desktop `ignore-hosts`/`NoProxyFor` هم به‌صورت
   best-effort تازه می‌شوند و مقدار دست‌کاری‌شدهٔ کاربر overwrite نمی‌شود؛ در این
@@ -1826,7 +1829,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
-| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY`؛ `NO_PROXY` شامل local/LAN و entryهای بی‌خطر bypass است | 0، 3، 7 | «اجرای برنامه» |
+| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است | 0، 3، 7 | «اجرای برنامه» |
 | `env status\|on\|off\|auto` | `mode, follow_desktop, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], system{installed,applied,files[],notice}, keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
 | `env system setup\|uninstall` (sudo، CLI-only؛ `--proxy URL`) | `unit, socket_unit, config, binary, tmpfiles, allowed_uid, proxy?, changed, managed, removed?, notice?` | 0، 1، 2، 6، 7، 9 | — |
 | `exec -- <cmd>` | child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
@@ -1848,8 +1851,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 `bypass` همان شکل `Rule` و همان normalization را دارد، ولی فهرست مستقل است:
 `bypass add` entry تازه را prepend می‌کند، `bypass remove` ترتیب بقیه را حفظ می‌کند و
 هیچ‌کدام proposal نمی‌سازند. یک domain دقیق در NO_PROXY نوشته نمی‌شود (کلاینت آن را
-suffix می‌فهمد)؛ suffix/IP/CIDR نوشته می‌شوند و فایل‌های env/desktop/npm به‌صورت
-best-effort تازه می‌شوند. در پاسخ `bypass add`/`remove`، فیلد `notice` این محدودیت و
+suffix می‌فهمد) و یک IPv6 CIDR هم نوشته نمی‌شود (httpx 0.27–0.29 روی آن شکست
+می‌خورد)؛ suffix/IP/IPv4 CIDR نوشته می‌شوند و فایل‌های env/desktop/npm به‌صورت
+best-effort تازه می‌شوند. در پاسخ `bypass add`/`remove`، فیلد `notice` این محدودیت‌ها و
 هر شکست refresh را صادقانه گزارش می‌کند.
 
 `rules list` همان ترتیب ذخیره‌شدهٔ جدیدترین‌اول را برمی‌گرداند؛ `rules add` قانون
@@ -3012,7 +3016,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | A15 | R13 | `run` پیش‌فرض detached/tray فقط بعد از readiness واقعی (`status.ready` و listenerهای لازم بر اساس mode) برمی‌گردد؛ `--headless` foreground؛ `autostart`/`service install` idempotent؛ بسته بدون unit/postinst؛ نبود tray/pidfd fail صریح (`7`)؛ teardown فقط با هویت تأییدشده (survivor → `1`، clean → `8`)؛ migration از lock/unit قدیمی engine دوم نمی‌سازد |
 | A17 | R16 | پوشش TUN طبق §۱۰: helper یک‌باره/بدون root engine؛ `tun on` فقط non-stopped؛ dual-stack؛ TCP به همان router/pool با sniffing؛ DNS سیستم بدون تغییر و plain DNS مستقیم؛ در حالت پیش‌فرض `on-block` محدودیت‌های UDP بلاک (با D44/§۱۱)؛ fail-closed در قطع engine برای **TCP** و UDP در `on-block` (در `off`/`on-fallback` طبق D44)؛ ترتیب stop/Quit؛ ماندگاری و auto-enable با warning؛ آیکن/منوی tray؛ صفر مقصد در log/state |
 | A18 | R16-J | pilot UDP طبق §۱۱/D44: `udp_mode` پیش‌فرض `on-block`؛ `off` همهٔ UDP غیرDNS را در TUN direct و SOCKS را `0x07` می‌کند؛ `on-block` ماتریس TCP و محدودیت‌ها→block/drop؛ `on-fallback` ماتریس TCP و محدودیت‌ها→direct fallback، با engine-down direct در TUN؛ TCP همیشه fail-closed؛ QUIC sniff/ECH؛ transport matrix؛ caps/idle/D13/D21؛ status/CLI بدون مقصد؛ نمونهٔ واقعی pool؛ پذیرش پس از پیاده‌سازی و بازبینی مستقل |
-| A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/CIDR (exact domain نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
+| A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/IPv4 CIDR (exact domain و IPv6 prefix نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
 
 ## ۹. محدودیت‌های ثبت‌شده و کار باز
 

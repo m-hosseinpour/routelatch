@@ -240,7 +240,7 @@ var helpEntries = []helpEntry{
 		global:  []string{"bypass list|add|remove           keep destinations direct in every mode"},
 		notes: []string{
 			"A bypass entry is an explicit direct-route exception. It wins over an approved rule and applies in targeted and all-proxy, including traffic captured by TUN. It never reopens a stopped service.",
-			"Domain suffixes, IPs and CIDRs are also added to the managed NO_PROXY value. An exact domain is enforced by RouteLatch but is not copied to NO_PROXY, because clients treat a NO_PROXY hostname as a suffix.",
+			"Domain suffixes, IPs and IPv4 CIDRs are also added to the managed NO_PROXY value. An exact domain is enforced by RouteLatch but is not copied to NO_PROXY, because clients treat a NO_PROXY hostname as a suffix; an IPv6 CIDR prefix is router-only because httpx 0.27-0.29 cannot construct a client on one.",
 		},
 	},
 	{

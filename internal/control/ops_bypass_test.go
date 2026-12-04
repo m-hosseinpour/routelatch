@@ -162,6 +162,39 @@ func TestBypassRefreshesManagedNoProxy(t *testing.T) {
 	}
 }
 
+// TestBypassIPv6CIDRStaysRouterOnly keeps an IPv6 prefix out of NO_PROXY: httpx
+// 0.27-0.29 aborts client construction for it, while the router still sends the
+// prefix direct (the same reason the fixed list carries no IPv6 prefix).
+func TestBypassIPv6CIDRStaysRouterOnly(t *testing.T) {
+	f := newEnvTestService(t)
+	ctx := context.Background()
+	f.env(t, Request{Op: OpEnvSet, Mode: "on"})
+	added, err := f.svc.addBypass(ctx, Request{Input: "2001:db8::/32", RuleKind: "cidr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(added.Notice, "IPv6 CIDR") {
+		t.Fatalf("IPv6 CIDR notice = %q, want the NO_PROXY limitation", added.Notice)
+	}
+	data, err := os.ReadFile(filepath.Join(f.home, ".config", "routelatch", "env.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "2001:db8::/32") {
+		t.Fatalf("IPv6 CIDR was copied to NO_PROXY:\n%s", data)
+	}
+	if !strings.Contains(string(data), "::1") {
+		t.Fatalf("the IPv6 loopback literal was dropped from NO_PROXY:\n%s", data)
+	}
+	npm, err := os.ReadFile(filepath.Join(f.home, ".npmrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(npm), "2001:db8::/32") {
+		t.Fatalf("IPv6 CIDR was copied to npm noproxy:\n%s", npm)
+	}
+}
+
 func ruleOperandFromView(view RuleView) string {
 	switch view.Kind {
 	case contract.RuleDomain, contract.RuleDomainSuffix:

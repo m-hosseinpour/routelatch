@@ -364,8 +364,10 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   «already-disabled» هرگز به مقدار قبلی ساختگی تبدیل نمی‌شود.
 - launcher فقط در فرزند خودش `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` را
   تنظیم می‌کند؛ `NO_PROXY` ارث‌رسیده قانون تأییدشده را دور نمی‌زند. `NO_PROXY`
-  شامل فهرست ثابت local/LAN و فقط entryهای بی‌خطر `bypass` است (suffix/IP/CIDR)؛
-  domain دقیق در NO_PROXY نوشته نمی‌شود چون کلاینت آن را suffix می‌فهمد (D64). لایهٔ
+  شامل فهرست ثابت local/LAN و فقط entryهای بی‌خطر `bypass` است (suffix/IP/IPv4
+  CIDR)؛ domain دقیق در NO_PROXY نوشته نمی‌شود چون کلاینت آن را suffix می‌فهمد و
+  IPv6 CIDR هم نوشته نمی‌شود چون httpx 0.27–0.29 هنگام ساخت کلاینت روی آن شکست
+  می‌خورد؛ مسیریابی هر دو در router مستقیم می‌ماند (D64). لایهٔ
   مدیریت‌شدهٔ محیط سیستم (D49، §۱۰) از همان builder استفاده می‌کند ولی فقط
   پروسه‌های **جدید** را می‌گیرد. توقف یا خرابی
   listener مجوز اجرای مستقیم نیست. برنامه‌ای که مستقل اجرا شده خارج از کنترل ماست،
@@ -679,7 +681,8 @@ engine با root (سطح حمله)، و sing-box به‌عنوان موتور TU
 ارائه‌دهندهٔ اشتراک یا پروکسی: import/subscription فقط رکورد pool می‌سازد و هیچ
 مسیری برای نوشتن env، فایل shell، تنظیم دسکتاپ یا systemd ندارد. مقادیر از همان
 `BuildProxyEnvironment` می‌آیند که `routelatch env`/`exec` برای فرزند می‌سازند
-(listenerهای loopback و `NO_PROXY` شامل local/LAN و entryهای بی‌خطر `bypass`)،
+(listenerهای loopback و `NO_PROXY` شامل local/LAN IPv4 و `::1` به‌همراه entryهای
+بی‌خطر `bypass`: suffix/IP/IPv4 CIDR؛ IPv6 prefix فقط در router)،
 پس دو سطح نمی‌توانند از هم drift کنند و هیچ secretی در فایل نیست. تغییر `bypass`
 فایل‌های env و `noproxy` در npm و setting دسکتاپ را best-effort تازه می‌کند؛ مقدار
 `ignore-hosts`/`NoProxyFor` که کاربر دست‌کاری کرده باشد overwrite نمی‌شود.

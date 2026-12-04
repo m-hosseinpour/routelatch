@@ -294,6 +294,27 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**سازگاری `NO_PROXY` با httpx (پیگیری D64؛ ۲۰۲۶-۱۲-۰۴؛ درخواست کاربر؛ پیاده/تست؛ بازبینی مستقل `Ready with findings` و nitها رفع شد).**
+روی یک VPS، پس از فعال‌شدن env مدیریت‌شده، یک سرویس پایتونی هنگام ساخت
+`httpx.Client()` با `httpx.InvalidURL: Invalid port: ':'` مرد؛ علت، entryهای IPv6
+CIDR در `NO_PROXY` (`fe80::/10` و `fc00::/7`) بود. بازتولید در venv تازه: httpx
+0.27.2/0.28.1/0.29.0 روی هر IPv6 CIDR (شامل bypass) در ساخت کلاینت شکست می‌خورد؛
+`::1`، IPv6 تکی، IPv4 CIDR، hostname، `requests` 2.34 و curl 8.18 سالم‌اند
+(upstream: encode/httpx#3221، PR #3741). اصلاح: فهرست ثابت بدون IPv6 prefix
+(فقط `::1`)، `NoProxyEntries` دیگر IPv6 CIDR نمی‌سازد، `bypass add` و tray همین
+محدودیت را نشان می‌دهند؛ CIDRهای IPv6 همچنان در فهرست bypass معتبر و در router
+direct هستند، پس سیاست مسیریابی/fail-closed تغییر نکرد و فقط یک hop لوپ‌بک برای
+IPv6 local/LAN اضافه می‌شود. فایل‌ها: `internal/platform/targets.go`/`noproxy.go`
+و تست‌ها، `internal/control/ops_bypass.go` و تست، `internal/trayui/menu.go` و تست،
+`README.md`، `docs/{contracts,requirements,architecture,research}.md` و
+`cmd/routelatch/help.go`. check: `gofmt` و `git diff --check` تمیز؛ overlay
+`go build ./...` و `go vet ./...` سبز؛ overlay `go test -count=1 ./...` ۳۰/۳۰
+پکیج ok (acceptance ۱۳۱٫۶s)؛ `-race` روی platform/control/trayui/cmd سبز.
+بازبین فقط نقص رکورد/متن یافت (همین ورودی، تاریخ بازنگری D64، دقت «httpx
+0.27–0.29» و شاهد research) و همه رفع شدند. **قدم بعد:** تگ annotated `v1.21.1`
+(patch) و انتشار CI؛ فایل‌های env با start بعدی بازنویسی می‌شوند و پروسه‌های در
+حال اجرا تا restart خودشان env قبلی را دارند.
+
 **گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ شروع‌نشده).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.0` (HEAD
 `794c889`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
@@ -499,7 +520,8 @@ env و TUN اثر کند. تصمیم D64: فهرست مستقل `bypass` با ه
 (domain/domain_suffix/ip/cidr)، اولویت بر Approved، direct در targeted/all-proxy،
 پوشش TCP و UDP/QUIC، `PolicyVersion` + sweep طبق D13. exact domain در NO_PROXY
 نوشته نمی‌شود (کلاینت آن را suffix می‌فهمد)؛ suffix/IP/CIDR اضافه می‌شوند و
-env/npm/desktop best-effort تازه می‌شوند؛ TUN قاعدهٔ جدید نمی‌گیرد چون از همان
+env/npm/desktop best-effort تازه می‌شوند (استثنای IPv6 CIDR: رکورد ۲۰۲۶-۱۲-۰۴ در همین
+بخش)؛ TUN قاعدهٔ جدید نمی‌گیرد چون از همان
 router عبور می‌کند. فایل‌ها: `internal/contract/state.go`/`destination.go`،
 `internal/routing/policy.go`، `internal/store/store.go`،
 `internal/control/ops_bypass.go`/`protocol.go`/`service.go`/`ops_env.go`/

@@ -14,9 +14,12 @@ import (
 // treats a hostname entry as a domain suffix. An exact-domain bypass entry is
 // therefore deliberately omitted; the router still sends it direct, so the
 // proxy path enforces the user's choice without letting a subdomain escape the
-// proxy by accident. A domain_suffix entry, an IP literal and a CIDR prefix do
-// map to NO_PROXY semantics (clients that reject CIDR simply keep using the
-// proxy, which still routes direct).
+// proxy by accident. A domain_suffix entry, an IP literal and an IPv4 CIDR do
+// map to NO_PROXY semantics. An IPv6 CIDR is deliberately omitted: httpx 0.27
+// through 0.29 aborts client construction for such an entry
+// (github.com/encode/httpx/issues/3221), while the router still sends the
+// prefix direct. A client that rejects a CIDR keeps using the proxy, which
+// still routes the destination direct.
 func NoProxyFor(bypass []contract.Rule) string {
 	entries := NoProxyEntries(bypass)
 	if len(entries) == 0 {
@@ -45,7 +48,9 @@ func NoProxyEntries(bypass []contract.Rule) []string {
 			}
 			entry = rule.Addr.String()
 		case contract.RuleCIDR:
-			if !rule.Prefix.IsValid() {
+			if !rule.Prefix.IsValid() || rule.Prefix.Addr().Is6() {
+				// An IPv6 prefix in NO_PROXY makes httpx 0.27-0.29 fail while
+				// constructing a client; the router still sends it direct.
 				continue
 			}
 			entry = rule.Prefix.String()

@@ -130,7 +130,11 @@ func bypassAddNotice(input string, rule contract.Rule) string {
 	if rule.Kind == contract.RuleDomainSuffix && routing.IsPrivateSuffix(rule.Host) {
 		privateSuffix = "this private PSL suffix may cover independent tenants; NO_PROXY also treats it as a whole suffix"
 	}
-	return joinNotices(ruleInputNotice(input), domainSuffix, exact, privateSuffix)
+	var ipv6Prefix string
+	if rule.Kind == contract.RuleCIDR && rule.Prefix.IsValid() && rule.Prefix.Addr().Is6() {
+		ipv6Prefix = "an IPv6 CIDR prefix is enforced by RouteLatch but is not copied to NO_PROXY because httpx 0.27-0.29 fails to construct a client on one; the router still sends it direct"
+	}
+	return joinNotices(ruleInputNotice(input), domainSuffix, exact, privateSuffix, ipv6Prefix)
 }
 
 // BypassRemoveData is the `bypass remove` payload.

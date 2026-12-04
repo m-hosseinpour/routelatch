@@ -267,8 +267,10 @@ without changing the desktop proxy setting. The values are the ones
 `NO_PROXY`, written in both upper and lower case and built by the same code.
 The proxy URL is the loopback HTTP listener and `NO_PROXY` is the fixed
 loopback/private list plus the bypass entries it can express safely (domain
-suffixes, IPs and CIDRs; exact domains stay router-enforced), so the values
-contain no secret.
+suffixes, IPs and IPv4 CIDRs; exact domains and IPv6 CIDR prefixes stay
+router-enforced), so the values contain no secret. IPv6 prefixes stay out of
+`NO_PROXY` because httpx 0.27–0.29 abort client construction on any IPv6 CIDR
+entry; the router still sends IPv6 local/LAN destinations direct.
 
 ```sh
 routelatch env status     # mode, applied state, managed files and drift
@@ -901,9 +903,10 @@ reaches the service.
    too. A domain bypass needs the hostname to be known (CONNECT/SOCKS, or TLS/QUIC
    sniffing under TUN); plain UDP without a host identity matches IP/CIDR entries
    only. Changing the list closes connections whose route changed. Domain
-   suffixes, IPs and CIDRs are also added to the managed `NO_PROXY`; an exact
-   domain is not, because clients would treat it as a subdomain suffix, but the
-   proxy still routes it direct.
+   suffixes, IPs and IPv4 CIDRs are also added to the managed `NO_PROXY`; an
+   exact domain and an IPv6 CIDR prefix are not (clients treat the former as a
+   subdomain suffix and httpx 0.27–0.29 fails on the latter), but the proxy
+   still routes both direct.
 
 4. Select a mode. `targeted` is the default, so this step is only needed after a
    change:

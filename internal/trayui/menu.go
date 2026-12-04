@@ -2,6 +2,7 @@ package trayui
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"routelatch/internal/contract"
@@ -601,9 +602,12 @@ func (c *Controller) bypassMenuLocked(engine EngineState) Node {
 func (c *Controller) bypassNode(r Rule) Node {
 	key := "bypass." + stableKeyPart(string(r.ID))
 	target := Target{RuleID: r.ID}
-	noProxy := "eligible (suffix/IP/CIDR are copied when a managed env/desktop surface is applied)"
-	if r.Kind == contract.RuleDomain {
+	noProxy := "eligible (suffix/IP/IPv4 CIDR are copied when a managed env/desktop surface is applied)"
+	switch {
+	case r.Kind == contract.RuleDomain:
 		noProxy = "routing only; exact domains are not copied to NO_PROXY"
+	case r.Kind == contract.RuleCIDR && ipv6PrefixOperand(r.Operand):
+		noProxy = "routing only; IPv6 CIDR prefixes are not copied to NO_PROXY"
 	}
 	details := submenu(key+".details", "Details",
 		disabledItem(key+".details.id", "ID: "+shortID(string(r.ID))),
@@ -614,6 +618,14 @@ func (c *Controller) bypassNode(r Rule) Node {
 		disabledItem(key+".details.added", "Added: "+r.AddedAt.UTC().Format("2006-01-02 15:04")),
 	)
 	return submenu(key, ruleLabel(r), c.actionItem(key+".remove", "Remove from bypass", ActionBypassRemove, target), details)
+}
+
+// ipv6PrefixOperand reports whether a CIDR bypass operand is an IPv6 prefix.
+// NO_PROXY carries only IPv4 prefixes: httpx 0.27-0.29 aborts client
+// construction for an IPv6 prefix entry, while the router still sends it direct.
+func ipv6PrefixOperand(operand string) bool {
+	prefix, err := netip.ParsePrefix(operand)
+	return err == nil && prefix.Addr().Is6()
 }
 
 func (c *Controller) poolMenuLocked(engine EngineState) Node {

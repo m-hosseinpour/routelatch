@@ -16,6 +16,7 @@ func TestNoProxyEntriesOnlyAddsSafeForms(t *testing.T) {
 		{ID: "b-cidr", Kind: contract.RuleCIDR, Prefix: netip.MustParsePrefix("198.51.100.0/24")},
 		{ID: "b-dup", Kind: contract.RuleDomainSuffix, Host: "suffix.example"},
 		{ID: "b-v6", Kind: contract.RuleIP, Addr: netip.MustParseAddr("2001:db8::1")},
+		{ID: "b-v6-cidr", Kind: contract.RuleCIDR, Prefix: netip.MustParsePrefix("2001:db8::/32")},
 	}
 	got := NoProxyEntries(bypass)
 	want := []string{"198.51.100.0/24", "2001:db8::1", "203.0.113.8", "suffix.example"}
@@ -25,6 +26,9 @@ func TestNoProxyEntriesOnlyAddsSafeForms(t *testing.T) {
 	for _, entry := range got {
 		if entry == "exact.example" {
 			t.Fatal("an exact domain was copied to NO_PROXY; clients would treat it as a suffix")
+		}
+		if strings.Contains(entry, ":") && strings.Contains(entry, "/") {
+			t.Fatalf("an IPv6 prefix was copied to NO_PROXY: %q", entry)
 		}
 	}
 	value := NoProxyFor(bypass)
@@ -44,6 +48,33 @@ func TestNoProxyEntriesOnlyAddsSafeForms(t *testing.T) {
 func TestNoProxyForWithoutBypassIsUnchanged(t *testing.T) {
 	if got := NoProxyFor(nil); got != NoProxy {
 		t.Fatalf("NoProxyFor(nil) = %q, want the fixed list", got)
+	}
+}
+
+// TestNoProxyCarriesNoIPv6Prefix guards client compatibility: httpx 0.27-0.29
+// raises InvalidURL("Invalid port: ':'") while constructing a client when a
+// NO_PROXY entry is an IPv6 CIDR, which killed a service that reads this
+// environment. IPv6 Local/LAN destinations are still direct through the router.
+func TestNoProxyCarriesNoIPv6Prefix(t *testing.T) {
+	bypass := []contract.Rule{
+		{ID: "b-v6-cidr", Kind: contract.RuleCIDR, Prefix: netip.MustParsePrefix("2001:db8::/32")},
+		{ID: "b-v4-cidr", Kind: contract.RuleCIDR, Prefix: netip.MustParsePrefix("198.51.100.0/24")},
+	}
+	for name, value := range map[string]string{
+		"fixed":  NoProxy,
+		"bypass": NoProxyFor(bypass),
+	} {
+		for _, entry := range strings.Split(value, ",") {
+			if strings.Contains(entry, ":") && strings.Contains(entry, "/") {
+				t.Fatalf("%s NO_PROXY = %q carries the IPv6 prefix %q", name, value, entry)
+			}
+		}
+	}
+	if !strings.Contains(NoProxyFor(bypass), "198.51.100.0/24") {
+		t.Fatal("the IPv4 CIDR bypass entry was not copied to NO_PROXY")
+	}
+	if !strings.Contains(NoProxy, "::1") {
+		t.Fatal("the IPv6 loopback literal is missing from the fixed NO_PROXY list")
 	}
 }
 

@@ -14,7 +14,13 @@ import (
 // never bypass an approved public destination. An inherited NO_PROXY is
 // discarded, not merged, for exactly that reason. 127.0.0.1 is listed literally
 // as well as by CIDR because some clients only do exact/suffix matching.
-const NoProxy = "localhost,127.0.0.1,.localhost,127.0.0.0/8,::1,169.254.0.0/16,fe80::/10,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7"
+//
+// IPv6 prefixes (fe80::/10 and fc00::/7) are deliberately absent: httpx 0.27
+// through 0.29 aborts client construction when any NO_PROXY entry is an IPv6
+// CIDR (github.com/encode/httpx/issues/3221). IPv6 local/LAN destinations still
+// take the direct path through the router, so NO_PROXY only loses a local
+// bypass shortcut. The bare ::1 literal stays because clients accept it.
+const NoProxy = "localhost,127.0.0.1,.localhost,127.0.0.0/8,::1,169.254.0.0/16,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
 
 // Targets are the two loopback listeners an application or desktop setting is
 // pointed at. Both must be literal loopback IP addresses with a real port.
