@@ -13,6 +13,7 @@ import (
 	"routelatch/internal/contract"
 	"routelatch/internal/diagnostics"
 	"routelatch/internal/platform"
+	"routelatch/internal/pool"
 	"routelatch/internal/probes"
 	"routelatch/internal/proposals"
 	"routelatch/internal/routing"
@@ -224,16 +225,6 @@ func (s *Service) acceptProposal(ctx context.Context, rawID, rawKind string) (Pr
 	if !found {
 		return ProposalAcceptData{}, mapProposalError(proposals.ErrNotFound)
 	}
-	if s.poolEndpoint(p.Destination) {
-		// A proposal can only reach here if the destination became a pool exit
-		// after the proposal was recorded (the eligibility guard stops new
-		// ones). Refuse before Accept consumes it, so the user can still reject
-		// it and no rule points at pool infrastructure (D65).
-		return ProposalAcceptData{}, &contract.Failure{
-			Kind: contract.PolicyDenied, Path: contract.PathLocal, Op: "proposals.accept",
-			Message: "destination is a pool exit server; a rule cannot repair or route the exit",
-		}
-	}
 	kind, err := acceptRuleKind(rawKind, p.Destination)
 	if err != nil {
 		return ProposalAcceptData{}, err
@@ -253,6 +244,26 @@ func (s *Service) acceptProposal(ctx context.Context, rawID, rawKind string) (Pr
 		if p.Status == contract.ProposalPending {
 			if _, err := normalizeRule(kind, operand); err != nil {
 				return ProposalAcceptData{}, err
+			}
+		}
+	}
+	if p.Status == contract.ProposalPending {
+		// A proposal can only reach here if the destination became a pool exit
+		// after the proposal was recorded (the eligibility guard stops new
+		// ones), or if a suffix acceptance would widen a normal proposal over a
+		// pool endpoint. Refuse before Accept consumes the proposal, so the user
+		// can still reject it and no rule points at pool infrastructure (D65).
+		if s.poolEndpoint(p.Destination) {
+			return ProposalAcceptData{}, &contract.Failure{
+				Kind: contract.PolicyDenied, Path: contract.PathLocal, Op: "proposals.accept",
+				Message: "destination is a pool exit server; a rule cannot repair or route the exit",
+			}
+		}
+		if kind == contract.RuleDomainSuffix &&
+			pool.EndpointCoveredBySuffix(s.Snapshot().State.Records, operand) {
+			return ProposalAcceptData{}, &contract.Failure{
+				Kind: contract.PolicyDenied, Path: contract.PathLocal, Op: "proposals.accept",
+				Message: "the accepted suffix would cover a pool exit server; accept the exact proposal or choose a narrower domain",
 			}
 		}
 	}

@@ -33,3 +33,27 @@ func EndpointMatches(records []contract.Record, dst contract.Destination) bool {
 	}
 	return false
 }
+
+// EndpointCoveredBySuffix reports whether a domain_suffix rule for suffix would
+// match any pool exit's hostname server. It never resolves names and ignores IP
+// servers because a suffix rule cannot cover an IP literal. suffix must already
+// be a normalized hostname operand; the comparison is case-insensitive.
+func EndpointCoveredBySuffix(records []contract.Record, suffix string) bool {
+	suffix = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(suffix)), ".")
+	if suffix == "" {
+		return false
+	}
+	for _, rec := range records {
+		server := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(rec.Server)), ".")
+		if server == "" {
+			continue
+		}
+		if _, err := netip.ParseAddr(server); err == nil {
+			continue
+		}
+		if server == suffix || strings.HasSuffix(server, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}

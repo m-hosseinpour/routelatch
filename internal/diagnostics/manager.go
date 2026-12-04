@@ -378,9 +378,9 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 			Message: "diagnose needs a normalized host:port or ip:port",
 		}
 	}
-	// The check runs before the probe so a cooldown or in-flight error still
-	// carries the reason that explains why no proposal will be recorded. It is
-	// repeated after the probe in case a pool source was imported meanwhile.
+	// The check runs before the probe so the result still names the refusal if
+	// the probe itself cannot start. It is repeated after the probe in case a
+	// pool source was imported meanwhile.
 	poolEndpoint := m.isPoolEndpoint(dst)
 	results, ev, err := m.runManual(ctx, dst)
 	res := DiagnoseResult{

@@ -135,6 +135,64 @@ func TestPoolEndpointDiagnoseAndAcceptAreRefused(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsOptionsWirePoolEndpoint(t *testing.T) {
+	svc := newProposalService(t)
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{{ID: "exit-1", Server: "pool.example.com", Port: 443}}
+	svc.snap.Store(&snap)
+
+	diag := diagnostics.New(svc.diagnosticsOptions(fixedProber{now: svc.now}))
+	t.Cleanup(func() { diag.Close(context.Background()) })
+	res, err := diag.Diagnose(context.Background(), contract.Destination{Kind: contract.DestDomain, Host: "pool.example.com", Port: 443})
+	if err != nil {
+		t.Fatalf("diagnose through production options: %v", err)
+	}
+	if res.Eligible || res.Reason != diagnostics.ReasonPoolEndpoint || res.ProposalID != "" {
+		t.Fatalf("production options diagnose = %#v, want pool_endpoint refusal", res)
+	}
+	if got := len(svc.props.List()); got != 0 {
+		t.Fatalf("production options recorded %d proposals", got)
+	}
+}
+
+func TestAcceptProposalSuffixRefusesPoolEndpointCoverage(t *testing.T) {
+	svc := newProposalService(t)
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{{ID: "exit-1", Server: "edge.provider.com", Port: 443}}
+	svc.snap.Store(&snap)
+	dst := contract.Destination{Kind: contract.DestDomain, Host: "api.provider.com", Port: 443}
+	p := seedRouteProposal(t, svc, dst)
+
+	_, err := acceptViaHandle(t, svc, p.ID, string(contract.RuleDomainSuffix))
+	var failure *contract.Failure
+	if !errors.As(err, &failure) || failure.Kind != contract.PolicyDenied {
+		t.Fatalf("suffix accept covering a pool endpoint = %v, want policy_denied", err)
+	}
+	if got := proposalStatus(t, svc, p.ID); got != contract.ProposalPending {
+		t.Fatalf("refused suffix accept changed the proposal status to %s", got)
+	}
+	if got := len(svc.Snapshot().State.Rules); got != 0 {
+		t.Fatalf("refused suffix accept created %d rules", got)
+	}
+
+	// The exact accept is still available: it creates api.provider.com, which
+	// does not cover the exit endpoint edge.provider.com.
+	data, err := acceptViaHandle(t, svc, p.ID, "")
+	if err != nil {
+		t.Fatalf("exact accept after refused suffix: %v", err)
+	}
+	if data.RuleID == "" {
+		t.Fatal("exact accept returned no rule id")
+	}
+	rules := svc.Snapshot().State.Rules
+	if len(rules) != 1 || rules[0].Host != "api.provider.com" || rules[0].Kind != contract.RuleDomain {
+		t.Fatalf("exact rule = %+v, want an exact api.provider.com domain rule", rules)
+	}
+	if _, ok := routing.Match(rules, contract.Destination{Kind: contract.DestDomain, Host: "edge.provider.com"}); ok {
+		t.Fatal("the exact accepted rule covers the pool exit endpoint")
+	}
+}
+
 // TestClearAllProposalsRemovesEveryStatusAndKeepsRules covers the explicit
 // all-clear operation: pending, decided and suggestion records go, while
 // approved rules and routing state stay exactly as they were.

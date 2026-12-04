@@ -407,6 +407,21 @@ func (s *Service) poolEndpoint(dst contract.Destination) bool {
 	return pool.EndpointMatches(s.Snapshot().State.Records, dst)
 }
 
+// diagnosticsOptions is the single wiring point for the diagnostics manager.
+// It stays separate so a test can prove that production supplies the live pool
+// endpoint guard, not just that the guard works when wired by hand.
+func (s *Service) diagnosticsOptions(prober contract.Prober) diagnostics.Options {
+	return diagnostics.Options{
+		Prober: prober, Router: routerView{s: s}, Store: s.props,
+		Config:         func() contract.DiagnosticsConfig { return s.Snapshot().Config.Diagnostics },
+		ProbeConfig:    func() contract.ProbeConfig { return s.Snapshot().Config.Probes },
+		Mode:           func() contract.Mode { return s.Snapshot().State.Mode },
+		PolicyVersion:  func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
+		IsPoolEndpoint: s.poolEndpoint,
+		Clock:          s.now,
+	}
+}
+
 // Registry exposes the connection registry (tests and status).
 func (s *Service) Registry() *conns.Registry { return s.reg }
 
@@ -641,15 +656,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		},
 	})
 	s.prober = prober
-	s.diag = diagnostics.New(diagnostics.Options{
-		Prober: prober, Router: routerView{s: s}, Store: s.props,
-		Config:         func() contract.DiagnosticsConfig { return s.Snapshot().Config.Diagnostics },
-		ProbeConfig:    func() contract.ProbeConfig { return s.Snapshot().Config.Probes },
-		Mode:           func() contract.Mode { return s.Snapshot().State.Mode },
-		PolicyVersion:  func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
-		IsPoolEndpoint: s.poolEndpoint,
-		Clock:          s.now,
-	})
+	s.diag = diagnostics.New(s.diagnosticsOptions(prober))
 	diagSlot.Store(s.diag)
 	s.startProbeLoop()
 	return nil

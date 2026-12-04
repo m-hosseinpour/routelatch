@@ -1022,7 +1022,9 @@ connection, and no hidden fallback listener exists.
   `diagnose`/`recheck` with `policy_denied`. A destination that exactly matches
   a pool exit's `server` address (hostname or IP, any port) is rejected with
   `reason: pool_endpoint`; a stale proposal for that destination cannot be
-  accepted, so a rule never targets pool infrastructure.
+  accepted, and a suffix acceptance that would cover an exit server is refused
+  while the exact acceptance stays available. Proposal acceptance therefore
+  never targets pool infrastructure.
 
 RouteLatch cannot make you anonymous, and it cannot protect traffic that never
 reaches its listeners or log data produced by your OS, resolver, firewall or
