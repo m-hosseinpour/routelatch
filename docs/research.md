@@ -377,3 +377,51 @@ R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
   برای SS (AEAD) و VMess یک CONNECT واقعی تا مقصد loopback و ۱ درخواست مقصد را
   PASS کرد؛ SS2022 فقط تا config load/`core.New`/Start اثبات شده و handshake
   واقعی آن آزمون نشده است. خروجی عمومی/provider واقعی آزموده نشد.
+
+## شواهد پوشش UDP/QUIC در مرورگر و transportها (۲۰۲۶-۱۲-۰۴، R43)
+
+این snapshot فقط **مستند/سورس‌خوانی** است؛ هیچ مرورگر، exit عمومی یا سرور واقعی
+اجرا نشد. revision محصول `v1.21.0` و revision هستهٔ pin‌شده
+`v1.260327.1-0.20261109052709-676eaf66f8f0` است.
+
+- **Chromium:** مستند رسمی proxy در شاخهٔ `main` (بازیابی ۲۰۲۶-۱۲-۰۴) می‌گوید
+  «In Chrome SOCKSv5 is only used to proxy TCP-based URL requests. It cannot be
+  used to relay UDP traffic.» و فهرست schemeهای پشتیبانی‌شده همان
+  `DIRECT`/`HTTP`/`HTTPS`/`SOCKSv4`/`SOCKSv5` است؛ QUIC proxy در این سند نیست
+  (در tag قدیمی `127.0.6515.1` یک بخش آزمایشی داشت که ارسال
+  `https://`/`wss://` از آن به‌طور پیش‌فرض disabled بود). منبع:
+  `https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md`
+  (بخش SOCKSv5 proxy scheme). رفتار باید برای نسخهٔ Chromium هدف دوباره
+  سنجیده شود.
+- **Firefox:** مستند Necko می‌گوید CONNECT-UDP فقط روی HTTP/3 پیاده شده و
+  «Support over HTTP/2 or HTTP/1.1 is not implemented.»؛ در fallback به
+  H2/H1 تونل UDP غیرفعال می‌شود. منبع:
+  `https://firefox-source-docs.mozilla.org/networking/http/connect_udp.html`
+  (بخش Connection Establishment و Fallback). این یک مسیر **ممکن** برای QUIC
+  مرورگر است، اما فقط در Firefox و با یک proxy از نوع HTTPS/H3؛ با تنظیمات
+  HTTP/SOCKS دسکتاپ فعلی معنا ندارد. اینکه Firefox ترافیک QUIC عمومی را
+  واقعاً از این مسیر عبور می‌دهد باید در R43-9 با اجرای واقعی تأیید شود، نه از
+  این سند.
+- **Xray transport:** مستند transport می‌گوید SOCKS و Shadowsocks outbound
+  UDP را به‌صورت packet جداگانه می‌فرستند و streamSettings روی آن اثر ندارد؛
+  در حالی که VLESS/VMess از multiplex/XUDP پشتیبانی می‌کنند. منبع:
+  `https://xtls.github.io/en/config/transport.html` (جدول
+  Inbound/Outbound Protocols and Transport Methods، footnote 1). نوشتهٔ
+  XHTTP نیز تصریح می‌کند با XHTTP نباید mux.cool فعال شود و سرورهای جدید فقط
+  pure XUDP را می‌پذیرند:
+  `https://github.com/XTLS/Xray-core/discussions/4113` (بخش XMUX).
+- **سورس هستهٔ pin‌شده:** مسیر UDP در Shadowsocks در
+  `proxy/shadowsocks/client.go` (خطوط ~۱۵۶–۱۸۱) با `UDPWriter`/`UDPReader`
+  مستقل از stream است؛ VMess و VLESS در
+  `proxy/vmess/outbound/outbound.go` و `proxy/vless/outbound/outbound.go` از
+  `common/xudp` استفاده می‌کنند؛ `infra/conf/xray.go` فیلدهای
+  `xudpConcurrency`/`xudpProxyUDP443` را در `MuxConfig` می‌پذیرد. این‌ها
+  source-inferred هستند و قابلیت واقعی سرور/provider را اثبات نمی‌کنند.
+- **RFC 9298:** CONNECT-UDP استاندارد پروکسی UDP در HTTP است
+  (`https://www.rfc-editor.org/info/rfc9298/`)؛ پشتیبانی کلاینت‌ها نامتوازن
+  است و به همین دلیل R43-9 فقط یک امکان‌سنجی محدود است.
+
+**محدودیت‌ها:** مستندات Xray ممکن است جلوتر از هستهٔ pin‌شده باشند؛ فقط
+revision pin‌شده برای تصمیم معتبر است. رفتار providerهای واقعی (فیلتر UDP،
+NAT و full-cone) با این شواهد قابل‌اثبات نیست و به R43-1/5 نیاز دارد. نتیجهٔ
+`0/10` در R16-J-5 با این snapshot بازتفسیر نمی‌شود.

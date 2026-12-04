@@ -294,6 +294,163 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ شروع‌نشده).**
+این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.0` (HEAD
+`794c889`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
+exit واقعی در R16-J-5 صفر از ده (`0/10`) و محدودیت‌های مستند. هدف، بیشترین
+پوشش **قابل‌اثبات** UDP/QUIC است؛ ادعای پوشش کامل بدون شاهد مجاز نیست. مرزهای
+ثابت: `on-block` همچنان fail-closed، هیچ fallback مستقیم بی‌صدا، بدون DNS-through-pool
+(R16-I-1 جداست)، بدون per-app/per-UID، بدون Windows/macOS/Android، بدون
+root CA/MITM و بدون reimplement کردن transport. هر تغییر رفتار به اصلاح
+قرارداد/پذیرش و بازبینی مستقل نیاز دارد. **check مشترک taskهای کد:** `gofmt`
+تمیز، overlay `go build ./...`/`go vet ./...`، overlay `go test -count=1 ./...`،
+`-race` روی پکیج‌های تغییرکرده، acceptance مربوطه و بازبینی مستقل پیش از اتمام.
+پیشنهاد `R43-11` و `R43-1` می‌توانند بی‌درنگ و مستقل شروع شوند؛ `R43-2` سپس
+`R43-3` (هر دو یک seam مشترک دارند و نباید موازی اجرا شوند)؛ بقیه پس از شاهد
+آن‌ها. در سشن جدید، پیش از شروع، gate همان task، وضعیت plan و `git status`
+بررسی شود؛ taskهای «نیازمند تصمیم» بدون پاسخ صریح کاربر شروع نشوند.
+
+**R43-1 — تشخیص علت `0/10` و شاهد واقعی UDP از exitهای عمومی.**
+**دروازه:** استفاده از pool/exit عمومی/منبع واقعی نیازمند مجوز صریح همان جلسه و
+پنجرهٔ تازهٔ D42 است. **خروجی:** سند شاهد در `spike/tun/`، نه تغییر کد محصول.
+**کار:** حداکثر ۱۰ exit با اولویت providerهایی که UDP را فعال می‌دانیم؛ شامل
+Trojan/VLESS (ترجیحاً `raw` و `ws+tls`)، SS/VMess پس از R43-2، یک hysteria2
+غیر-cooling و در صورت وجود SOCKS5؛ IPv4 و یک نمونهٔ IPv6. برای هر exit حداکثر
+۳ datagram (STUN binding، QUIC Initial به یک endpoint عمومی H3، و یک UDP echo)
+با deadline ۲s و هم‌زمانی حداکثر ۲. کنترل: همان datagram از مسیر direct و یک
+TCP به همان exit. اگر نوع probe از متن D42 فراتر رفت (مثلاً QUIC Initial به‌جای
+STUN)، اصلاح/تأیید D42 و سقف‌ها قبل از اجرا لازم است. اگر دسترسی مجاز به پنل
+provider بود، صرفاً وضعیت UDP relay بررسی شود؛ هیچ credential/link ثبت نشود. **پذیرش:** برای هر exit نتیجه
+`carried`/`refused`/`ambiguous` با شاهد typed؛ تفکیک «block سمت provider» از
+«عیب مسیر محصول»؛ اگر عیب محصول دیده شد، task جدا با reproduction باز شود.
+در غیر این صورت نتیجه در `contracts §11.5` و README به‌عنوان limit واقعی
+به‌روز شود. این task تعیین می‌کند آیا کارهای بعدی پوشش واقعی می‌سازند یا فقط
+پوشش source/loopback را زیاد می‌کنند.
+
+**R43-2 — فعال‌کردن UDP برای Shadowsocks و VMess.**
+**دروازه:** D42 پوشش حداکثری را می‌خواهد ولی D58 صریحاً UDP آن‌ها را خارج
+دانسته بود؛ نیازمند اصلاح/تصویب قرارداد و افزودن ردیف‌های A18 است.
+**دامنه:** `internal/engine/udp.go` (حذف gap ثابت و طبقه‌بندی refusal/timeout)،
+`internal/engine/config.go` (اطمینان از outbound درست)، تست‌های
+`internal/engine/*udp*_test.go` و `internal/frontend/udp_test.go`،
+`docs/contracts.md §11.5` و README. **نکته‌های فنی:** Shadowsocks در هستهٔ
+pin‌شده UDP را به‌صورت packet جداگانه می‌فرستد و stream/TLS روی آن اثر ندارد؛
+پس سرور/شبکه باید UDP را باز بگذارد و نباید با موفقیت TCP اشتباه شود. VMess از
+XUDP روی stream استفاده می‌کند و به mux.cool عمومی نیاز ندارد؛ cipherهای مجاز و
+هر تنظیم `xudpConcurrency` که pin لازم دارد باید صریح بررسی شود. **پذیرش:** echo واقعی loopback
+روی IPv4/IPv6 و payloadهای ۱۲۰۰/۱۴۰۰/۱۴۷۲/۱۴۵۲؛ در `on-block` drop +
+`blocked_capability`/counter و در `on-fallback` direct + warning؛ timeout
+مبهم نباید capability cache بسازد؛ health/ranking/cooldown TCP تغییر نکند.
+**ریسک:** SS UDP مسیر جدا از TLS است؛ VMess UDP به پشتیبانی سرور و transport
+وابسته است. ادعای exit واقعی فقط با R43-1.
+
+**R43-3 — بستن gap انتقال XHTTP برای UDP.**
+**دروازه:** XHTTP الان gap مستند است؛ نیازمند اصلاح قرارداد/پذیرش است.
+**کار:** بررسی رفتار هستهٔ pin‌شده: XHTTP باید pure XUDP بفرستد و mux.cool
+روی آن فعال نشود (شاهد تحقیق در `docs/research.md`). حذف gap ثابت برای
+VLESS/Trojan (و VMess در صورت فعال‌شدن UDP) و اطمینان از عدم درج `mux`/XUDP
+ناسازگار در config. **پذیرش:** ماتریس loopback XHTTP روی H2 (`tls`/REALITY) و
+در صورت پشتیبانی pin روی H3، حالت‌های packet-up/stream-up، IPv4/IPv6 و
+payload cap؛ اندازه‌گیری تأخیر/overhead و رفتار fallback. اگر core یا
+server/transport قابلیت را نداد، gap حفظ و با شاهد مستند شود؛ «حدس موفقیت»
+مجاز نیست. **ریسک:** H3 خودش QUIC است و لایه‌بندی UDP/XUDP/QUIC باید با
+اندازه‌گیری تأیید شود.
+
+**R43-4 — انتخاب exit آگاه از UDP و failover کنترل‌شده.**
+**دروازه:** تصمیم کاربر و قرارداد جدید؛ پیشنهاد opt-in، نه رفتار پیش‌فرض.
+**وضعیت فعلی:** capability cache در حافظه و کلید exit+port است، فقط از refusal
+صریح یاد می‌گیرد، ranking/failover جدا برای UDP ندارد و exit ناتوان فقط
+block/direct می‌شود. **طرح پیشنهادی:** (۱) نمایش capability در `udp status`
+و `pool list` بدون مقصد/دامنه؛ (۲) یادگیری از refusal موجود و در صورت تصویب
+یک probe فعال bounded (STUN/QUIC، سقف شبیه D42) که health TCP را تغییر ندهد؛
+(۳) در انتخاب خودکار، exit capable ترجیح داده شود؛ (۴) `udp_failover` opt-in
+حداکثر یک exit دیگر را فقط در صورت refusal صریح امتحان کند و پین دستی را
+بی‌صدا نشکند؛ (۵) اگر همه ناتوان بودند، همان block/direct سیاست فعلی؛
+(۶) در صورت تصویب، NAT mapping سمت exit با STUN اندازه‌گیری و فقط به‌عنوان
+وضعیت نمایش داده شود؛ full-cone تضمین نمی‌شود. اگر probe فعال تصویب شد، یک
+سطح additive مثل `udp test`/`pool test --udp` برای سنجش دستی همان capability
+بدون تغییر health TCP مفید است. **پذیرش:** تست capable/incapable، پین،
+all-fail، تغییر `PolicyVersion`، عدم نشت مقصد/دامنه، عدم تغییر health TCP،
+و شمارنده/هشدار failover. **ریسک:** probe فعال می‌تواند مصرف/دیده‌شدن exit را
+زیاد کند؛ بودجه و رضایت صریح لازم است.
+
+**R43-5 — شاهد واقعی hysteria2/QUIC، UDP/443 و IPv6.**
+**دروازه:** سرور واقعی hysteria2 و bind ممتاز UDP/443 نیازمند مجوز/محیط
+ایزوله است. **کار:** یک exit hysteria2 غیر-cooling و سرور QUIC واقعی؛
+UDP/443 با engine در netns و `CAP_NET_BIND_SERVICE` برای هر دو حالت Vision
+`-udp443` و plain؛ IPv6 با payload ۱۴۵۲. **پذیرش:** datagram برگشتی با شاهد
+typed یا ثبت صریح عدم‌دسترسی؛ به‌روزرسانی claimهای `contracts §11.5` و
+A18. هیچ نتیجهٔ source-inferred به‌عنوان runtime ثبت نشود.
+
+**R43-6 — مسیر SOCKS5 UDP برای برنامه‌ها و صداقت env/desktop.**
+**دروازه:** تغییر پیش‌فرض env لازم نیست؛ افزودن گزینهٔ `ALL_PROXY` با URL
+SOCKS5 نیازمند تصمیم کوچک است. **کار:** مستندسازی این که listener SOCKS5
+(`127.0.0.1:8318`) در `on-block`/`on-fallback` قابلیت UDP ASSOCIATE دارد و
+برنامه‌های UDP-aware می‌توانند مستقیم از آن استفاده کنند؛ مرورگرها از SOCKS5
+برای UDP استفاده نمی‌کنند (شاهد Chromium در `docs/research.md`). افزودن
+گزینهٔ opt-in برای نوشتن `ALL_PROXY` به‌شکل SOCKS5 در حالی که `HTTP_PROXY`
+/`HTTPS_PROXY` همان HTTP می‌مانند؛ مقدار باید remote-DNS باشد (`socks5h` در
+curl و `socks5` برای کلاینت‌های عمومی، بسته به پشتیبانی) و انتخاب پیش‌فرض در
+همان تصمیم ثبت شود؛ هشدار صریح که QUIC مرورگر فقط با TUN
+پوشش دارد. `udp status`/tray می‌تواند «SOCKS5 UDP available / TUN needed for
+QUIC» را بدون مقصد نشان دهد. **پذیرش:** تست env/default بدون تغییر، تست
+کلاینت SOCKS5 UDP کنترل‌شده (نه مرورگر), README/help و هشدارهای روشن.
+**فایل‌ها:** `internal/platform/launcher.go`، `proxyenv.go`،
+`internal/control/ops_env.go`، `cmd/routelatch/help.go`، تست‌ها و README.
+
+**R43-7 — سخت‌ترکردن sniff QUIC برای پوشش دامنه.**
+**کار:** پشتیبانی مطمئن‌تر از Initialهای coalesced/چندبخشی (از جمله
+ClientHello بزرگ/PQ)، 0-RTT، نسخه‌های v1/v2/draft29 و ورودی خراب؛ حفظ guard
+ECH و سقف ۴ datagram/8KiB/10ms. **پذیرش:** تست‌های parser و frontend؛ دامنه
+برای Initial تقسیم‌شده کار کند؛ ECH/نسخهٔ ناشناس همچنان IP/CIDR-only بماند؛
+افزایش تأخیر مسیر غیرQUIC <۱۰ms و بدون persist دامنه.
+
+**R43-8 — اعتبارسنجی سقف‌ها/MTU و بار واقعی QUIC/WebRTC/torrent.**
+**کار:** اندازه‌گیری ۱۰۲۴ flow، صف ۶۴، idle ۱۲۰s و payload ۱۴۷۲/۱۴۵۲ زیر
+بار واقعی در netns ایزوله؛ مقایسه با سقف‌های بالاتر؛ بررسی QUIC/PQ، WebRTC،
+UDP بزرگ، datagram fragment‌شده و `blocked_frag`. تصمیم بر اساس داده: ثابت
+ماندن یا config additive. **پذیرش:**
+بدون رشد نامحدود حافظه/goroutine، dropها شمارش‌شده، بدون truncation بی‌صدا،
+و ثبت baseline عملکرد. تغییر پیش‌فرض بدون داده مجاز نیست.
+
+**R43-9 — امکان‌سنجی CONNECT-UDP/MASQUE برای QUIC مرورگر.**
+**نوع:** تحقیق/تصمیم؛ بدون کد تا تصویب. **شاهدها:** Chromium SOCKS5 را فقط
+برای TCP می‌داند و QUIC proxy در فهرست schemeهای فعلی‌اش نیست؛ Firefox فقط
+CONNECT-UDP روی HTTP/3 را پیاده کرده و به HTTP/2/1.1 fallback نمی‌کند؛
+هستهٔ pin‌شده MASQUE client/server دارد. **پرسش‌ها:** آیا می‌توان یک listener
+H3 محلی با CONNECT-UDP ساخت و Firefox را (نه کل سیستم) به آن وصل کرد؟
+اعتماد گواهی loopback بدون root CA چگونه ممکن است؟ هزینهٔ نگه‌داری و
+سطح حمله چیست؟ **خروجی:** تصمیم مکتوب؛ اگر رد شد، دلیل و alternative
+(TUN) ثبت شود. احتمالاً برای v1 توجیه ندارد چون فقط Firefox و با پیکربندی
+دستی کار می‌کند.
+
+**R43-10 — گزینه‌های capture بدون TUN و پلتفرم‌های دیگر.**
+**نوع:** تصمیم/تحقیق؛ بدون کد. **TPROXY/nftables/cgroup:** پوشش سیستم‌wide
+مشابه TUN دارد ولی root، policy routing، fail-closed و مشاهده‌پذیری را دوباره
+می‌سازد؛ «افزایش پوشش» نیست، فقط جایگزین وقتی TUN ممکن نیست. **Windows/
+macOS/Android:** milestone جدید با مدل سرویس/امضای متفاوت است و در v1 نیست.
+**خروجی:** ثبت صریح رد/تعویق با دلیل؛ اگر کاربر پلتفرم دیگری خواست، تصمیم و
+قرارداد جدا.
+
+**R43-11 — حقیقت‌نمایی مستندات و ماتریس پوشش.**
+**کار:** یک ماتریس protocol × transport × UDP با وضعیت
+`runtime-proven`/`source-inferred`/`unproven` در `contracts.md` و README؛
+به‌روزرسانی limitها پس از R43-1/5؛ اصلاح ناسازگاری `docs/README.md` که هنوز
+`v1.20.0` را آخرین ریلیز می‌داند در حالی که plan `v1.21.0` را ثبت کرده است.
+**پذیرش:** `git diff --check`، بازبینی متن، و هم‌خوانی claimها با شاهدها؛
+هیچ رفتار/artifact تغییر نمی‌کند.
+
+**نگاشت پذیرش:** پوشش پروتکل/transport خروجی → R43-2/3؛ پوشش برنامه‌ها و
+مسیرهای غیر-TUN → R43-6 (SOCKS5) و R43-9 (فقط اگر تصویب شود)؛ قابلیت
+اطمینان/تشخیص → R43-1/4/5/7/8؛ صداقت شواهد و مستندات → R43-11. TUN موجود
+همچنان تنها مسیر سیستم‌wide برای QUIC است و R43 آن را بازطراحی نمی‌کند.
+
+**خارج از R43:** DNS-through-pool (R16-I-1)، per-app/per-UID، ICMP و
+پروتکل‌های غیر TCP/UDP، mux/XHTTP عمومی، و گسترش پروتکل‌های pool
+(MASQUE/WireGuard/mKCP) هر کدام تصمیم/قرارداد جدا می‌خواهند. اگر R43-1 نشان
+داد provider سمت UDP را می‌بندد، اولویت به R43-6/9/11 و صداقت محدودیت‌ها
+منتقل می‌شود، نه ادعای پوشش.
+
 **اصلاح قاعدهٔ Post-install در یادداشت ریلیز (بازنگری D60؛ ۲۰۲۶-۱۲-۰۴؛ درخواست کاربر؛ انجام‌شده).**
 کاربر گفت بخش «Post-install / migration commands» فقط وقتی در یادداشت ریلیز بیاید که آن
 ریلیز اقدام دستی پس از نصب/ارتقا لازم دارد، و فقط همان دستورهای لازم را بگوید؛ تکرار
