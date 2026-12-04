@@ -341,10 +341,12 @@ diagnostics به `Service.diagnosticsOptions` منتقل شد و تست producti
 `internal/pool/endpoint.go`/`endpoint_test.go`، `internal/diagnostics/{manager,eligibility,diagnostics_test}.go`،
 `internal/control/{service,ops_props,ops_props_test}.go`، `cmd/routelatch/{execute,help,menu_filter_test}.go`،
 `README.md` و `docs/{requirements,contracts,architecture}.md`. check: `gofmt` تمیز؛
-`git diff --check` تمیز؛ overlay `go test -count=1 ./...` سبز (acceptance ۱۲۵٫۰s)؛
+`git diff --check` تمیز؛ overlay `go test -count=1 ./...` سبز (acceptance ۱۲۷٫۱۶s)؛
 `-race` روی pool/diagnostics/control/cmd و `go vet` همان پکیج‌ها سبز. کامیت‌ها:
-`a91998b` (گارد اصلی) و `beb54b6` (رفع یافته‌های دور ۱). قدم بعد: بازبینی
-follow-up همان بازبین، ثبت verdict و انتشار patch در صورت Ready.
+`a91998b` (گارد اصلی)، `beb54b6` (رفع یافته‌های دور ۱) و `99ee2ce` (nits دور ۲).
+بازبینی مستقل: دور ۱ `Ready with findings` (پوشش suffix)، رفع؛ دور ۲
+`Ready with findings` (تست/docs)، رفع؛ دور ۳ **`Ready`** بدون یافتهٔ ماده. قدم بعد:
+انتشار patch `v1.21.2`.
 
 **گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ شروع‌نشده).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.1` (HEAD
