@@ -53,17 +53,18 @@ Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
 **v1.19.0** tests every usable pool exit by default, adds `pool test --limit N`,
 commits partial evidence at the internal probe budget, and exposes the matching
 terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
-`bypass` list (D64, R41). **v1.21.0**, the current public release, derives the
-registrable domain (eTLD+1) when a hostname proposal is accepted as a domain
-suffix, shows the operand in the tray item, and exposes it as an additive
-`proposals list` hint (D34 revision, R42).
+`bypass` list (D64, R41). **v1.21.1**, the current public release, keeps IPv6
+CIDR prefixes out of the managed `NO_PROXY` so httpx-based programs can start.
+**v1.21.0** derives the registrable domain (eTLD+1) when a hostname proposal is
+accepted as a domain suffix, shows the operand in the tray item, and exposes it
+as an additive `proposals list` hint (D34 revision, R42).
 The sections
 below record the review, checks and publication
 gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.21.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.21.1 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -136,6 +137,57 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## NO_PROXY client compatibility (v1.21.1, 2026-12-04)
+
+Patch release `v1.21.1` from `v1.21.0`: the managed proxy environment no longer
+writes IPv6 CIDR prefixes into `NO_PROXY`. A value with `fe80::/10` or
+`fc00::/7` made httpx 0.27 through 0.29 raise
+`httpx.InvalidURL: Invalid port: ':'` while constructing a client, before any
+request was made; a Python service that reads the environment died at startup.
+The failure was reproduced in fresh venvs on this workstation for httpx 0.27.2,
+0.28.1 and 0.29.0 with every IPv6 CIDR entry, including a bypass entry; `::1`,
+IPv6 single addresses, IPv4 CIDRs, hostnames, `requests` 2.34 and curl 8.18
+were unaffected. Upstream has the bug open (`encode/httpx#3221`, PR `#3741`).
+
+The fixed list now holds `localhost`, `127.0.0.1`, `.localhost`,
+`127.0.0.0/8`, `::1`, `169.254.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16` and `100.64.0.0/10`. An IPv6 CIDR in the `bypass` list is
+still accepted and enforced direct by the router, but it is not copied into
+`NO_PROXY`, npm `noproxy` or the desktop ignore list; `bypass add` and the tray
+Details say so. Routing, fail-closed behaviour and inherited-`NO_PROXY`
+handling are unchanged: Local/LAN destinations were already direct through the
+router, and only IPv6 local/LAN traffic now takes a loopback proxy hop. When
+the service is stopped, a process started with the environment cannot reach
+those IPv6 destinations directly (IPv4 local/LAN still bypasses), consistent
+with the existing fail-closed stance.
+
+- **Scope:** `internal/platform` (fixed list and `NoProxyEntries`),
+  `internal/control` (add notice), `internal/trayui` (details label), focused
+  tests, `README.md`, `docs/requirements.md` (D64 revision), `docs/contracts.md`,
+  `docs/architecture.md`, `docs/research.md` and `cmd/routelatch/help.go`.
+- **Checks run:** `gofmt` and `git diff --check` clean; overlay `go build ./...`
+  and `go vet ./...` green; full overlay `go test -count=1 ./...` green (30/30
+  packages, acceptance 131.6s); `-race` green on platform, control, trayui and
+  `cmd/routelatch`.
+- **Independent review:** one read-only round, `Ready with findings` with no
+  code defect; the findings were the missing continuation record, imprecise
+  "common clients" wording, a D64 revision date, two incomplete summaries and
+  an absent research note. All were addressed before publication.
+- **Limits:** only Python 3.14 with httpx 0.27.2/0.28.1/0.29.0 was exercised;
+  other clients and patch versions were not tested, and no VPS service was
+  restarted. The managed files are rewritten by the next RouteLatch start; a
+  program started with the old environment keeps it until it restarts, so this
+  release needs no special post-install command and its note carries no D60
+  section.
+- **Publication:** annotated tag `v1.21.1` (object
+  `ec8a86e590a0ea7d54f9b760b7e0bfc6ab484752`) on commit
+  `2357349e2ecd52f31fab28ddcf3f1ebcec496b64`, pushed to both remotes. Main CI
+  run `47354204277` was green on that commit. Release run `47355329059`
+  succeeded and published public release id `469288946`
+  (`2026-12-04T14:42:26Z`), neither draft nor prerelease, with 17 assets. The
+  downloaded amd64 tarball passed its `SHA256SUMS` line and reports
+  `RouteLatch v1.21.1` at commit `2357349`. No local build or upload was used.
 
 ## R42 — registrable-domain suffix acceptance (v1.21.0, 2026-12-04)
 
