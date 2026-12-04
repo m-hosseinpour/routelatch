@@ -206,6 +206,9 @@ type Proposal struct {
 	// SuffixOK is true only for a route proposal whose destination is a
 	// hostname, so "Accept as domain suffix" can be offered.
 	SuffixOK bool
+	// Suffix is the registrable domain the service would approve for that
+	// action. It is a display hint; an empty value still offers the action.
+	Suffix string
 }
 
 // DesktopView is the desktop-proxy state. Known=false with Err=true means the
@@ -517,7 +520,8 @@ func proposalsFromData(d control.ProposalsData) []Proposal {
 			Status:      p.Status,
 			ExpiresAt:   p.ExpiresAt,
 			Note:        SanitizeLabel(p.Note),
-			SuffixOK:    p.Kind != contract.ProposalUnroute && p.Destination.Kind == contract.DestDomain,
+			SuffixOK:    p.Kind == contract.ProposalRoute && p.Destination.Kind == contract.DestDomain,
+			Suffix:      SanitizeHeader(p.Suffix),
 		})
 	}
 	return out

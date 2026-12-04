@@ -116,6 +116,10 @@ type ProposalView struct {
 	Status      contract.ProposalStatus `json:"status"`
 	ExpiresAt   time.Time               `json:"expires_at"`
 	Note        string                  `json:"note,omitempty"`
+	// Suffix is the registrable domain a suffix acceptance would approve for a
+	// hostname route proposal. It is empty when suffix acceptance is not
+	// offered. It lives only in the live view (D21), never in persisted state.
+	Suffix string `json:"suffix,omitempty"`
 }
 
 // ProposalsData is the `proposals list` payload.
@@ -124,10 +128,14 @@ type ProposalsData struct {
 }
 
 func proposalView(p contract.Proposal) ProposalView {
-	return ProposalView{
+	v := ProposalView{
 		ID: p.ID, Kind: p.Kind, RuleID: p.RuleID, Destination: p.Destination,
 		Status: p.Status, ExpiresAt: p.ExpiresAt, Note: SanitizeTerminal(p.Note),
 	}
+	if p.Kind == contract.ProposalRoute && p.Destination.Kind == contract.DestDomain {
+		v.Suffix = routing.RegistrableDomain(p.Destination.Host)
+	}
+	return v
 }
 
 func (s *Service) listProposals() ProposalsData {
@@ -217,24 +225,32 @@ func (s *Service) acceptProposal(ctx context.Context, rawID, rawKind string) (Pr
 	if err != nil {
 		return ProposalAcceptData{}, err
 	}
-	dest, err := s.diag.Accept(id)
-	if err != nil {
-		return ProposalAcceptData{}, mapProposalError(err)
+	operand := p.Destination.Host
+	if p.Destination.Kind == contract.DestIP {
+		operand = p.Destination.Addr.Unmap().String()
 	}
-	operand := dest.Host
-	if dest.Kind == contract.DestIP {
-		operand = dest.Addr.Unmap().String()
-	}
-	if _, err := s.addRule(ctx, Request{Input: operand, RuleKind: string(kind), Note: "accepted from diagnostic proposal " + string(id)}); err != nil {
-		return ProposalAcceptData{}, err
-	}
-	snap := s.Snapshot()
-	for _, r := range snap.State.Rules {
-		if r.Kind == kind && (r.Host == dest.Host || (dest.Kind == contract.DestIP && r.Addr == dest.Addr.Unmap())) {
-			return ProposalAcceptData{RuleID: r.ID}, nil
+	if kind == contract.RuleDomainSuffix {
+		// A suffix acceptance covers the whole registrable domain, not just the
+		// proposed endpoint (D34): shared.akamai.steamstatic.com becomes
+		// steamstatic.com. Validate the derived operand before Accept consumes
+		// the proposal, so a refused request still leaves it pending. A
+		// non-pending proposal keeps its status error (expired/already decided)
+		// instead of being pre-empted by an operand error.
+		operand = routing.RegistrableDomain(operand)
+		if p.Status == contract.ProposalPending {
+			if _, err := normalizeRule(kind, operand); err != nil {
+				return ProposalAcceptData{}, err
+			}
 		}
 	}
-	return ProposalAcceptData{}, nil
+	if _, err := s.diag.Accept(id); err != nil {
+		return ProposalAcceptData{}, mapProposalError(err)
+	}
+	added, err := s.addRule(ctx, Request{Input: operand, RuleKind: string(kind), Note: "accepted from diagnostic proposal " + string(id)})
+	if err != nil {
+		return ProposalAcceptData{}, err
+	}
+	return ProposalAcceptData{RuleID: added.Rule.ID}, nil
 }
 
 // ProposalStatusData is the reject/clear payload.

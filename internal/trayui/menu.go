@@ -479,7 +479,11 @@ func (c *Controller) proposalNode(p Proposal) Node {
 		c.actionItem(key+".accept", "Accept", ActionProposalAccept, target),
 	}
 	if p.SuffixOK {
-		children = append(children, c.actionItem(key+".accept-suffix", "Accept as domain suffix", ActionProposalAcceptSuffix, target))
+		label := "Accept as domain suffix"
+		if p.Suffix != "" {
+			label += " (" + p.Suffix + ")"
+		}
+		children = append(children, c.actionItem(key+".accept-suffix", label, ActionProposalAcceptSuffix, target))
 	}
 	children = append(children, c.actionItem(key+".reject", "Reject", ActionProposalReject, target))
 	children = append(children, c.actionItem(key+".recheck", "Recheck", ActionProposalRecheck, target))

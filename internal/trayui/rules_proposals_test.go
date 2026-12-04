@@ -245,7 +245,7 @@ func TestProposalAcceptSuffixOnlyForHostnameRoutes(t *testing.T) {
 	if !ok || !node.Enabled || node.Action != ActionProposalAcceptSuffix || node.Target.ProposalID != "p-route-1" {
 		t.Fatalf("suffix node = %+v", node)
 	}
-	if node.Label != "Accept as domain suffix" {
+	if node.Label != "Accept as domain suffix (routed.example)" {
 		t.Fatalf("suffix label = %q", node.Label)
 	}
 
@@ -284,6 +284,19 @@ func TestProposalAcceptSuffixOnlyForHostnameRoutes(t *testing.T) {
 	}
 	if last.ID != "p-route-2" || last.RuleKind != "" {
 		t.Fatalf("plain accept request = %+v", last)
+	}
+}
+
+// TestProposalAcceptSuffixWithoutHint keeps the action available when a
+// service response does not carry the additive suffix hint: the base label is
+// shown and the action stays enabled.
+func TestProposalAcceptSuffixWithoutHint(t *testing.T) {
+	fx := newFixture()
+	fx.proposals[0].Suffix = ""
+	s := newSetup(t, fx, nil)
+	node, ok := findNode(s.ctl.View().Root, "proposals.pending.p-route-1.accept-suffix")
+	if !ok || !node.Enabled || node.Action != ActionProposalAcceptSuffix || node.Label != "Accept as domain suffix" {
+		t.Fatalf("suffix node without hint = %+v", node)
 	}
 }
 

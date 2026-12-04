@@ -294,6 +294,31 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**پذیرش پیشنهاد suffix روی دامنهٔ registrable (بازنگری D34؛ ۲۰۲۶-۱۲-۰۴؛ درخواست کاربر؛ پیاده/تست؛ بازبینی مستقل دور ۱ `Ready with findings` (دو شکاف تست مهم + موارد جزئی)، رفع آن‌ها؛ دور ۲ `Ready with findings` (precedence وضعیت)، رفع آن؛ دور ۳ `Ready` بدون یافتهٔ ماده).**
+کاربر خواست وقتی پیشنهاد hostname با «Accept as domain suffix» پذیرفته می‌شود، operand
+از خود لینک به‌صورت دامنهٔ registrable (eTLD+1) استخراج شود؛ مثال:
+`shared.akamai.steamstatic.com:443` → `steamstatic.com`. پیاده‌سازی:
+`routing.RegistrableDomain` با `publicsuffix.EffectiveTLDPlusOne` (fallback به خود
+host وقتی host یک entry خصوصی PSL است)، `acceptProposal` برای `domain_suffix` روی
+eTLD+1 قانون می‌سازد و operand را **پیش از** مصرف پیشنهاد با `NormalizeRuleAs`
+اعتبارسنجی می‌کند (فقط برای پیشنهاد pending تا خطای وضعیت expired/decided حفظ شود)،
+`ProposalAcceptData.RuleID` از نتیجهٔ `addRule` می‌آید (مسیر duplicate/قانون موجود هم
+پوشش دارد)، و پاسخ additive `proposals.list` فیلد `suffix` را برای پیشنهاد hostname
+می‌دهد تا tray label `Accept as domain suffix (<eTLD+1>)` را نشان دهد. exact Accept
+روی همان hostname و مسیر IP/CIDR/unroute بدون تغییر ماند؛ D21 حفظ شد (suffix فقط
+نمای زنده است و notification بدون مقصد می‌ماند). فایل‌ها:
+`internal/routing/suffix.go`/`suffix_test.go`،
+`internal/control/ops_props.go`/`ops_props_test.go`،
+`internal/trayui/types.go`/`menu.go`/تست‌ها، `docs/requirements.md` (D34)،
+`docs/contracts.md` و `README.md`.
+check: `gofmt` تمیز؛ overlay `go build ./...` و `go vet ./...` سبز؛ overlay
+`go test -count=1 ./...` سبز (acceptance ۱۳۸٫۲۲۶s)؛ `-race` روی
+routing/control/trayui/cmd سبز. تست‌های جدید: eTLD+1 و private PSL، refusal قبل از
+مصرف با pending، precedence وضعیت decided، استفادهٔ مجدد از rule موجود برای دو
+endpoint هم‌دامنه، hint در `proposals list`، و label با/بدون hint. **محدودیت:** tray
+و D-Bus واقعی در این جلسه اجرا نشد؛ تغییر فقط label/نمای زنده است و رفتار سرویس با
+تست پوشش دارد.
+
 **فهرست bypass مستقیم (R41/D64، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده‌سازی/تست؛ بازبینی مستقل دورهای ۱ `Not ready`، ۲ `Ready with findings` (desktop restore)، ۳ `Ready with findings` (env restore)، ۴ `Not ready` (مالکیت دو-instance)، ۵ `Ready`، ۶ `Not ready` (state با `bypass:[]`) و رفع آن با verdict نهایی `Ready`).**
 کاربر خواست دامنه/IP را هر زمان به یک «whitelist» اضافه کند که در پروکسی دسکتاپ،
 env و TUN اثر کند. تصمیم D64: فهرست مستقل `bypass` با همان انواع rule

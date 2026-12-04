@@ -196,8 +196,8 @@ func newFixture() fixture {
 		rules: rules,
 		pool:  rows, counts: counts,
 		proposals: []control.ProposalView{
-			{ID: "p-route-1", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "routed.example", Port: 443}, Status: contract.ProposalPending, ExpiresAt: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC)},
-			{ID: "p-route-2", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "other.example", Port: 443}, Status: contract.ProposalPending},
+			{ID: "p-route-1", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "routed.example", Port: 443}, Status: contract.ProposalPending, ExpiresAt: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC), Suffix: "routed.example"},
+			{ID: "p-route-2", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "other.example", Port: 443}, Status: contract.ProposalPending, Suffix: "other.example"},
 			{ID: "p-unroute-1", Kind: contract.ProposalUnroute, RuleID: "r-000", Destination: contract.Destination{Kind: contract.DestDomain, Host: "rule-000.example", Port: 443}, Status: contract.ProposalPending},
 			{ID: "p-accepted", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "accepted.example", Port: 443}, Status: contract.ProposalAccepted},
 			{ID: "p-expired", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "expired.example", Port: 443}, Status: contract.ProposalExpired},

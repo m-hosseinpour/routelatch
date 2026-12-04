@@ -435,6 +435,7 @@ func TestMaliciousDynamicLabelsAreSanitized(t *testing.T) {
 	fx.pool[0].DisplayName = bad
 	fx.pool[0].Reason = bad
 	fx.proposals[0].Note = bad
+	fx.proposals[0].Suffix = bad
 	fx.proposals[0].Destination = contract.Destination{Kind: contract.DestDomain, Host: "bad\x1b]0;title\x07.example", Port: 443}
 	fx.status["warnings"] = []string{bad}
 	fx.desktop.Environment = bad

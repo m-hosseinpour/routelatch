@@ -139,6 +139,22 @@ loopback یا آدرس دیگری تبدیل نمی‌شوند، تا ورودی
 میزبان را match می‌کند و فقط `domain_suffix` تمام namespace ارائه‌دهنده را می‌گیرد
 (D46).
 
+**پذیرش پیشنهاد به‌صورت suffix (D34).** `proposals.accept` با
+`rule_kind=domain_suffix` روی پیشنهاد hostname، operand را از خود hostname به
+**دامنهٔ registrable (eTLD+1)** تغییر می‌دهد: `shared.akamai.steamstatic.com` →
+`steamstatic.com`، `api.example.com` → `example.com`، `a.b.example.co.uk` →
+`example.co.uk`. استخراج با `publicsuffix.EffectiveTLDPlusOne` روی hostname
+canonical انجام می‌شود، نه با حذف شمار ثابتی برچسب. یک hostname که خودش entry
+خصوصی PSL است هیچ eTLD+1 ندارد و بدون تغییر می‌ماند (`github.io` → `github.io`)،
+و یک tenant زیر suffix خصوصی مرز خودش را نگه می‌دارد (`user.github.io` →
+`user.github.io`، `raw.githubusercontent.com` → `raw.githubusercontent.com`)؛
+یعنی قانون هرگز خودکار به namespace مشترک ارائه‌دهنده گشاد نمی‌شود. operand
+مشتق‌شده پیش از مصرف پیشنهاد با همان `NormalizeRuleAs` بررسی می‌شود و یک
+درخواست ردشده پیشنهاد را pending نگه می‌دارد؛ `addRule` پس از آن `ValidateRule`،
+duplicate check، persist و sweep معمول را اجرا می‌کند. پاسخ `proposals list`
+فیلد additive `suffix` را فقط برای پیشنهاد hostname دارد تا tray operand را در
+label آیتم نشان دهد؛ این فیلد مقصد جدیدی به state/log اضافه نمی‌کند (D21).
+
 ### ۱.۳ URL → hostname
 
 - فقط `http://` و `https://` (بدون حساسیت به حروف scheme) پذیرفته می‌شوند (`url.Parse` +
@@ -1807,7 +1823,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
 | `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{outcome,duration_ms}], eligible, proposal_id?` | 0، 2، 3، 8، 11 | «تشخیص» |
-| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at}]` / `rule_id` / `cleared`؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
+| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY`؛ `NO_PROXY` شامل local/LAN و entryهای بی‌خطر bypass است | 0، 3، 7 | «اجرای برنامه» |
@@ -2078,7 +2094,7 @@ RouteLatch
     Unavailable: <fixed reason>                    disabled (only when blocked)
   Proposals (N) ▸
     <pending proposal> ▸
-      Accept | Accept as domain suffix | Reject | Recheck
+      Accept | Accept as domain suffix (<derived eTLD+1>) | Reject | Recheck
     Show decided (N) ▸
     Clear decided/expired
     Clear all proposals (including pending)
@@ -2302,7 +2318,15 @@ pending)» جداگانه، تک‌کلیکی و مستقل است و `proposals
 «Show decided» و در صورت زیادبودن با همان صفحه‌بندی ۲۰آیتمی تودرتو می‌آیند. اگر
 `status.diagnostics.enabled=false` باشد، Accept/Reject/Recheck غیرفعال‌اند
 (engine پیشنهاد جدیدی نمی‌سازد و این opها به diag نیاز دارند)؛ نمایش و
-Clear decided/expired باز می‌مانند. `Details` یک rule شامل ID کوتاه، kind، operand، note
+Clear decided/expired باز می‌مانند. **Accept as domain suffix (D34).** برای
+پیشنهاد `route` با مقصد hostname، آیتم `<proposal>.accept-suffix` با متن
+`Accept as domain suffix (<derived eTLD+1>)` نمایش داده می‌شود؛ مقدار داخل
+پرانتز همان `suffix` پاسخ `proposals.list` است و اگر سرویس آن را نداد متن ثابت
+`Accept as domain suffix` می‌ماند. کلیک آن `proposals.accept` با
+`rule_kind=domain_suffix` را می‌فرستد و سرویس قانون را روی دامنهٔ registrable
+می‌سازد، نه روی hostname پیشنهاد (مثلاً `shared.akamai.steamstatic.com` →
+`steamstatic.com`). برای پیشنهاد IP/CIDR و `unroute` این آیتم وجود ندارد و
+notification نتیجه همچنان بدون مقصد است (D21). **Details** یک rule شامل ID کوتاه، kind، operand، note
 sanitize‌شده و added_at است. برای ruleهای دامنه، بین Remove و Details یک آیتم
 تبدیل هست (D51): `domain` → «Convert to domain suffix» (کلید
 `<rule>.convert-suffix`) و `domain_suffix` → «Convert to exact domain» (کلید
@@ -2345,7 +2369,7 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Coverage toggle (checked→unchecked) | `tun.disable` | بله |
 | Restart engine | pipe `restart-engine` به supervisor | بله (انتظار readiness) |
 | Proposal Accept (route) | `proposals.accept` | نه |
-| Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` | نه |
+| Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` روی دامنهٔ registrable (eTLD+1) | نه |
 | Proposal Accept (unroute) | `proposals.accept` (حذف rule) | نه |
 | Proposal Reject | `proposals.reject` | نه |
 | Proposal Recheck | `proposals.recheck` | بله |

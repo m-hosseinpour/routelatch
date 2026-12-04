@@ -136,9 +136,9 @@ func TestClearAllProposalsRemovesEveryStatusAndKeepsRules(t *testing.T) {
 }
 
 // TestAcceptProposalDomainSuffix covers the tray's "Accept as domain suffix"
-// request end to end through the protocol handler: one suffix rule for the
-// proposal hostname, the proposal consumed, and a replay refused without a
-// duplicate rule.
+// request end to end through the protocol handler: one suffix rule on the
+// proposal's registrable domain (the same host when it is already eTLD+1), the
+// proposal consumed, and a replay refused without a duplicate rule.
 func TestAcceptProposalDomainSuffix(t *testing.T) {
 	svc := newProposalService(t)
 	dst := contract.Destination{Kind: contract.DestDomain, Host: "example.com", Port: 443}
@@ -196,6 +196,181 @@ func TestAcceptProposalDomainSuffix(t *testing.T) {
 	}
 	if got := len(svc.Snapshot().State.Rules); got != 1 {
 		t.Fatalf("replay changed the rule count to %d, want 1", got)
+	}
+}
+
+// TestAcceptProposalSuffixUsesRegistrableDomain covers the revised D34: a
+// hostname proposal is widened to its registrable domain (eTLD+1), so one
+// suffix rule covers the provider instead of a single endpoint. A private PSL
+// namespace keeps its tenant label instead of widening to the shared provider.
+func TestAcceptProposalSuffixUsesRegistrableDomain(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"shared.akamai.steamstatic.com", "steamstatic.com"},
+		{"api.example.com", "example.com"},
+		{"layer.edge.example.co.uk", "example.co.uk"},
+		{"user.github.io", "user.github.io"},
+		{"raw.githubusercontent.com", "raw.githubusercontent.com"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			svc := newProposalService(t)
+			dst := contract.Destination{Kind: contract.DestDomain, Host: tc.host, Port: 443}
+			p := seedRouteProposal(t, svc, dst)
+
+			data, err := acceptViaHandle(t, svc, p.ID, string(contract.RuleDomainSuffix))
+			if err != nil {
+				t.Fatalf("accept suffix: %v", err)
+			}
+			rules := svc.Snapshot().State.Rules
+			if len(rules) != 1 {
+				t.Fatalf("rules = %+v, want exactly one", rules)
+			}
+			rule := rules[0]
+			if data.RuleID == "" || data.RuleID != rule.ID {
+				t.Fatalf("accept returned rule id %q, created %q", data.RuleID, rule.ID)
+			}
+			if rule.Kind != contract.RuleDomainSuffix || rule.Host != tc.want {
+				t.Fatalf("rule = %+v, want kind domain_suffix host %s", rule, tc.want)
+			}
+			for host, want := range map[string]bool{
+				tc.host:            true,
+				"other." + tc.want: true,
+				tc.want:            true,
+				"not" + tc.want:    false,
+				tc.want + ".evil":  false,
+			} {
+				got, ok := routing.Match(rules, contract.Destination{Kind: contract.DestDomain, Host: host})
+				if ok != want {
+					t.Fatalf("match %s = %t, want %t", host, ok, want)
+				}
+				if want && got.ID != rule.ID {
+					t.Fatalf("match %s chose rule %s, want %s", host, got.ID, rule.ID)
+				}
+			}
+		})
+	}
+}
+
+// TestAcceptProposalSuffixRefusalLeavesProposalPending proves the derived
+// operand is validated before the proposal is consumed. A registry-valid
+// destination whose registrable/suffix operand is not a legal rule (an ICANN
+// public suffix or a single LAN label) is refused with the proposal still
+// pending and no rule created.
+func TestAcceptProposalSuffixRefusalLeavesProposalPending(t *testing.T) {
+	for _, host := range []string{"co.uk", "intranet"} {
+		t.Run(host, func(t *testing.T) {
+			svc := newProposalService(t)
+			p := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: host, Port: 443})
+
+			if _, err := acceptViaHandle(t, svc, p.ID, string(contract.RuleDomainSuffix)); err == nil {
+				t.Fatal("invalid derived suffix operand was accepted")
+			} else {
+				var failure *contract.Failure
+				if !errors.As(err, &failure) || failure.Kind != contract.InvalidDestination {
+					t.Fatalf("error = %v, want invalid_destination", err)
+				}
+				if got := contract.ExitCodeFor[failure.Kind]; got != contract.ExitUsage {
+					t.Fatalf("exit = %d, want usage %d", got, contract.ExitUsage)
+				}
+			}
+			if got := len(svc.Snapshot().State.Rules); got != 0 {
+				t.Fatalf("refused suffix acceptance created %d rule(s)", got)
+			}
+			if got := proposalStatus(t, svc, p.ID); got != contract.ProposalPending {
+				t.Fatalf("proposal status = %s, want pending", got)
+			}
+		})
+	}
+}
+
+// TestAcceptProposalSuffixPreservesDecidedStatusError pins the status
+// precedence: an already-decided proposal reports its conflict even when the
+// derived suffix operand itself would also be invalid.
+func TestAcceptProposalSuffixPreservesDecidedStatusError(t *testing.T) {
+	svc := newProposalService(t)
+	p := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "co.uk", Port: 443})
+	if err := svc.props.Reject(p.ID, "not now"); err != nil {
+		t.Fatalf("reject proposal: %v", err)
+	}
+	_, err := acceptViaHandle(t, svc, p.ID, string(contract.RuleDomainSuffix))
+	var opErr *OpError
+	if !errors.As(err, &opErr) || opErr.Exit != contract.ExitConflict {
+		t.Fatalf("error = %v, want the already-decided conflict", err)
+	}
+	if got := len(svc.Snapshot().State.Rules); got != 0 {
+		t.Fatalf("decided suffix acceptance created %d rule(s)", got)
+	}
+}
+
+// TestAcceptProposalSuffixReusesExistingRule covers the duplicate branch that
+// eTLD+1 derivation makes common: two endpoints under one registrable domain
+// must produce one suffix rule, and both acceptances must name that rule.
+func TestAcceptProposalSuffixReusesExistingRule(t *testing.T) {
+	svc := newProposalService(t)
+	first := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "api.example.com", Port: 443})
+	second := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "www.example.com", Port: 443})
+
+	firstData, err := acceptViaHandle(t, svc, first.ID, string(contract.RuleDomainSuffix))
+	if err != nil {
+		t.Fatalf("first suffix accept: %v", err)
+	}
+	secondData, err := acceptViaHandle(t, svc, second.ID, string(contract.RuleDomainSuffix))
+	if err != nil {
+		t.Fatalf("second suffix accept: %v", err)
+	}
+	if firstData.RuleID == "" || firstData.RuleID != secondData.RuleID {
+		t.Fatalf("rule ids = %q and %q, want the same non-empty id", firstData.RuleID, secondData.RuleID)
+	}
+	rules := svc.Snapshot().State.Rules
+	if len(rules) != 1 || rules[0].ID != firstData.RuleID || rules[0].Host != "example.com" {
+		t.Fatalf("rules = %+v, want one example.com suffix rule with id %s", rules, firstData.RuleID)
+	}
+	if got := proposalStatus(t, svc, first.ID); got != contract.ProposalAccepted {
+		t.Fatalf("first proposal status = %s, want accepted", got)
+	}
+	if got := proposalStatus(t, svc, second.ID); got != contract.ProposalAccepted {
+		t.Fatalf("second proposal status = %s, want accepted", got)
+	}
+}
+
+// TestProposalListExposesSuffixHint keeps the tray's widened-action label
+// driven by the service: a hostname route carries its derived suffix, while an
+// IP route and an unroute suggestion carry no suffix hint.
+func TestProposalListExposesSuffixHint(t *testing.T) {
+	svc := newProposalService(t)
+	host := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "shared.akamai.steamstatic.com", Port: 443})
+	ip := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("203.0.113.8"), Port: 443})
+	rule, err := svc.addRule(context.Background(), Request{Input: "unroute.example"})
+	if err != nil {
+		t.Fatalf("seed unroute rule: %v", err)
+	}
+	suggestion, _, err := svc.props.SuggestUnroute(rule.Rule.ID, contract.Destination{Kind: contract.DestDomain, Host: "unroute.example", Port: 443}, "")
+	if err != nil {
+		t.Fatalf("seed unroute suggestion: %v", err)
+	}
+
+	out, err := svc.Handle(context.Background(), Request{Op: OpProposalsList})
+	if err != nil {
+		t.Fatalf("proposals list: %v", err)
+	}
+	data, ok := out.(ProposalsData)
+	if !ok {
+		t.Fatalf("proposals list returned %T", out)
+	}
+	if len(data.Proposals) != 3 {
+		t.Fatalf("proposals = %d, want 3", len(data.Proposals))
+	}
+	got := map[contract.ProposalID]string{}
+	for _, p := range data.Proposals {
+		got[p.ID] = p.Suffix
+	}
+	if got[host.ID] != "steamstatic.com" {
+		t.Fatalf("hostname suffix hint = %q, want steamstatic.com", got[host.ID])
+	}
+	if suffix, ok := got[ip.ID]; !ok || suffix != "" {
+		t.Fatalf("IP suffix hint = %q (present %t), want present and empty", suffix, ok)
+	}
+	if suffix, ok := got[contract.ProposalID(suggestion.ID)]; !ok || suffix != "" {
+		t.Fatalf("unroute suffix hint = %q (present %t), want present and empty", suffix, ok)
 	}
 }
 
