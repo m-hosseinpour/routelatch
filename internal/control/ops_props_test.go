@@ -133,6 +133,17 @@ func TestPoolEndpointDiagnoseAndAcceptAreRefused(t *testing.T) {
 	if got := len(svc.Snapshot().State.Rules); got != 0 {
 		t.Fatalf("refused accept created %d rules", got)
 	}
+
+	// A decided proposal keeps its status error even when its destination is a
+	// pool endpoint; the endpoint guard only pre-empts a pending acceptance.
+	if err := svc.props.Reject(p.ID, ""); err != nil {
+		t.Fatalf("reject seed proposal: %v", err)
+	}
+	_, err = acceptViaHandle(t, svc, p.ID, "")
+	var statusErr *OpError
+	if !errors.As(err, &statusErr) || statusErr.Exit != contract.ExitConflict {
+		t.Fatalf("decided endpoint accept error = %v, want the status conflict", err)
+	}
 }
 
 func TestDiagnosticsOptionsWirePoolEndpoint(t *testing.T) {
@@ -152,6 +163,26 @@ func TestDiagnosticsOptionsWirePoolEndpoint(t *testing.T) {
 	}
 	if got := len(svc.props.List()); got != 0 {
 		t.Fatalf("production options recorded %d proposals", got)
+	}
+}
+
+func TestStartNetworkWiresPoolEndpoint(t *testing.T) {
+	svc, ctx := configuredService(t)
+	if err := svc.StartNetwork(ctx); err != nil {
+		t.Fatalf("StartNetwork: %v", err)
+	}
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{{ID: "exit-1", Server: "pool.example.com", Port: 443}}
+	svc.snap.Store(&snap)
+	if svc.diag == nil {
+		t.Fatal("StartNetwork left diagnostics unwired")
+	}
+	ok, reason := svc.diag.Evaluate(ctx, diagnostics.FailureEvent{Failure: &contract.Failure{
+		Kind: contract.ConnectRefused, Path: contract.PathDirect,
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: "pool.example.com", Port: 443},
+	}})
+	if ok || reason != diagnostics.ReasonPoolEndpoint {
+		t.Fatalf("StartNetwork diagnostics evaluate = %t %q, want pool_endpoint", ok, reason)
 	}
 }
 

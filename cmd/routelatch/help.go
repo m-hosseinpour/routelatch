@@ -439,6 +439,9 @@ var helpEntries = []helpEntry{
 		args: []helpField{
 			{"<proposal-id>", "required: the proposal id shown by 'proposals list'"},
 		},
+		notes: []string{
+			"A pending proposal whose destination is a pool exit server, or whose suffix acceptance would cover one, is refused with policy_denied; exact acceptance of a normal proposal remains available.",
+		},
 	},
 	{
 		path:    "proposals reject",

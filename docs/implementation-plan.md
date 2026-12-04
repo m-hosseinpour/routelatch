@@ -329,14 +329,22 @@ resolve) مقایسه می‌کند؛ `internal/diagnostics` با `IsPoolEndpoin
 eligibility رد می‌کند (reason ثابت `pool_endpoint`) و در مسیر خودکار حتی probe
 نمی‌کند. `diagnose` دستی تلاش‌های bounded را نگه می‌دارد ولی `eligible=false`،
 `reason=pool_endpoint` و بدون `proposal_id` برمی‌گرداند؛ `proposals.accept` هم
-پیشنهاد stale با مقصد pool را با `policy_denied` رد می‌کند. فقط `server` مقایسه
-می‌شود؛ `SNI`/`Host`/`VerifyPeerCertByName` عمداً خارج‌اند. فایل‌ها:
+پیشنهاد pending با مقصد pool را با `policy_denied` رد می‌کند. بازبینی دور ۱
+(`Ready with findings`) یک مورد مهم پیدا کرد: پذیرش suffix یک پیشنهاد معمولی
+می‌توانست operand مشتق‌شده را روی `server` یکی از exitها بگستراند. `pool.EndpointCoveredBySuffix`
+و گارد pending-only اضافه شد تا چنین suffixی رد شود ولی پذیرش exact همان پیشنهاد
+باز بماند؛ خطاهای usage/وضعیت هم precedence خود را نگه می‌دارند. گزینه‌های
+diagnostics به `Service.diagnosticsOptions` منتقل شد و تست production-wiring با
+رکورد منطبق اضافه شد. فقط `server` مقایسه می‌شود؛ `SNI`/`Host`/`VerifyPeerCertByName`
+عمداً خارج‌اند. `proposals recheck` برای پیشنهاد stale دستی می‌ماند ولی مسیر accept
+آن بسته است. فایل‌ها:
 `internal/pool/endpoint.go`/`endpoint_test.go`، `internal/diagnostics/{manager,eligibility,diagnostics_test}.go`،
 `internal/control/{service,ops_props,ops_props_test}.go`، `cmd/routelatch/{execute,help,menu_filter_test}.go`،
 `README.md` و `docs/{requirements,contracts,architecture}.md`. check: `gofmt` تمیز؛
-`git diff --check` تمیز؛ overlay `go test -count=1 ./...` سبز (acceptance ۱۳۱٫۴s)؛
-`-race` روی pool/diagnostics/control/cmd سبز. قدم بعد: بازبینی مستقل، رفع یافته‌ها و
-ثبت verdict/انتشار.
+`git diff --check` تمیز؛ overlay `go test -count=1 ./...` سبز (acceptance ۱۲۵٫۰s)؛
+`-race` روی pool/diagnostics/control/cmd و `go vet` همان پکیج‌ها سبز. کامیت‌ها:
+`a91998b` (گارد اصلی) و `beb54b6` (رفع یافته‌های دور ۱). قدم بعد: بازبینی
+follow-up همان بازبین، ثبت verdict و انتشار patch در صورت Ready.
 
 **گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ شروع‌نشده).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.1` (HEAD

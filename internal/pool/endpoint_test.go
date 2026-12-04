@@ -90,7 +90,7 @@ func TestEndpointCoveredBySuffix(t *testing.T) {
 		{name: "deeper suffix", suffix: "edge.provider.com", want: true},
 		{name: "unrelated suffix", suffix: "other.com", want: false},
 		{name: "child is not covered by a deeper suffix", suffix: "api.provider.com", want: false},
-		{name: "IP servers are ignored", suffix: "203.0.113", want: false},
+		{name: "IP servers are ignored", suffix: "113.9", want: false},
 		{name: "empty suffix", suffix: "", want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
