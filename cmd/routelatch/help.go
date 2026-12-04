@@ -414,6 +414,7 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"Diagnosis produces proposals, not active rules, and never replays the user's request. --pool is ignored when --direct is also given.",
+			"A destination that is exactly a pool exit server is reported with reason pool_endpoint and never becomes a proposal; use pool test for exit health.",
 		},
 	},
 	{

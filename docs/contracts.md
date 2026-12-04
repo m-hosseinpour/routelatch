@@ -663,6 +663,7 @@ probe استفاده شد.
 | `timeout` روی direct (dial) | بله |
 | `timeout` در handshake TLS روی direct، پس از TCP موفق | بله — وقتی probe مستقل TLS همین سکوت را بازتولید کند (D61) |
 | `dns_failure` روی direct | بله |
+| مقصدی که دقیقاً با `server` یکی از رکوردهای pool برابر است | نه — `pool_endpoint` (D65) |
 | هر خطای pool (همهٔ kindهای pool) | نه |
 | `tls_failure` (alert/گواهی/handshake نامعتبر یا ردشده) | نه |
 | HTTP status (۴۰۳/۴۵۱/۵۰۳…)، CAPTCHA، rate-limit، بدنه | نه — این‌ها اصلاً وارد تاکسونومی نمی‌شوند؛ forwarder آن‌ها را بایت‌به‌بایت عبور می‌دهد |
@@ -673,6 +674,16 @@ probe استفاده شد.
 سرویس زنده می‌ماند؛ پرچم در `prober` از همین جدول محاسبه می‌شود. پذیرش یک پیشنهاد
 `route` یک `Rule` با `Origin=user` می‌سازد و پذیرش یک پیشنهاد `unroute` همان قانون
 نام‌برده‌شده را پس از تأیید صریح حذف می‌کند؛ هیچ‌کدام بدون تصمیم کاربر رخ نمی‌دهد.
+
+**آدرس exitهای pool پیشنهاد نمی‌شوند (D65).** اگر `Destination` دقیقاً با `server`
+یکی از رکوردهای pool برابر باشد — دامنه case-insensitive، IP پس از unmapping، بدون
+resolve و مستقل از پورت — eligibility آن را با `pool_endpoint` رد می‌کند. مسیر
+خودکار هیچ probe یا کاندیدی نمی‌سازد و `diagnose` دستی نتیجهٔ probe را برمی‌گرداند
+ولی `eligible=false`، `reason=pool_endpoint` و بدون `proposal_id` است. فقط
+`server` مقایسه می‌شود: `SNI`/`Host`/`VerifyPeerCertByName` ممکن است دامنهٔ استتار
+یا مشترک باشند و مقصد واقعی را پنهان نکنند. `proposals.accept` روی پیشنهادِ
+stale‌ای که مقصدش بعداً pool endpoint شده با `policy_denied` رد می‌شود؛ reject/clear
+همچنان مجاز است. این گارد routing، health، retention و D21 را تغییر نمی‌دهد.
 
 **trigger روشن‌بودن TLS، شاهد نیست (D61).** یک تونل direct برای هاست‌نامهٔ پورت ۴۴۳
 که ۳ بایت اول streamش (حتی اگر بین چند write تقسیم شده باشد) یک TLS record باشد و تا
@@ -1825,8 +1836,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
-| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{outcome,duration_ms}], eligible, proposal_id?` | 0، 2، 3، 8، 11 | «تشخیص» |
-| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند | 0، 2، 3، 5، 6 | «پیشنهادها» |
+| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{outcome,duration_ms}], eligible, reason?, proposal_id?`؛ `reason=pool_endpoint` وقتی مقصد دقیقاً server یکی از exitهای pool است (D65) و proposal ساخته نمی‌شود | 0، 2، 3، 8، 11 | «تشخیص» |
+| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند؛ `accept` روی پیشنهادِ مقصدِ pool با `policy_denied` رد می‌شود (D65) | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است | 0، 3، 7 | «اجرای برنامه» |

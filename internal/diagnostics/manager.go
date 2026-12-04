@@ -41,7 +41,12 @@ type Options struct {
 	ProbeConfig   func() contract.ProbeConfig
 	Mode          func() contract.Mode
 	PolicyVersion func() contract.PolicyVersion
-	Clock         func() time.Time
+	// IsPoolEndpoint marks a destination that is exactly one of the imported
+	// exits' server addresses. Such a destination is never eligible for a route
+	// proposal: the pool's own dial is direct/bypass, so a rule can only send
+	// user traffic to an exit through the pool, never repair the exit.
+	IsPoolEndpoint func(contract.Destination) bool
+	Clock          func() time.Time
 }
 
 // Errors exposed to the control layer. They are command outcomes, not routing
@@ -85,8 +90,11 @@ type DiagnoseResult struct {
 	Destination contract.Destination `json:"destination"`
 	Attempts    []Attempt            `json:"attempts"`
 	Eligible    bool                 `json:"eligible"`
-	ProposalID  contract.ProposalID  `json:"proposal_id,omitempty"`
-	Scope       string               `json:"scope"`
+	// Reason is set when an otherwise eligible destination is refused before a
+	// proposal is recorded. The current value is pool_endpoint.
+	Reason     string              `json:"reason,omitempty"`
+	ProposalID contract.ProposalID `json:"proposal_id,omitempty"`
+	Scope      string              `json:"scope"`
 }
 
 // RecheckResult is the proposal recheck answer. A rejected proposal keeps its
@@ -150,6 +158,10 @@ func (m *Manager) mode() contract.Mode {
 		return contract.ModeTargeted
 	}
 	return m.opts.Mode()
+}
+
+func (m *Manager) isPoolEndpoint(dst contract.Destination) bool {
+	return m.opts.IsPoolEndpoint != nil && m.opts.IsPoolEndpoint(dst)
 }
 
 func (m *Manager) config() contract.DiagnosticsConfig {
@@ -366,14 +378,24 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 			Message: "diagnose needs a normalized host:port or ip:port",
 		}
 	}
+	// The check runs before the probe so a cooldown or in-flight error still
+	// carries the reason that explains why no proposal will be recorded. It is
+	// repeated after the probe in case a pool source was imported meanwhile.
+	poolEndpoint := m.isPoolEndpoint(dst)
 	results, ev, err := m.runManual(ctx, dst)
 	res := DiagnoseResult{
 		Destination: dst,
 		Attempts:    attempts(results),
 		Scope:       diagnoseScope,
 	}
+	if poolEndpoint || m.isPoolEndpoint(dst) {
+		res.Reason = ReasonPoolEndpoint
+	}
 	if err != nil {
 		return res, err
+	}
+	if res.Reason != "" {
+		return res, nil
 	}
 	if ev != nil {
 		res.Eligible = true
@@ -530,8 +552,10 @@ func (m *Manager) worker() {
 		}
 		// Record while holding the lock so Disable cannot return before an
 		// already-finishing probe has either been canceled or kept out of the
-		// store. The store is the in-memory proposal registry, not disk.
-		if err == nil && ev != nil && !canceled && m.enabledLocked() {
+		// store. The pool-endpoint check is repeated here because a pool source
+		// could be imported while the probe was running. The store is the
+		// in-memory proposal registry, not disk.
+		if err == nil && ev != nil && !canceled && m.enabledLocked() && !m.isPoolEndpoint(j.dst) {
 			_, _ = m.record(j.dst, *ev)
 		}
 		m.mu.Unlock()

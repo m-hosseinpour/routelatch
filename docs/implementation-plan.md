@@ -321,6 +321,23 @@ v1.21.1` روی commit `2357349` را گزارش داد؛ build/upload محلی 
 فایل‌های env با start بعدی بازنویسی می‌شوند و پروسه‌های در حال اجرا تا restart
 خودشان env قبلی را دارند.
 
+**گارد مقصدهای pool در پیشنهادهای تشخیصی (D65؛ ۲۰۲۶-۱۲-۰۴؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل در حال اجرا).**
+پیشنهادهای خودکار برای آدرس `server` خود exitهای pool ساخته می‌شدند و لیست
+پیشنهادهای واقعی را شلوغ می‌کردند. حالا `pool.EndpointMatches` مقصد را با
+`Record.Server` (دامنه case-insensitive، IP پس از unmapping، مستقل از پورت و بدون
+resolve) مقایسه می‌کند؛ `internal/diagnostics` با `IsPoolEndpoint` آن را در
+eligibility رد می‌کند (reason ثابت `pool_endpoint`) و در مسیر خودکار حتی probe
+نمی‌کند. `diagnose` دستی تلاش‌های bounded را نگه می‌دارد ولی `eligible=false`،
+`reason=pool_endpoint` و بدون `proposal_id` برمی‌گرداند؛ `proposals.accept` هم
+پیشنهاد stale با مقصد pool را با `policy_denied` رد می‌کند. فقط `server` مقایسه
+می‌شود؛ `SNI`/`Host`/`VerifyPeerCertByName` عمداً خارج‌اند. فایل‌ها:
+`internal/pool/endpoint.go`/`endpoint_test.go`، `internal/diagnostics/{manager,eligibility,diagnostics_test}.go`،
+`internal/control/{service,ops_props,ops_props_test}.go`، `cmd/routelatch/{execute,help,menu_filter_test}.go`،
+`README.md` و `docs/{requirements,contracts,architecture}.md`. check: `gofmt` تمیز؛
+`git diff --check` تمیز؛ overlay `go test -count=1 ./...` سبز (acceptance ۱۳۱٫۴s)؛
+`-race` روی pool/diagnostics/control/cmd سبز. قدم بعد: بازبینی مستقل، رفع یافته‌ها و
+ثبت verdict/انتشار.
+
 **گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ شروع‌نشده).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.1` (HEAD
 `2357349`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ

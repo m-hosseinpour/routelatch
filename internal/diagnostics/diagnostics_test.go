@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -386,6 +387,94 @@ func TestEligibilityMatrix(t *testing.T) {
 	}
 	if ok, _ := h.m.Evaluate(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, contract.Destination{Kind: contract.DestDomain, Host: "example.com"})}); ok {
 		t.Fatal("port-less target became eligible")
+	}
+}
+
+func TestPoolEndpointIsNeverEligible(t *testing.T) {
+	h := newHarness(t)
+	h.m.opts.IsPoolEndpoint = func(dst contract.Destination) bool {
+		return dst.Kind == contract.DestDomain && dst.Host == "pool.example.com"
+	}
+	ctx := context.Background()
+	poolDst := hostPort(t, "pool.example.com:443")
+
+	if ok, reason := h.m.Evaluate(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, poolDst)}); ok || reason != ReasonPoolEndpoint {
+		t.Fatalf("pool endpoint evaluate = %t %q, want false %q", ok, reason, ReasonPoolEndpoint)
+	}
+
+	res, err := h.m.Submit(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, poolDst)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Accepted || res.Reason != ReasonPoolEndpoint {
+		t.Fatalf("pool endpoint submit = %#v, want a refused candidate", res)
+	}
+	if got := h.prober.callCount(); got != 0 {
+		t.Fatalf("pool endpoint candidate started %d probes", got)
+	}
+
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Destination: req.Destination, StartedAt: time.Now(),
+			Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS {
+			res.Outcome = contract.OutcomeTimeout
+			res.Failure = contract.Timeout
+			res.Eligible = true
+		}
+		return res, nil
+	}
+	diag, err := h.m.Diagnose(ctx, poolDst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diag.Eligible || diag.Reason != ReasonPoolEndpoint || diag.ProposalID != "" {
+		t.Fatalf("pool endpoint diagnose = %#v, want ineligible with %q", diag, ReasonPoolEndpoint)
+	}
+	if len(diag.Attempts) != 2 {
+		t.Fatalf("manual diagnose attempts = %#v, want the bounded probe result kept", diag.Attempts)
+	}
+	if got := h.store.count(); got != 0 {
+		t.Fatalf("pool endpoint recorded %d proposals", got)
+	}
+
+	other := hostPort(t, "ordinary.example.com:443")
+	diag, err = h.m.Diagnose(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !diag.Eligible || diag.Reason != "" || diag.ProposalID == "" {
+		t.Fatalf("ordinary destination diagnose = %#v, want a proposal", diag)
+	}
+	if got := h.store.count(); got != 1 {
+		t.Fatalf("ordinary destination proposals = %d, want 1", got)
+	}
+}
+
+func TestPoolEndpointImportedDuringProbeStillProducesNoProposal(t *testing.T) {
+	h := newHarness(t)
+	var endpoint atomic.Bool
+	h.m.opts.IsPoolEndpoint = func(contract.Destination) bool { return endpoint.Load() }
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		// The worker has already passed its pre-probe eligibility check; the
+		// import lands while the probe is running.
+		endpoint.Store(true)
+		return contract.ProbeResult{
+			Kind: req.Kind, Destination: req.Destination, StartedAt: time.Now(),
+			Outcome: contract.OutcomeRefused, Failure: contract.ConnectRefused, Eligible: true,
+		}, nil
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.ConnectRefused, hostPort(t, "late.example.com:443"))}); err != nil {
+		t.Fatal(err)
+	}
+	<-h.prober.finished
+	waitFor(t, "idle", func() bool {
+		s := h.m.Stats()
+		return s.Queued == 0 && s.InFlight == 0
+	})
+	if got := h.store.count(); got != 0 {
+		t.Fatalf("a pool endpoint imported during the probe produced %d proposals", got)
 	}
 }
 

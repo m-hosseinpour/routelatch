@@ -46,8 +46,11 @@ type DiagnoseData struct {
 	Kind        string               `json:"kind"`
 	Attempts    []AttemptView        `json:"attempts"`
 	Eligible    bool                 `json:"eligible"`
-	ProposalID  contract.ProposalID  `json:"proposal_id,omitempty"`
-	Scope       string               `json:"scope"`
+	// Reason explains an otherwise eligible destination that was refused, for
+	// example pool_endpoint. It is additive and absent for ordinary answers.
+	Reason     string              `json:"reason,omitempty"`
+	ProposalID contract.ProposalID `json:"proposal_id,omitempty"`
+	Scope      string              `json:"scope"`
 }
 
 func (s *Service) diagnose(ctx context.Context, req Request) (DiagnoseData, error) {
@@ -74,7 +77,7 @@ func (s *Service) diagnose(ctx context.Context, req Request) (DiagnoseData, erro
 	s.logger.Logf(levelInfo, "diagnose", "kind=direct eligible=%t attempts=%d", res.Eligible, len(res.Attempts))
 	return DiagnoseData{
 		Destination: res.Destination, Kind: "direct", Attempts: attemptViews(res.Attempts),
-		Eligible: res.Eligible, ProposalID: res.ProposalID, Scope: res.Scope,
+		Eligible: res.Eligible, Reason: res.Reason, ProposalID: res.ProposalID, Scope: res.Scope,
 	}, nil
 }
 
@@ -220,6 +223,16 @@ func (s *Service) acceptProposal(ctx context.Context, rawID, rawKind string) (Pr
 	// consumes it: a refused request must leave the proposal pending.
 	if !found {
 		return ProposalAcceptData{}, mapProposalError(proposals.ErrNotFound)
+	}
+	if s.poolEndpoint(p.Destination) {
+		// A proposal can only reach here if the destination became a pool exit
+		// after the proposal was recorded (the eligibility guard stops new
+		// ones). Refuse before Accept consumes it, so the user can still reject
+		// it and no rule points at pool infrastructure (D65).
+		return ProposalAcceptData{}, &contract.Failure{
+			Kind: contract.PolicyDenied, Path: contract.PathLocal, Op: "proposals.accept",
+			Message: "destination is a pool exit server; a rule cannot repair or route the exit",
+		}
 	}
 	kind, err := acceptRuleKind(rawKind, p.Destination)
 	if err != nil {

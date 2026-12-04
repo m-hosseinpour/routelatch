@@ -732,6 +732,9 @@ func (c *cli) human(env contract.Envelope) {
 				}
 			}
 			fmt.Fprintf(c.stdout, "eligible: %v", d["eligible"])
+			if reason, ok := d["reason"].(string); ok && reason != "" {
+				fmt.Fprintf(c.stdout, "  reason: %v", reason)
+			}
 			if id, ok := d["proposal_id"].(string); ok && id != "" {
 				fmt.Fprintf(c.stdout, "  proposal: %v", id)
 			}

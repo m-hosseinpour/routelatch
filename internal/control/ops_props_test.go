@@ -80,6 +80,61 @@ func requireUsageError(t *testing.T, err error) {
 	}
 }
 
+func TestPoolEndpointDiagnoseAndAcceptAreRefused(t *testing.T) {
+	svc := newProposalService(t)
+	ctx := context.Background()
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{{ID: "exit-1", Server: "pool.example.com", Port: 443}}
+	svc.snap.Store(&snap)
+
+	svc.diag.Close(context.Background())
+	svc.diag = diagnostics.New(diagnostics.Options{
+		Prober:         fixedProber{now: svc.now},
+		Store:          svc.props,
+		IsPoolEndpoint: svc.poolEndpoint,
+		Clock:          svc.now,
+	})
+	t.Cleanup(func() { svc.diag.Close(context.Background()) })
+
+	out, err := svc.Handle(ctx, Request{Op: OpDiagnose, Input: "pool.example.com:443"})
+	if err != nil {
+		t.Fatalf("diagnose pool endpoint: %v", err)
+	}
+	data, ok := out.(DiagnoseData)
+	if !ok {
+		t.Fatalf("diagnose returned %T, want DiagnoseData", out)
+	}
+	if data.Eligible || data.Reason != diagnostics.ReasonPoolEndpoint || data.ProposalID != "" {
+		t.Fatalf("pool endpoint diagnose = %#v, want ineligible with pool_endpoint", data)
+	}
+	if got := len(svc.props.List()); got != 0 {
+		t.Fatalf("pool endpoint diagnose stored %d proposals", got)
+	}
+
+	ordinary, err := svc.diagnose(ctx, Request{Input: "ordinary.example.com:443"})
+	if err != nil {
+		t.Fatalf("diagnose ordinary destination: %v", err)
+	}
+	if !ordinary.Eligible || ordinary.ProposalID == "" {
+		t.Fatalf("ordinary diagnose = %#v, want a proposal", ordinary)
+	}
+
+	// A proposal recorded before the destination became a pool endpoint is
+	// still refusable: accept must not create a rule that targets the exit.
+	p := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "pool.example.com", Port: 80})
+	_, err = acceptViaHandle(t, svc, p.ID, "")
+	var failure *contract.Failure
+	if !errors.As(err, &failure) || failure.Kind != contract.PolicyDenied {
+		t.Fatalf("accept pool endpoint error = %v, want policy_denied", err)
+	}
+	if got := proposalStatus(t, svc, p.ID); got != contract.ProposalPending {
+		t.Fatalf("refused accept changed the proposal status to %s", got)
+	}
+	if got := len(svc.Snapshot().State.Rules); got != 0 {
+		t.Fatalf("refused accept created %d rules", got)
+	}
+}
+
 // TestClearAllProposalsRemovesEveryStatusAndKeepsRules covers the explicit
 // all-clear operation: pending, decided and suggestion records go, while
 // approved rules and routing state stay exactly as they were.

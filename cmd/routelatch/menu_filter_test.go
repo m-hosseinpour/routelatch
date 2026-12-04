@@ -346,10 +346,10 @@ func TestHumanDestinationRendering(t *testing.T) {
 	out.Reset()
 	c.human(contract.Envelope{OK: true, Command: "diagnose", Data: map[string]any{
 		"destination": map[string]any{"kind": "ip", "addr": "203.0.113.7"},
-		"kind":        "direct", "attempts": []any{}, "eligible": false,
+		"kind":        "direct", "attempts": []any{}, "eligible": false, "reason": "pool_endpoint",
 	}})
 	text = out.String()
-	if !strings.Contains(text, "203.0.113.7") || strings.Contains(text, "map[") {
+	if !strings.Contains(text, "203.0.113.7") || !strings.Contains(text, "pool_endpoint") || strings.Contains(text, "map[") {
 		t.Fatalf("diagnose output = %q", text)
 	}
 }

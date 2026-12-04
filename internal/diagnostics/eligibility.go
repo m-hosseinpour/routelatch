@@ -48,9 +48,14 @@ const (
 	ReasonRouterUnavailable = "router_unavailable"
 	ReasonAlreadyRouted     = "destination_not_direct"
 	ReasonNotEligibleClass  = "destination_class_not_other"
-	ReasonDisabled          = "diagnostics_disabled"
-	ReasonCooldown          = "probe_cooldown"
-	ReasonNoProber          = "prober_unavailable"
+	// ReasonPoolEndpoint refuses a destination that is exactly one of the
+	// imported exits' server addresses (D65). A route rule cannot repair an
+	// exit, and sending the exit address through the pool can loop or make the
+	// provider path depend on the pool it configures.
+	ReasonPoolEndpoint = "pool_endpoint"
+	ReasonDisabled     = "diagnostics_disabled"
+	ReasonCooldown     = "probe_cooldown"
+	ReasonNoProber     = "prober_unavailable"
 )
 
 // EligibleKind maps a failure kind to the evidence it may produce. Only the
@@ -150,6 +155,9 @@ func (m *Manager) evaluate(ctx context.Context, ev FailureEvent) (bool, string) 
 		if dec.Class != contract.ClassOther {
 			return false, ReasonNotEligibleClass
 		}
+	}
+	if m.isPoolEndpoint(dst) {
+		return false, ReasonPoolEndpoint
 	}
 	return true, ""
 }

@@ -398,6 +398,15 @@ func (s *Service) Snapshot() contract.Snapshot {
 	return contract.Snapshot{}
 }
 
+// poolEndpoint reports whether dst is exactly one of the imported exits'
+// server addresses. Diagnostics must not propose a rule for these addresses:
+// the exit dial itself is direct/bypass, so a rule cannot repair the exit and
+// can only route user traffic to it through the pool (D65). Only Record.Server
+// is compared; SNI/Host are camouflage names, not endpoints.
+func (s *Service) poolEndpoint(dst contract.Destination) bool {
+	return pool.EndpointMatches(s.Snapshot().State.Records, dst)
+}
+
 // Registry exposes the connection registry (tests and status).
 func (s *Service) Registry() *conns.Registry { return s.reg }
 
@@ -634,11 +643,12 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	s.prober = prober
 	s.diag = diagnostics.New(diagnostics.Options{
 		Prober: prober, Router: routerView{s: s}, Store: s.props,
-		Config:        func() contract.DiagnosticsConfig { return s.Snapshot().Config.Diagnostics },
-		ProbeConfig:   func() contract.ProbeConfig { return s.Snapshot().Config.Probes },
-		Mode:          func() contract.Mode { return s.Snapshot().State.Mode },
-		PolicyVersion: func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
-		Clock:         s.now,
+		Config:         func() contract.DiagnosticsConfig { return s.Snapshot().Config.Diagnostics },
+		ProbeConfig:    func() contract.ProbeConfig { return s.Snapshot().Config.Probes },
+		Mode:           func() contract.Mode { return s.Snapshot().State.Mode },
+		PolicyVersion:  func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
+		IsPoolEndpoint: s.poolEndpoint,
+		Clock:          s.now,
 	})
 	diagSlot.Store(s.diag)
 	s.startProbeLoop()

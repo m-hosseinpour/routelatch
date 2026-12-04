@@ -83,8 +83,11 @@ RouteLatch never silently falls back to direct for approved traffic.
   validation stay quarantined with a reason and are never dialed.
 - Diagnostics that write **proposals** only; adding or removing a route needs
   your confirmation, and a failed request is never replayed. Diagnosis and
-  proposals run only in `targeted` mode. `proposals clear --all` discards every
-  proposal, including pending ones, without touching approved rules or routing.
+  proposals run only in `targeted` mode. A destination that is exactly one of
+  the pool's exit server addresses is never proposed: `diagnose` reports
+  `reason: pool_endpoint`, and exit health stays with `pool test` and the health
+  alerts. `proposals clear --all` discards every proposal, including pending
+  ones, without touching approved rules or routing.
 - A direct **bypass** list for destinations that must never use the pool:
   exact domains, domain suffixes, IPs and CIDRs. A bypass wins over an approved
   rule and applies in `targeted` and `all-proxy`, including traffic captured by
@@ -1016,7 +1019,10 @@ connection, and no hidden fallback listener exists.
   silence, a proposal is created, while certificate, TLS-alert, HTTP-status and
   EOF outcomes stay non-evidence. Diagnosis and proposals exist only in
   `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject
-  `diagnose`/`recheck` with `policy_denied`.
+  `diagnose`/`recheck` with `policy_denied`. A destination that exactly matches
+  a pool exit's `server` address (hostname or IP, any port) is rejected with
+  `reason: pool_endpoint`; a stale proposal for that destination cannot be
+  accepted, so a rule never targets pool infrastructure.
 
 RouteLatch cannot make you anonymous, and it cannot protect traffic that never
 reaches its listeners or log data produced by your OS, resolver, firewall or
