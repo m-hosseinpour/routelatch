@@ -701,10 +701,9 @@ collide on ports, so stop the old instance explicitly. A custom
 `XDG_RUNTIME_DIR` on an old default engine may be unguessable and invisible to
 the probe; always stop the old unit explicitly. `rlch` is unchanged.
 
-Every release note carries a **Post-install / migration commands** section for
-packages, tarballs and every run mode (app/tray, headless, autostart, service, TUN
-and env), including an explicit statement when no manual step is needed. Follow it
-together with the steps above after an upgrade.
+Only releases that need a manual post-install or migration step carry a
+**Post-install / migration commands** section in their note; it lists just those
+commands. A release with nothing to do manually has no such section.
 
 Debian and RPM use one unified version string derived from `BUILD-INFO` in a
 single step: a leading `v` is stripped and hyphens become dots

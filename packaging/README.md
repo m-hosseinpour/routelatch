@@ -267,9 +267,8 @@ desktop menu entry with its icon under `/usr/share/applications` and
 or an autostart entry, and does not start or enable anything.
 
 Installing or upgrading a package runs no maintainer script and does not restart a
-running engine. Follow the release notes' **Post-install / migration commands**
-section; it covers packages, tarballs, app/tray, headless, autostart, service, TUN
-and env, and states explicitly when no manual action is required.
+running engine. If the release needs manual post-install steps, its notes'
+**Post-install / migration commands** section lists them.
 
 After installation nothing is running. Choose how to start it:
 

@@ -90,54 +90,44 @@ the fixed, CI-green commit; attempt 4 published the release (see the v1.0.1
 section). The v1.0.1 and earlier release sections below remain evidence of the
 local build/upload process used for `v0.1.0`–`v1.0.0`.
 
-## Release notes: required post-install and migration commands (D60, 2026-12-02)
+## Release notes: post-install and migration commands (D60, revised 2026-12-04)
 
-The public release body is the annotated tag message (D27), so this section must
-exist in that message before the annotated tag is created. The `Release` workflow
-still checks only that the message is non-empty; this section is a manual release
-gate and a missing section blocks the tag.
-
-The section heading is exactly:
+The section is conditional on the release, not on the release process. Before
+tagging, decide whether this release requires any manual action after install or
+upgrade. If it does, the public release body (the annotated tag message, D27) must
+contain a section headed exactly:
 
 ```text
 ## Post-install / migration commands
 ```
 
-Write the section in English; the release body is public-facing. It must answer
-every line below in order. Write `not applicable` or `no manual
-action` instead of omitting a mode; do not reduce the section to headless only.
+Write the section in English; the release body is public-facing. List only the
+commands that are actually required, in execution order and copyable, and name the
+mode, unit, user and data directory they apply to. Mark required and optional
+steps. Cover only the affected items, chosen from:
 
-- **Package and tarball:** `.deb`/RPM upgrade, tarball binary replacement, `rlch`
-  and any binary-path shadowing.
-- **Desktop app/tray:** `routelatch run`; whether a running tray or engine must be
-  restarted and how.
-- **Headless/foreground:** `routelatch run --headless`.
-- **Autostart:** `routelatch autostart ...`.
-- **Opt-in systemd user service:** `routelatch service ...`, unit name, restart,
-  `daemon-reload`, and whether `service install --force` is needed.
-- **Hand-written system unit:** unit name, `ExecStart` path, `daemon-reload`,
-  restart, and the user/data directory.
-- **TUN helper:** `sudo routelatch tun setup`, helper restart or `tun off`/`tun on`,
+- Package or tarball replacement, when a binary or unit path changed or that
+  replacement is itself the manual step being described.
+- Desktop app/tray restart, headless restart, autostart recreation.
+- Opt-in user service: `service install --force` when the unit path or content
+  changed, `daemon-reload`, restart, and the unit name.
+- Hand-written system unit: unit name, `ExecStart`, `daemon-reload`, restart.
+- TUN helper: `sudo routelatch tun setup`, helper restart or `tun off`/`tun on`,
   and whether the change is in the main binary or the root-owned helper copy.
-- **Proxy environment:** `routelatch env ...`; whether an existing `on`/`auto` is
-  preserved and whether a restart is required.
-- **Custom `--data-dir` / multiple instances:** which data directory and user the
+- Proxy environment: `routelatch env ...`, and whether a restart is required.
+- Custom `--data-dir` / multiple instances: which data directory and user the
   commands must target.
-- **Pool/source refresh:** `pool refresh --all`, `pool repoint`, `pool sources`,
-  and re-pinning an exit whose id changed.
-- **State/config migration, backup and rollback:** schema/config changes, the
-  mandatory backup, and how to restore.
-- **Other changed paths or unit content:** changed `ExecStart`, `Environment`,
-  ownership, or `--force` adoption.
+- Pool/source refresh: `pool refresh --all`, `pool repoint`, `pool sources`, and
+  re-pinning an exit whose id changed.
+- State/config migration, backup and rollback.
+- Other changed paths or unit content.
 
-Then list the exact commands in execution order, with required versus optional
-steps marked, and the user/data directory they run as. If no manual step is needed,
-the section must say `No manual post-install action is required.` A link to generic
-documentation is not a substitute for the commands.
+Do not repeat generic install instructions for modes that need no action. If no
+manual step is needed, omit the section entirely; it must not appear just to say
+there is nothing to do. The `Release` workflow still checks only that the message is
+non-empty; this remains a manual release gate.
 
-This requirement applies to every release, including desktop-only, tray-only and
-presentation-only behaviour; it is not limited to headless deployments. Past
-release notes are historical and are not rewritten.
+Past release notes are historical and are not rewritten.
 
 **Tag creation and headings (2026-12-02).** `git tag -a -F <file>` applies the
 default `strip` cleanup, so lines that begin with `#` are removed from the
