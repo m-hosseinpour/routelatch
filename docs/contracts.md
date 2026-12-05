@@ -3971,11 +3971,57 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 | SOCKS5 exit | بله با UDP ASSOCIATE | relay باید address قابل‌دسترس بدهد؛ wildcard `0.0.0.0`/`::` با address سرور جایگزین می‌شود (hack وابسته به deployment)؛ شکست → `on-fallback` direct / `on-block` drop + counter؛ direct رد → drop | runtime: adapter/control/relay لوپ‌بک (J-4)؛ relay واقعی deployment در snapshot J-5 نبود |
 | HTTP CONNECT | نه | HTTP UDP ندارد؛ مسیر TCP/A12 جدا | — |
 
-- **دامنهٔ «حداکثری»:** همهٔ پروتکل‌های پشتیبانی‌شدهٔ pool — VLESS، Trojan،
+**ماتریس پوشش UDP (R43-11؛ ۲۰۲۶-۱۲-۰۵).** سه برچسب، با یک معنا در کل سند:
+`runtime-proven` یعنی همین ترکیب با datagram برگشتی در شاهد موجود اجرا شده؛
+`source-inferred` یعنی فقط سورس/مستند یا بخشی از مسیر شاهد دارد و خود ترکیب
+اجرا نشده؛ `unproven` یعنی هیچ شاهد اجرایی برای آن ترکیب نیست (شامل gapهای
+عمدی). ستون «loopback/local» شاهد J-4/J-6 را از «exit واقعی» جدا می‌کند؛ هیچ
+سلول exit واقعی با شاهد فعلی اثبات نشده است. این ماتریس هیچ limit تازه‌ای از
+R43-1/5 اضافه نمی‌کند، چون آن taskها اجرا نشده‌اند.
+
+| protocol | transport | loopback/local | exit واقعی | یادداشت |
+| --- | --- | --- | --- | --- |
+| VLESS (plain/XUDP) | `raw` | runtime-proven | unproven | J-4: IPv4/IPv6، ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6)؛ J-5 فقط `ws+tls` را با ۰/۱۰ آزمود |
+| VLESS | `tls` | runtime-proven | unproven | همان matrix، transport جدا |
+| VLESS | `ws` | runtime-proven | unproven | همان matrix، transport جدا |
+| VLESS | `grpc` | runtime-proven | unproven | همان matrix، transport جدا |
+| VLESS | `ws+tls` / `grpc+tls` | unproven | unproven | ترکیب transport+TLS در J-4 جدا اجرا نشد؛ J-5 با `ws+tls` هیچ datagram برنگرداند (timeout مبهم، نه اثبات موفقیت) |
+| VLESS | `xhttp` | unproven | unproven | gap عمدی/مستند؛ XUDP خالص در سورس استنباط می‌شود ولی محصول XHTTP را باز نمی‌کند |
+| VLESS Vision (بدون flow) | `tls`/443 | unproven | unproven | gap مستند |
+| VLESS Vision | `xtls-rprx-vision-udp443` روی `tls` | runtime-proven | unproven | loopback TLS با flow=`udp443` به مقصد غیر۴۴۳ XUDP را با datagram برگشتی اثبات کرد (پذیرش flow/XUDP)؛ مجوز مقصد ۴۴۳ آزموده نشد |
+| VLESS Vision (پورت واقعی UDP/443) | bind ممتاز ۴۴۳ | source-inferred | unproven | همان مسیر loopback شاهد دارد، ولی bind واقعی UDP/443 برای کاربر غیرroot ممکن نشد؛ خود پورت اجرا نشده |
+| Trojan | `raw` | runtime-proven | unproven | J-4: IPv4/IPv6، payload cap؛ J-5 فقط `ws+tls` |
+| Trojan | `tls` | runtime-proven | unproven | همان matrix، transport جدا |
+| Trojan | `ws` | runtime-proven | unproven | همان matrix، transport جدا |
+| Trojan | `grpc` | runtime-proven | unproven | همان matrix، transport جدا |
+| Trojan | `ws+tls` / `grpc+tls` | unproven | unproven | ترکیب اجرا نشد |
+| Trojan | `xhttp` | unproven | unproven | gap |
+| hysteria2 (sidecar `mixed`→direct) | `mixed` inbound → direct (SOCKS5 UDP) | runtime-proven | unproven | J-6 `TestHysteria2UDPRealSidecarBinary` با باینری pinشدهٔ sing-box 1.14.4 روی loopback؛ عبور از QUIC/hysteria2 server در این آزمون نیست |
+| hysteria2 (سرور QUIC) | QUIC | runtime-proven | unproven | J-4: server/کلاینت hysteria2 محلی روی loopback datagram برگرداند (`r16j-udp-2026-11-27/results/01-exit-matrix.txt`)؛ تنها رکورد deployment در J-5 cooling بود و نمونه نشد |
+| SOCKS5 exit | UDP ASSOCIATE (loopback relay) | runtime-proven | unproven | IPv4/IPv6/domain و payload cap روی loopback؛ relay واقعی deployment در snapshot J-5 نبود |
+| SOCKS5 exit | UDP ASSOCIATE (deployment واقعی) | unproven | unproven | در J-5 هیچ exit نوع SOCKS5 نمونه نشد |
+| HTTP CONNECT | — | — | — | HTTP UDP ندارد؛ مسیر TCP/A12 جداست |
+
+**جای دقیق شاهدها:** سلول‌های loopback برای transportهای VLESS/Trojan و Vision آزمون‌های R16-J-4 در
+`internal/engine/udp_core_test.go` (`TestUDPTransportMatrix` و `TestUDPVisionUDP443Fixture`)
+هستند که transcript اجرای دوبارهٔ J-6 در
+`spike/tun/evidence/r16j6-2026-11-30/03-engine-udp-transport.txt` است؛ hysteria2 از
+`mixed` و SOCKS5 نیز در همان transcript (`TestHysteria2UDPRealSidecarBinary` و آزمون‌های
+`TestSocks5UDPExit*`) و در `spike/tun/evidence/r16j-udp-2026-11-27/results/01-exit-matrix.txt`
+(`hysteria2_udp`، `socks5_exit_udp`) شاهد دارند.
+
+- **Shadowsocks و VMess:** طبق D58 پوشش UDP آن‌ها خارج از دامنه است و در این
+  ماتریس سلول پوشش‌دار ندارند؛ موفقیت TCP آن‌ها شاهد UDP نیست.
+- **IPv6 در exit واقعی:** فقط loopback IPv6 (J-4) شاهد دارد؛ IPv6 از exit واقعی
+  در J-5 نمونه نشد و در ستون exit واقعی unproven می‌ماند.
+
+- **دامنهٔ «حداکثری»:** پروتکل‌های pool که مسیر UDP دارند — VLESS، Trojan،
   SOCKS5 و Hysteria2 — و stream transportهای `raw`/`tls`/`ws`/`grpc` در matrix
   J-4 **runtime-اثبات** شدند؛ `xhttp` همچنان **capability gap مستند** است و HTTP
-  خارج از پشتیبانی است. در همین matrix فقط ترکیب هر transport به‌تنهایی آزموده
-  شد؛ ترکیب `ws`/`grpc` با TLS در J-5/J-6 هم آزموده نشد. هر ترکیبی که
+  خارج از پشتیبانی است. در همین matrix فقط هر transport به‌تنهایی روی loopback
+  آزموده شد و ترکیب `ws`/`grpc` با TLS جداگانه اجرا نشد؛ J-5 `ws+tls` را روی
+  exitهای واقعی آزمود و هیچ datagram برنگشت، پس real-exit `ws+tls` اثبات‌نشده
+  می‌ماند. هر ترکیبی که
   server/transport UDP را حمل نکند یک **capability gap مستند** است: در
   `on-fallback` برای flow تأییدشده direct fallback با `udp_direct_fallback` و در
   `on-block` drop + counter `blocked_capability`؛ اگر خود direct/transport هم

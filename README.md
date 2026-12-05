@@ -251,6 +251,38 @@ proxy, SOCKS `UDP ASSOCIATE` is refused with `0x07`, and TUN sends non-DNS UDP
 direct. `on-block` (the default) never falls back to direct, while
 `on-fallback` does so with a fixed warning.
 
+### UDP coverage matrix
+
+The labels mean the same thing throughout the documentation:
+`runtime-proven` is a returned datagram for that exact combination in an
+existing evidence record, `source-inferred` is only source/document support
+without executing the combination, and `unproven` has no execution evidence at
+all (including deliberate gaps). The matrix covers local/loopback runtime; **no
+real public exit has carried UDP** (the real-pool sample carried 0/10), so no
+real-exit cell is `runtime-proven`.
+
+| Protocol | Transport | Local/loopback status | Real-exit status |
+| --- | --- | --- | --- |
+| VLESS (plain/XUDP) | `raw`, `tls`, `ws`, `gRPC` (each alone, IPv4/IPv6) | runtime-proven | unproven |
+| VLESS | `ws+TLS` / `gRPC+TLS` combinations, `XHTTP` | unproven | unproven |
+| VLESS Vision | `xtls-rprx-vision-udp443` over TLS | runtime-proven | unproven |
+| VLESS Vision | actual privileged UDP/443 port | source-inferred | unproven |
+| VLESS Vision (no flow) | `tls`/443 | unproven | unproven |
+| Trojan | `raw`, `tls`, `ws`, `gRPC` (each alone, IPv4/IPv6) | runtime-proven | unproven |
+| Trojan | `ws+TLS` / `gRPC+TLS` combinations, `XHTTP` | unproven | unproven |
+| hysteria2 | sidecar `mixed` inbound to direct loopback (SOCKS5 UDP) | runtime-proven | unproven |
+| hysteria2 | QUIC server (local loopback; deployed real) | runtime-proven | unproven |
+| SOCKS5 exit | UDP ASSOCIATE loopback relay (IPv4/IPv6/domain) | runtime-proven | unproven |
+| HTTP CONNECT | — (no UDP) | — | — |
+
+Vision `xtls-rprx-vision-udp443` is runtime-proven only as flow acceptance/XUDP
+over TLS to a non-443 loopback destination; the UDP/443 destination permission
+itself was not exercised, and the privileged port remains `source-inferred`.
+
+Shadowsocks and VMess UDP are outside the D58 scope and are not covered; their
+TCP success is not UDP evidence. IPv6 from a real exit was not sampled and
+remains `unproven`.
+
 The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus `· route
 direct|proxied|blocked` only while TUN is confirmed on) and three single-click
 radios, `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On —
@@ -1059,8 +1091,8 @@ other software.
   associations per peer, and a 120-second idle timeout; capped or oversized drops
   are counted (ordinary direct LAN/DNS paths are not capped). Honest limits: a
   real pool exit may block or rate-limit UDP, and the 10-exit sample carried none,
-  so no real-exit UDP claim is made; a real hysteria2/QUIC server and a privileged
-  UDP/443 bind are unproven; XHTTP remains a capability gap; ECH and unknown QUIC
+  so no real-exit UDP claim is made; a real hysteria2/QUIC server is unproven and
+  a privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH and unknown QUIC
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root
   CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published
