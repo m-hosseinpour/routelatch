@@ -73,10 +73,11 @@ func TestHelperExit(t *testing.T) {
 }
 
 type exitSpec struct {
-	Protocol  string `json:"protocol"` // "vless" | "trojan"
+	Protocol  string `json:"protocol"` // "vless" | "trojan" | "shadowsocks" | "vmess"
 	Port      int    `json:"port"`
 	UUID      string `json:"uuid,omitempty"`
 	Password  string `json:"password,omitempty"`
+	Method    string `json:"method,omitempty"` // shadowsocks cipher
 	CertFile  string `json:"cert_file,omitempty"`
 	KeyFile   string `json:"key_file,omitempty"`
 	SNI       string `json:"sni,omitempty"`
@@ -142,6 +143,31 @@ func (s exitSpec) config() []byte {
 			"port":           s.Port,
 			"protocol":       "trojan",
 			"settings":       map[string]any{"clients": []any{map[string]any{"password": s.Password}}},
+			"streamSettings": stream,
+		}
+	case "shadowsocks":
+		// UDP is a separate socket on the same port, so the fixture must bind
+		// both networks; streamSettings/TLS do not apply to Shadowsocks.
+		inbound = map[string]any{
+			"tag":      "in",
+			"listen":   listen,
+			"port":     s.Port,
+			"protocol": "shadowsocks",
+			"settings": map[string]any{
+				"method":   s.Method,
+				"password": s.Password,
+				"network":  "tcp,udp",
+			},
+		}
+	case "vmess":
+		inbound = map[string]any{
+			"tag":      "in",
+			"listen":   listen,
+			"port":     s.Port,
+			"protocol": "vmess",
+			"settings": map[string]any{
+				"clients": []any{map[string]any{"id": s.UUID, "security": "auto"}},
+			},
 			"streamSettings": stream,
 		}
 	default:
@@ -464,6 +490,44 @@ func trojanRecord(id, server string, port uint16, password string, mutate func(*
 		Transport:   contract.TransportRaw,
 		Security:    contract.SecurityNone,
 		Status:      contract.RecordUnknown,
+	}
+	if mutate != nil {
+		mutate(&rec)
+	}
+	return rec
+}
+
+func shadowsocksRecord(id, server string, port uint16, method, password string, mutate func(*contract.Record)) contract.Record {
+	rec := contract.Record{
+		ID:                contract.RecordID(id),
+		DedupeKey:         "sha256:" + id,
+		Protocol:          contract.ProtocolShadowsocks,
+		Server:            server,
+		Port:              port,
+		Credentials:       contract.Credentials{Password: password},
+		ShadowsocksMethod: method,
+		Transport:         contract.TransportRaw,
+		Security:          contract.SecurityNone,
+		Status:            contract.RecordUnknown,
+	}
+	if mutate != nil {
+		mutate(&rec)
+	}
+	return rec
+}
+
+func vmessRecord(id, server string, port uint16, uuid, security string, mutate func(*contract.Record)) contract.Record {
+	rec := contract.Record{
+		ID:            contract.RecordID(id),
+		DedupeKey:     "sha256:" + id,
+		Protocol:      contract.ProtocolVMess,
+		Server:        server,
+		Port:          port,
+		Credentials:   contract.Credentials{UserID: uuid},
+		VMessSecurity: security,
+		Transport:     contract.TransportRaw,
+		Security:      contract.SecurityNone,
+		Status:        contract.RecordUnknown,
 	}
 	if mutate != nil {
 		mutate(&rec)

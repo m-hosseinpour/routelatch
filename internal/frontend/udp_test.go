@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -294,6 +295,37 @@ func TestUDPSplitInitialBuffersUntilDomain(t *testing.T) {
 	waitFor(t, 2*time.Second, func() bool { return len(s.udpEngine.sent()) == 2 }, "both buffered datagrams")
 }
 
+// TestUDPPoolReplyRelayedToClient pins the pool reader: a successful pooled
+// UDP flow must deliver the engine's reply to the SOCKS client. The direct
+// reader covers its own routes, but a missing pool reader would silently drop
+// every pool reply while the datagram itself still appeared to send.
+func TestUDPPoolReplyRelayedToClient(t *testing.T) {
+	flowCh := make(chan *testUDPFlow, 1)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			fl := newTestUDPFlow(0)
+			fl.recv = make(chan []byte, 1)
+			flowCh <- fl
+			return fl, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	dst := mustDestination(t, "203.0.113.18:9999")
+	sendUDPDatagram(t, client, relay, dst, []byte("request"))
+	waitFor(t, time.Second, func() bool { return s.udpEngine.count() == 1 }, "pool flow")
+	replyFlow := <-flowCh
+	replyFlow.recv <- []byte("pool reply")
+	gotDst, got := readUDPReply(t, client, 3*time.Second)
+	if string(got) != "pool reply" || gotDst != dst {
+		t.Fatalf("pool reply payload=%q dst=%+v, want %q/%+v", got, gotDst, "pool reply", dst)
+	}
+}
+
 func TestUDPOnBlockPoolLimitDropsWithoutDirect(t *testing.T) {
 	s := newStack(t, func(s *testStack) {
 		s.udpMode = contract.UDPModeOnBlock
@@ -484,6 +516,165 @@ func TestUDPOnFallbackCapabilityGapGoesDirect(t *testing.T) {
 	}
 	if s.udpDirect.count() != 1 {
 		t.Fatalf("capability fallback direct = %d, want 1", s.udpDirect.count())
+	}
+}
+
+func TestUDPOnBlockAmbiguousPoolFailureDropsWithoutCache(t *testing.T) {
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			return nil, &engine.UDPFlowError{Failure: &contract.Failure{
+				Kind: contract.DestinationUnconfirmed, Path: contract.PathPool, Message: "ambiguous",
+			}}
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	canary := "rl-udp-ambiguous-canary.invalid"
+	sendUDPDatagram(t, client, relay, mustDestination(t, canary+":443"), []byte("x"))
+	waitFor(t, time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterBlockedPool) == 1
+	}, "blocked_pool on an ambiguous pool failure")
+	if s.udpDirect.count() != 0 || s.udpEngine.count() != 1 {
+		t.Fatalf("on-block ambiguous failure used a route: direct=%d engine=%d", s.udpDirect.count(), s.udpEngine.count())
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for an ambiguous failure", got)
+	}
+	if !hasUDPWarning(s.warnings(), contract.UDPWarningBlocked) {
+		t.Fatalf("warnings = %v, want udp_blocked", s.warnings())
+	}
+	for _, w := range s.warnings() {
+		if strings.Contains(string(w), canary) {
+			t.Fatalf("warning leaked the destination: %q", w)
+		}
+	}
+}
+
+func TestUDPOnBlockExplicitCapabilityRefusalDropsWithoutDirect(t *testing.T) {
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			// The real engine counts the first datagram of a typed refusal.
+			s.udpCounters.Add(contract.UDPCounterBlockedCapability, 1)
+			return nil, &engine.UDPFlowError{
+				Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "no udp"},
+				Counter: contract.UDPCounterBlockedCapability, Capability: true,
+			}
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	canary := "rl-udp-capability-canary.invalid"
+	sendUDPDatagram(t, client, relay, mustDestination(t, canary+":443"), []byte("x"))
+	waitFor(t, time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterBlockedCapability) == 1
+	}, "blocked_capability on an explicit refusal")
+	if s.udpDirect.count() != 0 {
+		t.Fatalf("on-block explicit refusal fell back direct %d time(s)", s.udpDirect.count())
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedPool); got != 0 {
+		t.Fatalf("blocked_pool = %d, want 0 for a typed capability refusal", got)
+	}
+	if !hasUDPWarning(s.warnings(), contract.UDPWarningBlocked) {
+		t.Fatalf("warnings = %v, want udp_blocked", s.warnings())
+	}
+	for _, w := range s.warnings() {
+		if strings.Contains(string(w), canary) {
+			t.Fatalf("warning leaked the destination: %q", w)
+		}
+	}
+}
+
+func TestUDPOnFallbackAmbiguousFailureGoesDirect(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnFallback
+		s.udpDirect.server = echo
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			return nil, &engine.UDPFlowError{Failure: &contract.Failure{
+				Kind: contract.DestinationUnconfirmed, Path: contract.PathPool, Message: "ambiguous",
+			}}
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	canary := "rl-udp-fallback-canary.invalid"
+	sendUDPDatagram(t, client, relay, mustDestination(t, canary+":443"), []byte("q"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "q" {
+		t.Fatalf("ambiguous fallback reply = %q", got)
+	}
+	if s.udpDirect.count() != 1 {
+		t.Fatalf("ambiguous fallback direct = %d, want 1", s.udpDirect.count())
+	}
+	if got := s.udpCounters.get(contract.UDPCounterPolicyFallbacks); got != 1 {
+		t.Fatalf("policy_fallbacks = %d, want 1", got)
+	}
+	if !hasUDPWarning(s.warnings(), contract.UDPWarningDirectFallback) {
+		t.Fatalf("warnings = %v, want udp_direct_fallback", s.warnings())
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for an ambiguous failure", got)
+	}
+	for _, w := range s.warnings() {
+		if strings.Contains(string(w), canary) {
+			t.Fatalf("warning leaked the destination: %q", w)
+		}
+	}
+}
+
+func TestUDPPayloadLimitIPv6BlockAndFallback(t *testing.T) {
+	for _, tt := range []struct {
+		mode          contract.UDPMode
+		wantDirect    int
+		wantBlocked   uint64
+		wantFallbacks uint64
+		wantWarning   contract.UDPWarning
+	}{
+		{contract.UDPModeOnBlock, 0, 1, 0, contract.UDPWarningBlocked},
+		{contract.UDPModeOnFallback, 1, 1, 1, contract.UDPWarningDirectFallback},
+	} {
+		t.Run(string(tt.mode), func(t *testing.T) {
+			echo := startUDPEcho(t)
+			s := newStack(t, func(s *testStack) {
+				s.udpMode = tt.mode
+				s.udpDirect.server = echo
+				s.router.fn = func(contract.Destination) (contract.Decision, error) {
+					return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
+				}
+			})
+			client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+			payload := make([]byte, contract.UDPPayloadIPv6+1)
+			sendUDPDatagram(t, client, relay, mustDestination(t, "[2001:db8::17]:9999"), payload)
+			_ = client.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+			buf := make([]byte, 2048)
+			if n, _, err := client.ReadFromUDP(buf); err == nil {
+				t.Fatalf("oversize IPv6 datagram was delivered back (%d bytes)", n)
+			}
+			waitFor(t, time.Second, func() bool {
+				return s.udpCounters.get(contract.UDPCounterPolicyFallbacks) == tt.wantFallbacks &&
+					s.udpCounters.get(contract.UDPCounterBlockedPayload) == tt.wantBlocked
+			}, "IPv6 payload counters")
+			if s.udpDirect.count() != tt.wantDirect {
+				t.Fatalf("direct = %d, want %d", s.udpDirect.count(), tt.wantDirect)
+			}
+			if tt.mode == contract.UDPModeOnBlock && s.udpEngine.count() != 0 {
+				t.Fatalf("on-block oversized IPv6 datagram opened a pool flow")
+			}
+			if !hasUDPWarning(s.warnings(), tt.wantWarning) {
+				t.Fatalf("warnings = %v, want %s", s.warnings(), tt.wantWarning)
+			}
+		})
 	}
 }
 

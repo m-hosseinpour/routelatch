@@ -18,7 +18,7 @@ import (
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
 
-// TestHelperExit is the child-process VLESS/Trojan exit. Running it in its own
+// TestHelperExit is the child-process VLESS/Trojan/Shadowsocks/VMess exit. Running it in its own
 // process is the T1 technique: the product process then holds exactly the one
 // embedded core it assumes, and the test asserts against a real pinned core
 // rather than a stub.
@@ -66,6 +66,11 @@ type exitSpec struct {
 	Path        string   `json:"path,omitempty"`         // wsSettings/xhttpSettings.path
 	GRPCService string   `json:"grpc_service,omitempty"` // grpcSettings.serviceName
 	ALPN        []string `json:"alpn,omitempty"`         // tlsSettings.alpn
+	// AllowIPs are extra destinations the test exit's freedom outbound may
+	// reach. The fixture already allows loopback; a UDP test that needs a
+	// non-loopback local address adds it here. This is a fixture exception,
+	// not RouteLatch behaviour.
+	AllowIPs []string `json:"allow_ips,omitempty"`
 	// REALITY server settings. They are used instead of TLS files: the
 	// inbound terminates REALITY and uses Dest as its cover target.
 	RealityDest       string   `json:"reality_dest,omitempty"`
@@ -164,7 +169,7 @@ func (s exitSpec) config() []byte {
 			"settings": map[string]any{
 				"method":   s.Method,
 				"password": s.Password,
-				"network":  "tcp",
+				"network":  "tcp,udp",
 			},
 		}
 	case "vmess":
@@ -185,6 +190,8 @@ func (s exitSpec) config() []byte {
 	for host, ip := range s.Hosts {
 		hosts[host] = ip
 	}
+	allowIPs := []string{"127.0.0.0/8", "::1/128"}
+	allowIPs = append(allowIPs, s.AllowIPs...)
 
 	cfg := map[string]any{
 		"log": map[string]any{"loglevel": "info", "access": "none"},
@@ -204,8 +211,8 @@ func (s exitSpec) config() []byte {
 			// and UDP (a fixture exception, not RouteLatch behaviour; T1 §0).
 			"settings": map[string]any{
 				"finalRules": []any{
-					map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8", "::1/128"}},
-					map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8", "::1/128"}},
+					map[string]any{"action": "allow", "network": "tcp", "ip": allowIPs},
+					map[string]any{"action": "allow", "network": "udp", "ip": allowIPs},
 				},
 			},
 		}},

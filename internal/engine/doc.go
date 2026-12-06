@@ -37,10 +37,11 @@
 // # UDP flows
 //
 // OpenUDPFlow carries one datagram flow over the same exit selection the TCP
-// path uses. VLESS (XUDP) and Trojan travel through the pinned core; SOCKS5
-// exits use the adapter's own UDP ASSOCIATE client, and hysteria2 reuses that
-// client against the sing-box sidecar's loopback mixed inbound. HTTP and XHTTP
-// remain explicit capability gaps reported as blocked_capability, never a
+// path uses. VLESS (XUDP), Trojan, VMess (UDP command/mux.cool XUDP) and
+// Shadowsocks (separate per-packet UDP socket) travel through the pinned core;
+// SOCKS5 exits use the adapter's own UDP ASSOCIATE client, and hysteria2 reuses
+// that client against the sing-box sidecar's loopback mixed inbound. HTTP and
+// XHTTP remain explicit capability gaps reported as blocked_capability, never a
 // silent direct path (§11.5). QUICSniffer
 // recovers an in-memory policy domain from a new flow's first QUIC datagrams
 // with an ECH guard; it never logs, persists or returns a domain in an error

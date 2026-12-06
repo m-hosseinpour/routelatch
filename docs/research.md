@@ -378,6 +378,35 @@ R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
   PASS کرد؛ SS2022 فقط تا config load/`core.New`/Start اثبات شده و handshake
   واقعی آن آزمون نشده است. خروجی عمومی/provider واقعی آزموده نشد.
 
+## شواهد UDP Shadowsocks/VMess (۲۰۲۶-۱۲-۰۶، R43-2)
+
+- **Shadowsocks:** در `proxy/shadowsocks/client.go` (`Process`) وقتی
+  `destination.Network == UDP` است، `dest.Network = UDP` می‌شود و کلاینت
+  `dialer.Dial` را روی همان network انجام می‌دهد؛ سپس `UDPWriter`/`UDPReader`
+  هر بسته را جداگانه با AEAD می‌فرستند/می‌خوانند. `streamSettings` و TLS در این
+  مسیر دخالت ندارند و سرور باید UDP را روی همان پورت bind کند
+  (`proxy/shadowsocks/server.go` فقط وقتی `Network_UDP` در `Network()` باشد
+  `handleUDPPayload` را اجرا می‌کند). پس موفقیت TCP شاهد UDP نیست و نبود UDP
+  سمت سرور به timeout/ICMP مبهم می‌رسد، نه refusal قابل‌کش.
+- **VMess:** در `proxy/vmess/outbound/outbound.go` فرمان از `target.Network`
+  انتخاب می‌شود؛ برای UDP، `RequestCommandUDP` است و اگر `cone` (پیش‌فرض روشن)
+  و پورت ۵۳/۴۴۳ نباشد به `RequestCommandMux` + `v1.mux.cool:666` و
+  `xudp.NewPacketWriter/Reader` تبدیل می‌شود. برای ۵۳/۴۴۳ فرمان UDP ساده
+  می‌ماند. `h.cone` از `ctx.Value("cone")` می‌آید (`core/xray.go`) و به
+  `mux` عمومی یا `xudpConcurrency` وابسته نیست؛ config فعلی محصول هیچ‌کدام را
+  نمی‌فرستد و نیازی به تغییر `config.go` نبود.
+- **وضعیت اجرا (۲۰۲۶-۱۲-۰۶):** `TestUDPShadowsocksVMessMatrix` با هستهٔ pin‌شده
+  روی loopback IPv4/IPv6 و payloadهای ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6) برای SS
+  `aes-128-gcm`/`aes-256-gcm`/`chacha20-poly1305`/`xchacha20-poly1305` و VMess
+  `auto`/`aes-128-gcm`/`chacha20-poly1305` (مقصد غیر53/443) datagram
+  برگشتی گرفت؛ over-cap ۱۴۷۳/۱۴۵۳ با `blocked_payload` drop شد. فرمان UDP سادهٔ
+  VMess برای 53/443 فقط source-inferred است (مقصد ممتاز bind نشد). SS2022 در این
+  اجرا نبود و source-inferred می‌ماند. `TestSSVMessUDPThroughPinnedCore` هم
+  مسیر محصول (SOCKS/engine) را با SS/VMess، health/ranking/rerank بدون تغییر و
+  canary D21 PASS کرد. هیچ exit عمومی در این task استفاده نشد؛ real-exit همچنان
+  unproven است (J-5 ۰/۱۰ معتبر و پیش از `6c03aad`؛ نمونهٔ R43-1 به‌دلیل drop
+  پاسخ‌های pool باطل شد).
+
 ## شواهد پوشش UDP/QUIC در مرورگر و transportها (۲۰۲۶-۱۲-۰۴، R43)
 
 این snapshot فقط **مستند/سورس‌خوانی** است؛ هیچ مرورگر، exit عمومی یا سرور واقعی
@@ -423,7 +452,8 @@ R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
 
 **محدودیت‌ها:** مستندات Xray ممکن است جلوتر از هستهٔ pin‌شده باشند؛ فقط
 revision pin‌شده برای تصمیم معتبر است. رفتار providerهای واقعی (فیلتر UDP،
-NAT و full-cone) با این شواهد قابل‌اثبات نیست و به R43-1/5 نیاز دارد. نتیجهٔ
+NAT و full-cone) با این شواهد قابل‌اثبات نیست و به یک نمونهٔ تازه/R43-5 نیاز
+دارد. نتیجهٔ
 `0/10` در R16-J-5 با این snapshot بازتفسیر نمی‌شود.
 
 ## شواهد ناسازگاری NO_PROXY با httpx (۲۰۲۶-۱۲-۰۴، پیگیری D64)
@@ -602,7 +632,8 @@ NAT و full-cone) با این شواهد قابل‌اثبات نیست و به 
   برای پوشش فقط-Firefox توجیه ندارد.
 - **TUN:** TUN موجود (D29) تنها مسیر ضبط سیستم‌wide برای همهٔ برنامه‌ها و
   TCP/UDP است، ولی این پوشش فقط مسیر capture را می‌گوید: حمل UDP تا یک
-  خروجی واقعی اثبات‌نشده است (R43-1: 0/10؛ محدودیت‌های مستند). یک listener
+  خروجی واقعی اثبات‌نشده است (J-5: 0/10 معتبر؛ نمونهٔ R43-1 به‌دلیل drop
+  پاسخ‌های pool باطل شد؛ محدودیت‌های مستند). یک listener
   MASQUE فقط Firefox را (آن هم با extension و trust دستی) پوشش می‌دهد و
   معیار D42 «پوشش حداکثری» را برآورده نمی‌کند.
 

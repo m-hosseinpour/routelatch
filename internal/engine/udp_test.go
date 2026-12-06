@@ -222,6 +222,8 @@ func TestUDPStaticGapMatrix(t *testing.T) {
 		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, true},
 		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, false},
 		{"hysteria2", contract.ProtocolHysteria2, contract.TransportRaw, "", 443, false},
+		{"shadowsocks", contract.ProtocolShadowsocks, contract.TransportRaw, "", 443, false},
+		{"vmess", contract.ProtocolVMess, contract.TransportRaw, "", 443, false},
 		{"http", contract.ProtocolHTTP, contract.TransportRaw, "", 443, true},
 	}
 	for _, tc := range cases {
@@ -374,6 +376,98 @@ func TestUDPFlowExplicitRejectionCachesCapability(t *testing.T) {
 	}
 	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 2 {
 		t.Fatalf("blocked_capability = %d, want 2", got)
+	}
+}
+
+func TestUDPSSVMessRefusalClassification(t *testing.T) {
+	protocols := []struct {
+		name     string
+		protocol contract.Protocol
+	}{
+		{"shadowsocks", contract.ProtocolShadowsocks},
+		{"vmess", contract.ProtocolVMess},
+	}
+	for _, proto := range protocols {
+		t.Run(proto.name+"/explicit", func(t *testing.T) {
+			conn := newFakeUDPConn()
+			conn.writeErr = io.ErrClosedPipe
+			tracker := &errorTracker{}
+			target := domainTarget("canary-"+proto.name+"-reject.example", 443)
+			e, exit := udpTestEngine(t, proto.protocol, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+				return fakeSession(conn, tracker), nil
+			})
+			flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			defer flow.Close()
+
+			go func() {
+				time.Sleep(2 * time.Millisecond)
+				tracker.SubmitError(errors.New("the exit does not support UDP"))
+			}()
+			err = flow.Send([]byte("datagram"), time.Time{})
+			flowErr := asUDPError(t, err)
+			if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
+				t.Fatalf("send error = %+v, want a cached capability refusal", flowErr)
+			}
+			if !e.udpCapabilityCache().incapable(exit, 443) {
+				t.Fatalf("the definitive refusal did not create a cache entry")
+			}
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
+				t.Fatalf("blocked_capability = %d, want 1", got)
+			}
+			if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+				t.Fatalf("error leaked the destination: %q", flowErr.Error())
+			}
+
+			called := atomic.Bool{}
+			e.udpOpen = func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+				called.Store(true)
+				return nil, errors.New("must not be called")
+			}
+			_, err = e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+			flowErr = asUDPError(t, err)
+			if called.Load() {
+				t.Fatalf("a cached incapable exit was dialed again")
+			}
+			if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
+				t.Fatalf("cached error = %+v", flowErr)
+			}
+		})
+
+		t.Run(proto.name+"/ambiguous", func(t *testing.T) {
+			conn := newFakeUDPConn()
+			conn.writeErr = io.ErrClosedPipe
+			tracker := &errorTracker{}
+			target := domainTarget("canary-"+proto.name+"-ambiguous.example", 443)
+			e, exit := udpTestEngine(t, proto.protocol, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+				return fakeSession(conn, tracker), nil
+			})
+			flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			defer flow.Close()
+
+			err = flow.Send([]byte("datagram"), time.Time{})
+			flowErr := asUDPError(t, err)
+			if flowErr.Capability || flowErr.Counter != "" {
+				t.Fatalf("ambiguous failure = %+v, must not carry a capability/counter", flowErr)
+			}
+			if flowErr.Failure.Kind != contract.DestinationUnconfirmed {
+				t.Fatalf("kind = %q, want destination_unconfirmed", flowErr.Failure.Kind)
+			}
+			if e.udpCapabilityCache().entryCount() != 0 {
+				t.Fatalf("an ambiguous failure created a capability entry")
+			}
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+				t.Fatalf("blocked_capability = %d, want 0", got)
+			}
+			if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+				t.Fatalf("error leaked the destination: %q", flowErr.Error())
+			}
+		})
 	}
 }
 

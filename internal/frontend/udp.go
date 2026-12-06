@@ -1229,7 +1229,7 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 	gen := fl.gen
 	fl.mu.Unlock()
 	fl.watch(handle)
-	if route == udpRouteDirect {
+	if route == udpRoutePool || route == udpRouteDirect {
 		fl.startReader(gen)
 	}
 	return true

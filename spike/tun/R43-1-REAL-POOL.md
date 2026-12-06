@@ -26,6 +26,17 @@ it does not evidence a product-path defect. Provider/exit-side block or a
 silent core UDP send failure remains possible: the direct control uses the
 frontend direct socket, so a silent engine/core UDP send failure is not
 excluded. **Real-exit UDP coverage remains unproven; no cell is upgraded.**
+**(Superseded — see the 2026-12-06 post-review note below.)**
+
+> **Superseded (2026-12-06, post-review).** This sample ran on the v1.21.2
+> build (`28f8e94`), which contains `6c03aad`. That build's frontend started
+> the pool reply reader only for the direct route, so pooled UDP replies were
+> dropped before they reached the client. The 0/10 STUN/NTP/QUIC result is
+> therefore **invalid as evidence of a provider/exit UDP block**, and it does
+> not show the absence of a product-path defect. The raw observations below are
+> preserved unchanged. J-5 (2026-11-30, pre-`6c03aad`) remains a separate valid
+> negative sample; real-exit UDP remains unproven and no exit cell is
+> `runtime-proven`. The reply-relay defect is fixed in the R43-2 batch.
 
 ## 1. Material deviation from the brief
 
@@ -125,6 +136,9 @@ attempts: 30 classes, 0 carried.
   malformed client or a broken relay reply path. This does not isolate the
   timeouts to the provider/exit: the direct control uses the frontend direct
   socket, so a silent engine/core UDP send failure is not excluded.
+  **Superseded (2026-12-06):** this control exercised the direct route only;
+  on this build the pool route never started its reply reader, so it does not
+  rule out a broken pool reply path.
 
 ## 6. Accounting and classification
 
@@ -138,6 +152,12 @@ attempts: 30 classes, 0 carried.
   fabricate success, did not fall back silently, and used a typed counter for
   its documented gap. A silent core UDP send failure is not excluded by the
   controls (see §5). No separate defect task is opened on this sample.
+  **Superseded (2026-12-06):** this conclusion is withdrawn. The tested
+  v1.21.2 build contains `6c03aad`, whose frontend started the pool reply
+  reader only for the direct route; pool replies were dropped before the
+  client. A product relay defect is therefore present in this run, and the
+  0/10 cannot be attributed to providers/exits. The defect is fixed in the
+  R43-2 batch.
 
 ## 7. Proven and unproven
 

@@ -68,6 +68,7 @@ type testUDPFlow struct {
 	payload  int
 	counters UDPCounterSink
 	sendErr  error
+	recv     chan []byte
 	closed   chan struct{}
 	once     sync.Once
 }
@@ -97,7 +98,16 @@ func (f *testUDPFlow) Send(datagram []byte, _ time.Time) error {
 	return nil
 }
 
-func (f *testUDPFlow) Recv(_ []byte, _ time.Time) (int, error) {
+func (f *testUDPFlow) Recv(buf []byte, _ time.Time) (int, error) {
+	if f.recv != nil {
+		select {
+		case p := <-f.recv:
+			n := copy(buf, p)
+			return n, nil
+		case <-f.closed:
+			return 0, errors.New("closed")
+		}
+	}
 	<-f.closed
 	return 0, errors.New("closed")
 }

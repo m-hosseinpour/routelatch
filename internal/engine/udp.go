@@ -170,13 +170,14 @@ type udpSession struct {
 
 // OpenUDPFlow opens one UDP flow to req.Target through req.Exit.
 //
-// VLESS and Trojan go through the pinned core over transports whose stream
-// framing preserves datagrams. SOCKS5 uses the adapter's own UDP ASSOCIATE
-// client so this package can parse the exit's reply and keep the control
-// connection for the flow's lifetime; hysteria2 reuses that client against the
-// sing-box sidecar's loopback mixed inbound (§11.5). Every other combination is
-// an explicit, documented capability gap handled as blocked_capability:
-// HTTP has no UDP, and XHTTP is outside the UDP pilot (D24/D42). A gap is never
+// VLESS, Trojan, VMess and Shadowsocks go through the pinned core over
+// transports whose framing preserves datagrams. SOCKS5 uses the adapter's own
+// UDP ASSOCIATE client so this package can parse the exit's reply and keep the
+// control connection for the flow's lifetime; hysteria2 reuses that client
+// against the sing-box sidecar's loopback mixed inbound (§11.5). Every other
+// combination is an explicit, documented capability gap handled as
+// blocked_capability: HTTP has no UDP, and XHTTP is outside the UDP pilot
+// (D24/D42). A gap is never
 // a silent direct path; the caller decides drop (on-block) or direct fallback
 // (on-fallback). The caller must not send DNS/53 here: port policy belongs to
 // the router (§11.7).
@@ -330,11 +331,20 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 		// datagram (proved against the pinned sing-box 1.14.4 binary); the
 		// runtime refuses a flow when that sidecar is absent (§11.5).
 		return ""
-	case contract.ProtocolShadowsocks, contract.ProtocolVMess:
-		// The pinned core can carry UDP for both, but this batch adds only the
-		// TCP dial path; leaving it out is a documented scope limit, not a
-		// protocol impossibility (R32/D58).
-		return "Shadowsocks/VMess UDP is not enabled in this batch"
+	case contract.ProtocolShadowsocks:
+		// A Shadowsocks exit dials a separate UDP socket with per-datagram
+		// AEAD; the server must bind UDP on the same port. A server with UDP
+		// disabled normally yields an ambiguous timeout/ICMP, which is not a
+		// static gap and never creates a capability entry (§11.5, D58 as
+		// amended 2026-12-06).
+		return ""
+	case contract.ProtocolVMess:
+		// VMess carries UDP as a UDP command on its stream: the pinned core
+		// wraps non-53/443 flows in mux.cool/XUDP and sends 53/443 as a plain
+		// UDP command. No public mux/xudpConcurrency block is involved. A
+		// refusal is classified from the core's tracked error, not here
+		// (§11.5, D58 as amended 2026-12-06).
+		return ""
 	case contract.ProtocolHTTP:
 		return "HTTP CONNECT has no UDP"
 	default:

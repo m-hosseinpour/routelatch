@@ -403,10 +403,14 @@ opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` ن�
 (`spike/tun/R16-J-6-A18-ACCEPTANCE.md`)؛ **A18 Accepted with limits و R16-J
 کامل است**، ولی بازبینی مستقل batch J-6 pending است. رفتار **منتشرشدهٔ
 v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و
-مسیر TUN برای VLESS (plain/XUDP و Vision `-udp443`)، Trojan، SOCKS5 و hysteria2
-سرو می‌شود، `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP
-همچنان gap است و در `off` مسیر مستقیم است؛ **Shadowsocks/VMess در R32 فقط روی
-مسیر TCP اضافه شدند و UDP آن‌ها در این batch باز نمی‌شود**؛ `v1.5.0` (minor) و patch
+مسیر TUN برای VLESS (plain/XUDP و Vision `-udp443`)، Trojan، Shadowsocks
+(AEAD/SS2022) و VMess، SOCKS5 و hysteria2 سرو می‌شود،
+`raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP
+همچنان gap است و در `off` مسیر مستقیم است؛ **D58 در ۲۰۲۶-۱۲-۰۶ به‌صورت محدود
+اصلاح شد و R43-2 UDP Shadowsocks (سوکت UDP جداگانه) و VMess (فرمان UDP روی
+stream؛ XUDP برای غیر53/443) را روی loopback IPv4/IPv6 برای مقصد غیر53/443
+اثبات کرد؛ محدودیت‌های
+TCP import عیناً برقرارند و هیچ سلول real-exit ارتقا نیافت**؛ `v1.5.0` (minor) و patch
 `v1.5.1` منتشر شدند. **D45 (۲۰۲۶-۱۱-۳۰):** سطح کنترل کامل UDP هم
 اضافه شد (`routelatch udp status`، `routelatch udp mode <m>`، زیرمنوی `UDP` در
 tray و دو ورودی منوی تعاملی). این سه سطح محدود به همان opهای `udp.status` /
@@ -535,11 +539,18 @@ patch استک سقف flow/queue/idle و flush را اعمال می‌کند. A1
 محدودیت‌های مستند Accepted with limits شد و R16-J کامل است**؛ نمونهٔ real-exit
 منفی ماند (۰/۱۰) و بازبینی مستقل batch J-6 pending است.
 
-**UDP transport/exit (R16-J-4).** importer و engine برای VLESS فقط سه flow
+**UDP transport/exit (R16-J-4، به‌روزشده R43-2).** importer و engine برای VLESS فقط سه flow
 خالی، `xtls-rprx-vision` و `xtls-rprx-vision-udp443` را می‌پذیرند؛ هر flow دیگر
 و هر flow روی Trojan/SOCKS5/hysteria2 رد می‌شود. VLESS (plain/XUDP) و Trojan
 datagram را روی stream transportهای `raw`/`tls`/`ws`/`grpc` حمل می‌کنند و
-matrix runtime با IPv4/IPv6 و ۱۲۰۰/۱۴۰۰/۱۴۷۲/۱۴۵۲B عبور کرده است. Vision
+matrix runtime با IPv4/IPv6 و ۱۲۰۰/۱۴۰۰/۱۴۷۲/۱۴۵۲B عبور کرده است. Shadowsocks
+سوکت UDP جداگانه با AEAD هر بسته دارد و VMess فرمان UDP را روی stream می‌فرستد
+(غیر53/443 با mux.cool/XUDP، 53/443 ساده)؛ R43-2 مسیر غیر53/443 را روی loopback
+IPv4/IPv6 با همان payloadها و drop over-cap اثبات کرد، ولی فرمان سادهٔ 53/443
+source-inferred است (مقصد ممتاز bind نشد). در frontend، هر flow
+pool یک reader مستقل دارد که پاسخ engine را به کلاینت SOCKS برمی‌گرداند؛
+نبودن این reader یک رگرسیون از `6c03aad` (v1.13.1) بود و تا v1.21.2 وجود داشت که در
+R43-2 با تست pool-reply و acceptance SS/VMess بسته شد. Vision
 `-udp443` روی TLS عبور کرده، ولی bind واقعی پورت 443 برای کاربر غیرroot ممکن
 نبود؛ خود UDP/443 فقط config/source-inferred است. XHTTP خارج از pilot و تنها
 gap transportی است (Vision ساده/443 جدا gap می‌ماند). خروجی SOCKS5 با adapter خودمان یک UDP ASSOCIATE واقعی باز

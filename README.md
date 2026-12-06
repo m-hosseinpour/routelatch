@@ -18,9 +18,12 @@ exits in a pool check, probes hysteria2 only through its real QUIC/UDP endpoint,
 and adds complete per-command help plus `proposals clear --all`. The pilot is
 **on by default** (`on-block`), so upgrading from `v1.4.0` changes UDP
 behaviour: set `udp_mode=off` to restore the previous direct/`0x07` behaviour.
-Its limits are documented: provider-side filtering may block UDP (the 2026-12-06
-10-exit STUN/NTP/QUIC sample carried no UDP while TCP carried on every exit), ECH
-or incomplete QUIC Initials are IP/CIDR-only, and
+Its limits are documented: provider-side filtering may still block UDP, but the
+2026-12-06 10-exit STUN/NTP/QUIC sample is not provider-block evidence — the
+tested v1.21.2 build dropped pooled UDP replies before they reached the client,
+and that reply-relay defect is fixed in this source tree; the earlier
+2026-11-30 0/10 sample predates the defect and real-exit UDP remains unproven.
+ECH or incomplete QUIC Initials are IP/CIDR-only, and
 XHTTP over h3/QUIC remains unsupported. The published `v1.8.0` assets include
 one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
@@ -50,7 +53,7 @@ Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
 usable during a pool check. `v1.15.0` added `pool sources`/`repoint`/
 `remove-source` and the inert VMess raw/tcp host rule; `v1.14.0` added REALITY
 for VLESS/Trojan and Shadowsocks/VMess outbounds through the pinned core, with
-SS/VMess TCP-only in that batch.
+SS/VMess were TCP-only in that batch; R43-2 (2026-12-06) added their UDP path with the same import limits.
 
 You import share links (VLESS, Trojan, Shadowsocks, VMess, SOCKS5 or
 hysteria2), approve destinations by domain, domain suffix, IP or CIDR, and pick
@@ -266,10 +269,11 @@ The labels mean the same thing throughout the documentation:
 existing evidence record, `source-inferred` is only source/document support
 without executing the combination, and `unproven` has no execution evidence at
 all (including deliberate gaps). The matrix covers local/loopback runtime; **no
-real public exit has carried UDP**: the 2026-11-30 sample carried 0/10, and the
-2026-12-06 R43-1 sample carried 0/10 with three probe classes (STUN, NTP
-echo-like and QUIC H3) while TCP carried on all ten exits. No real-exit cell is
-`runtime-proven`.
+real public exit has carried UDP**: the 2026-11-30 sample carried 0/10 (valid,
+pre-`6c03aad`), while the 2026-12-06 R43-1 sample is invalid as provider-block
+evidence because its v1.21.2 build dropped pooled UDP replies before the client
+(the relay is fixed in this source tree); real-exit UDP remains unproven and no
+exit cell is `runtime-proven`.
 
 | Protocol | Transport | Local/loopback status | Real-exit status |
 | --- | --- | --- | --- |
@@ -283,20 +287,32 @@ echo-like and QUIC H3) while TCP carried on all ten exits. No real-exit cell is
 | hysteria2 | sidecar `mixed` inbound to direct loopback (SOCKS5 UDP) | runtime-proven | unproven |
 | hysteria2 | QUIC server (local loopback; deployed real) | runtime-proven | unproven |
 | SOCKS5 exit | UDP ASSOCIATE loopback relay (IPv4/IPv6/domain) | runtime-proven | unproven |
+| Shadowsocks (AEAD) | separate per-packet UDP socket (`aes-128-gcm`, `aes-256-gcm`, `chacha20-poly1305`, `xchacha20-poly1305`) | runtime-proven | unproven |
+| Shadowsocks (SS2022) | separate per-packet UDP socket | source-inferred | unproven |
+| VMess | mux.cool/XUDP UDP command (destination port other than 53/443) | runtime-proven | unproven |
+| VMess | plain UDP command (destination port 53 or 443) | source-inferred | unproven |
 | HTTP CONNECT | — (no UDP) | — | — |
 
 Vision `xtls-rprx-vision-udp443` is runtime-proven only as flow acceptance/XUDP
 over TLS to a non-443 loopback destination; the UDP/443 destination permission
 itself was not exercised, and the privileged port remains `source-inferred`.
 
-Shadowsocks and VMess UDP are outside the D58 scope and are not covered; their
-TCP success is not UDP evidence. IPv6 from a real exit was not sampled (R43-1
-had no usable IPv6 record) and remains `unproven`; the single hysteria2 record
-was cooling in both samples and there was no SOCKS5 exit. R43-1's QUIC class is
-weaker evidence because the direct UDP/443 control also did not carry on the
-test host; its STUN and NTP controls carried directly, so those exit timeouts
-are consistent with a provider/exit-side UDP block, but a silent engine/core
-UDP send failure is not excluded.
+Shadowsocks AEAD (`aes-128-gcm`, `aes-256-gcm`, `chacha20-poly1305`,
+`xchacha20-poly1305`) and VMess (`auto`, `aes-128-gcm`,
+`chacha20-poly1305`) are runtime-proven on IPv4/IPv6 through the pinned core for
+ordinary destination ports up to the payload cap, and over-cap datagrams are
+counted. The VMess plain-UDP command used for destination ports 53/443 is
+source-inferred: the loopback matrix cannot bind those privileged destination
+ports. SS2022 shares the same UDP socket path but was not executed in R43-2, so
+it stays `source-inferred`. Their TCP success is not UDP evidence, their TCP
+import limits are unchanged, and no real-exit cell is upgraded. IPv6 from a real
+exit was not sampled (R43-1 had no usable IPv6 record) and remains `unproven`;
+the single hysteria2 record was cooling in both samples and there was no SOCKS5
+exit. The 2026-12-06 R43-1 exit timeouts are invalid as provider-block
+evidence: the tested v1.21.2 build contained `6c03aad`, whose frontend omitted
+the pool reply reader and dropped replies before the client. J-5's 2026-11-30
+0/10 predates that defect and remains a separate negative observation; the
+reply-relay defect is fixed in this source tree.
 
 The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus `· route
 direct|proxied|blocked` only while TUN is confirmed on) and three single-click
@@ -1112,8 +1128,10 @@ other software.
   policy as TCP, while local/LAN and DNS port 53 stay direct; `BIND` is always
   refused. Coverage is the SOCKS5 listener plus the optional TUN route, with
   VLESS (plain/XUDP, and Vision with the `xtls-rprx-vision-udp443` flow), Trojan,
-  SOCKS5 exit nodes through our own UDP ASSOCIATE adapter, and hysteria2 through
-  the local sing-box sidecar's `mixed` inbound. UDP-aware applications can point
+  Shadowsocks (AEAD/SS2022 methods only, no plugins) and VMess (`alterId = 0`,
+  allowed ciphers only) through the pinned core, SOCKS5 exit nodes through our
+  own UDP ASSOCIATE adapter, and hysteria2 through the local sing-box sidecar's
+  `mixed` inbound. UDP-aware applications can point
   at the SOCKS5 listener directly (or use `routelatch env socks on` to make
   `ALL_PROXY` do it); browsers do not use SOCKS5 for QUIC, so **browser QUIC is
   only covered by TUN**. VLESS and Trojan carry UDP over
@@ -1122,9 +1140,10 @@ other software.
   flow, 1024 TUN flows, 2048 global and 256 per-association engine flows, 512
   associations per peer, and a 120-second idle timeout; capped or oversized drops
   are counted (ordinary direct LAN/DNS paths are not capped). Honest limits: a
-  real pool exit may block or rate-limit UDP; the 10-exit samples carried no UDP
-  (R43-1: STUN/NTP 0/10, QUIC 0/10, while TCP carried 10/10), so no real-exit UDP
-  claim is made; a real hysteria2/QUIC server is unproven and
+  real pool exit may block or rate-limit UDP; the 2026-11-30 10-exit sample
+  carried no UDP (0/10), while the later R43-1 sample is invalid as provider
+  evidence because its v1.21.2 build dropped pooled replies (fixed in this
+  source tree), so no real-exit UDP claim is made; a real hysteria2/QUIC server is unproven and
   a privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH/ESNI and unknown QUIC
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root
@@ -1276,8 +1295,14 @@ Three different kinds of gap are kept separate:
   deliberate limits: SS accepts only the pinned core's AEAD/SS2022 methods and
   rejects every plugin; VMess accepts only `alterId = 0` and the `auto`,
   `aes-128-gcm` or `chacha20-poly1305` ciphers, rejecting `security: none` and
-  unknown ciphers instead of changing them silently. SS/VMess are TCP-only in
-  this batch. Windows and GUI are
+  unknown ciphers instead of changing them silently. Their UDP path is enabled
+  by the narrow 2026-12-06 D58 amendment (R43-2): Shadowsocks uses a separate
+  per-packet UDP socket and VMess a UDP command on its stream (mux.cool/XUDP
+  for non-53/443, plain UDP for 53/443; no public mux or `xudpConcurrency`).
+  TCP import limits are unchanged; an SS/VMess server with UDP disabled normally
+  yields an ambiguous timeout, so `on-block` drops it as `blocked_pool` without
+  a capability-cache entry and `on-fallback` sends it direct with the fixed
+  warning. Windows and GUI are
   later milestones that need a new decision; UDP is a post-v1 pilot
   (D42/D44/R16-J), implemented at the SOCKS/engine, TUN and transport/exit
   levels and accepted with limits in this source revision (A18/R16-J-6). TUN
