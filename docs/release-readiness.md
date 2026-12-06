@@ -56,10 +56,12 @@ terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
 `bypass` list (D64, R41). **v1.22.0** adds the opt-in
 `routelatch env socks on|off` preference so `ALL_PROXY` can use the SOCKS5
 listener with remote DNS while the HTTP proxy variables stay HTTP (D66, R43-6).
-**v1.23.0**, the current public release, is a minor release that enables UDP for
-Shadowsocks and VMess exits and fixes the frontend pool reply-relay regression
-introduced in `v1.13.1`; its evidence is in "Shadowsocks/VMess UDP and pooled
-reply relay (v1.23.0, 2026-12-06)" below.
+**v1.23.0** is a minor release that enables UDP for Shadowsocks and VMess exits
+and fixes the frontend pool reply-relay regression introduced in `v1.13.1`; its
+evidence is in "Shadowsocks/VMess UDP and pooled reply relay (v1.23.0,
+2026-12-06)" below. **v1.24.0**, the current public release, is a minor release
+that carries flow-empty VLESS/Trojan UDP over XHTTP on H2/TLS, REALITY/H2 and
+H3/QUIC; its evidence is in "UDP over XHTTP (v1.24.0, 2026-12-07)" below.
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,
@@ -77,7 +79,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.23.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.24.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -150,6 +152,53 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## UDP over XHTTP (v1.24.0, 2026-12-07)
+
+Minor release `v1.24.0` from `v1.23.0` (R43-3): the UDP static gap is removed for
+flow-empty VLESS and Trojan records whose transport is XHTTP (splithttp), so
+those exits now carry UDP over H2/TLS in packet-up, stream-up and stream-one
+modes, over REALITY/H2 in stream-one and stream-up, and over H3/QUIC in all
+three modes. H3 requires ALPN exactly `["h3"]`, which the pinned core and the
+generated config enforce; RouteLatch validation does not, so an imported record
+with a multi-entry ALPN negotiates H2 and is not H3-proven. The generated
+outbound contains no `mux`, `xudpConcurrency`, `xudpProxyUDP443` or
+`downloadSettings`. The loopback matrix proves IPv4/IPv6 and the payload caps
+(1200/1400/1472 bytes on IPv4, 1452 on IPv6); over-cap datagrams are dropped as
+`blocked_payload`. A VLESS Vision flow over XHTTP stays a UDP capability gap at
+every destination port, including `xtls-rprx-vision-udp443`. Plain XHTTP without
+TLS (HTTP/1.1), VMess XHTTP, HTTP CONNECT and public mux/XUDP configuration stay
+out of scope.
+
+- **Scope:** `internal/engine` (`udp.go`, the XHTTP and config-flow tests and
+  `doc.go`), `internal/acceptance/r43_3_udp_test.go`, and
+  `docs/{requirements,contracts,architecture,research,implementation-plan}.md`
+  plus `README.md`. No package path, 17-asset layout, unit, helper or
+  state/config schema changed; `config.go` needed no edit because
+  `xhttpSettings` was already an allow-list.
+- **Checks run:** `gofmt -l internal cmd` clean; `git diff --check` clean;
+  overlay `go build ./...` and `go vet ./...` green; focused `go test -count=1`
+  on engine/frontend/acceptance green (54.4s/6.6s/133.0s); full overlay
+  `go test -count=1 ./...` green (acceptance 131.3s); `go test -race -count=1`
+  on engine/frontend/acceptance green (98.0s/7.9s/172.0s).
+- **Limits:** the runtime proof is loopback: the engine matrix plus the IPv4-only
+  product acceptance cell at payload 1400. Every XHTTP, REALITY and H3 cell on a
+  real exit or provider is unproven, as is real IPv6. H3 head-of-line behavior,
+  MTU and latency were not benchmarked. XHTTP-specific `on-fallback` behaviour
+  was not re-run and no new claim is made for it.
+- **Publication:** annotated tag `v1.24.0` (object
+  `5ee2bf951e63b98aa34dbab666b4a0957d45996d`, created with `--cleanup=verbatim`)
+  on commit `484801a088f6ce991f1b7b1a387899a97e32bc0a`. Main CI push run
+  `47708970339` and the tag push run `47709457914` succeeded. Release run
+  `47709458054` published public release id `471591088`
+  (`2026-12-06T22:28:40Z`), neither draft nor prerelease, with 17 assets. The
+  downloaded `routelatch-v1.24.0-linux-amd64.tar.gz` (`2f2f025b…`) and
+  `routelatch_1.24.0_amd64.deb` (`6a968d49…`) both passed their `SHA256SUMS`
+  lines, and the extracted binary reports `RouteLatch v1.24.0` at commit
+  `484801a`. No local build or upload was used.
+- **D60:** the release body has no post-install/migration section and no manual
+  action is needed; the change adds one outbound UDP transport and does not
+  change the install layout, units or persisted data.
 
 ## Shadowsocks/VMess UDP and pooled reply relay (v1.23.0, 2026-12-06)
 
