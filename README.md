@@ -1215,7 +1215,12 @@ other software.
 - **No system DNS change** and no fake DNS.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
-- **No Windows, macOS, Android, 32-bit Linux or GUI** in v1. No apt/dnf
+- **No Windows, macOS, Android, 32-bit Linux or GUI** in v1; Linux is the only
+  supported platform. TUN is the only system-wide capture path;
+  TPROXY/nftables/cgroup capture, per-app/per-UID routing, ICMP proxying and
+  non-TCP/UDP protocols are not supported, so "maximum coverage" means proven coverage on
+  the supported Linux paths, not a claim for another platform or capture method.
+  No apt/dnf
   repository or package signing; the published `.deb` and RPM files are
   unsigned.
 - **No automatic system-wide "covers everything" mode.** `all-proxy` keeps the

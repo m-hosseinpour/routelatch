@@ -104,7 +104,8 @@ restart نمی‌کند.
   هرگز bypass مستقیم نمی‌سازد.
 - در مدل پیش‌فرض DNS سیستم، firewall و TUN تغییر نمی‌کنند. پوشش TUN (D29، §۹)
   opt-in است و DNS سیستم و firewall را تغییر نمی‌دهد؛ فقط routeهای TUN و یک
-  سرویس کمکی جدا اضافه می‌شوند.
+  سرویس کمکی جدا اضافه می‌شوند. TPROXY/nftables/cgroup مسیر capture محصول نیستند
+  (D68)؛ TUN تنها مسیر capture سیستم‌wide است.
 
 ## ۴. pool و سلامت
 
@@ -387,10 +388,20 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
 
 ## ۸. مراحل بعدی
 
-Windows به named-pipe/ACL و SCM نیاز دارد. Android `VpnService` بومی و یک Go runtime
-در artifact می‌خواهد. GUI بعداً همان `run` پیش‌فرض را به GUI+tray تبدیل می‌کند و
+Windows (SCM/service، named pipe/ACL، WFP یا capture معادل)، macOS (launchd/System
+Extension یا Network Extension، entitlements/notarization، signing) و Android
+(`VpnService` بومی و یک Go runtime در artifact) هر کدام یک milestone جدا با مدل
+سرویس/capture، امضا/توزیع، packaging و GUI می‌خواهند؛ D68 (۲۰۲۶-۱۲-۰۷، R43-10)
+این‌ها را برای v1 صریحاً تعویق/رد می‌کند و هیچ پشتیبانی جزئی/آزمایشی ادعا نمی‌شود.
+GUI بعداً همان `run` پیش‌فرض را به GUI+tray تبدیل می‌کند و
 `--headless` دست‌نخورده می‌ماند؛ فرمان `gui` جدا وجود ندارد. انتخاب framework
 سرمایه‌گذاری جدید و خارج از v1 است (D24/D26).
+
+TPROXY/nftables/cgroup هم «پوشش بیشتر» نیست؛ یک مکانیزم capture جایگزین با همان
+ترافیک است و root/`CAP_NET_ADMIN`، nftables + policy routing/fwmark، fail-closed،
+observability و (در cgroup) دامنهٔ per-app/per-UID را از نو می‌سازد. D68 این مسیر را
+برای v1 تعویق می‌کند؛ TUN (D29، §۹) تنها مسیر capture سیستم‌wide می‌ماند و تنها
+وقتی بازبینی می‌شود که TUN در محیط کاربر ممکن نباشد و نیاز مشخصی وجود داشته باشد.
 
 TUN در D29 (۲۰۲۶-۱۱-۲۶) از «مرحلهٔ بعدی مبهم» به یک milestone پس از v1 (R16) تبدیل
 شد و طراحی آن در §۹ آمده است. UDP از pool در D42 (۲۰۲۶-۱۱-۲۸) دامنهٔ pilot
