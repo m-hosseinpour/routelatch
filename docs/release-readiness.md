@@ -53,10 +53,13 @@ Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
 **v1.19.0** tests every usable pool exit by default, adds `pool test --limit N`,
 commits partial evidence at the internal probe budget, and exposes the matching
 terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
-`bypass` list (D64, R41). **v1.21.2**, the current public release, stops
-diagnostics from proposing a pool exit's own server address and refuses stale or
-suffix acceptances that would cover an exit (D65, R44). **v1.21.1** keeps IPv6
-CIDR prefixes out of the managed `NO_PROXY` so httpx-based programs can start.
+`bypass` list (D64, R41). **v1.22.0**, the current public release, adds the
+opt-in `routelatch env socks on|off` preference so `ALL_PROXY` can use the SOCKS5
+listener with remote DNS while the HTTP proxy variables stay HTTP (D66, R43-6).
+**v1.21.2** stopped diagnostics from proposing a pool exit's own server address
+and refused stale or suffix acceptances that would cover an exit (D65, R44).
+**v1.21.1** keeps IPv6 CIDR prefixes out of the managed `NO_PROXY` so httpx-based
+programs can start.
 **v1.21.0** derives the registrable domain (eTLD+1) when a hostname proposal is
 accepted as a domain suffix, shows the operand in the tray item, and exposes it
 as an additive `proposals list` hint (D34 revision, R42).
@@ -66,7 +69,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.21.2 under the standing authorization recorded in
+the project owner (v1.2.0–v1.22.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -139,6 +142,50 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## Opt-in SOCKS5 ALL_PROXY (v1.22.0, 2026-12-06)
+
+Minor release `v1.22.0` from `v1.21.2`: `routelatch env socks on|off` adds an
+opt-in, default-off preference (`proxy_env.socks`, additive with `omitempty`,
+schema 2 unchanged; D66). While off, the rendered environment is byte-for-byte
+unchanged and `ALL_PROXY`/`all_proxy` keep the HTTP listener. While on, only
+those two variables become `socks5h://<SOCKS listener>`
+(default `socks5h://127.0.0.1:8318`, remote DNS); `HTTP_PROXY`, `HTTPS_PROXY`,
+`NO_PROXY` and their lowercase forms keep their previous values and order.
+Toggling while the environment is applied rewrites the managed files, the
+`Applied` restore-point map and `systemctl --user set-environment` atomically;
+with the environment off it stores only the preference, and stop/shutdown
+reverts the previous SOCKS value. `env status`, the bare `env` JSON and `exec`
+report the additive `socks` field. Clients that do not understand `socks5h` can
+set `ALL_PROXY=socks5://127.0.0.1:8318` manually. The SOCKS5 listener's UDP
+ASSOCIATE is unchanged and browser QUIC still requires TUN; no routing, DNS,
+TUN, management, secret or other default changed. The existing UDP ASSOCIATE
+coverage (`internal/frontend/udp_test.go`, acceptance A12/A18) passed without a
+new gap, so no new UDP test was added.
+
+- **Scope:** `internal/platform` (targets and renderer), `internal/control`
+  (`env.socks`, reconcile and status), `internal/contract` (additive state
+  field), `cmd/routelatch` (CLI and help), focused tests, and
+  `README.md`/`docs/{requirements,contracts,architecture,implementation-plan}.md`.
+- **Checks run:** `gofmt -l` clean on the changed directories; `git diff --check`
+  clean; overlay `go vet ./...` and `go build ./...` green; focused
+  `go test -count=1` green on `internal/control`, `platform`, `store`,
+  `contract` and `cmd/routelatch`; overlay full `go test -count=1 ./...` green
+  (acceptance 130.089s); `-race` green on the same changed packages. No live
+  network probe, install, TUN or real environment/desktop change was run; CLI
+  mutations were exercised with fake runners in Go tests, not a temp HOME.
+- **Publication:** annotated tag `v1.22.0` (object
+  `feb280b911549570a94e655a6d2df39dddb340af`, created with
+  `--cleanup=verbatim`) on commit
+  `79332aa1c659743ac1b929e969e64a78b9f26e7d`. Main CI run `47643936696` was
+  green on that commit before tagging. Release run `47644469869` succeeded and
+  published public release id `471137517` (`2026-12-06T11:43:05Z`), neither
+  draft nor prerelease, with 17 assets. The downloaded
+  `routelatch-v1.22.0-linux-amd64.tar.gz` passed its `SHA256SUMS` line
+  (`e079ff2e…`) and the extracted binary reports `RouteLatch v1.22.0` at commit
+  `79332aa`. No local build or upload was used.
+- **D60:** no section and no manual post-install or upgrade command is needed;
+  `env socks` is opt-in, so an upgrade changes no runtime or proxy behaviour.
 
 ## Pool exit endpoint proposal guard (v1.21.2, 2026-12-04)
 
