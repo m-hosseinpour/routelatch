@@ -1,0 +1,61 @@
+R43-1 — direct control, probe validity and cleanup
+Date: 2026-12-06
+
+DIRECT CONTROL (explicit all-direct mode; same SOCKS5 listener and datagrams)
+  stun_binding      carried    32.6 ms
+  ntp_echo_like     carried    32.7 ms
+  udp_echo_8080     ambiguous  public plain echo endpoint did not reply
+  quic_public_h3    ambiguous  UDP/443 did not carry on the direct path
+  quic_local_server carried     5.8 ms  (loopback handshake, probe validity)
+
+Notes
+  * A public plain UDP echo endpoint on port 8080 did not reply to a 24-byte
+    nonce even on the direct path. No private/LAN/DNS/53 or user-VPS endpoint
+    was substituted; a public NTP request/response on UDP/123 was used as the
+    documented echo-like responder instead.
+  * Two public STUN endpoints on UDP/443 also timed out on the direct path,
+    while STUN on 3478 and NTP on 123 carried. UDP/443 is therefore not
+    demonstrated on this host's direct path; a QUIC timeout on an exit cannot
+    be attributed to the provider by itself.
+  * The local loopback QUIC handshake (throwaway quic-go server/client,
+    ALPN h3, TLS 1.3) carried, so the QUIC probe constructs a valid Initial and
+    completes a real handshake. The external timeouts are a path/endpoint
+    result, not an invalid-packet result.
+  * The same client, association, framing and reply path carried the same
+    datagrams on the direct path, so a malformed client or a broken relay
+    reply path is not evidenced. It does not isolate the STUN/NTP timeouts to
+    the exit/provider: the direct control uses the frontend direct socket, so
+    a silent engine/core UDP send failure is not excluded.
+
+CLEANUP
+  * Isolated process stopped (SIGTERM); pid gone.
+  * No listener remained on 127.0.0.1:18317 or 127.0.0.1:18318.
+  * No isolated process remained; only the pre-existing live supervisor,
+    headless engine and tray pids were present.
+  * The live TUN stayed on with the same "since" timestamp and the same
+    applied route; the live listeners 8317/8318 stayed open.
+  * Deleted after aggregation: the isolated data dir (config.json, state.json,
+    state/log/run/sidecar files), the throwaway harness sources/binaries, the
+    exit-id-to-record mapping and the raw result file. Only this sanitized
+    transcript remains.
+  * No credential, user id, share link, UUID, password, node hostname/IP/port,
+    source label or private destination was written to the evidence.
+
+BEFORE/AFTER HASHES (recorded while the run was active)
+  route table hash     1452190f…bac5ea   unchanged
+  ip rule hash         36e20257…b75303   unchanged
+  proxy env hash       6df1c09a…c221fa   unchanged
+  /etc/resolv.conf mtime 1790406222      unchanged
+  live pids/listeners/TUN state and TUN "since" unchanged
+  live state.json mtime 1796549875 → 1796550731 (the live instance's own
+  activity; this unit did not write it)
+
+  These values are the run's own before/after record. An independent post-run
+  read-only capture is 04-postrun-state-check-2026-12-06.txt; it reproduces the
+  same route/rule/env/resolv values and the same TUN "since" after cleanup. It
+  is post-run, not a concurrent during-run observer, so it does not upgrade
+  the during-run claim; it only confirms the state did not drift before the
+  capture.
+
+  The live instance was already active before the run (see
+  00-environment-and-isolation.txt). This unit did not change that state.

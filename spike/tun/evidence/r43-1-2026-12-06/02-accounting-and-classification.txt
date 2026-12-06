@@ -1,0 +1,64 @@
+R43-1 — accounting and classification
+Date: 2026-12-06
+
+Product counters after the sample (isolated instance)
+  blocked_capability      8
+  blocked_direct_rejected 0
+  blocked_engine_down     0
+  blocked_frag            0
+  blocked_payload         0
+  blocked_pool            0
+  dropped_caps            0
+  flushed_flows           0
+  policy_fallbacks        0
+
+Warnings: udp_ech_ip_only (IP-only UDP), plus udp_blocked for the E09
+Vision/443 static gap. No udp_direct_fallback appeared (all-proxy was used and
+on-fallback was never selected). For the nine non-Vision exits no blocked_*
+counter changed and no udp_blocked warning was produced; each flow was
+accepted and then timed out.
+
+Proofs/health
+  * connections.proofs stayed accepted=0 confirmed=0 throughout; the TCP
+    CONNECT control and UDP attempts did not create ProofConfirmed/Healthy.
+  * UDP did not change TCP health/ranking/cooldown. The isolated instance's
+    normal startup probe rotation ran independently; the sampled exits were
+    pinned manually and no UDP result fed health.
+  * The capability cache is in-memory and was not persisted. The only entries
+    were the documented E09 Vision/443 static refusal; the timeouts created no
+    entries.
+
+Classification
+  * Nine exits: an accepted UDP flow with no response. Under R-32 this is
+    ambiguous silent loss; it is not blocked_capability, exit_unreachable or a
+    policy fallback. The TCP control carried on the same exits, and the direct
+    STUN/NTP controls carried, so a malformed client, the SOCKS5 relay, header
+    parsing or a broken reply path are not evidenced. This does not isolate
+    the failure to the exit/provider: the direct control uses the frontend
+    direct socket, so a silent engine/core UDP send failure remains possible.
+    The defensible level is: no product-path defect is evidenced by this
+    sample; provider/exit-side block or a silent core UDP send failure remains
+    possible.
+  * E09 QUIC/443: refused by the documented product static gap for a Vision
+    flow without the udp443 permission. The 8 blocked_capability counts are
+    the datagrams of that one handshake attempt (the counter unit is
+    datagrams). That exceeded the original "at most 3 datagrams per exit" cap;
+    the user accepted the deviation retroactively on 2026-12-06 as "at most 3
+    probe attempts per exit" (8 datagrams observed on this one handshake; the
+    datagram counts of the other handshakes were not recorded). The standing
+    contracts.md §11.5 "at most 3 synthetic datagrams" rule is unchanged. This
+    is not an exit refusal and not a product defect.
+  * No product-path defect is evidenced by this sample: no silent direct
+    fallback, no fabricated success, no ProofConfirmed/Healthy from UDP, and a
+    typed counter where the product had a documented capability gap. A silent
+    core UDP send failure is not excluded.
+
+Limits of the QUIC class
+  * The public H3 direct control also did not carry, because UDP/443 did not
+    pass on this host's direct path (two public STUN servers on 443 also timed
+    out, while UDP/3478 and UDP/123 carried). A QUIC timeout on an exit is
+    therefore not attributable to the provider alone. The probe itself was
+    validated by a loopback QUIC handshake (carried, 5.8 ms), so the timeouts
+    are not a malformed-packet result.
+  * The STUN and NTP classes are the strong evidence: both carried on the
+    direct path and neither carried on any of the ten exits.

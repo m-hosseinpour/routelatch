@@ -1,0 +1,96 @@
+R43-1 — independent post-run state check
+Date: 2026-12-06
+Capture: 2026-12-06T10:20:00Z, after the R43-1 sample ended (~09:52Z).
+Label: POST-RUN, not a during-run measurement. It is a fresh read-only
+capture taken after cleanup; it does not replace the before/after values that
+the run recorded while it was active (00-environment-and-isolation.txt and
+03-direct-control-and-cleanup.txt).
+
+Scope: read-only. No service, route, rule, TUN, environment or state write was
+performed. This file records sha256 hashes, counts, process IDs, loopback
+listener/status fields and the service/TUN status below; no raw route/interface
+address, exit identity, hostname or credential is included.
+
+COMMANDS (run as the desktop user, /usr/bin/ip, /usr/bin/ss):
+  systemctl --user show 'app-routelatch@autostart.service' \
+    -p ActiveState -p SubState -p ActiveEnterTimestamp \
+    -p MainPID -p ControlPID -p ExecMainPID
+  ss -ltnH 'sport = :8317'
+  ss -ltnH 'sport = :8318'
+  ss -ltnH 'sport = :18317'
+  ss -ltnH 'sport = :18318'
+  ss -lunH 'sport = :18317'
+  ss -lunH 'sport = :18318'
+  pgrep -af '/usr/bin/routelatch' | grep -cE '(^| )1831[78]( |$)'
+  find /tmp/opencode -maxdepth 1 -name 'r43-1-*'
+  env | grep -iE 'proxy' | sha256sum
+  stat -c '%Y' /etc/resolv.conf
+  sha256sum /etc/resolv.conf
+  ip -4 route | sha256sum
+  ip -4 route show table all | sha256sum
+  ip -6 route | sha256sum
+  ip -6 route show table all | sha256sum
+  ip rule | sha256sum
+  ip -6 rule | sha256sum
+  routelatch status --json   (fields: data.tun.interface / since / udp_mode)
+  ip link show rl-tun0
+
+LIVE SERVICE (human-facing autostart unit; unchanged by the run)
+  unit                 app-routelatch@autostart.service
+  ActiveState          active
+  SubState             running
+  ActiveEnterTimestamp Sun 2026-12-06 10:19:57 +0330
+  MainPID              0
+  ControlPID           0
+  ExecMainPID          4291        (systemd field at capture time; not a
+                                    re-capture of the pre-run headless pid 4489)
+  live supervisor pid  4458        (observed post-run; matches 00 by
+                                    attestation, not by a concurrent capture)
+  live tray pid        4821        (same qualification as the supervisor pid)
+
+LOOPBACK LISTENERS
+  8317 TCP            127.0.0.1:8317 only          (1 socket)
+  8318 TCP            127.0.0.1:8318 only          (1 socket)
+  binding outside loopback on 8317/8318           0
+  18317 TCP listener                              0
+  18318 TCP listener                              0
+  18317 UDP listener                              0
+  18318 UDP listener                              0
+  routelatch process with 18317/18318 in argv      0
+
+ISOLATED-DIR LEFTOVERS
+  /tmp/opencode/r43-1-* entries                    0
+
+HASHES (sha256; mtime in epoch seconds)
+  proxy env (env | grep -iE 'proxy')               6df1c09ac087e09c8ce2ff8a02008617a73ee1bbbfda4ae86b3a336297c221fa
+  /etc/resolv.conf mtime                           1790406222
+  /etc/resolv.conf sha256                          ebdf560272a77357195c39e98340b77e18c8a8ce2025ee950e9e0c7b01467ab8
+  IPv4 route (ip -4 route)                         1452190fc952fbe288b382ad83010ea17bc7586117402f59f963d67ff5bac5ea
+  IPv4 route, all tables (ip -4 route show table all)
+                                                   b95cfad3bc49ded6fb645d1e57de2af20341b39a9e995fd7ad2720304a4854b0
+  IPv6 route (ip -6 route)                         354efc277d2fab6337c88e8235027ffc4859e173314001c84b5c672c6149efca
+  IPv6 route, all tables (ip -6 route show table all)
+                                                   f87a75540833c53edb68e9d17c58fb7eed74fef1da9d2f9a35a729780a371e94
+  ip rule (IPv4)                                   36e202572dceeaf54c0cabb05b694c4543fd1ed94836c2f42edcdd96ffb75303
+  ip -6 rule                                       0a6c049d24263335df8eec6ade1c7a64fe07f91539f435a031183409b969b91c
+
+TUN LINK
+  interface            rl-tun0
+  since                2026-12-06T10:19:58.955463904+03:30
+  udp_mode             on-block
+  link flags           UP,LOWER_UP; mtu 1500
+
+RELATION TO THE DURING-RUN VALUES (00 and 03)
+  * IPv4 route hash, ip rule hash, proxy env hash and /etc/resolv.conf mtime
+    are byte-identical to the values recorded in 00/03, so the post-run state
+    also matches the recorded before/after equality for those four items.
+  * The TUN "since" value is the same 10:19:58 +03:30 timestamp recorded
+    before and after the run.
+  * The supervisor/tray pid match to 00 is attested, not concurrent: this
+    capture observed 4458 and 4821 and did not re-capture the pre-run headless
+    pid 4489; ExecMainPID 4291 is a systemd status field, not that pid.
+  * IPv6 route, all-table route and IPv6 ip-rule hashes were not recorded
+    during the run. The values above are a post-run snapshot only; they cannot
+    by themselves prove during-run equality.
+  * No live-state change is attributed to the R43-1 run. This capture is
+    post-run evidence, not a substitute for a concurrent observer.

@@ -18,8 +18,9 @@ exits in a pool check, probes hysteria2 only through its real QUIC/UDP endpoint,
 and adds complete per-command help plus `proposals clear --all`. The pilot is
 **on by default** (`on-block`), so upgrading from `v1.4.0` changes UDP
 behaviour: set `udp_mode=off` to restore the previous direct/`0x07` behaviour.
-Its limits are documented: provider-side filtering may block UDP (the real-pool
-sample carried nothing), ECH or incomplete QUIC Initials are IP/CIDR-only, and
+Its limits are documented: provider-side filtering may block UDP (the 2026-12-06
+10-exit STUN/NTP/QUIC sample carried no UDP while TCP carried on every exit), ECH
+or incomplete QUIC Initials are IP/CIDR-only, and
 XHTTP over h3/QUIC remains unsupported. The published `v1.8.0` assets include
 one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
@@ -258,8 +259,10 @@ The labels mean the same thing throughout the documentation:
 existing evidence record, `source-inferred` is only source/document support
 without executing the combination, and `unproven` has no execution evidence at
 all (including deliberate gaps). The matrix covers local/loopback runtime; **no
-real public exit has carried UDP** (the real-pool sample carried 0/10), so no
-real-exit cell is `runtime-proven`.
+real public exit has carried UDP**: the 2026-11-30 sample carried 0/10, and the
+2026-12-06 R43-1 sample carried 0/10 with three probe classes (STUN, NTP
+echo-like and QUIC H3) while TCP carried on all ten exits. No real-exit cell is
+`runtime-proven`.
 
 | Protocol | Transport | Local/loopback status | Real-exit status |
 | --- | --- | --- | --- |
@@ -280,8 +283,13 @@ over TLS to a non-443 loopback destination; the UDP/443 destination permission
 itself was not exercised, and the privileged port remains `source-inferred`.
 
 Shadowsocks and VMess UDP are outside the D58 scope and are not covered; their
-TCP success is not UDP evidence. IPv6 from a real exit was not sampled and
-remains `unproven`.
+TCP success is not UDP evidence. IPv6 from a real exit was not sampled (R43-1
+had no usable IPv6 record) and remains `unproven`; the single hysteria2 record
+was cooling in both samples and there was no SOCKS5 exit. R43-1's QUIC class is
+weaker evidence because the direct UDP/443 control also did not carry on the
+test host; its STUN and NTP controls carried directly, so those exit timeouts
+are consistent with a provider/exit-side UDP block, but a silent engine/core
+UDP send failure is not excluded.
 
 The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus `· route
 direct|proxied|blocked` only while TUN is confirmed on) and three single-click
@@ -1090,8 +1098,9 @@ other software.
   flow, 1024 TUN flows, 2048 global and 256 per-association engine flows, 512
   associations per peer, and a 120-second idle timeout; capped or oversized drops
   are counted (ordinary direct LAN/DNS paths are not capped). Honest limits: a
-  real pool exit may block or rate-limit UDP, and the 10-exit sample carried none,
-  so no real-exit UDP claim is made; a real hysteria2/QUIC server is unproven and
+  real pool exit may block or rate-limit UDP; the 10-exit samples carried no UDP
+  (R43-1: STUN/NTP 0/10, QUIC 0/10, while TCP carried 10/10), so no real-exit UDP
+  claim is made; a real hysteria2/QUIC server is unproven and
   a privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH and unknown QUIC
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root

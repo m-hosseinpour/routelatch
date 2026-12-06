@@ -1,0 +1,46 @@
+R43-1 — per-exit transcript (sanitized)
+Date: 2026-12-06; sample window ~09:42Z–09:52Z
+Exit selection: 10 non-cooling usable records, distinct servers, IPv4:
+  7 Trojan ws+TLS, 2 VLESS ws+TLS, 1 VLESS raw+TLS (Vision flow).
+  No usable IPv6 literal record existed; the single hysteria2 record was
+  cooling (no non-cooling hysteria2 sample); there was no SOCKS5 exit.
+  Shadowsocks/VMess were not sampled (R43-2 not done); XHTTP was not sampled
+  (documented gap and only cooling/unsupported records).
+
+Outcome vocabulary: carried = valid reply/handshake; refused = explicit
+refusal/typed error/counter; ambiguous = timeout with no counter or error.
+
+exit protocol transport security record_status pin  tcp      stun      ntp_echo  quic      blocked_capability_delta
+E01  trojan   ws        tls      healthy       ok   carried  ambiguous ambiguous ambiguous 0
+E02  trojan   ws        tls      healthy       ok   carried  ambiguous ambiguous ambiguous 0
+E03  trojan   ws        tls      healthy       ok   carried  ambiguous ambiguous ambiguous 0
+E04  trojan   ws        tls      healthy       ok   carried  ambiguous ambiguous ambiguous 0
+E05  trojan   ws        tls      unknown       ok   carried  ambiguous ambiguous ambiguous 0
+E06  trojan   ws        tls      healthy       ok   carried  ambiguous ambiguous ambiguous 0
+E07  vless    ws        tls      unknown       ok   carried  ambiguous ambiguous ambiguous 0
+E08  vless    ws        tls      unknown       ok   carried  ambiguous ambiguous ambiguous 0
+E09  vless    raw       tls      unknown       ok   carried  ambiguous ambiguous refused   8
+E10  trojan   ws        tls      healthy       ok   carried  ambiguous ambiguous ambiguous 0
+
+E09 note: its QUIC/443 attempt was refused by the product's documented static
+VLESS Vision gap (a Vision flow without the xtls-rprx-vision-udp443 permission
+cannot carry UDP/443; docs/contracts.md §11.5). This is a product capability
+gap, not an exit refusal and not a defect. Its STUN/NTP attempts were accepted
+and timed out (ambiguous), like the other exits.
+
+Latency: TCP carried on all 10 exits at 0.4–11.1 ms (the TCP control is a
+SOCKS5 CONNECT through the pinned exit). No STUN/NTP/QUIC latency was
+observed because no reply or handshake completed.
+
+Aggregates
+  * 10 exits / 10 TCP controls: 10 carried, 0 refused, 0 ambiguous.
+  * 10 STUN binding probes: 0 carried, 0 refused, 10 ambiguous.
+  * 10 NTP echo-like probes: 0 carried, 0 refused, 10 ambiguous.
+  * 10 QUIC H3 handshake attempts: 0 carried, 1 refused (E09 static gap),
+    9 ambiguous.
+  * Total exit-side probe classes: 30 UDP attempts, 0 carried.
+  * Per protocol: Trojan (7 exits, 21 UDP attempts) 0 carried; VLESS
+    (3 exits, 9 UDP attempts) 0 carried, 1 refused by the Vision/443 gap.
+
+This is the same qualitative result as J-5 (0/10) but with three probe
+classes and a per-exit TCP control. No exit carried any UDP datagram.

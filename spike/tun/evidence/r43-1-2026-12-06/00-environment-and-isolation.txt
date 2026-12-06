@@ -1,0 +1,85 @@
+R43-1 — real-pool UDP sample: environment, authorization and isolation
+Date: 2026-12-06 (sample window 2026-12-06T09:42Z–09:52Z)
+Repository revision: af029e1 (code equals v1.21.2, 28f8e94)
+Binary: /usr/bin/routelatch v1.21.2 (commit 28f8e94)
+Toolchain for the probe harness: Go 1.27.4, pinned apernet/quic-go
+  v0.61.1-0.20260806010916-184d081eef3e from the local module cache (offline).
+
+AUTHORIZATION (user, 2026-12-06; bounded D42 amendment)
+  * at most 10 exits, at most 3 probe datagrams per exit, 2 s deadline,
+    concurrency at most 2, one same-datagram direct control, one TCP per exit;
+  * probe classes: STUN binding, one QUIC Initial to a public H3 endpoint
+    (a real handshake via a throwaway quic-go client was preferred), and one
+    UDP echo/echo-like to a public non-53 endpoint;
+  * the stored public pool may be used only through an isolated read-only copy.
+  RETROACTIVE AMENDMENT (user, 2026-12-06, after the run): the cap is now
+  "at most 3 probe attempts per exit"; a QUIC handshake may emit multiple
+  datagrams. 8 datagrams were observed on E09's single handshake attempt; the
+  other handshakes' datagram counts were not recorded. The original wording
+  said "at most 3 datagrams per exit". This was a scoped, one-off authorized
+  exception; the standing contracts.md §11.5 "at most 3 synthetic datagrams"
+  sample rule is unchanged.
+
+LIVE-INSTANCE STATE OBSERVED BEFORE THE RUN (material deviation from the brief)
+  The brief said the live instance was inactive and must stay inactive. It was
+  already active before this unit started work:
+    * supervisor pid 4458, headless pid 4489, tray pid 4821 were running;
+    * loopback listeners 127.0.0.1:8317 (HTTP) and 127.0.0.1:8318 (SOCKS)
+      were open on pid 4489;
+    * rl-tun0 was UP and the live TUN state was on (since 10:19:58 +03:30),
+      udp_mode=on-block, applied route proxied;
+    * live status reported 166 pool records / 70 healthy / 89 unknown /
+      7 cooling (usable 159), not the brief's 77/88/1 snapshot. The live
+      state file was being written by the live instance.
+  This unit did not start, stop, restart, reconfigure or write the live
+  instance. The deviation is recorded rather than hidden; the run used only
+  read-only live queries, a read-only copy of config/state, and its own
+  data directory.
+
+ISOLATION MEASURED DURING THE RUN
+  * Own data directory (mode 0700, files 0600) under /tmp/opencode; own
+    config.json, state.json, log, run directory and socket; loopback ports
+    127.0.0.1:18317/18318; TUN disabled in the copy; udp_mode=on-block;
+    probes.targets emptied; no supervisor and no tray.
+  * A second instance with tun_enabled=false would normally reconcile an
+    unwanted TUN. The product's peer guard instead reported:
+        warning tun.peer_coverage: TUN coverage belongs to another live
+        listener; it was left running
+        info    tun.bypass: interface=<physical interface>
+    so the isolated engine kept its own dials outside the live TUN.
+  * Empirical egress check: a TCP exit dial from the isolated engine had a
+    source address on the physical interface (not the TUN's 198.18.0.1).
+    That shows the one TCP probe did not use the live TUN; no source-address
+    capture was taken for the direct UDP controls, so the same is not proven
+    for them.
+  * Before/after read-only hashes (recorded while the run was active):
+        route table hash   1452190f…bac5ea  (unchanged)
+        ip rule hash       36e20257…b75303  (unchanged)
+        proxy env hash     6df1c09a…c221fa  (unchanged)
+        /etc/resolv.conf mtime 1790406222   (unchanged)
+        live pids/listeners/TUN state and TUN "since"  unchanged
+    Only the live state.json mtime advanced, because the live instance itself
+    continues to write it. That change is not attributable to this unit.
+    An independent post-run read-only capture is
+    04-postrun-state-check-2026-12-06.txt; it reproduces the same
+    route/rule/env/resolv values and TUN "since" after cleanup. It is post-run,
+    not a concurrent during-run observer.
+
+METHOD
+  * The copy changed only tun_enabled=false, the two loopback ports and the
+    probe targets; udp_mode stayed on-block and records/sources were not
+    rewritten.
+  * Mode all-proxy; exactly one exit pinned at a time with `pool select`;
+    no on-fallback was used.
+  * Each exit: one TCP CONNECT control, then one STUN binding request, one
+    NTP echo-like request and one QUIC H3 handshake attempt through the
+    product's loopback SOCKS5 UDP ASSOCIATE path. Probes were sequential
+    (concurrency 1, within the cap of 2).
+  * Direct control: explicit all-direct mode through the same listener, using
+    the same probe datagrams. No silent fallback was used or observed.
+
+SECRECY
+  No credential, user id, share link, UUID, password, node hostname/IP/port,
+  source label, exit display name or private destination appears in this
+  evidence. Only exit indexes E01..E10, protocol/transport/security, probe
+  class, outcome, latency and counters are recorded.
