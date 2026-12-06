@@ -1,0 +1,22 @@
+# R43-1b isolation proof
+
+## isolated instance
+- data dir: /tmp/opencode/r43-1b-20261206T223105 (mode 0700; config.json/state.json mode 0600)
+- own config/state/log/sidecar/run/socket; loopback listeners 127.0.0.1:18317 (HTTP) and 127.0.0.1:18318 (SOCKS5)
+- sanitized copy: tun_enabled=false; udp_mode=on-block; probes.targets=[]; mode=all-proxy; proxy_env.mode=off; desktop.applied=false
+- copied state/config were deleted after aggregation; no live config/state was written
+
+## engine egress outside the live TUN
+- live TUN was already on (rl-tun0, since 2026-12-06T21:05:23+03:30); the isolated engine did not start/stop/alter it
+info    sidecar.init: hysteria2 sidecar configured
+warning tun.peer_coverage: TUN coverage belongs to another live listener; it was left running
+info    tun.bypass: interface=wlp0s20f3
+info    listeners.start: http=127.0.0.1:18317 socks=127.0.0.1:18318 mode=all-proxy
+- source-address check (one TCP CONNECT through the isolated SOCKS listener, destination not recorded):
+  local socket was <host-physical-IPv4>%wlp0s20f3:PORT (physical Wi-Fi, SO_BINDTODEVICE), not 198.18.0.1 and not rl-tun0
+- sidecar: mixed inbound bound to 127.0.0.1 only; route default_interface=wlp0s20f3; no non-loopback listener
+- the isolated instance never connected to live ports 8317/8318 as a listener and did not use the live management socket
+
+## hard-constraint guards observed
+- no system/desktop proxy env command, no 'desktop proxy', no env mutation, no DNS/resolv.conf change, no route/firewall/NAT change, no TUN command, no systemd/autostart change, no sudo, no install, no non-loopback listener
+- HOME/XDG_CONFIG_HOME/XDG_STATE_HOME for the isolated child were a throwaway directory under the isolated data dir, so any managed-file reconcile could only touch that directory

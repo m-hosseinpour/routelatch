@@ -354,7 +354,7 @@ Release run `47381561219` موفق و Release عمومی id `469462944` منتش
 دانلودشده خط `SHA256SUMS` را پاس کرد و `RouteLatch v1.21.2` روی commit
 `28f8e94` را گزارش داد؛ بخش D60 لازم نبود. قدم بعد: R43 (پس از تصمیم/مجوز).
 
-**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 اجرا شد ۲۰۲۶-۱۲-۰۶ (نمونه باطل شد)؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ بقیهٔ taskها شروع‌نشده).**
+**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 اجرا شد ۲۰۲۶-۱۲-۰۶ (نمونه باطل شد)؛ R43-1b با `v1.23.0` اجرا شد ۲۰۲۶-۱۲-۰۶ (یک exit SS AEAD عبور کرد)؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ بقیهٔ taskها شروع‌نشده).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.2` (HEAD
 `28f8e94`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
 exit واقعی در R16-J-5 صفر از ده (`0/10`) و محدودیت‌های مستند. هدف، بیشترین
@@ -373,12 +373,14 @@ root CA/MITM و بدون reimplement کردن transport. هر تغییر رفت�
 verdict **reject** (D67) — با pin فعلی هیچ engine‌ای CONNECT-UDP نمی‌دهد
 (Xray فقط CONNECT-IP؛ sing-box 1.14.4 پیش از MASQUE/HTTP3)، Firefox تنها
 مرورگر با CONNECT-UDP است ولی experimental/extension-only و trust گواهی
-با H3 پیش‌فرض سازگار نیست؛ TUN تنها مسیر سیستم‌wide می‌ماند. قدم بعد: چون تنها
-نمونهٔ معتبر real-exit منفی است (J-5 ۰/۱۰) و شاهد عبور UDP از exit واقعی در دست
-نیست، `R43-7` (سخت‌کردن sniff QUIC،
+با H3 پیش‌فرض سازگار نیست؛ TUN تنها مسیر سیستم‌wide می‌ماند. قدم بعد (در آن
+زمان): چون تنها نمونهٔ معتبر real-exit منفی بود (J-5 ۰/۱۰) و شاهد عبور UDP از
+exit واقعی در دست نبود، `R43-7` (سخت‌کردن sniff QUIC،
 offline) انجام شد و parser/تست/مستندات محلی را تقویت کرد؛
 `R43-2` (UDP Shadowsocks/VMess) هم انجام شد (۲۰۲۶-۱۲-۰۶) و فقط loopback/source
-اثبات می‌کند، نه real-exit. `R43-3` (XHTTP) بعدی است (هر دو یک seam مشترک
+اثبات می‌کند، نه real-exit. سپس `R43-1b` (۲۰۲۶-۱۲-۰۶، `v1.23.0`) اجرا شد و
+یک exit واقعی SS AEAD (STUN/NTP/QUIC) و یک exit VMess (NTP) عبور کردند؛ بقیهٔ
+exitها timeout/refusal بودند و پروتکل‌های دیگر همچنان unprovenاند. `R43-3` (XHTTP) بعدی است (هر دو یک seam مشترک
 دارند و نباید موازی اجرا شوند). `R43-5` فقط با محیط hysteria2/UDP443 واقعی و
 `R43-10` تصمیم‌محور است. در سشن جدید،
 پیش از شروع، gate همان task، وضعیت plan و `git status` بررسی شود؛ taskهای
@@ -420,7 +422,7 @@ class. نتیجه: TCP ۱۰/۱۰ carried؛ STUN ۰/۱۰ و NTP ۰/۱۰ (timeout 
 drop می‌شدند. کنترل direct این نقص را رد نمی‌کند چون از سوکت مستقیم frontend
 استفاده می‌کند؛ پس timeoutهای STUN/NTP را نمی‌توان به provider/exit نسبت داد.
 J-5 (۲۰۲۶-۱۱-۳۰، پیش از `6c03aad`) جدا معتبر می‌ماند. نقص relay در R43-2 اصلاح
-شد؛ عبور UDP از exit واقعی همچنان unproven است. شاهد: `spike/tun/R43-1-REAL-POOL.md` و
+شد؛ در آن تاریخ عبور UDP از exit واقعی unproven بود. شاهد: `spike/tun/R43-1-REAL-POOL.md` و
 `spike/tun/evidence/r43-1-2026-12-06/`. **ایزوله/سکرت:** live instance در شروع
 فعال بود (خلاف فرض بریف) ولی تغییر نکرد؛ isolated به‌خاطر peer guard، TUN زنده را
 رها کرد و egress خود را روی interface فیزیکی bind کرد؛ before/after route/rule/env/
@@ -432,10 +434,43 @@ env/resolv و TUN since را تکرار کرد؛ فقط source-address یک TCP 
 مسیر محصول UDP را می‌پذیرد/تلاش می‌کند، TCP هر ۱۰ exit کار می‌کند، direct UDP کار
 می‌کند، محصول موفقیت جعلی نمی‌سازد و gap Vision/443 را typed می‌کند. **اثبات‌نشده:**
 عبور UDP از هر exit واقعی، hysteria2/QUIC واقعی، SOCKS5 exit، IPv6 واقعی، UDP/443
-واقعی، `raw` Reality (cooling). **قدم بعد:** چون تنها نمونهٔ معتبر real-exit
-منفی است (J-5 ۰/۱۰) و شاهد عبور UDP از exit واقعی در دست نیست، اولویت به
+واقعی، `raw` Reality (cooling). **قدم بعد (پیش از R43-1b):** چون تنها نمونهٔ
+معتبر real-exit منفی بود (J-5 ۰/۱۰) و شاهد عبور UDP از exit واقعی در دست نبود، اولویت به
 R43-6/9/11 (صداقت پوشش و مسیر SOCKS5) داده می‌شود؛ R43-2/3 بعد از آن و بدون شاهد
 exit تازه پوشش real-exit نمی‌سازند؛ R43-5 فقط با محیط واقعی hysteria2/UDP443.
+
+**اجرای دوم — R43-1b (انجام شد ۲۰۲۶-۱۲-۰۶).** HEAD در شروع `5d86a84` (تمیز)؛
+بیلد منتشرشدهٔ `v1.23.0` روی commit `47df063` استفاده شد (نه بیلد معیوب
+v1.21.2). مجوز کاربر همان روز: نمونهٔ کامل با ≤۱۰ exit، ≤۳ probe attempt
+(STUN binding، handshake واقعی QUIC به H3 عمومی، یک NTP echo-like)، deadline
+۲s، هم‌زمانی ≤۲، یک TCP و کنترل same-datagram direct، و همان اصلاح «QUIC
+handshake چند datagram می‌فرستد» با ثبت تعداد واقعی. ۱۰ exit IPv4 با pin دستی
+در `all-proxy` و `on-block`: ۳ Trojan `ws+tls`، ۳ VLESS `ws+tls`، ۱ VLESS
+`raw+tls` Vision، ۲ SS AEAD `raw` و ۱ VMess `raw+tls`. **نتیجه (مسیر SOCKS5 UDP ASSOCIATE؛ `tun_enabled=false`):** TCP control ۱۰/۱۰
+(فقط SOCKS5 CONNECT reply؛ remote reachability مستقل اثبات نشد)؛ STUN فقط E08 (SS AEAD، ۳۰۵ms)؛ NTP در E08 (۲۷۶ms) و E10 (VMess،
+۱۹۵۳ms)؛ QUIC فقط E08 (۳۳۶ms، ۹ datagram؛ بقیه ۸ datagram و timeout/refusal). E07
+(Vision بدون `-udp443`) فقط UDP/443 را با `blocked_capability` (delta ۸) رد
+کرد؛ بقیه timeout مبهم و بدون شمارندهٔ pool/payload/fallback؛ NTP E07 به
+۵۰۴۵ms رسید چون deadline ۲s پیش از resolve نام شروع می‌شد و کار پیش از send
+(بدون زمان‌گیری جدا) آن را مصرف کرد، پس آن نتیجه خارج از deadline مجاز (ambiguous، بدون reply) ثبت شد. کنترل direct
+همان TCP/STUN/NTP را carried کرد و QUIC direct روی این host timeout شد، پس
+E08 مسیر exit را نشان می‌دهد. **تغییر نسبت به نمونهٔ باطل:** این بیلد fix
+relay پاسخ pool (R43-2) را دارد و همان مسیر end-to-end اجرا شد؛ همچنین SS/VMess
+پس از R43-2 پوشش گرفتند. **اثبات‌شده (فقط همین محدوده، مسیر SOCKS5):** عبور UDP از یک exit
+واقعی SS AEAD (`raw`/`aes-256-gcm`: STUN/NTP/QUIC) و NTP از یک exit واقعی VMess
+(`raw+tls`). **اثبات‌نشده:** مسیر TUN تا exit واقعی، Trojan/VLESS، SS2022، hysteria2 (cooling)، SOCKS5،
+REALITY (cooling)، XHTTP، IPv6 (بدون رکورد usable)، VMess STUN/QUIC و فرمان
+سادهٔ 53/443. **ایزوله/سکرت:** live instance فعال ماند؛ isolated با HOME/XDG
+موقت، data-dir و portهای 18317/18318، `tun_enabled=false` و peer guard، egress
+را روی `wlp0s20f3` bind کرد (source-address یک TCP probe بررسی شد)؛ before/after
+route/rule/env/resolv hash و pids/listeners/TUN since یکسان ماند؛ پس از توقف،
+read-only re-check (`05-cleanup.txt`) نبود listener 18317/18318، process و
+`/tmp/opencode/r43-1b-*` را نشان داد. شاهد: `spike/tun/R43-1b-REAL-POOL-2026-12-06.md`
+و `spike/tun/evidence/r43-1b-2026-12-06/`. **check:** `git diff --check` تمیز؛
+docs/evidence-only، بدون تست Go (کد محصول تغییر نکرد). **قدم بعد:** R43-3
+(XHTTP) یا R43-5 (hysteria2/UDP443 واقعی)؛ برای پروتکل‌های دیگر (Trojan/VLESS،
+SS2022، hysteria2، SOCKS5، IPv6) یک پنجرهٔ مجاز D42 تازه با exitهای معلوم‌به‌UDP
+لازم است. هیچ عیب مسیر محصول دیده نشد؛ task نقص جدا باز نشد.
 
 **R43-2 — فعال‌کردن UDP برای Shadowsocks و VMess.**
 **دروازه:** D42 پوشش حداکثری را می‌خواهد ولی D58 صریحاً UDP آن‌ها را خارج
@@ -497,8 +532,9 @@ SS `chacha20-poly1305`/`xchacha20-poly1305` و VMess `aes-128-gcm` گسترش ی
 engine/frontend/acceptance سبز (46.8s/8.0s/172.2s). **مستندات:** D58 narrow amendment، A18، §11.5/§11.9،
 README/architecture/doc.go/research. **محدودیت:** SS2022 فقط source-inferred؛
 VMess 53/443 فرمان UDP ساده و فقط source-inferred (مقصد ممتاز bind نشد)؛ XHTTP
-برای R43-3 و Vision `-udp443` gap دست‌نخورده‌اند؛ real-exit همچنان unproven است
-(J-5 ۰/۱۰ معتبر؛ نمونهٔ R43-1 باطل) و هیچ سلول real-exit ارتقا نمی‌یابد.
+برای R43-3 و Vision `-udp443` gap دست‌نخورده‌اند. در زمان این batch هیچ سلول
+real-exit ارتقا نیافت (J-5 ۰/۱۰ معتبر؛ نمونهٔ R43-1 باطل بود)؛ `R43-1b` بعداً
+فقط سلول‌های SS AEAD و VMess را در محدودهٔ همان نمونه ارتقا داد.
 **انتشار (۲۰۲۶-۱۲-۰۶):** tag annotated `v1.23.0` (object
 `8b7bd48d5e351d4506295c0679f618c6b97ed649`، ساخته‌شده با `--cleanup=verbatim`)
 روی commit `47df0636b3f78beaca6cee52d4cb7480973589a8`. اجرای CI روی commit اولیهٔ
@@ -722,11 +758,10 @@ hysteria2/QUIC روی deployment واقعی و IPv6-real-exit unproven ماند�
 **check:** `git diff --check` تمیز؛ بازبینی متن و هم‌خوانی سه برچسب/ادعاها با
 §۱۱.۵، R-32..R-39 و README انجام شد؛ docs-only، بدون تغییر رفتار/artifact و
 بدون تست Go. **قدم بعد:** R43-1 در ۲۰۲۶-۱۲-۰۶ اجرا شد (۰/۱۰ عبور UDP با سه probe، TCP ۱۰/۱۰) ولی
-نمونه بعداً باطل شد (بیلد v1.21.2 پاسخ‌های pool را drop می‌کرد)؛
-ماتریس/limitها به‌روز شد و هیچ سلولی ارتقا نیافت. تنها نمونهٔ معتبر J-5 (۰/۱۰)
-است و real-exit unproven می‌ماند؛ R43-5 فقط با محیط hysteria2/
-UDP443 واقعی؛ اگر شاهد exit تازه نبود، R43-6/9/11 (صداقت پوشش و مسیر SOCKS5)
-اولویت دارند.
+نمونه بعداً باطل شد (بیلد v1.21.2 پاسخ‌های pool را drop می‌کرد). `R43-1b`
+(۲۰۲۶-۱۲-۰۶، `v1.23.0`) سپس یک exit SS AEAD (STUN/NTP/QUIC) و یک VMess (NTP)
+را carried کرد و فقط همان سلول‌ها ارتقا یافتند؛ J-5 (۰/۱۰) و بقیهٔ پروتکل‌ها
+unproven می‌مانند؛ R43-5 فقط با محیط hysteria2/UDP443 واقعی.
 **پذیرش:** `git diff --check`، بازبینی متن، و هم‌خوانی claimها با شاهدها؛
 هیچ رفتار/artifact تغییر نمی‌کند.
 
@@ -4539,8 +4574,9 @@ CI روی `d14da10` سبز شد، تگ annotated روی همان commit بازس
 می‌پذیرد و هر plugin با reason مستقل رد می‌شود. این محدودیت‌ها تصمیم R32/D58
 هستند، نه جاماندگی. XHTTP روی h3/QUIC در این batch باز نمی‌شود و همچنان
 policy-excluded است؛ SS/VMess در R32 فقط TCP بودند، ولی R43-2 (۲۰۲۶-۱۲-۰۶)
-UDP آن‌ها را با همان محدودیت‌های import باز کرد (SS2022 هنوز runtime نشده و
-real-exit همچنان unproven است؛ J-5 ۰/۱۰ معتبر و نمونهٔ R43-1 باطل است).
+UDP آن‌ها را با همان محدودیت‌های import باز کرد (SS2022 هنوز runtime نشده است).
+real-exit فقط روی مسیر SOCKS5 UDP ASSOCIATE در محدودهٔ R43-1b اثبات شد (یک SS AEAD: STUN/NTP/QUIC؛ یک VMess:
+NTP)؛ مسیر TUN تا exit واقعی unproven است؛ J-5 ۰/۱۰ معتبر و نمونهٔ R43-1 باطل است و بقیهٔ پروتکل‌ها unproven‌اند.
 
 **ب) پیاده‌سازی‌شده — وضعیت اجرا و کار باز v1 (به ترتیب):**
 1. **reuse طولانی‌مدت ترنسپورت — انجام شد (۲۰۲۶-۱۱-۲۱):** سلول گیت‌شدهٔ `RL_ACCEPT_LONG_REUSE_TEST=1` در `internal/acceptance/reuse_test.go` یک تانل CONNECT روی WS/TLS (همان سلول اثبات‌شدهٔ R6) را باز می‌کند و سه درخواست keep-alive با بدنهٔ یکتا روی همان تانل می‌فرستد؛ پاسخ هر سه بایت‌به‌بایت برابر echo مبدأ و هر تلاش دقیقاً **۱ درخواست مقصد** (بدون تکرار/replay). **تعریف «طولانی‌مدت» از این پس همین پارامترهای تست است: ۳ درخواست، گسترهٔ زمانی ≥۳۰s و شکاف بی‌کار ≥۱۰s بین دو درخواست.** مشاهده: گسترهٔ ۳۲٫۰s، شکاف بی‌کار ۳۰٫۰s، **۱ اتصال خروجیِ مشتری** که در تمام پنجره زنده ماند و هر سه درخواست از آن رفت (۱ اتصال مقصد، بدون تحویل direct چون نام fixture روی host resolve نمی‌شود، بدون 502/timeout، سرویس پس از شکاف پاسخ‌گو). اولین probe سلامتِ زمان‌بندی‌شده (بررسی tick ۳۰s؛ چرخهٔ بعدی ۱۰ دقیقه) یک اتصال کوتاه‌عمر اضافی به exit ساخت (۰ تماس مقصد) و بسته شد؛ زمانِ آن اندازه‌گیری و به همان tick نسبت داده شد، و شمارش «برای این مشتری» از آن جدا شد و در PASS گزارش می‌شود. **شواهد (درخت کاری این تغییر، والد `ccdb4df`):** `gofmt -l internal/acceptance/reuse_test.go` خالی؛ `go vet ./...` و `go build ./...` exit 0؛ `go test -count=1 ./internal/acceptance/` با گیت خاموش سبز (۱۱۷٫۷s)؛ اجرای گیت‌شده **PASS در ۳۲٫۶۳s** (`RL_ACCEPT_LONG_REUSE_TEST=1 go test -count=1 -v -run TestTransportLongReuse ./internal/acceptance/`). commit محلی این تغییر: `test(acceptance): add gated long-duration transport reuse cell`. **قدم بعدی:** corrupt-state آفلاین زیر systemd که بعداً انجام شد (مورد ۵) و سپس session طولانی hysteria2.

@@ -1,0 +1,35 @@
+# R43-1b cleanup proof (2026-12-06T22:39:13+03:30)
+
+## isolated process (expect none)
+none
+
+## isolated listeners (expect none)
+(empty above = none)
+
+## temp leftovers (expect none)
+none
+
+## live service and listeners
+active
+LISTEN 127.0.0.1:8317 users:(("routelatch",pid=4489,fd=13))
+LISTEN 127.0.0.1:8318 users:(("routelatch",pid=4489,fd=14))
+
+## live pids (same set as before the run, including the live sidecar)
+4458 /usr/bin/routelatch __app-supervisor
+4489 /usr/bin/routelatch run --headless
+4821 /usr/bin/routelatch __app-tray
+349235 /usr/libexec/routelatch/tun-service __tun-service --config /etc/routelatch/tun.json
+424192 /usr/bin/sing-box run -c <redacted live state path> (started 21:05:22, before this run)
+
+## live TUN
+{"state":"on","since":"2026-12-06T21:05:23.307478144+03:30","interface":"rl-tun0","udp_mode":"on-block"}
+
+## post-run read-only re-check (2026-12-06T23:36:07+03:30)
+$ ss -lntup 2>/dev/null | awk 'NR==1 || $5 ~ /:18317$/ || $5 ~ /:18318$/'
+Netid State  Recv-Q Send-Q      Local Address:Port  Peer Address:PortProcess
+$ pgrep -af '[r]43-1b-|[r]43harness'
+no matching process
+$ pgrep -af 'routelatch --data-dir /tmp/opencode/[r]43-1b'
+no matching process
+$ find /tmp/opencode -maxdepth 1 -name 'r43-1b-*' -print
+(no output; exit 0)

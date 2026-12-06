@@ -1,0 +1,29 @@
+# R43-1b exit selection and coverage (aggregate only)
+
+## pool aggregate at selection time
+- records: 166; usable: 159; healthy: 73; unknown: 86; cooling: 7 (statuses vary with live health activity)
+- protocol/transport/security counts:
+        1 hysteria2	raw	tls
+        5 shadowsocks	raw	none
+      149 trojan	ws	tls
+        3 vless	raw	reality
+        1 vless	raw	tls
+        5 vless	ws	tls
+        1 vless	xhttp	tls
+        1 vmess	raw	tls
+- IPv6 records in the copied pool: 0
+
+## selected (labels only; hostnames/ports not recorded)
+- E01-E03 trojan / ws+tls / healthy (three selected records; Trojan picks were deduplicated by server)
+- E04-E06 vless / ws+tls / unknown (three selected records)
+- E07 vless / raw+tls / flow=xtls-rprx-vision (no -udp443) / unknown
+- E08 shadowsocks / raw / aes-256-gcm / healthy
+- E09 shadowsocks / raw / chacha20-poly1305 / unknown
+- E10 vmess / raw+tls / healthy
+
+## not sampled (and why)
+- hysteria2: single record cooling (no non-cooling hysteria2 sample; not warmed or forced)
+- VLESS raw+REALITY: all three records cooling at selection time
+- Shadowsocks 2022-blake3-aes-128-gcm: record cooling at selection time (no non-cooling SS2022 sample)
+- VLESS xhttp: documented capability gap and cooling
+- IPv6: no usable IPv6 record existed (never print an address)

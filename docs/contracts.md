@@ -4005,19 +4005,22 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 `runtime-proven` یعنی همین ترکیب با datagram برگشتی در شاهد موجود اجرا شده؛
 `source-inferred` یعنی فقط سورس/مستند یا بخشی از مسیر شاهد دارد و خود ترکیب
 اجرا نشده؛ `unproven` یعنی هیچ شاهد اجرایی برای آن ترکیب نیست (شامل gapهای
-عمدی). ستون «loopback/local» شاهد J-4/J-6 را از «exit واقعی» جدا می‌کند؛ هیچ
-سلول exit واقعی با شاهد فعلی اثبات نشده است. R43-1 (۲۰۲۶-۱۲-۰۶) با سه نوع
-probe اجرا شد و هیچ exit واقعی عبور UDP نداشت، ولی آن نمونه بعداً به‌عنوان شاهد
-provider-block باطل شد (بیلد آزمون‌شده پاسخ‌های pool را drop می‌کرد)؛ این ماتریس
-هیچ سلول real-exit را ارتقا نمی‌دهد و R43-5 همچنان اجرا نشده است.
+عمدی). ستون «loopback/local» شاهد J-4/J-6 را از «exit واقعی» جدا می‌کند. تا
+R43-1b فقط سلول‌های دقیق Shadowsocks AEAD و VMess با شاهد carried ارتقا
+یافته‌اند. R43-1 (۲۰۲۶-۱۲-۰۶) با سه نوع probe اجرا شد و هیچ exit واقعی عبور
+UDP نداشت، ولی آن نمونه بعداً به‌عنوان شاهد provider-block باطل شد (بیلد
+آزمون‌شده پاسخ‌های pool را drop می‌کرد). R43-1b (همان تاریخ، `v1.23.0`) ۱۰ exit
+را با همان سه probe آزمود: فقط E08 (SS AEAD `raw`/`aes-256-gcm`) هر سه probe
+را carried کرد و E10 (VMess `raw+tls`) NTP را؛ بقیه timeout یا refusal بودند.
+R43-5 همچنان اجرا نشده است.
 
 | protocol | transport | loopback/local | exit واقعی | یادداشت |
 | --- | --- | --- | --- | --- |
-| VLESS (plain/XUDP) | `raw` | runtime-proven | unproven | J-4: IPv4/IPv6، ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6)؛ J-5 فقط `ws+tls` را با ۰/۱۰ آزمود؛ R43-1 یک VLESS `raw+tls` (Vision) را با TCP carried ولی STUN/NTP timeout آزمود (این نمونه بعداً باطل شد) |
+| VLESS (plain/XUDP) | `raw` | runtime-proven | unproven | J-4: IPv4/IPv6، ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6)؛ J-5 فقط `ws+tls` را با ۰/۱۰ آزمود؛ R43-1 یک VLESS `raw+tls` (Vision) را با TCP carried ولی STUN/NTP timeout آزمود (این نمونه بعداً باطل شد)؛ R43-1b `raw+tls` Vision را با TCP carried، STUN/NTP timeout و UDP/443 refusal آزمود |
 | VLESS | `tls` | runtime-proven | unproven | همان matrix، transport جدا |
 | VLESS | `ws` | runtime-proven | unproven | همان matrix، transport جدا |
 | VLESS | `grpc` | runtime-proven | unproven | همان matrix، transport جدا |
-| VLESS | `ws+tls` / `grpc+tls` | unproven | unproven | ترکیب transport+TLS در J-4 جدا اجرا نشد؛ J-5 با `ws+tls` هیچ datagram برنگرداند (timeout مبهم، نه اثبات موفقیت)؛ نمونهٔ R43-1 بعداً باطل شد |
+| VLESS | `ws+tls` / `grpc+tls` | unproven | unproven | ترکیب transport+TLS در J-4 جدا اجرا نشد؛ J-5 با `ws+tls` هیچ datagram برنگرداند (timeout مبهم، نه اثبات موفقیت)؛ نمونهٔ R43-1 بعداً باطل شد؛ R43-1b سه VLESS `ws+tls` را با TCP carried و timeout آزمود |
 | VLESS | `xhttp` | unproven | unproven | gap عمدی/مستند؛ XUDP خالص در سورس استنباط می‌شود ولی محصول XHTTP را باز نمی‌کند |
 | VLESS Vision (بدون flow) | `tls`/443 | unproven | unproven | gap مستند |
 | VLESS Vision | `xtls-rprx-vision-udp443` روی `tls` | runtime-proven | unproven | loopback TLS با flow=`udp443` به مقصد غیر۴۴۳ XUDP را با datagram برگشتی اثبات کرد (پذیرش flow/XUDP)؛ مجوز مقصد ۴۴۳ آزموده نشد |
@@ -4026,16 +4029,16 @@ provider-block باطل شد (بیلد آزمون‌شده پاسخ‌های poo
 | Trojan | `tls` | runtime-proven | unproven | همان matrix، transport جدا |
 | Trojan | `ws` | runtime-proven | unproven | همان matrix، transport جدا |
 | Trojan | `grpc` | runtime-proven | unproven | همان matrix، transport جدا |
-| Trojan | `ws+tls` / `grpc+tls` | unproven | unproven | ترکیب در loopback جدا اجرا نشد؛ J-5 `ws+tls` را روی exit واقعی با ۰ عبور UDP آزمود و TCP carried بود؛ نمونهٔ R43-1 بعداً باطل شد |
+| Trojan | `ws+tls` / `grpc+tls` | unproven | unproven | ترکیب در loopback جدا اجرا نشد؛ J-5 `ws+tls` را روی exit واقعی با ۰ عبور UDP آزمود و TCP carried بود؛ نمونهٔ R43-1 بعداً باطل شد؛ R43-1b سه exit `ws+tls` را با TCP carried و STUN/NTP/QUIC timeout آزمود |
 | Trojan | `xhttp` | unproven | unproven | gap |
-| hysteria2 (sidecar `mixed`→direct) | `mixed` inbound → direct (SOCKS5 UDP) | runtime-proven | unproven | J-6 `TestHysteria2UDPRealSidecarBinary` با باینری pinشدهٔ sing-box 1.14.4 روی loopback؛ عبور از QUIC/hysteria2 server در این آزمون نیست |
-| hysteria2 (سرور QUIC) | QUIC | runtime-proven | unproven | J-4: server/کلاینت hysteria2 محلی روی loopback datagram برگرداند (`r16j-udp-2026-11-27/results/01-exit-matrix.txt`)؛ تنها رکورد deployment در J-5 و R43-1 cooling بود و نمونه نشد |
-| SOCKS5 exit | UDP ASSOCIATE (loopback relay) | runtime-proven | unproven | IPv4/IPv6/domain و payload cap روی loopback؛ relay واقعی deployment در snapshot J-5 و R43-1 نبود |
-| SOCKS5 exit | UDP ASSOCIATE (deployment واقعی) | unproven | unproven | در J-5 و R43-1 هیچ exit نوع SOCKS5 نمونه نشد |
-| Shadowsocks (AEAD) | سوکت UDP جداگانه | runtime-proven | unproven | R43-2: `aes-128-gcm`/`aes-256-gcm`/`chacha20-poly1305`/`xchacha20-poly1305` روی IPv4/IPv6 و ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6) با datagram برگشتی؛ over-cap ۱۴۷۳/۱۴۵۳ در engine drop شد |
+| hysteria2 (sidecar `mixed`→direct) | `mixed` inbound → direct (SOCKS5 UDP) | runtime-proven | unproven | J-6 `TestHysteria2UDPRealSidecarBinary` با باینری pinشدهٔ sing-box 1.14.4 روی loopback؛ عبور از QUIC/hysteria2 server در این آزمون نیست؛ تنها رکورد deployment در J-5، R43-1 و R43-1b cooling بود |
+| hysteria2 (سرور QUIC) | QUIC | runtime-proven | unproven | J-4: server/کلاینت hysteria2 محلی روی loopback datagram برگرداند (`r16j-udp-2026-11-27/results/01-exit-matrix.txt`)؛ تنها رکورد deployment در J-5، R43-1 و R43-1b cooling بود و نمونه نشد |
+| SOCKS5 exit | UDP ASSOCIATE (loopback relay) | runtime-proven | unproven | IPv4/IPv6/domain و payload cap روی loopback؛ relay واقعی deployment در snapshot J-5، R43-1 و R43-1b نبود |
+| SOCKS5 exit | UDP ASSOCIATE (deployment واقعی) | unproven | unproven | در J-5، R43-1 و R43-1b هیچ exit نوع SOCKS5 نمونه نشد |
+| Shadowsocks (AEAD) | سوکت UDP جداگانه | runtime-proven | runtime-proven روی مسیر SOCKS5 UDP (یک exit، `raw`/none، `aes-256-gcm`: STUN/NTP/QUIC H3؛ `chacha20-poly1305` در exit دیگر carried نشد؛ بقیهٔ متدها نمونه نشدند) | R43-2: `aes-128-gcm`/`aes-256-gcm`/`chacha20-poly1305`/`xchacha20-poly1305` روی IPv4/IPv6 و ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6) با datagram برگشتی؛ over-cap ۱۴۷۳/۱۴۵۳ در engine drop شد. R43-1b: E08 سه probe را carried کرد؛ E09 (`chacha20-poly1305`) timeout شد |
 | Shadowsocks (SS2022) | سوکت UDP جداگانه | source-inferred | unproven | همان مسیر AEAD؛ key/طول در import بررسی می‌شود ولی روش SS2022 در R43-2 runtime آزموده نشد |
-| VMess | فرمان UDP با mux.cool/XUDP (مقصد غیر53/443) | runtime-proven | unproven | R43-2: `auto`/`aes-128-gcm`/`chacha20-poly1305` روی IPv4/IPv6 و همان payloadها؛ mux عمومی فعال نمی‌شود |
-| VMess | فرمان UDP ساده (مقصد 53/443) | source-inferred | unproven | انتخاب این فرمان در سورس pin‌شده دیده شده، ولی مقصد ممتاز 53/443 در loopback bind نشد و اجرا نشد |
+| VMess | فرمان UDP با mux.cool/XUDP (مقصد غیر53/443) | runtime-proven | runtime-proven روی مسیر SOCKS5 UDP (یک exit، `raw+tls`، فقط NTP/123؛ STUN/QUIC timeout) | R43-2: `auto`/`aes-128-gcm`/`chacha20-poly1305` روی IPv4/IPv6 و همان payloadها؛ mux عمومی فعال نمی‌شود. R43-1b: E10 فقط NTP را carried کرد |
+| VMess | فرمان UDP ساده (مقصد 53/443) | source-inferred | unproven | انتخاب این فرمان در سورس pin‌شده دیده شده، ولی مقصد ممتاز 53/443 در loopback bind نشد؛ 443 روی exit واقعی (E10 QUIC) timeout داد و 53 نمونه نشد |
 | HTTP CONNECT | — | — | — | HTTP UDP ندارد؛ مسیر TCP/A12 جداست |
 
 **جای دقیق شاهدها:** سلول‌های loopback برای transportهای VLESS/Trojan و Vision آزمون‌های R16-J-4 در
@@ -4055,14 +4058,17 @@ provider-block باطل شد (بیلد آزمون‌شده پاسخ‌های poo
   UDP خاموش معمولاً timeout/ICMP مبهم می‌دهد؛ در `on-block` این حالت
   `blocked_pool`/drop است و entry کش نمی‌سازد و در `on-fallback` direct می‌شود.
   فقط refusal صریح protocol/feature طبق قاعدهٔ tracked error
-  `blocked_capability` + cache می‌سازد. سلول‌های real-exit همچنان unproven‌اند و
-  موفقیت TCP شاهد UDP نیست؛ J-5 (۰/۱۰، پیش از `6c03aad`) تنها نمونهٔ منفی معتبر
-  است. نمونهٔ R43-1 شاهد provider-block نیست: بیلد v1.21.2 شامل `6c03aad` بود و
+  `blocked_capability` + cache می‌سازد. موفقیت TCP شاهد UDP نیست. `R43-1b` روی
+  **مسیر SOCKS5 UDP ASSOCIATE** فقط
+  سلول‌های exact SS AEAD (STUN/NTP/QUIC) و VMess (NTP) را ارتقا داد؛ **مسیر TUN
+  تا exit واقعی ارتقا نیافت** و بقیهٔ
+  سلول‌های real-exit همچنان unproven‌اند. J-5 (۰/۱۰، پیش از `6c03aad`) تنها
+  نمونهٔ منفی معتبر است. نمونهٔ R43-1 شاهد provider-block نیست: بیلد v1.21.2 شامل `6c03aad` بود و
   reader پاسخ pool در frontend شروع نمی‌شد، پس پاسخ‌های pool پیش از رسیدن به
   کلاینت drop می‌شدند؛ این نقص relay در همین batch اصلاح شد.
 - **IPv6 در exit واقعی:** فقط loopback IPv6 (J-4) شاهد دارد؛ IPv6 از exit واقعی
-  در J-5 و R43-1 نمونه نشد (R43-1 هیچ رکورد usable با آدرس IPv6 نداشت) و در ستون
-  exit واقعی unproven می‌ماند.
+  در J-5، R43-1 و R43-1b نمونه نشد (هیچ‌کدام رکورد usable با آدرس IPv6 نداشتند)
+  و در ستون exit واقعی unproven می‌ماند.
 
 - **دامنهٔ «حداکثری»:** پروتکل‌های pool که مسیر UDP دارند — VLESS، Trojan،
   SOCKS5، Hysteria2، Shadowsocks (AEAD) و VMess — و stream transportهای
@@ -4071,7 +4077,10 @@ provider-block باطل شد (بیلد آزمون‌شده پاسخ‌های poo
   خارج از پشتیبانی است. در همین matrix فقط هر transport به‌تنهایی روی loopback
   آزموده شد و ترکیب `ws`/`grpc` با TLS جداگانه اجرا نشد؛ J-5 `ws+tls` را روی
   exitهای واقعی آزمود و هیچ datagram برنگشت، پس real-exit `ws+tls` اثبات‌نشده
-  می‌ماند. هر ترکیبی که
+  می‌ماند؛ R43-1b سه Trojan و سه VLESS `ws+tls` را با timeout آزمود. تنها
+  real-exit carriedهای R43-1b SS AEAD `raw`/`aes-256-gcm` (STUN/NTP/QUIC) و
+  VMess `raw+tls` (NTP) هستند و به `ws+tls` یا بقیهٔ پروتکل‌ها تعمیم نمی‌یابند.
+  هر ترکیبی که
   server/transport UDP را حمل نکند یک **capability gap مستند** است: در
   `on-fallback` برای flow تأییدشده direct fallback با `udp_direct_fallback` و در
   `on-block` drop + counter `blocked_capability`؛ اگر خود direct/transport هم
@@ -4119,9 +4128,30 @@ provider-block باطل شد (بیلد آزمون‌شده پاسخ‌های poo
   در frontend را برای مسیر pool شروع نمی‌کرد؛ پس پاسخ‌های pool پیش از کلاینت
   drop می‌شدند و timeoutها را نمی‌توان به provider/exit نسبت داد. نقص relay در
   R43-2 اصلاح شد. در مقابل، J-5 (۲۰۲۶-۱۱-۳۰، پیش از `6c03aad`) به‌عنوان نمونهٔ
-  منفی جدا معتبر می‌ماند. عبور UDP از exit واقعی همچنان unproven است و هیچ سلول
-  real-exit ارتقا نمی‌یابد. جزئیات: `spike/tun/R43-1-REAL-POOL.md` و
+  منفی جدا معتبر می‌ماند. جزئیات: `spike/tun/R43-1-REAL-POOL.md` و
   `spike/tun/evidence/r43-1-2026-12-06/`.
+  **R43-1b (۲۰۲۶-۱۲-۰۶، بیلد منتشرشدهٔ `v1.23.0`، commit `47df063`):** با
+  همان مجوز/سقف (≤۱۰ exit، ≤۳ probe attempt، ۲s، هم‌زمانی ≤۲، یک TCP و کنترل
+  same-datagram direct) روی کپی read-only pool و **مسیر SOCKS5 UDP ASSOCIATE**
+  (`tun_enabled=false`) اجرا شد. ۱۰ exit: ۳ Trojan
+  `ws+tls`، ۳ VLESS `ws+tls`، ۱ VLESS `raw+tls` Vision، ۲ SS AEAD `raw`
+  (`aes-256-gcm`/`chacha20-poly1305`) و ۱ VMess `raw+tls`؛ همه IPv4. TCP control
+  ۱۰/۱۰ (فقط SOCKS5 CONNECT reply؛ remote reachability مستقل اثبات نشد). STUN فقط E08 (SS AEAD) carried (۳۰۵ms)؛ NTP در E08 (۲۷۶ms) و E10
+  (VMess، ۱۹۵۳ms) carried؛ QUIC فقط E08 carried (۳۳۶ms، ۹ datagram؛ بقیه ۸
+  datagram و timeout/refusal). E07 (Vision بدون `-udp443`) فقط UDP/443 را با
+  `blocked_capability` (delta ۸) رد کرد؛ بقیه timeout مبهم و بدون شمارندهٔ
+  pool/payload/fallback؛ NTP E07 به ۵۰۴۵ms رسید (deadline پیش از resolve نام
+  شروع شد و کار پیش از send، بدون زمان‌گیری جدا، آن را مصرف کرد) و خارج از deadline مجاز ثبت شد. کنترل direct همان TCP/STUN/NTP را carried کرد و QUIC
+  direct روی این host timeout شد (۸ datagram)، پس carried شدن QUIC از E08 مسیر
+  exit را نشان می‌دهد نه direct. هیچ عیب مسیر محصول دیده نشد؛ تفاوت E08/E09
+  (SS با متد و سرور متفاوت) با فیلتر سمت exit/provider سازگار است، ولی چون
+  متدها هم متفاوت‌اند عامل متد‌محور با این نمونه منتفی نیست. **اثبات‌شده (فقط همین
+  محدوده، مسیر SOCKS5 UDP):** عبور UDP از یک exit واقعی SS AEAD (`raw`/`aes-256-gcm`:
+  STUN/NTP/QUIC) و NTP از یک exit واقعی VMess (`raw+tls`). **اثبات‌نشده:**
+  مسیر TUN تا exit واقعی، Trojan/VLESS، SS2022، hysteria2 (cooling)، SOCKS5، REALITY (cooling)، XHTTP،
+  IPv6 (بدون رکورد usable)، VMess STUN/QUIC و فرمان سادهٔ 53/443. جزئیات/ایزوله/
+  پاک‌سازی: `spike/tun/R43-1b-REAL-POOL-2026-12-06.md` و
+  `spike/tun/evidence/r43-1b-2026-12-06/`.
 
 ### ۱۱.۶ sniff، QUIC و تأخیر ۲۰۰ms
 
@@ -4237,7 +4267,7 @@ association) در J-6
 | 10 | D13: تغییر mode/rule/pin/`udp_mode` flowهای متعارض UDP را می‌بندد؛ fallback flow با reason پین است؛ بستن association؛ `CloseReport`؛ `flushed_flows` در status دیده می‌شود؛ FRAG!=0 drop؛ چند مقصد از یک source → flow جدا |
 | 11 | D21: canary مقصد در log/state/backup/tray/helper دیده نمی‌شود؛ جدول flow/capability persist نمی‌شود؛ caps/expiry |
 | 12 | abuse محلی: datagram از source دیگر رد می‌شود؛ association به peer bind است؛ سقف association/flow |
-| 13 | نمونهٔ واقعی pool: ≤۱۰ exit، ≤۳ datagram ساختگی، بدون مقصد خصوصی/credential/link در evidence؛ نتیجهٔ per-protocol؛ فقط `on-*`. **وضعیت J-5 (۲۰۲۶-۱۱-۳۰):** با ۱۰ exit (۸ Trojan و ۲ VLESS، همه `ws+tls`) و ۳۰ datagram، **۰ carried**؛ همه timeout مبهم بدون شمارنده/`udp_blocked` و بدون entry capability. کنترل direct در targeted عبور کرد (۹۶٫۴ms، `udp_unapproved_direct`). hysteria2 (تنها رکورد cooling)، SOCKS5 (در snapshot نبود)، raw (فقط unsupported/cooling)، xhttp، IPv6 و UDP-443 واقعی نمونه نشدند. شاهد: `spike/tun/R16-J-5-REAL-POOL.md` و `spike/tun/evidence/r16j5-2026-11-30/`. **R43-1 (۲۰۲۶-۱۲-۰۶؛ اصلاح محدود D42):** ۱۰ exit (۷ Trojan `ws+tls`، ۲ VLESS `ws+tls`، ۱ VLESS `raw+tls` Vision)؛ TCP ۱۰/۱۰ carried؛ STUN/NTP ۰/۱۰ (timeout مبهم بدون شمارنده)؛ QUIC ۰/۱۰ (۹ timeout و ۱ refusal با `blocked_capability` برای gap مستند Vision/443)؛ کنترل direct STUN/NTP carried؛ سقف این نمونه پس از اجرا به «۳ probe attempt/exit» اصلاح شد (E09: ۸ datagram در یک handshake؛ بقیه ثبت نشد) و قانون «≤۳ datagram» همین ردیف بدون تغییر ماند؛ hysteria2 غیر-cooling/SOCKS5/IPv6/UDP-443 واقعی نمونه نشدند. **اصلاح ۲۰۲۶-۱۲-۰۶:** این نمونه شاهد provider-block نیست؛ بیلد v1.21.2 شامل `6c03aad` بود و reader پاسخ pool در frontend شروع نمی‌شد، پس پاسخ‌ها پیش از کلاینت drop می‌شدند؛ J-5 (پیش از `6c03aad`) جدا معتبر می‌ماند و real-exit همچنان unproven است. شاهد: `spike/tun/R43-1-REAL-POOL.md` و `spike/tun/evidence/r43-1-2026-12-06/` |
+| 13 | نمونهٔ واقعی pool: ≤۱۰ exit، ≤۳ datagram ساختگی، بدون مقصد خصوصی/credential/link در evidence؛ نتیجهٔ per-protocol؛ فقط `on-*`. **وضعیت J-5 (۲۰۲۶-۱۱-۳۰):** با ۱۰ exit (۸ Trojan و ۲ VLESS، همه `ws+tls`) و ۳۰ datagram، **۰ carried**؛ همه timeout مبهم بدون شمارنده/`udp_blocked` و بدون entry capability. کنترل direct در targeted عبور کرد (۹۶٫۴ms، `udp_unapproved_direct`). hysteria2 (تنها رکورد cooling)، SOCKS5 (در snapshot نبود)، raw (فقط unsupported/cooling)، xhttp، IPv6 و UDP-443 واقعی نمونه نشدند. شاهد: `spike/tun/R16-J-5-REAL-POOL.md` و `spike/tun/evidence/r16j5-2026-11-30/`. **R43-1 (۲۰۲۶-۱۲-۰۶؛ اصلاح محدود D42):** ۱۰ exit (۷ Trojan `ws+tls`، ۲ VLESS `ws+tls`، ۱ VLESS `raw+tls` Vision)؛ TCP ۱۰/۱۰ carried؛ STUN/NTP ۰/۱۰ (timeout مبهم بدون شمارنده)؛ QUIC ۰/۱۰ (۹ timeout و ۱ refusal با `blocked_capability` برای gap مستند Vision/443)؛ کنترل direct STUN/NTP carried؛ سقف این نمونه پس از اجرا به «۳ probe attempt/exit» اصلاح شد (E09: ۸ datagram در یک handshake؛ بقیه ثبت نشد) و قانون «≤۳ datagram» همین ردیف بدون تغییر ماند؛ hysteria2 غیر-cooling/SOCKS5/IPv6/UDP-443 واقعی نمونه نشدند. **اصلاح ۲۰۲۶-۱۲-۰۶:** این نمونه شاهد provider-block نیست؛ بیلد v1.21.2 شامل `6c03aad` بود و reader پاسخ pool در frontend شروع نمی‌شد، پس پاسخ‌ها پیش از کلاینت drop می‌شدند؛ J-5 (پیش از `6c03aad`) جدا معتبر می‌ماند. **R43-1b (۲۰۲۶-۱۲-۰۶، `v1.23.0`):** ۱۰ exit روی **مسیر SOCKS5 UDP ASSOCIATE** (`tun_enabled=false`)؛ TCP control ۱۰/۱۰ (فقط SOCKS5 CONNECT reply؛ remote reachability مستقل اثبات نشد)؛ STUN/NTP/QUIC فقط روی E08 (SS AEAD `raw`/`aes-256-gcm`) carried و NTP روی E10 (VMess `raw+tls`)؛ E07 Vision/443 با `blocked_capability` رد شد؛ بقیه timeout مبهم. کنترل direct STUN/NTP را carried کرد و QUIC direct timeout شد؛ **مسیر TUN تا exit واقعی** و بقیهٔ پروتکل‌ها/IPv6/hysteria2/SOCKS5/SS2022 همچنان unproven‌اند. **اصلاحیهٔ سقف R43-1b:** سقف این نمونه «۳ probe attempt/exit» بود (نه ۳ datagram در کل)؛ هر QUIC handshake ۸ datagram و E08 ۹ datagram فرستاد (تعدادها ثبت شدند)؛ قانون اصلی «≤۳ datagram» برای نمونه‌های آینده بدون تغییر می‌ماند. **انحراف deadline:** E07 NTP ۵۰۴۵٫۵ms شد، چون deadline ۲s پیش از resolve نام شروع می‌شد و کار پیش از send (resolve، بدون زمان‌گیری جدا) آن را مصرف کرد؛ این نتیجه خارج از deadline مجاز و ambiguous (بدون reply) ثبت شد. شاهد: `spike/tun/R43-1-REAL-POOL.md`، `spike/tun/R43-1b-REAL-POOL-2026-12-06.md` و `spike/tun/evidence/r43-1b-2026-12-06/` |
 | 14 | status/CLI: `config set udp_mode off\|on-block\|on-fallback` زنده (rule swap اتمیک، flush bounded)؛ `status`/`tun status` با `udp_mode`/`tun.udp`/`udp_desired`/`udp_state`/`udp_applied_route`/`udp_counters`؛ warningهای `udp_direct`/`udp_direct_fallback`/`udp_direct_engine_down`/`udp_blocked`/`tun_udp_blocked`/`tun_udp_mode_mismatch`/`udp_mode_invalid`/`udp_mode_migrated`/`udp_direct_unexpected`/`udp_unapproved_direct`/`udp_ech_ip_only` با پنجرهٔ ۶۰ثانیه‌ای؛ drop در `on-block` و engine-down/mismatch دیده شوند، نه فقط شمارنده؛ helper/engine version skew → blocked صادق؛ صفر مقصد |
 | 15 | soak: flood/many-port/حافظه/idle expiry/`udp_mode` switch/restart؛ TUN یک peer با many-flow تا سقف (۱۰۲۴ flow/queue ۶۴/idle ۱۲۰s و شمارش `dropped_caps`)؛ بدون leak/loop/orphan |
 | 16 | docs: ECH، direct غیرتأییدشده، سه mode، سقف ۱۴۷۲/۱۴۵۲B، per-exit، fail-open، host-wide و استثنای XUDP صریح |

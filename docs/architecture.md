@@ -410,8 +410,12 @@ v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، 
 اصلاح شد و R43-2 UDP Shadowsocks (سوکت UDP جداگانه) و VMess (فرمان UDP روی
 stream؛ XUDP برای غیر53/443) را روی loopback IPv4/IPv6 برای مقصد غیر53/443
 اثبات کرد؛ محدودیت‌های
-TCP import عیناً برقرارند و هیچ سلول real-exit ارتقا نیافت**؛ `v1.5.0` (minor) و patch
-`v1.5.1` منتشر شدند. **D45 (۲۰۲۶-۱۱-۳۰):** سطح کنترل کامل UDP هم
+TCP import عیناً برقرارند و هیچ سلول real-exit در R43-2 ارتقا نیافت**؛ `v1.5.0` (minor) و patch
+`v1.5.1` منتشر شدند. **یادداشت
+وضعیت ۲۰۲۶-۱۲-۰۶:** R43-1b روی **مسیر SOCKS5 UDP ASSOCIATE** فقط یک SS AEAD
+(`raw`/`aes-256-gcm`: STUN/NTP/QUIC) و NTP یک VMess (`raw+tls`) را carried کرد؛
+**مسیر TUN تا exit واقعی** و بقیهٔ پروتکل‌ها/transportها، IPv6، SS2022،
+hysteria2 و SOCKS5-exit همچنان unproven‌اند. **D45 (۲۰۲۶-۱۱-۳۰):** سطح کنترل کامل UDP هم
 اضافه شد (`routelatch udp status`، `routelatch udp mode <m>`، زیرمنوی `UDP` در
 tray و دو ورودی منوی تعاملی). این سه سطح محدود به همان opهای `udp.status` /
 `udp.mode` هستند و `udp mode` همان `applyUDPModeSetting` را صدا می‌زند که

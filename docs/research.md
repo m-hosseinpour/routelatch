@@ -403,9 +403,13 @@ R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
   VMess برای 53/443 فقط source-inferred است (مقصد ممتاز bind نشد). SS2022 در این
   اجرا نبود و source-inferred می‌ماند. `TestSSVMessUDPThroughPinnedCore` هم
   مسیر محصول (SOCKS/engine) را با SS/VMess، health/ranking/rerank بدون تغییر و
-  canary D21 PASS کرد. هیچ exit عمومی در این task استفاده نشد؛ real-exit همچنان
-  unproven است (J-5 ۰/۱۰ معتبر و پیش از `6c03aad`؛ نمونهٔ R43-1 به‌دلیل drop
-  پاسخ‌های pool باطل شد).
+  canary D21 PASS کرد. هیچ exit عمومی در این task استفاده نشد. **یادداشت وضعیت
+  ۲۰۲۶-۱۲-۰۶:** R43-1b با `v1.23.0` روی **مسیر SOCKS5 UDP ASSOCIATE** فقط یک
+  exit SS AEAD (`raw`/`aes-256-gcm`: STUN/NTP/QUIC) و NTP یک exit VMess
+  (`raw+tls`) را carried کرد؛ **مسیر TUN تا exit واقعی** و بقیهٔ پروتکل‌ها/
+  transportها، IPv6، SS2022، hysteria2 و SOCKS5-exit همچنان unproven‌اند (J-5
+  ۰/۱۰ معتبر و پیش از `6c03aad`؛ نمونهٔ R43-1 به‌دلیل drop پاسخ‌های pool باطل
+  شد).
 
 ## شواهد پوشش UDP/QUIC در مرورگر و transportها (۲۰۲۶-۱۲-۰۴، R43)
 
@@ -632,8 +636,9 @@ NAT و full-cone) با این شواهد قابل‌اثبات نیست و به 
   برای پوشش فقط-Firefox توجیه ندارد.
 - **TUN:** TUN موجود (D29) تنها مسیر ضبط سیستم‌wide برای همهٔ برنامه‌ها و
   TCP/UDP است، ولی این پوشش فقط مسیر capture را می‌گوید: حمل UDP تا یک
-  خروجی واقعی اثبات‌نشده است (J-5: 0/10 معتبر؛ نمونهٔ R43-1 به‌دلیل drop
-  پاسخ‌های pool باطل شد؛ محدودیت‌های مستند). یک listener
+  خروجی واقعی از مسیر TUN اثبات‌نشده است (J-5: 0/10 معتبر؛ نمونهٔ R43-1 به‌دلیل
+  drop پاسخ‌های pool باطل شد؛ R43-1b روی **مسیر SOCKS5** بود، نه TUN؛ شاهد
+  مثبت محدود SOCKS5 در بالا). یک listener
   MASQUE فقط Firefox را (آن هم با extension و trust دستی) پوشش می‌دهد و
   معیار D42 «پوشش حداکثری» را برآورده نمی‌کند.
 

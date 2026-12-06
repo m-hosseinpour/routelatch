@@ -1,0 +1,36 @@
+# R43-1b environment snapshot: after cleanup (2026-12-06T22:37:26+03:30)
+## live unit
+active
+## live pids
+4458 /usr/bin/routelatch __app-supervisor
+4489 /usr/bin/routelatch run --headless
+4821 /usr/bin/routelatch __app-tray
+349235 /usr/libexec/routelatch/tun-service __tun-service --config /etc/routelatch/tun.json
+424192 /usr/bin/sing-box run -c <redacted>
+## loopback listeners 8317/8318
+LISTEN 127.0.0.1:8317 users:(("routelatch",pid=4489,fd=13))
+LISTEN 127.0.0.1:8318 users:(("routelatch",pid=4489,fd=14))
+## 18317/18318 listeners (expect none)
+## route table hash
+1ce9eb9d3498643239bb1000bdae483d0bc5f3702e6418a46044f4df3650521b  -
+## ip rule hash
+36e202572dceeaf54c0cabb05b694c4543fd1ed94836c2f42edcdd96ffb75303  -
+## resolv.conf
+mtime=2026-09-26 10:33:42.168182994 +0330 size=39
+ebdf560272a77357195c39e98340b77e18c8a8ce2025ee950e9e0c7b01467ab8
+## proxy env hash
+ed8ef8ca84076650ddc1e49da1b51052e623744697bff04766e60996e2a56f4a  -
+## live state mtimes (live instance writes these itself)
+2026-12-06 22:36:29.806910523 +0330 243414 ~/.local/state/routelatch/state.json
+2026-12-06 22:36:29.804287078 +0330 243584 ~/.local/state/routelatch/state.json.bak
+2026-12-06 10:19:58.352000278 +0330 0 ~/.local/state/routelatch/run/control.sock
+## live status core
+{"mode":"targeted","listeners":{"http":"127.0.0.1:8317","socks":"127.0.0.1:8318"},"proofs":{"accepted":18,"confirmed":0}}
+## live tun
+{"desired":true,"dns":"direct","helper":"installed","interface":"rl-tun0","ipv6":true,"since":"2026-12-06T21:05:23.307478144+03:30","state":"on","udp":"proxied","udp_applied_route":"proxied","udp_desired":"proxied","udp_last":{"route":"proxied","since":"2026-12-06T06:49:58.979621087Z","switches":0},"udp_mode":"on-block","udp_state":"applied"}
+## live udp counters
+{"blocked_capability":0,"blocked_direct_rejected":4,"blocked_engine_down":0,"blocked_frag":0,"blocked_payload":0,"blocked_pool":0,"dropped_caps":0,"flushed_flows":0,"policy_fallbacks":0}
+## managed proxy env files (mtime only; all predate this run's start 22:31 if untouched)
+2026-12-06 21:05:26.646506115 +0330 ~/.zshrc
+2026-12-06 21:05:26.648673338 +0330 ~/.bashrc
+2026-12-06 21:05:26.649505905 +0330 ~/.profile

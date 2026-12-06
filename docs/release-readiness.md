@@ -178,7 +178,11 @@ starts for the pool path too, with the shared-direct path still served by
 it. Because the v1.21.2 build used for the 2026-12-06 R43-1 sample contained
 that defect, the sample's 0/10 STUN/NTP/QUIC result is no longer evidence that
 providers block UDP; the earlier J-5 0/10 sample predates the defect and remains
-separately valid. Real-exit UDP carriage is still unproven.
+separately valid. The later R43-1b sample on `v1.23.0` carried STUN, NTP and a
+real QUIC H3 handshake through one Shadowsocks AEAD (`raw`, `aes-256-gcm`) exit
+over the SOCKS5 UDP path, and NTP through one VMess (`raw+tls`) exit. TUN-path
+real UDP, the other sampled or unsampled protocols and transports, IPv6, SS2022,
+hysteria2 and SOCKS5 exits remain unproven.
 
 - **Scope:** `internal/engine` (`udp.go` gap removal and tests),
   `internal/frontend` (reply reader and tests),
