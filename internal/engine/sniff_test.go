@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -23,10 +24,12 @@ const testDCID = "rltest01"
 type helloOptions struct {
 	sni       string
 	ech       bool
+	esni      bool
+	padding   int
 	sessionID []byte
 }
 
-func buildClientHello(t *testing.T, opts helloOptions) []byte {
+func buildClientHello(t testing.TB, opts helloOptions) []byte {
 	t.Helper()
 	body := []byte{0x03, 0x03}
 	random := make([]byte, 32)
@@ -45,7 +48,7 @@ func buildClientHello(t *testing.T, opts helloOptions) []byte {
 	body = append(body, 0x01, 0x00) // compression: null
 
 	var extensions []byte
-	if opts.sni != "" || opts.ech {
+	if opts.sni != "" || opts.ech || opts.esni {
 		name := opts.sni
 		if name == "" {
 			name = "cover.invalid"
@@ -64,6 +67,22 @@ func buildClientHello(t *testing.T, opts helloOptions) []byte {
 		ech := []byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07}
 		extensions = append(extensions, 0xfe, 0x0d, byte(len(ech)>>8), byte(len(ech)))
 		extensions = append(extensions, ech...)
+	}
+	if opts.esni {
+		// Legacy ESNI/ECH extension: the old code only knew 0xfe0d, so this
+		// cover SNI would have been accepted as the policy identity.
+		esni := []byte{0x10, 0x11, 0x12, 0x13}
+		extensions = append(extensions, 0xff, 0xce, byte(len(esni)>>8), byte(len(esni)))
+		extensions = append(extensions, esni...)
+	}
+	if opts.padding > 0 {
+		// TLS padding extension (RFC 7685), used here to make a PQ-sized
+		// ClientHello without inventing a private format.
+		if opts.padding > 0xffff {
+			t.Fatalf("padding %d does not fit a TLS extension", opts.padding)
+		}
+		extensions = append(extensions, 0x00, 0x15, byte(opts.padding>>8), byte(opts.padding))
+		extensions = append(extensions, make([]byte, opts.padding)...)
 	}
 	body = append(body, byte(len(extensions)>>8), byte(len(extensions)))
 	body = append(body, extensions...)
@@ -92,7 +111,7 @@ func appendQUICVarint(dst []byte, v int) []byte {
 
 // buildInitialPacket returns one datagram holding one Initial packet with a
 // single CRYPTO frame at offset. pad adds PADDING frames inside the packet.
-func buildInitialPacket(t *testing.T, version uint32, offset int, crypto []byte, pad int) []byte {
+func buildInitialPacket(t testing.TB, version uint32, offset int, crypto []byte, pad int) []byte {
 	t.Helper()
 	spec, ok := quicVersions[version]
 	if !ok {
@@ -156,7 +175,7 @@ func buildInitialPacket(t *testing.T, version uint32, offset int, crypto []byte,
 
 // splitInitials splits the CRYPTO stream into datagrams of at most chunk bytes
 // of CRYPTO data each, preserving offsets (the split-Initial case).
-func splitInitials(t *testing.T, version uint32, stream []byte, parts int) [][]byte {
+func splitInitials(t testing.TB, version uint32, stream []byte, parts int) [][]byte {
 	t.Helper()
 	if parts < 1 || parts > len(stream) {
 		t.Fatalf("bad split %d for %d bytes", parts, len(stream))
@@ -171,6 +190,47 @@ func splitInitials(t *testing.T, version uint32, stream []byte, parts int) [][]b
 		datagrams = append(datagrams, buildInitialPacket(t, version, offset, stream[offset:end], 32))
 	}
 	return datagrams
+}
+
+// buildLongPacket returns one long-header packet of the given version/type with
+// a Length field and an opaque body. It is enough to exercise coalescing and
+// skipping; it is not decryptable and is never expected to be Initial.
+func buildLongPacket(t testing.TB, version uint32, typeBits byte, payload []byte) []byte {
+	t.Helper()
+	var versionBytes [4]byte
+	binary.BigEndian.PutUint32(versionBytes[:], version)
+	p := []byte{0xc0 | typeBits<<4}
+	p = append(p, versionBytes[:]...)
+	p = append(p, byte(len(testDCID)))
+	p = append(p, []byte(testDCID)...)
+	p = append(p, 0x00) // SCID length
+	p = appendQUICVarint(p, len(payload))
+	return append(p, payload...)
+}
+
+// buildRetryPacket returns a long-header Retry without a Length field (the
+// integrity tag is opaque to the parser).
+func buildRetryPacket(t testing.TB, version uint32, typeBits byte) []byte {
+	t.Helper()
+	var versionBytes [4]byte
+	binary.BigEndian.PutUint32(versionBytes[:], version)
+	p := []byte{0xc0 | typeBits<<4}
+	p = append(p, versionBytes[:]...)
+	p = append(p, byte(len(testDCID)))
+	p = append(p, []byte(testDCID)...)
+	p = append(p, 0x00) // SCID length
+	p = append(p, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+	return append(p, make([]byte, 16)...) // Retry Integrity Tag
+}
+
+// buildZeroRTT returns a skippable 0-RTT packet body for the given version.
+func buildZeroRTT(t testing.TB, version uint32) []byte {
+	t.Helper()
+	spec, ok := quicVersions[version]
+	if !ok {
+		t.Fatalf("no version spec for %#x", version)
+	}
+	return buildLongPacket(t, version, spec.zeroRTTType, make([]byte, 8))
 }
 
 func sniffAll(t *testing.T, sniffer *QUICSniffer, datagrams [][]byte) SniffResult {
@@ -268,18 +328,28 @@ func TestQUICSnifferOutOfOrderCrypto(t *testing.T) {
 }
 
 func TestQUICSnifferECHIsIPOnly(t *testing.T) {
-	stream := buildClientHello(t, helloOptions{sni: "cover.example", ech: true})
-	dg := buildInitialPacket(t, 0x1, 0, stream, 64)
+	for _, tc := range []struct {
+		name string
+		opts helloOptions
+	}{
+		{"ech_0xfe0d", helloOptions{sni: "cover.example", ech: true}},
+		{"legacy_esni_0xffce", helloOptions{sni: "cover.example", esni: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := buildClientHello(t, tc.opts)
+			dg := buildInitialPacket(t, 0x1, 0, stream, 64)
 
-	got := sniffAll(t, NewQUICSniffer(), [][]byte{dg})
-	if !got.Done || got.Domain != "" {
-		t.Fatalf("sniff = %+v, want a decided IP-only identity for ECH", got)
-	}
-	// The pinned core returns the cover SNI because it never reads ECH. That
-	// would be a policy identity substitution, which is exactly what this
-	// guard prevents.
-	if domain, err := coreDomain(dg); err != nil || domain != "cover.example" {
-		t.Fatalf("core sniffer = %q, %v; the ECH fixture did not exercise the guard", domain, err)
+			got := sniffAll(t, NewQUICSniffer(), [][]byte{dg})
+			if !got.Done || got.Domain != "" {
+				t.Fatalf("sniff = %+v, want a decided IP-only identity", got)
+			}
+			// The pinned core returns the cover SNI because it never reads ECH.
+			// That would be a policy identity substitution, which is exactly
+			// what this guard prevents.
+			if domain, err := coreDomain(dg); err != nil || domain != "cover.example" {
+				t.Fatalf("core sniffer = %q, %v; the fixture did not exercise the guard", domain, err)
+			}
+		})
 	}
 }
 
@@ -348,6 +418,60 @@ func TestQUICSnifferRejectsNonIdentities(t *testing.T) {
 				return [][]byte{dg[:len(dg)-10]}
 			},
 		},
+		{
+			name: "empty datagram",
+			build: func(t *testing.T) [][]byte {
+				return [][]byte{{}}
+			},
+		},
+		{
+			name: "zero filled datagram",
+			build: func(t *testing.T) [][]byte {
+				return [][]byte{make([]byte, 1200)}
+			},
+		},
+		{
+			name: "all ones datagram",
+			build: func(t *testing.T) [][]byte {
+				return [][]byte{bytes.Repeat([]byte{0xff}, 1200)}
+			},
+		},
+		{
+			name: "long header without fixed bit",
+			build: func(t *testing.T) [][]byte {
+				return [][]byte{{0x80, 0x00, 0x00, 0x00, 0x01, 0x08, 'r', 'l', 't', 'e', 's', 't', '0', '1'}}
+			},
+		},
+		{
+			name: "zero dcid length",
+			build: func(t *testing.T) [][]byte {
+				return [][]byte{{0xc0, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00}}
+			},
+		},
+		{
+			name: "token length overflow",
+			build: func(t *testing.T) [][]byte {
+				p := []byte{0xc0, 0x00, 0x00, 0x00, 0x01, 0x08}
+				p = append(p, []byte(testDCID)...)
+				p = append(p, 0x00, 0x7f, 0xff) // 16383-byte token, no token bytes
+				return [][]byte{p}
+			},
+		},
+		{
+			name: "packet length overflow",
+			build: func(t *testing.T) [][]byte {
+				p := []byte{0xc0, 0x00, 0x00, 0x00, 0x01, 0x08}
+				p = append(p, []byte(testDCID)...)
+				p = append(p, 0x00, 0x00, 0x7f, 0xff) // zero token, huge Length
+				return [][]byte{p}
+			},
+		},
+		{
+			name: "crypto beyond byte budget",
+			build: func(t *testing.T) [][]byte {
+				return [][]byte{buildInitialPacket(t, 0x1, UDPSniffMaxBytes-100, make([]byte, 200), 16)}
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -360,25 +484,234 @@ func TestQUICSnifferRejectsNonIdentities(t *testing.T) {
 }
 
 func TestQUICSnifferCoalescedZeroRTT(t *testing.T) {
-	stream := buildClientHello(t, helloOptions{sni: "coalesced.example"})
-	datagrams := splitInitials(t, 0x1, stream, 2)
-	// A coalesced long-header 0-RTT packet after the first Initial half. Only
-	// its Length field has to be skippable; the CRYPTO data arrives in the
-	// second datagram.
-	zeroRTT := []byte{0xd0 | 0x01}
-	zeroRTT = append(zeroRTT, 0x00, 0x00, 0x00, 0x01) // v1
-	zeroRTT = append(zeroRTT, byte(len(testDCID)))
-	zeroRTT = append(zeroRTT, []byte(testDCID)...)
-	zeroRTT = append(zeroRTT, 0x00) // SCID length
-	zeroRTT = appendQUICVarint(zeroRTT, 8)
-	zeroRTT = append(zeroRTT, make([]byte, 8)...)
+	for _, version := range []uint32{0x1, 0x6b3343cf} {
+		t.Run(strconv.FormatUint(uint64(version), 16), func(t *testing.T) {
+			stream := buildClientHello(t, helloOptions{sni: "coalesced.example"})
+			datagrams := splitInitials(t, version, stream, 2)
+			// A coalesced long-header 0-RTT packet after the first Initial
+			// half. Only its Length field has to be skippable; the CRYPTO
+			// data arrives in the second datagram.
+			zeroRTT := buildZeroRTT(t, version)
 
+			sniffer := NewQUICSniffer()
+			first := append(append([]byte(nil), datagrams[0]...), zeroRTT...)
+			if got := sniffer.Offer(first); got.Done {
+				t.Fatalf("first datagram decided early: %+v", got)
+			}
+			if got := sniffer.Offer(datagrams[1]); !got.Done || got.Domain != "coalesced.example" {
+				t.Fatalf("sniff = %+v", got)
+			}
+		})
+	}
+}
+
+func TestQUICVersionPacketTypeMapping(t *testing.T) {
+	tests := []struct {
+		name    string
+		version uint32
+		want    [4]quicPacketKind
+	}{
+		{"v1", 0x1, [4]quicPacketKind{quicPacketInitial, quicPacketZeroRTT, quicPacketHandshake, quicPacketRetry}},
+		{"v2", 0x6b3343cf, [4]quicPacketKind{quicPacketRetry, quicPacketInitial, quicPacketZeroRTT, quicPacketHandshake}},
+		{"draft29", 0xff00001d, [4]quicPacketKind{quicPacketInitial, quicPacketZeroRTT, quicPacketHandshake, quicPacketRetry}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, ok := quicVersions[tc.version]
+			if !ok {
+				t.Fatalf("no spec for %#x", tc.version)
+			}
+			for packetType := byte(0); packetType < 4; packetType++ {
+				kind, mapped := spec.kind(packetType)
+				if !mapped || kind != tc.want[packetType] {
+					t.Fatalf("type bits %02b = %v/%v, want %v", packetType, kind, mapped, tc.want[packetType])
+				}
+			}
+		})
+	}
+}
+
+func TestQUICSnifferVersionPacketTypes(t *testing.T) {
+	for _, version := range []uint32{0x1, 0x6b3343cf, 0xff00001d} {
+		spec := quicVersions[version]
+		for packetType := byte(0); packetType < 4; packetType++ {
+			kind, _ := spec.kind(packetType)
+			t.Run(strconv.FormatUint(uint64(version), 16)+"/"+strconv.Itoa(int(packetType)), func(t *testing.T) {
+				var datagram []byte
+				switch kind {
+				case quicPacketInitial:
+					stream := buildClientHello(t, helloOptions{sni: "typed.example"})
+					datagram = buildInitialPacket(t, version, 0, stream, 32)
+				case quicPacketRetry:
+					datagram = buildRetryPacket(t, version, packetType)
+				default:
+					datagram = buildLongPacket(t, version, packetType, make([]byte, 8))
+				}
+				got := sniffAll(t, NewQUICSniffer(), [][]byte{datagram})
+				if kind == quicPacketInitial {
+					if !got.Done || got.Domain != "typed.example" {
+						t.Fatalf("Initial sniff = %+v, want typed.example", got)
+					}
+					return
+				}
+				if !got.Done || got.Domain != "" {
+					t.Fatalf("%v sniff = %+v, want a decided IP-only identity", kind, got)
+				}
+			})
+		}
+	}
+}
+
+func TestQUICSnifferSkipsLeadingNonInitial(t *testing.T) {
+	// A coalesced datagram is scanned for an Initial even when a non-Initial
+	// packet comes first; a datagram with no Initial at all still decides
+	// immediately instead of waiting.
+	if got := sniffAll(t, NewQUICSniffer(), [][]byte{buildZeroRTT(t, 0x1)}); !got.Done || got.Domain != "" {
+		t.Fatalf("0-RTT-only datagram = %+v, want an immediate IP-only decision", got)
+	}
+
+	stream := buildClientHello(t, helloOptions{sni: "leading.example"})
+	datagrams := splitInitials(t, 0x1, stream, 2)
 	sniffer := NewQUICSniffer()
-	if got := sniffer.Offer(append(append([]byte(nil), datagrams[0]...), zeroRTT...)); got.Done {
+	first := append(buildZeroRTT(t, 0x1), datagrams[0]...)
+	if got := sniffer.Offer(first); got.Done {
 		t.Fatalf("first datagram decided early: %+v", got)
 	}
-	if got := sniffer.Offer(datagrams[1]); !got.Done || got.Domain != "coalesced.example" {
+	if got := sniffer.Offer(datagrams[1]); !got.Done || got.Domain != "leading.example" {
 		t.Fatalf("sniff = %+v", got)
+	}
+}
+
+func TestQUICSnifferCoalescedInitials(t *testing.T) {
+	for _, version := range []uint32{0x1, 0x6b3343cf} {
+		t.Run(strconv.FormatUint(uint64(version), 16), func(t *testing.T) {
+			stream := buildClientHello(t, helloOptions{sni: "coalesced-initials.example"})
+			half := len(stream) / 2
+			datagram := append(
+				buildInitialPacket(t, version, 0, stream[:half], 16),
+				buildInitialPacket(t, version, half, stream[half:], 16)...,
+			)
+			got := sniffAll(t, NewQUICSniffer(), [][]byte{datagram})
+			if !got.Done || got.Domain != "coalesced-initials.example" {
+				t.Fatalf("sniff = %+v, want coalesced-initials.example", got)
+			}
+		})
+	}
+}
+
+func TestQUICSnifferSkipsCoalescedV2Handshake(t *testing.T) {
+	version := uint32(0x6b3343cf)
+	stream := buildClientHello(t, helloOptions{sni: "v2-handshake.example"})
+	datagrams := splitInitials(t, version, stream, 2)
+	// v2 maps type bits 11 to Handshake; the old fixed Retry check rejected
+	// this packet instead of skipping it by Length.
+	handshake := buildLongPacket(t, version, quicVersions[version].handshakeType, make([]byte, 8))
+	sniffer := NewQUICSniffer()
+	if got := sniffer.Offer(append(append([]byte(nil), datagrams[0]...), handshake...)); got.Done {
+		t.Fatalf("first datagram decided early: %+v", got)
+	}
+	if got := sniffer.Offer(datagrams[1]); !got.Done || got.Domain != "v2-handshake.example" {
+		t.Fatalf("sniff = %+v", got)
+	}
+}
+
+func TestQUICSnifferRejectsCoalescedV2Retry(t *testing.T) {
+	version := uint32(0x6b3343cf)
+	stream := buildClientHello(t, helloOptions{sni: "v2-retry.example"})
+	datagrams := splitInitials(t, version, stream, 2)
+	// If a v2 Retry were treated as a skippable non-Initial packet, its token
+	// bytes would be read as a Length and the datagram would keep waiting. A
+	// Retry is never part of a client flight, so the whole datagram is IP-only.
+	retry := buildRetryPacket(t, version, quicVersions[version].retryType)
+	got := sniffAll(t, NewQUICSniffer(), [][]byte{append(append([]byte(nil), datagrams[0]...), retry...)})
+	if !got.Done || got.Domain != "" {
+		t.Fatalf("Initial+Retry datagram = %+v, want an immediate IP-only decision", got)
+	}
+}
+
+func TestQUICSnifferOverlappingCrypto(t *testing.T) {
+	stream := buildClientHello(t, helloOptions{sni: "overlap.example", padding: 2600})
+	length := len(stream)
+	if length < 2600 {
+		t.Fatalf("fixture is only %d bytes", length)
+	}
+	ranges := [][2]int{{0, 1000}, {800, 1800}, {0, 1000}, {1800, length}}
+	sniffer := NewQUICSniffer()
+	for i, r := range ranges {
+		got := sniffer.Offer(buildInitialPacket(t, 0x1, r[0], stream[r[0]:r[1]], 16))
+		if i < len(ranges)-1 {
+			if got.Done {
+				t.Fatalf("datagram %d decided early: %+v", i, got)
+			}
+			continue
+		}
+		if !got.Done || got.Domain != "overlap.example" {
+			t.Fatalf("final sniff = %+v", got)
+		}
+	}
+}
+
+func TestQUICSnifferLargeClientHello(t *testing.T) {
+	stream := buildClientHello(t, helloOptions{sni: "pq.example", padding: 3000})
+	if len(stream) < 3000 {
+		t.Fatalf("fixture is only %d bytes", len(stream))
+	}
+	datagrams := splitInitials(t, 0x1, stream, 4)
+	var total int
+	for _, dg := range datagrams {
+		total += len(dg)
+	}
+	if total > UDPSniffMaxBytes {
+		t.Fatalf("fixture uses %d datagram bytes, over the %d cap", total, UDPSniffMaxBytes)
+	}
+	got := sniffAll(t, NewQUICSniffer(), datagrams)
+	if !got.Done || got.Domain != "pq.example" {
+		t.Fatalf("sniff = %+v, want pq.example", got)
+	}
+}
+
+func TestQUICSnifferClientHelloLengthBoundary(t *testing.T) {
+	// The CRYPTO budget includes the 4-byte handshake header. A body of 8188
+	// bytes exactly fills it and may still arrive; 8189 can never complete.
+	possible := []byte{0x01, 0x00, 0x1f, 0xfc} // body length 8188
+	sniffer := NewQUICSniffer()
+	if got := sniffer.Offer(buildInitialPacket(t, 0x1, 0, possible, 16)); got.Done {
+		t.Fatalf("possible ClientHello decided early: %+v", got)
+	}
+	impossible := []byte{0x01, 0x00, 0x1f, 0xfd} // body length 8189
+	got := sniffAll(t, NewQUICSniffer(), [][]byte{buildInitialPacket(t, 0x1, 0, impossible, 16)})
+	if !got.Done || got.Domain != "" {
+		t.Fatalf("impossible ClientHello = %+v, want an immediate IP-only decision", got)
+	}
+}
+
+func TestQUICSnifferClientHelloBeyondByteBudget(t *testing.T) {
+	// The handshake length alone says this can never fit the 8KiB CRYPTO
+	// budget, so the first packet that carries the length is already IP-only.
+	stream := buildClientHello(t, helloOptions{sni: "oversize.example", padding: UDPSniffMaxBytes + 1000})
+	dg := buildInitialPacket(t, 0x1, 0, stream[:1200], 16)
+	if len(dg) > UDPSniffMaxBytes {
+		t.Fatalf("fixture datagram is already over the byte cap: %d", len(dg))
+	}
+	got := sniffAll(t, NewQUICSniffer(), [][]byte{dg})
+	if !got.Done || got.Domain != "" {
+		t.Fatalf("sniff = %+v, want IP-only for a ClientHello beyond the budget", got)
+	}
+}
+
+func TestQUICSnifferLargeClientHelloNeedsFiveDatagrams(t *testing.T) {
+	stream := buildClientHello(t, helloOptions{sni: "five-large.example", padding: 3000})
+	datagrams := splitInitials(t, 0x1, stream, 5)
+	var total int
+	for _, dg := range datagrams {
+		total += len(dg)
+	}
+	if total > UDPSniffMaxBytes {
+		t.Fatalf("fixture uses %d datagram bytes, over the %d cap", total, UDPSniffMaxBytes)
+	}
+	got := sniffAll(t, NewQUICSniffer(), datagrams)
+	if !got.Done || got.Domain != "" {
+		t.Fatalf("sniff = %+v, want IP-only after the datagram cap", got)
 	}
 }
 

@@ -18,10 +18,10 @@ import (
 // from the SOCKS UDP header, so the domain can only come from the payload. The
 // pinned core's quic sniffer is unsuitable for the ECH guard because it returns
 // as soon as it finds an SNI, before it can see an Encrypted ClientHello
-// extension (0xfe0d) that turns that SNI into a cover name. This file parses the
-// client's QUIC Initial itself (RFC 9000/9001; v1, v2 and draft29, the same
-// versions the pinned core understands) and scans the complete ClientHello for
-// ECH before accepting an SNI.
+// extension (0xfe0d, or legacy ESNI 0xffce) that turns that SNI into a cover
+// name. This file parses the client's QUIC Initial itself (RFC 9000/9001; v1,
+// v2 and draft29, the same versions the pinned core understands) and scans the
+// complete ClientHello for ECH before accepting an SNI.
 //
 // The result is in-memory policy metadata only: this file never logs, persists,
 // returns or embeds a domain in an error (D21). A flow that is not provably QUIC
@@ -65,8 +65,12 @@ type QUICSniffer struct {
 	datagrams int
 	bytes     int
 	crypto    quicCryptoStream
-	done      bool
-	domain    string
+	// initialSeen records that this flow already delivered a decrypted
+	// Initial, so a later non-Initial or padded datagram may still be part of
+	// the split ClientHello and is worth waiting for within the budget.
+	initialSeen bool
+	done        bool
+	domain      string
 }
 
 // NewQUICSniffer returns a sniffer for one new UDP flow. The sniff window opens
@@ -131,19 +135,27 @@ func (s *QUICSniffer) clock() time.Time {
 
 // parseDatagram parses the QUIC packets of one datagram and reports either a
 // proven domain or that more CRYPTO data may still complete the ClientHello.
-// A malformed packet, an unknown version, a non-Initial first packet or a
-// ClientHello that is complete but unusable is IP-only (needMore false).
+// A malformed packet, an unknown version, a datagram with no Initial and no
+// earlier Initial for this flow, or a ClientHello that is complete but unusable
+// is IP-only (needMore false).
 func (s *QUICSniffer) parseDatagram(p []byte) (domain string, needMore bool) {
+	if len(p) == 0 {
+		return "", false
+	}
 	rest := p
 	first := true
+	sawInitial := false
 	for len(rest) > 0 {
 		// Some stacks pad the datagram with zero bytes after the last packet.
 		// A valid short-header packet always has the fixed bit set, so a zero
-		// byte cannot start one.
+		// byte cannot start one. Zero padding is only valid after a packet.
 		for len(rest) > 0 && rest[0] == 0 {
 			rest = rest[1:]
 		}
 		if len(rest) == 0 {
+			if first {
+				return "", false // no packet at all, not a split Initial
+			}
 			break
 		}
 		if len(rest) < 5 || rest[0]&0x80 == 0 {
@@ -188,12 +200,15 @@ func (s *QUICSniffer) parseDatagram(p []byte) (domain string, needMore bool) {
 		pos += scidLen
 
 		packetType := (rest[0] >> 4) & 0x03
-		if packetType == 3 {
+		kind, ok := spec.kind(packetType)
+		if !ok || kind == quicPacketRetry {
 			// Retry carries no Length field and is never sent by a client.
 			return "", false
 		}
-		isInitial := packetType == spec.initialType
+		isInitial := kind == quicPacketInitial
 		if isInitial {
+			sawInitial = true
+			s.initialSeen = true
 			tokenLen, n, ok := readQUICVarint(rest[pos:])
 			if !ok || tokenLen > uint64(len(rest)-pos-n) {
 				return "", false
@@ -212,6 +227,8 @@ func (s *QUICSniffer) parseDatagram(p []byte) (domain string, needMore bool) {
 		}
 		packetEnd := pos + int(length)
 		if !isInitial {
+			// Coalesced 0-RTT/Handshake packets carry no CRYPTO we need here;
+			// skip them by their Length and keep scanning Initials.
 			rest = rest[packetEnd:]
 			first = false
 			continue
@@ -232,32 +249,78 @@ func (s *QUICSniffer) parseDatagram(p []byte) (domain string, needMore bool) {
 		rest = rest[packetEnd:]
 		first = false
 	}
+	if !sawInitial && !s.initialSeen {
+		// The datagram carried no Initial (and this flow has not seen one):
+		// there is no CRYPTO stream to wait for.
+		return "", false
+	}
 	return "", true
 }
 
 // ---- QUIC Initial decryption (RFC 9001 §5) ----
 
+// quicPacketKind is the long-header packet type for one version. The four
+// type bits are not stable across versions: v2 rotates the mapping so
+// Initial=1 (v1 0-RTT), 0-RTT=2, Handshake=3 (v1 Retry) and Retry=0 (v1
+// Initial). Parsing by a fixed v1 assumption would misread every v2 type and
+// cannot distinguish a v2 Retry from an Initial-shaped packet.
+type quicPacketKind int
+
+const (
+	quicPacketInitial quicPacketKind = iota
+	quicPacketZeroRTT
+	quicPacketHandshake
+	quicPacketRetry
+)
+
 type quicVersionSpec struct {
-	initialType byte
-	salt        []byte
-	labelPrefix string
+	initialType   byte
+	zeroRTTType   byte
+	handshakeType byte
+	retryType     byte
+	salt          []byte
+	labelPrefix   string
+}
+
+func (spec quicVersionSpec) kind(packetType byte) (quicPacketKind, bool) {
+	switch packetType {
+	case spec.initialType:
+		return quicPacketInitial, true
+	case spec.zeroRTTType:
+		return quicPacketZeroRTT, true
+	case spec.handshakeType:
+		return quicPacketHandshake, true
+	case spec.retryType:
+		return quicPacketRetry, true
+	default:
+		return 0, false
+	}
 }
 
 var quicVersions = map[uint32]quicVersionSpec{
 	0x1: { // RFC 9001 v1
-		initialType: 0b00,
-		salt:        []byte{0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a},
-		labelPrefix: "quic",
+		initialType:   0b00,
+		zeroRTTType:   0b01,
+		handshakeType: 0b10,
+		retryType:     0b11,
+		salt:          []byte{0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a},
+		labelPrefix:   "quic",
 	},
-	0x6b3343cf: { // RFC 9369 v2
-		initialType: 0b01,
-		salt:        []byte{0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93, 0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb, 0xf9, 0xbd, 0x2e, 0xd9},
-		labelPrefix: "quicv2",
+	0x6b3343cf: { // RFC 9369 v2; Initial=1, 0-RTT=2, Handshake=3, Retry=0
+		initialType:   0b01,
+		zeroRTTType:   0b10,
+		handshakeType: 0b11,
+		retryType:     0b00,
+		salt:          []byte{0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93, 0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb, 0xf9, 0xbd, 0x2e, 0xd9},
+		labelPrefix:   "quicv2",
 	},
 	0xff00001d: { // draft-29, still deployed
-		initialType: 0b00,
-		salt:        []byte{0xaf, 0xbf, 0xec, 0x28, 0x99, 0x93, 0xd2, 0x4c, 0x9e, 0x97, 0x86, 0xf1, 0x9c, 0x61, 0x11, 0xe0, 0x43, 0x90, 0xa8, 0x99},
-		labelPrefix: "quic",
+		initialType:   0b00,
+		zeroRTTType:   0b01,
+		handshakeType: 0b10,
+		retryType:     0b11,
+		salt:          []byte{0xaf, 0xbf, 0xec, 0x28, 0x99, 0x93, 0xd2, 0x4c, 0x9e, 0x97, 0x86, 0xf1, 0x9c, 0x61, 0x11, 0xe0, 0x43, 0x90, 0xa8, 0x99},
+		labelPrefix:   "quic",
 	},
 }
 
@@ -510,7 +573,8 @@ const (
 
 // scanClientHello reads the first handshake message of the CRYPTO stream. It
 // returns a domain only for a complete ClientHello with exactly one valid
-// host_name and no encrypted_client_hello (0xfe0d) extension.
+// host_name and no encrypted_client_hello (0xfe0d) or legacy ESNI/ECH (0xffce)
+// extension.
 func scanClientHello(data []byte) (string, clientHelloState) {
 	if len(data) < 4 {
 		return "", clientHelloIncomplete
@@ -519,8 +583,10 @@ func scanClientHello(data []byte) (string, clientHelloState) {
 		return "", clientHelloIPOnly // the first flight must start with a ClientHello
 	}
 	length := int(data[1])<<16 | int(data[2])<<8 | int(data[3])
-	if length > UDPSniffMaxBytes {
-		return "", clientHelloIPOnly // can never complete within the byte budget
+	if length > UDPSniffMaxBytes-4 {
+		// The handshake header also consumes the sniff byte budget, so this
+		// body can never complete.
+		return "", clientHelloIPOnly
 	}
 	if len(data) < 4+length {
 		return "", clientHelloIncomplete
@@ -586,7 +652,7 @@ func scanClientHello(data []byte) (string, clientHelloState) {
 		}
 		value := extensions[:extensionLen]
 		switch extensionType {
-		case 0xfe0d: // encrypted_client_hello
+		case 0xfe0d, 0xffce: // encrypted_client_hello (RFC 9849), legacy ESNI/ECH
 			// The visible SNI is a cover name. Never use it as identity.
 			return "", clientHelloIPOnly
 		case 0x0000: // server_name

@@ -354,7 +354,7 @@ Release run `47381561219` موفق و Release عمومی id `469462944` منتش
 دانلودشده خط `SHA256SUMS` را پاس کرد و `RouteLatch v1.21.2` روی commit
 `28f8e94` را گزارش داد؛ بخش D60 لازم نبود. قدم بعد: R43 (پس از تصمیم/مجوز).
 
-**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ بقیهٔ taskها شروع‌نشده).**
+**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ بقیهٔ taskها شروع‌نشده).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.2` (HEAD
 `28f8e94`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
 exit واقعی در R16-J-5 صفر از ده (`0/10`) و محدودیت‌های مستند. هدف، بیشترین
@@ -374,7 +374,7 @@ verdict **reject** (D67) — با pin فعلی هیچ engine‌ای CONNECT-UDP 
 با H3 پیش‌فرض سازگار نیست؛ TUN تنها مسیر سیستم‌wide می‌ماند. قدم بعد: چون شاهد
 ۰/۱۰ و کنترل مبهم QUIC احتمال block/ازدست‌رفتن سمت provider را بالا می‌برد و
 شاهد exit تازه‌ای برای عبور UDP در دست نیست، `R43-7` (سخت‌کردن sniff QUIC،
-offline) تنها task کدِ بی‌دروازه‌ای است که می‌تواند شواهد محلی را بهتر کند؛
+offline) انجام شد و parser/تست/مستندات محلی را تقویت کرد؛
 `R43-2` سپس `R43-3`
 (هر دو یک seam مشترک دارند و نباید موازی اجرا شوند) در ادامه می‌آیند و به‌تنهایی
 real-exit نمی‌سازند؛ `R43-5` فقط با محیط hysteria2/UDP443 واقعی و `R43-10`
@@ -543,7 +543,8 @@ temp HOME/XDG نبود چون فقط در تست‌های Go با fake runner ا
 `RouteLatch v1.22.0` روی commit `79332aa` را گزارش داد؛ بخش D60 لازم نبود
 (هیچ اقدام دستی پس از نصب/ارتقا نیست؛ `env socks` opt-in است).
 **قدم بعد:** R43-6 کامل شد و منتشر شد؛ R43-7 (سخت‌ترکردن sniff QUIC، offline)
-قابل شروع است؛ R43-2/3 همچنان دروازهٔ قرارداد/پذیرش دارند و بدون آن شروع
+هم کامل شد؛ R43-8 (سنجش سقف/MTU در محیط ایزوله) بعدی است؛ R43-2/3 همچنان
+دروازهٔ قرارداد/پذیرش دارند و بدون آن شروع
 نمی‌شوند؛ R43-5 نیازمند محیط واقعی hysteria2/UDP443 است و R43-9 انجام شد
 (reject، D67)؛ R43-10 تصمیم‌محور است.
 R43-6 هیچ task باز دیگری را مسدود نمی‌کند و رفتار UDP/routing/TUN را تغییر نداد.
@@ -554,6 +555,32 @@ ClientHello بزرگ/PQ)، 0-RTT، نسخه‌های v1/v2/draft29 و ورودی
 ECH و سقف ۴ datagram/8KiB/10ms. **پذیرش:** تست‌های parser و frontend؛ دامنه
 برای Initial تقسیم‌شده کار کند؛ ECH/نسخهٔ ناشناس همچنان IP/CIDR-only بماند؛
 افزایش تأخیر مسیر غیرQUIC <۱۰ms و بدون persist دامنه.
+
+**انجام شد (۲۰۲۶-۱۲-۰۶).** parser هدر بلند نسخه‌محور شد (v1/draft29:
+Initial=0، 0-RTT=1، Handshake=2، Retry=3؛ v2: Initial=1، 0-RTT=2،
+Handshake=3، Retry=0) تا v2 Retry با Length جعلی skip نشود و v2
+Handshake به‌عنوان Retry رد نشود. coalesced Initial+Initial و Initial+0-RTT،
+skip بسته‌های غیرInitial با Length، و بازسازی CRYPTO تکراری/هم‌پوشان/
+خارج‌از‌ترتیب تا ۴ datagram/8KiB پوشش داده شد؛ ClientHello بزرگ/PQ در همان
+سقف دامنه می‌دهد و ClientHello بیش از 8KiB یا نیازمند بیش از ۴ datagram
+IP-only می‌ماند. guard ECH به ESNI/ECH قدیمی `0xffce` گسترش یافت. ورودی
+خالی/zero-filled/truncated/خراب بدون panic و بلافاصله IP-only است، ولی
+Initial واقعاً split تا سقف منتظر می‌ماند؛ مسیر غیرQUIC همچنان بدون انتظار
+است. fuzz seed برای datagram/CRYPTO/ClientHello افزوده شد و تست frontend با
+parser واقعی، دامنهٔ Initial تقسیم‌شده را با dial target همان IP هدر تأیید
+می‌کند. فایل‌ها: `internal/engine/{sniff.go,sniff_test.go,sniff_fuzz_test.go}`،
+`internal/frontend/udp_sniff_test.go`، `docs/contracts.md` (§۱۱.۳/§۱۱.۶)،
+`README.md` و همین plan. check: `gofmt` تمیز؛ `git diff --check` تمیز؛ overlay
+`go build ./...`/`go vet ./internal/engine ./internal/frontend` سبز؛ overlay
+`go test -count=1 ./internal/engine ./internal/frontend` سبز؛ overlay
+`go test -count=1 ./...` سبز (acceptance ۱۳۲٫۵s)؛ `-race` روی engine/frontend
+سبز. بازبینی مستقل «Ready with findings» بود؛ متن‌های Initial/split با پشتیبانی
+واقعی هم‌راست شد، ورودی خراب از سقف ۴ datagram تفکیک شد، assertion D21 تست
+frontend به canary محلی/سطوح درون‌حافظه محدود و به sweep معتبر control ارجاع
+شد، و کران wall-clock غیرقطعی با sanity جایگزین شد. سقف‌ها، routing/`udp_mode`
+و D21 بدون تغییر؛ هیچ دامنه‌ای persist/log نشد. **قدم بعد:** R43-7 کامل شد؛ R43-8 (سنجش سقف/MTU در محیط ایزوله) و
+R43-2/3 (دروازهٔ قرارداد/پذیرش) و R43-5 (محیط واقعی hysteria2/UDP443) و
+R43-10 (تصمیم‌محور) باقی‌اند؛ این task هیچ‌کدام را مسدود یا آزاد نکرد.
 
 **R43-8 — اعتبارسنجی سقف‌ها/MTU و بار واقعی QUIC/WebRTC/torrent.**
 **کار:** اندازه‌گیری ۱۰۲۴ flow، صف ۶۴، idle ۱۲۰s و payload ۱۴۷۲/۱۴۵۲ زیر
@@ -595,7 +622,7 @@ D67 در `docs/requirements.md` و snapshot شواهد در `docs/research.md`.
 **اثبات‌شده:** محدودیت‌های مرورگر/موتور/trust در اسناد و سورس نسخه‌های ثبت‌شده.
 **اثبات‌نشده:** اجرای واقعی Firefox 161 با listener محلی، مسیر exception گواهی،
 رفتار دقیق UDP پس از fallback، performance، Windows/macOS و interop
-Xray/sing-box. **قدم بعد:** R43-7 (offline)؛ R43-2/3 همچنان gate قرارداد/پذیرش
+Xray/sing-box. **قدم بعد:** R43-7 انجام شد؛ R43-2/3 همچنان gate قرارداد/پذیرش
 دارند و R43-10 تصمیم‌محور است. D67 هیچ پیاده‌سازی‌ای را مجاز نمی‌کند.
 
 **R43-10 — گزینه‌های capture بدون TUN و پلتفرم‌های دیگر.**

@@ -159,9 +159,11 @@ Prerequisites and scope:
   datagrams, `on-fallback` switches the TUN route to direct, and `off` is
   already direct. Without TUN coverage, a default install now reports the fixed
   `tun_udp_blocked`/`tun_udp_mode_mismatch` warnings because no UDP route is
-  applied; that is honest status, not a failure. ECH, QUIC and other protocols
-  without a visible TLS/HTTP name can only be matched by IP/CIDR rules; for a
-  served UDP flow, only a complete ECH-free QUIC Initial supplies a domain.
+  applied; that is honest status, not a failure. ECH, QUIC flows without a
+  recoverable Initial, and other protocols without a visible TLS/HTTP name can
+  only be matched by IP/CIDR rules; for a served UDP flow, only a complete
+  ECH/ESNI-free QUIC Initial within the 4-datagram/8KiB sniff budget supplies a
+  domain.
   Direct UDP (targeted-mode unapproved destinations, `all-direct`,
   `on-fallback`, and `off`) keeps one NAT mapping per application source
   socket, so STUN/ICE peers can reach the port STUN reported; this is what
@@ -1120,7 +1122,7 @@ other software.
   real pool exit may block or rate-limit UDP; the 10-exit samples carried no UDP
   (R43-1: STUN/NTP 0/10, QUIC 0/10, while TCP carried 10/10), so no real-exit UDP
   claim is made; a real hysteria2/QUIC server is unproven and
-  a privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH and unknown QUIC
+  a privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH/ESNI and unknown QUIC
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root
   CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published

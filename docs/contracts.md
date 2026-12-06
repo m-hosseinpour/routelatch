@@ -272,7 +272,8 @@ TLS/HTTP (TCP) یا QUIC v1/v2/draft29 (UDP، sniff در engine) می‌توان
 سیاست** را بدهند. در QUIC، دامنهٔ sniff‌شده فقط `PolicyDestination` است و
 `DialTarget` همان IP datagram می‌ماند؛ exit دوباره resolve نمی‌کند. این یک
 استثنای صریح و محدود به همان flow است، نه تغییر عمومی این بخش: ECH، نسخهٔ
-ناشناس و Initial ناقص/split همچنان IP-only هستند و outer SNI هویت نیست.
+ناشناس و Initial split که تا سقف ۴ datagram/۸KiB/۱۰ms کامل نشود همچنان
+IP-only هستند و outer SNI هویت نیست.
 برای SOCKS صریح که خودش domain می‌فرستد، `PolicyDestination` و `DialTarget`
 هر دو همان domain است و قاعدهٔ قبلی (حفظ hostname تا exit) برقرار می‌ماند.
 
@@ -3094,7 +3095,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-30 | هم‌زمانی TUN با VPN/TUN دیگر یا route/firewall خارجی آزمون‌نشده است و ممکن است تصادم route/blackhole بدهد (R16-A فقط routeهای هاست را read-only و LAN/VPN را شبیه‌سازی کرد؛ VPN کامل هم‌زمان آزمون‌نشده) | `tun setup` وضعیت را بررسی و conflict را روشن گزارش می‌کند؛ coexistence کامل تصمیم/آزمون جدا می‌خواهد |
 | R-31 | صفحه‌بندی تودرتوی tray عمق منو را با طول فهرست رشد می‌دهد: سقف ساخت ۵۱۲ سطح است (با PageSize=20 حدود ۱۰٬۰۰۰ رکورد در یک فهرست؛ ۲۰۰۰ رکورد ≈ ۱۰۰ سطح). رفتار host واقعی StatusNotifier/D-Bus با منوی بسیار عمیق، محدودیت‌های خود host و هزینهٔ رسیدن به صفحهٔ آخر با کلیک‌های زنجیره‌ای آزمون‌نشده است | آزمون روی host واقعی با فهرست بزرگ؛ در صورت نیاز صفحه‌بندی تخت/گروهی جایگزین یا سقف کمتر با پیام روشن |
 | R-32 | UDP هیچ اثبات مقصد ندارد: موفقیت dial یعنی exit/transport پذیرفت (`ProofAccepted`)، نه اینکه مقصد datagram را دریافت کرده؛ سکوت یک relay مرده از loss عادی قابل تفکیک نیست. پس از اولین datagram هیچ failover خودکار به exit دیگر مجاز نیست و UDP هرگز `ProofConfirmed` یا Healthy نمی‌سازد. در `on-block` محدودیت pool/exit/pin/payload drop/counter است؛ در `on-fallback` direct fallback با warning/reason؛ در `off` از ابتدا direct. قطع engine در `on-block` و TCP fail-closed است و در `on-fallback` UDP direct می‌شود | قرارداد §۱۱.۳–۱۱.۴؛ `udp_direct_fallback`/`udp_blocked`؛ کش capability فقط با شاهد قطعی و فقط در حافظه؛ timeout مبهم entry نمی‌سازد؛ شاهد واقعی pool در R16-J-5 |
-| R-33 | دامنه برای QUIC فقط با sniff نسخه‌های v1/v2/draft29 در engine (از payload؛ از R16-J-3، TUN UDP را sniff نمی‌کند) قابل بازیابی است؛ Initial ناقص/split، ECH و نسخهٔ ناشناس فقط IP/CIDR دارند. در targeted، مقصد تأییدشده‌ای که هویتش قابل بازیابی نیست مانند TCP/ECH «other» شمرده می‌شود و مستقیم می‌رود؛ ادعای حفاظت ECH یا «همهٔ UDP تأییدشده از pool» مجاز نیست | محدودیت در status/docs و قرارداد §۱۱.۳؛ FakeIP/DNS capture تصمیم جدا (R16-I-1) |
+| R-33 | دامنه برای QUIC فقط با sniff نسخه‌های v1/v2/draft29 در engine (از payload؛ از R16-J-3، TUN UDP را sniff نمی‌کند) قابل بازیابی است؛ Initial split تنها وقتی دامنه می‌دهد که در سقف ۴ datagram/۸KiB/۱۰ms کامل شود، وگرنه همراه ECH و نسخهٔ ناشناس فقط IP/CIDR دارند. در targeted، مقصد تأییدشده‌ای که هویتش قابل بازیابی نیست مانند TCP/ECH «other» شمرده می‌شود و مستقیم می‌رود؛ ادعای حفاظت ECH یا «همهٔ UDP تأییدشده از pool» مجاز نیست | محدودیت در status/docs و قرارداد §۱۱.۳؛ FakeIP/DNS capture تصمیم جدا (R16-I-1) |
 | R-34 | در targeted، UDP مقصد غیرتأییدشده عمداً مستقیم است (همان رفتار TCP)؛ بنابراین WebRTC/QUIC به IP یا دامنهٔ بدون قانون مستقیم می‌رود. برای عبور از pool باید قانون IP/CIDR اضافه شود یا mode برابر all-proxy باشد؛ این یک انتخاب صریح D42/D44 است، نه نشت پنهان | warning ثابت `udp_unapproved_direct` در targeted با `on-*`؛ docs |
 | R-35 | transportهای UDP هزینه/محدودیت دارند: VLESS/Trojan روی TCP (HOL و setup RTT)، XUDP برای غیر53/443، Vision/UDP-443 فقط با `xtls-rprx-vision-udp443`، hysteria2 با loss burst و وابستگی به sidecar، SOCKS5 با relay وابسته به deployment؛ datagram بزرگ‌تر از سقف payload (۱۴۷۲ IPv4/۱۴۵۲ IPv6 با MTU 1500) در `on-fallback` direct و در `on-block` drop می‌شود (اگر direct هم نپذیرد drop) و IPv6 UDP از خروجی واقعی هنوز آزمون‌نشده است | R16-J-5 (خروجی واقعی و hysteria2 QUIC)؛ اگر طرف مقابل/direct پشتیبانی نکند drop؛ fallback با warning؛ محدودیت در docs |
 | R-36 | UDP host-wide است (بدون per-app/per-UID)؛ سقف flow/صف/idle قابل‌تنظیم نیست و یک برنامهٔ محلی می‌تواند منابع را مصرف کند. R16-J-3 سقف TUN-side را اعمال کرد (۱۰۲۴ flow، queue ۶۴، idle ۱۲۰s با reaper و `dropped_caps`)؛ سقف engine جدا می‌ماند. پنجرهٔ fail-open restart سرویس TUN با UDP هم دیده می‌شود و kill-switch دائمی وجود ندارد | R-24/R-25 و §۱۱.۸؛ اعمال caps در J-3 و soak/acceptance در R16-J-6 انجام شد (بدون RSS sampler؛ سقف bounded + بازگشت goroutine) |
@@ -3817,15 +3818,18 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
 > refuse) و هیچ poolی برای UDP استفاده نمی‌شود.
 
 - **هویت دامنه:** دامنه فقط از QUIC Initial (v1/v2/draft29) یا TLS/HTTP قابل
-  بازیابی است. وقتی دامنه موجود است، قانون domain/domain_suffix مرجع است و
-  IP/CIDR همان flow اضافه اعمال نمی‌شود (همان اولویت §۱۰.۱). بدون دامنه فقط
-  IP/CIDR معنا دارد.
-- **ECH/نسخهٔ ناشناس/Initial ناقص:** فقط IP/CIDR. Outer/cover SNI هرگز هویت
-  مقصد نیست؛ QUIC override فقط برای ClientHello بدون ECH مجاز است (بند ۱۱.۶).
-  اگر هویت قابل اثبات نباشد، flow «Other» است؛ در targeted مستقیم می‌رود و
-  reason آن `udp_ech_ip_only`/`udp_unapproved_direct` است، نه
-  `udp_direct_fallback`. در all-proxy بدون نیاز به هویت از pool می‌رود؛ اگر
-  `on-fallback` باشد و pool/exit نتواند، مستقیم می‌رود.
+  بازیابی است؛ Initialهای coalesced/چندبخشی تا سقف بند ۱۱.۶ و ClientHello
+  بزرگ/PQ که در همان سقف جا شود پشتیبانی می‌شوند. نوع packet در هدر بلند
+  نسخه‌محور است (v2: Initial=1، 0-RTT=2، Handshake=3، Retry=0). وقتی دامنه
+  موجود است، قانون domain/domain_suffix مرجع است و IP/CIDR همان flow اضافه
+  اعمال نمی‌شود (همان اولویت §۱۰.۱). بدون دامنه فقط IP/CIDR معنا دارد.
+- **ECH/ESNI/نسخهٔ ناشناس/Initial ناقص:** فقط IP/CIDR. Outer/cover SNI هرگز
+  هویت مقصد نیست؛ QUIC override فقط برای ClientHello بدون ECH (0xfe0d) یا
+  ESNI/ECH قدیمی (0xffce) مجاز است (بند ۱۱.۶). اگر هویت قابل اثبات نباشد، flow
+  «Other» است؛ در targeted مستقیم می‌رود و reason آن
+  `udp_ech_ip_only`/`udp_unapproved_direct` است، نه `udp_direct_fallback`. در
+  all-proxy بدون نیاز به هویت از pool می‌رود؛ اگر `on-fallback` باشد و
+  pool/exit نتواند، مستقیم می‌رود.
 - **D11/A03:** «تأییدشده» یعنی هویتی که سیاست می‌تواند اثبات کند (دامنهٔ
   sniff‌شده یا IP/CIDR). در `on-block`، شکست pool برای flow تأییدشده direct
   نمی‌دهد (fail-closed). در `on-fallback`، D43/D44 یک استثنای صریح و
@@ -3905,7 +3909,8 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 - **هویت QUIC/دامنه:** برای هر flow جدید، engine اولین datagram(ها) را تا
   سقف کوچک (۴ datagram یا ۸KiB یا ۱۰ms) بافر می‌کند تا QUIC Initial کامل شود.
   اگر SNI معتبر و بدون ECH باشد، دامنه `PolicyDestination` است؛ در غیر این
-  صورت (غیرQUIC، Initial ناقص/split، ECH، نسخهٔ ناشناس) IP-only.
+  صورت (غیرQUIC، Initial split که در سقف ۴ datagram/۸KiB/۱۰ms کامل نشود،
+  ECH، نسخهٔ ناشناس) IP-only.
   `PolicyDestination` برای `Router.Decide`/registry/D13 است؛ **`DialTarget`
   همان IP datagram می‌ماند** تا edge انتخاب‌شدهٔ کلاینت حفظ شود. اگر هدر SOCKS
   خودش domain داشته باشد (کلاینت SOCKS صریح)، هر دو همان domain است.
@@ -4112,12 +4117,21 @@ probe اجرا شد و هیچ exit واقعی عبور UDP نداشت؛ این �
   (`proxy/socks/protocol.go`). هیچ‌کدام دامنهٔ sniff‌شده را حمل نمی‌کنند، پس
   دامنه باید در engine از payload استخراج شود.
 - **ECH guard الزامی است:** دامنهٔ QUIC فقط وقتی هویت است که ClientHello کامل،
-  بدون ECH و با SNI معتبر باشد؛ در غیر این صورت flow IP-only است. استفاده از
-  outer/cover SNI به‌عنوان هویت مقصد ممنوع است (R-33). این guard یک دروازهٔ
+  بدون ECH (0xfe0d) و بدون ESNI/ECH قدیمی (0xffce) و با SNI معتبر باشد؛ در
+  غیر این صورت flow IP-only است. استفاده از outer/cover SNI به‌عنوان هویت
+  مقصد ممنوع است (R-33). این guard یک دروازهٔ
   فنی R16-J-2/J-3 بود و در هر دو گذشت؛ اگر با core pin‌شده ممکن نمی‌شد، QUIC
   domain policy محدود/بلاک می‌شد، نه اینکه بی‌صدا outer SNI استفاده شود.
 - **Initial ناقص/split:** engine تا ۴ datagram یا ۸KiB یا ۱۰ms صبر می‌کند تا
-  Initial کامل شود؛ اگر نشد، IP-only (نه انتظار ۲۰۰ms و نه حدس از outer SNI).
+  Initial کامل شود؛ Initialهای coalesced (Initial+Initial یا Initial+0-RTT)،
+  بسته‌های غیرInitial با Length skip می‌شوند و CRYPTOهای تکراری/هم‌پوشان/
+  خارج‌از‌ترتیب دوباره‌سازی می‌شوند. نوع packet هدر بلند نسخه‌محور است
+  (v1/draft29: Initial=0، 0-RTT=1، Handshake=2، Retry=3؛ v2: Initial=1،
+  0-RTT=2، Handshake=3، Retry=0). ClientHello بزرگ/PQ تا همان سقف ۴ datagram
+  و ۸KiB (شمارش کل datagram شامل هدر/پدینگ) پشتیبانی می‌شود؛ طول اعلام‌شدهٔ
+  بیش از ۸KiB و ورودی خراب/غیرممکن همان لحظه IP-only می‌شود، ولی ClientHello
+  که به بیش از ۴ datagram نیاز دارد در سقف datagram چهارم (یا ۸KiB) IP-only
+  تصمیم می‌گیرد؛ در هیچ حالت انتظار ۲۰۰ms یا حدس از outer SNI نیست.
   README/limits این رفتار و پیامد آن را برای flow تأییدشدهٔ domain-only مستند
   می‌کند.
 - **تأخیر sniff (رفع‌شده در J-3):** مسیر قبلی TUN برای هر UDP غیرQUIC تا deadline
@@ -4192,7 +4206,7 @@ association) در J-6
 | 2 | `off`: TUN همهٔ UDP غیرDNS (تأییدشده و غیرتأییدشده) را مستقیم می‌فرستد؛ SOCKS UDP `0x07` بدون سوکت؛ warning `udp_direct`؛ هیچ pool/engine UDP؛ `tun.udp=direct` |
 | 3 | `on-block` targeted: دامنهٔ تأییدشده با QUIC sniff → pool و exit همان IP datagram را می‌گیرد (بدون resolve دوباره)؛ IP/CIDR تأییدشده → pool؛ غیرتأییدشده → direct؛ local/LAN → direct؛ Self refuse؛ DNS/53 مستقیم |
 | 4 | `on-fallback` targeted: مثل ۳، ولی pool/exit/pin/payload → direct fallback با `udp_direct_fallback`/reason؛ Class Other/ECH reason جدا؛ TCP تأییدشده در همان سناریو fail-closed |
-| 5 | ECH/نسخهٔ ناشناس/Initial ناقص یا split (۴ datagram/۸KiB/۱۰ms): فقط IP/CIDR؛ در targeted بدون قانون IP → direct/`udp_ech_ip_only`؛ outer SNI استفاده نمی‌شود |
+| 5 | ECH/نسخهٔ ناشناس/Initial split که در سقف ۴ datagram/۸KiB/۱۰ms کامل نشود: فقط IP/CIDR (Initial split کامل‌شده در همان سقف دامنه می‌دهد)؛ در targeted بدون قانون IP → direct/`udp_ech_ip_only`؛ outer SNI استفاده نمی‌شود |
 | 6 | all-proxy: `on-block` pool و محدودیت→block، `on-fallback` pool و محدودیت→direct، `off` همه direct؛ local/LAN direct؛ all-direct direct؛ stopped بدون پوشش |
 | 7 | pool خالی/مرده/pin ناتوان: `on-block` block/drop + `blocked_pool`؛ `on-fallback` direct fallback؛ `off` direct؛ timeout مبهم → بدون entry capability/Healthy؛ TCP تأییدشده همچنان fail-closed |
 | 8 | transport matrix: hysteria2، VLESS plain/XUDP، Vision-udp443، Trojan، SOCKS5 و stream transportها؛ ۱۲۰۰/۱۴۰۰ و ۱۴۷۲/۱۴۵۲B عبور؛ ۱۴۷۳/۱۵۰۰B در `on-fallback` تلاش direct و در `on-block` drop + counter؛ اگر direct رد شد drop (بدون Healthy/Proof)؛ exit ناتوان در `on-block` drop و در `on-fallback` direct؛ `off` هیچ exitی ندارد. **وضعیت J-4 (۲۰۲۶-۱۱-۳۰):** VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` و IPv4/IPv6 با ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6) و Vision-udp443 روی TLS runtime-اثبات شدند؛ hysteria2 از `mixed` inbound و SOCKS5 از relay لوپ‌بک runtime-اثبات شدند. XHTTP همچنان gap است؛ UDP/443 واقعی، hysteria2/QUIC واقعی و ترکیب ws/grpc+TLS همچنان آزمون‌نشده‌اند، ولی J-6 ماتریس oversize ۱۴۵۳/۱۵۰۰ IPv6 را در هر دو mode پوشش داد |
