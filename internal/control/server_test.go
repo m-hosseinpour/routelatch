@@ -303,6 +303,21 @@ func TestTunAndModeBudgetsCoverTheFullOperation(t *testing.T) {
 	}
 }
 
+// TestEnvBudgetsCoverManagedSurfaceRewrite keeps a committed env set or socks
+// toggle from being reported as a timeout while the managed files and the
+// systemd restore point are rewritten.
+func TestEnvBudgetsCoverManagedSurfaceRewrite(t *testing.T) {
+	for _, op := range []string{OpEnvSet, OpEnvSocks} {
+		req := Request{Op: op}
+		if got := requestTimeout(req); got != 30*time.Second {
+			t.Errorf("server budget for %s = %v, want 30s", op, got)
+		}
+		if got := requestClientTimeout(req); got != 30*time.Second {
+			t.Errorf("client budget for %s = %v, want 30s", op, got)
+		}
+	}
+}
+
 // TestBypassBudgetsCoverSurfaceRefresh keeps a committed bypass change from being
 // reported as a timeout while its desktop/env/npm refresh runs.
 func TestBypassBudgetsCoverSurfaceRefresh(t *testing.T) {

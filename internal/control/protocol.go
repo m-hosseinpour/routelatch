@@ -36,6 +36,9 @@ type Request struct {
 	PurgeRecords bool   `json:"purge_records,omitempty"`
 	Direct       bool   `json:"direct,omitempty"`
 	Environment  string `json:"environment,omitempty"`
+	// SOCKS carries the on/off value for env.socks (D66). The status payload
+	// reports the persisted state as the additive boolean `socks`.
+	SOCKS string `json:"socks,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and
@@ -103,6 +106,9 @@ const (
 	// operation above stays the launcher-only view.
 	OpEnvStatus = "env.status"
 	OpEnvSet    = "env.set"
+	// env.socks toggles the D66 ALL_PROXY rendering without touching the
+	// three-state mode. The request field is socks=on|off.
+	OpEnvSocks = "env.socks"
 )
 
 // CommandName maps an operation to the command string shown in envelopes.
@@ -172,6 +178,8 @@ func CommandName(op string) string {
 		return "env status"
 	case OpEnvSet:
 		return "env set"
+	case OpEnvSocks:
+		return "env socks"
 	default:
 		return op
 	}

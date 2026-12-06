@@ -498,6 +498,37 @@ QUIC» را بدون مقصد نشان دهد. **پذیرش:** تست env/defaul
 **فایل‌ها:** `internal/platform/launcher.go`، `proxyenv.go`،
 `internal/control/ops_env.go`، `cmd/routelatch/help.go`، تست‌ها و README.
 
+**ALL_PROXY اختیاری روی SOCKS5 (D66؛ ۲۰۲۶-۱۲-۰۶؛ درخواست/تصمیم کاربر؛ پیاده/تست؛ منتشرنشده).**
+ترجیح additive `proxy_env.socks` (boolean، پیش‌فرض false، `omitempty`، schema state ۲ بدون تغییر) اضافه شد.
+`platform.Targets.SOCKSAllProxy` تنها ورودی رندر است: با false خروجی
+`BuildProxyEnvironment` بایت‌به‌بایت قبلی است (`ALL_PROXY=http://<HTTP listener>`) و با true
+فقط `ALL_PROXY`/`all_proxy` به `socks5h://<SOCKS listener>` (پیش‌فرض
+`socks5h://127.0.0.1:8318`، remote DNS) می‌رود؛ `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` و
+هشت نام/ترتیب `ProxyEnvKeys` و مقادیرشان بدون تغییر ماند. `env.socks` با `socks=on|off`
+پیش از نوشتن اعتبارسنجی می‌شود، `proxy_env.socks` را persist می‌کند و همان reconcile
+listener-gated را صدا می‌زند؛ toggle در حالت applied فایل‌های managed و `Applied` map
+restore point و `systemctl --user set-environment` را اتمیک بازنویسی می‌کند و در حالت off
+فقط ترجیح را ذخیره می‌کند؛ stop/shutdown مقدار SOCKS را هم revert می‌کند. CLI
+`env socks on|off` با prefix یکتای `on`/`of` (مبهم=`usage`/۲) اضافه شد؛ `env status`،
+پاسخ JSON bare `env` (فیلد additive `socks`) و `exec` (که همان OpEnv را مصرف می‌کند) مقدار
+را درست می‌بینند. tray تغییری نکرد. مستندات: D66، `contracts §4.9`/جدول CLI،
+`architecture §10`، `help` و README (env + UDP/QUIC: SOCKS5 UDP برای برنامه‌های
+UDP-aware، QUIC مرورگر فقط TUN). تست‌های تمرکزی: socks on/off و re-render،
+idempotency/بدون بلوک تکراری، persistence و restart، revert مقدار قبلی socks5، env off/auto/
+stopped، revert با listener بسته و `AppliedAt` ثبت‌شده، auto + desktop applied،
+نگاشت `exec`/`replaceProxyEnv`، بودجهٔ ۳۰s برای `env.set`/`env.socks`،
+JSON/help/CLI/control/bare-env، invalid usage. پوشش موجود UDP ASSOCIATE
+(`internal/frontend/udp_test.go` و acceptance A12/A18) بدون شکاف و بدون شبیه‌سازی مرورگر اجرا شد؛
+هیچ تست UDP جدید لازم نبود.
+**check:** `gofmt -l` روی دایرکتوری‌های تغییریافته خالی؛ `git diff --check` تمیز؛ overlay
+`go vet ./...` و `go build ./...` سبز؛ overlay `go test -count=1` روی
+`internal/control`/`platform`/`store`/`contract`/`cmd/routelatch` سبز؛ overlay
+`go test -count=1 ./...` سبز (acceptance ۱۳۰٫۰۸۹s)؛ `-race` روی همان بسته‌های تغییریافته سبز.
+هیچ probe شبکه، نصب، TUN یا تغییر env/دسکتاپ روی محیط واقعی اجرا نشد؛ CLI mutating روی
+temp HOME/XDG نبود چون فقط در تست‌های Go با fake runner اجرا شد.
+**قدم بعد:** R43-7 (سخت‌ترکردن sniff QUIC، offline) قابل شروع است؛ R43-5 نیازمند محیط
+واقعی hysteria2/UDP443 و R43-9/10 تصمیم‌محورند. R43-6 رفتار UDP/routing/TUN را تغییر نداد.
+
 **R43-7 — سخت‌ترکردن sniff QUIC برای پوشش دامنه.**
 **کار:** پشتیبانی مطمئن‌تر از Initialهای coalesced/چندبخشی (از جمله
 ClientHello بزرگ/PQ)، 0-RTT، نسخه‌های v1/v2/draft29 و ورودی خراب؛ حفظ guard

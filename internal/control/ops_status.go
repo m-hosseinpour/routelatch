@@ -507,7 +507,10 @@ type EnvData struct {
 	HTTPSProxy string `json:"HTTPS_PROXY"`
 	ALLProxy   string `json:"ALL_PROXY"`
 	NoProxy    string `json:"NO_PROXY"`
-	Notice     string `json:"notice"`
+	// SOCKS is the additive D66 view: true when ALL_PROXY uses the SOCKS5
+	// listener. The four proxy values above already reflect it.
+	SOCKS  bool   `json:"socks"`
+	Notice string `json:"notice"`
 }
 
 func (s *Service) env() (EnvData, error) {
@@ -519,7 +522,8 @@ func (s *Service) env() (EnvData, error) {
 	snap := s.Snapshot()
 	targets := platform.Targets{
 		HTTPListen: snap.Config.HTTPListen, SOCKSListen: snap.Config.SOCKSListen,
-		NoProxy: platform.NoProxyFor(snap.State.Bypass),
+		NoProxy:       platform.NoProxyFor(snap.State.Bypass),
+		SOCKSAllProxy: snap.State.ProxyEnv.SOCKS,
 	}
 	if err := targets.Validate(); err != nil {
 		return EnvData{}, err
@@ -536,7 +540,8 @@ func (s *Service) env() (EnvData, error) {
 	}
 	return EnvData{
 		HTTPProxy: values["HTTP_PROXY"], HTTPSProxy: values["HTTPS_PROXY"],
-		ALLProxy: values["ALL_PROXY"], NoProxy: values["NO_PROXY"], Notice: platform.LaunchNotice,
+		ALLProxy: values["ALL_PROXY"], NoProxy: values["NO_PROXY"],
+		SOCKS: snap.State.ProxyEnv.SOCKS, Notice: platform.LaunchNotice,
 	}, nil
 }
 

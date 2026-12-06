@@ -696,12 +696,20 @@ engine با root (سطح حمله)، و sing-box به‌عنوان موتور TU
 پس دو سطح نمی‌توانند از هم drift کنند و هیچ secretی در فایل نیست. تغییر `bypass`
 فایل‌های env و `noproxy` در npm و setting دسکتاپ را best-effort تازه می‌کند؛ مقدار
 `ignore-hosts`/`NoProxyFor` که کاربر دست‌کاری کرده باشد overwrite نمی‌شود.
+**D66:** یک ترجیح additive `proxy_env.socks` (پیش‌فرض false) فقط رندر
+`ALL_PROXY`/`all_proxy` را عوض می‌کند: با true مقدار `socks5h://<SOCKS5 listener>`
+(remote DNS) است و `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` و قواعدشان HTTP می‌مانند.
+`env on/off/auto` سه‌حالتی و گیت listener دست‌نخورده‌اند؛ toggle socks وقتی env
+applied است همان فایل‌ها و `Applied` map را اتمیک بازنویسی می‌کند و با off فقط
+ترجیح ذخیره می‌شود. کلاینت بدون `socks5h` می‌تواند `socks5://` را دستی بگذارد؛
+UDP ASSOCIATE فقط در `udp_mode` `on-block`/`on-fallback` در دسترس است و QUIC
+مرورگر همچنان TUN می‌خواهد.
 
 یک مجموعهٔ **per-user** و یک **نویسنده** دارد: drop-in
 `environment.d/90-routelatch-proxy.conf`، فایل `routelatch/env.sh` و یک بلوک
 marker‌دار در rcهای موجود (`.zshrc`/`.bashrc`/`.bash_profile`/`.profile`؛ اگر
 هیچ‌کدام نباشد `.profile` ساخته می‌شود). همهٔ نوشتن‌ها از سرویس single-writer
-(`internal/platform.ProxyEnvManager` پشت opهای `env.status`/`env.set`) می‌گذرند؛
+(`internal/platform.ProxyEnvManager` پشت opهای `env.status`/`env.set`/`env.socks`) می‌گذرند؛
 CLI از management socket می‌آید و فایل را مستقیم نمی‌نویسد. فایل کامل با marker
 خط اول و بلوک rc با marker شروع/پایان شناخته می‌شود؛ preflight پیش از هر نوشتن
 فایل غیرمالک، فایل کامل symlink‌شده یا marker ناقص را رد می‌کند و هیچ فایلی

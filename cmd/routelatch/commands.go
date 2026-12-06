@@ -22,6 +22,7 @@ var (
 	udpModeValues = []string{
 		string(contract.UDPModeOff), string(contract.UDPModeOnBlock), string(contract.UDPModeOnFallback),
 	}
+	socksValues = []string{"on", "off"}
 )
 
 // resolvePrefixValue expands a unique case-sensitive prefix to its canonical

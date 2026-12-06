@@ -934,7 +934,7 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   probe داخلی ۸ دقیقه دارند تا پیش از deadline سوکت متوقف شوند و نتیجهٔ partial را
   با context معتبر commit کنند؛ هر `pool.scan` یک batch حداکثر ۱۰۰ exit هم دارد)،
   `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint`/`pool remove-source` ۶۰s، و
-  `desktop set|restore|clear`/`backup`/`restore`/`env set`/`bypass add|remove` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
+  `desktop set|restore|clear`/`backup`/`restore`/`env set`/`env socks`/`bypass add|remove` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
   deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
   deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. probeی که بودجهٔ batch
   `pool test` آن را قطع کند `canceled` و بدون شاهد سلامت ثبت می‌شود و exit را cooling
@@ -1024,7 +1024,7 @@ authentication دست‌نخورده‌اند.
 `desktop proxy status` در همان محیط با `supported:false` و exit `0` برمی‌گردد و
 هیچ تنظیمی را تغییر نمی‌دهد.
 
-### ۴.۹ سطح مدیریت محیط پروکسی سیستم و `rules.set-kind` (D49/D51)
+### ۴.۹ سطح مدیریت محیط پروکسی سیستم و `rules.set-kind` (D49/D51/D66)
 
 **`env.status` و `env.set` (D49).** این دو op سطح management همان feature
 «محیط پروکسی سیستم» هستند و با op قدیمی `env` (نمای launcher برای یک child)
@@ -1035,6 +1035,7 @@ authentication دست‌نخورده‌اند.
 {
   "mode": "auto",
   "follow_desktop": true,
+  "socks": false,
   "applied": true,
   "applied_at": "2026-12-01T10:00:00Z",
   "desktop_applied": true,
@@ -1063,6 +1064,14 @@ authentication دست‌نخورده‌اند.
 - `mode` همیشه `auto|on|off` است (مقدار ذخیره‌شدهٔ غایب/نامعتبر به `auto` می‌رسد) و
   `follow_desktop` فقط برای `auto` مقدار true دارد. `on`/`off` صریح با گذار پروکسی
   دسکتاپ بازنویسی نمی‌شود.
+- `socks` ترجیح مستقل D66 است (پیش‌فرض `false`). وقتی true است
+  `ALL_PROXY`/`all_proxy` به‌صورت `socks5h://<SOCKS5 listener>` (پیش‌فرض
+  `socks5h://127.0.0.1:8318`، remote DNS) نوشته می‌شود و
+  `HTTP_PROXY`/`HTTPS_PROXY`/`http_proxy`/`https_proxy` همچنان HTTP می‌مانند؛
+  `NO_PROXY`/`no_proxy` و قواعدش بدون تغییرند. مقدار در `proxy_env.socks`
+  (additive، `omitempty`، schema state ۲ بدون تغییر) ذخیره می‌شود و `env.socks` با `socks=on|off`
+  آن را عوض می‌کند؛ مقدار غایب/ناشناخته `usage`/exit `2` است. وقتی `false` است
+  همهٔ مقادیر دقیقاً مثل قبل‌اند.
 - `applied` مشتق از فایل‌های پایه است، نه از `mode` و نه از ابزارهای D62: فقط وقتی
   true است که هر دو فایل کامل (`environment.d` و `shell-env`) marker مالکانه داشته
   باشند و حداقل یک فایل `shell-rc` بلوک مالکانه داشته باشد. Git/npm/pip هر کدام
@@ -1117,6 +1126,15 @@ authentication دست‌نخورده‌اند.
 اگر persist موفق و reconcile ناموفق باشد، mode ذخیره‌شده می‌ماند و
 پاسخ `internal`/exit `1` با پیام «mode saved but files could not be updated» است؛
 هیچ فایلی نیمه‌کاره نمی‌ماند (هر فایل جدا اتمیک است).
+
+`env.socks` (D66) مستقل از `env.set` است و همان race/atomicیت را دارد: مقدار
+`on|off` پیش از هر نوشتن اعتبارسنجی می‌شود، `proxy_env.socks` persist می‌شود و
+سپس همان reconcile معمول اجرا می‌شود. اگر env واقعاً applied باشد،
+`ALL_PROXY`/`all_proxy` در فایل‌های managed و `set-environment` و `Applied` map
+restore point به‌صورت اتمیک با مقدار تازه بازنویسی می‌شوند (هیچ مقدار SOCKS
+کهنه باقی نمی‌ماند)؛ اگر env خاموش باشد فقط ترجیح ذخیره می‌شود و روی stop/shutdown
+مقدار SOCKS هم مثل بقیه revert می‌شود. `env socks` هیچ listener یا فایل دیگری را
+لمس نمی‌کند و `NO_PROXY` را عوض نمی‌کند.
 
 apply تراکنشی است: اگر یکی از نوشتن‌ها شکست بخورد، فایل‌های تازه‌ساخته‌شدهٔ همان
 تماس حذف و فایل‌های قبلی به محتوای قبلی بازگردانده می‌شوند و `applied_at` ثبت
@@ -1846,8 +1864,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65) | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
-| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است | 0، 3، 7 | «اجرای برنامه» |
-| `env status\|on\|off\|auto` | `mode, follow_desktop, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], system{installed,applied,files[],notice}, keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
+| `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,socks`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است؛ `ALL_PROXY` با D66 ممکن است `socks5h://<SOCKS5 listener>` باشد و `socks` وضعیت additive آن است | 0، 3، 7 | «اجرای برنامه» |
+| `env status\|on\|off\|auto` | `mode, follow_desktop, socks, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], system{installed,applied,files[],notice}, keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
+| `env socks <on\|off>` (prefix یکتا) | همان شکل `env status\|on\|off\|auto` با `socks` به‌روزشده؛ مقدار canonical `on`/`off` | 0، 1، 2، 3، 6 | «Env proxy» |
 | `env system setup\|uninstall` (sudo، CLI-only؛ `--proxy URL`) | `unit, socket_unit, config, binary, tmpfiles, allowed_uid, proxy?, changed, managed, removed?, notice?` | 0، 1، 2، 6، 7، 9 | — |
 | `exec -- <cmd>` | child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
 | `desktop proxy status\|set\|restore` | `environment, supported, applied, cleared, previous_set, conflict` | 0، 1، 3، 6، 7، 8، 10، 12 | «پروکسی دسکتاپ» |
@@ -1885,7 +1904,10 @@ management برای tray هستند (§۴.۶، §۷.۳).
 service وابسته است (exit `3` وقتی سرویس نیست) و از فایل‌های مدیریت‌شده مستقل
 است. `env status|on|off|auto` زیرفرمان‌های تازه‌اند: `status` فقط می‌خواند و
 `on|off|auto` همان `env.set` را با mode صریح صدا می‌زند؛ شکل داده و semantics در
-§۴.۹ است. رادیوهای زیرمنوی `Env proxy` در tray دقیقاً همان `env.set` را با
+§۴.۹ است. `env socks on|off` (D66) یک ترجیح مستقل است، `env.socks` را صدا می‌زند و
+خروجی را مثل `env status` نشان می‌دهد؛ `on`/`of` prefix یکتاست و کلاینت بدون
+`socks5h` می‌تواند دستی `socks5://127.0.0.1:8318` بگذارد. رادیوهای زیرمنوی
+`Env proxy` در tray دقیقاً همان `env.set` را با
 `Target.ProxyEnvMode` می‌فرستند و Refresh فقط `env.status` است. `env system
 setup|uninstall` (D62) برخلاف بقیهٔ زیرفرمان‌ها root و CLI-only است، قبل از
 ResolvePaths اجرا می‌شود، از management socket استفاده نمی‌کند و فقط helper ثابت
@@ -2568,8 +2590,9 @@ extension/SSH همچنان tray ندارد و رفتار D26 تغییر نمی�
   `ESC[2J ESC[H` در خروجی `lipgloss`/huh دیده شد و `field_select.go` عنوان را از
   `styles.Title.Render(wrap(...))` می‌فرستد. پس کتابخانه محافظ نیست و sanitizer مرز ما
   است؛ `T5` باید با نام node حاوی ESC/CR ثابت کند فریم و انتخاب تغییر نمی‌کند.
-- `env`/`exec`: `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` به listener loopback و
-  `NO_PROXY` محدود و قابل توضیح تزریق می‌شوند؛ `NO_PROXY` ارث‌رسیده نمی‌تواند قانون
+- `env`/`exec`: `HTTP_PROXY`/`HTTPS_PROXY` به listener loopback و
+  `ALL_PROXY` به‌طور پیش‌فرض به همان listener HTTP و با D66 اختیاری به listener
+  SOCKS5 (`socks5h`) و `NO_PROXY` محدود و قابل توضیح تزریق می‌شوند؛ `NO_PROXY` ارث‌رسیده نمی‌تواند قانون
   تأییدشده را دور بزند. توقف/خرابی listener مجوز اجرای مستقیم نیست.
 
 ### ۷.۵ مدل اجرا، tray، autostart و service (D26)

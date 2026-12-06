@@ -301,11 +301,12 @@ func requestTimeout(req Request) time.Duration {
 		// each sidecar-backed RemoveExit can take sidecarSyncTimeout (15s).
 		// The 5s default would report a timeout after the state commit.
 		return 60 * time.Second
-	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet,
+	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet, OpEnvSocks,
 		OpBypassAdd, OpBypassRemove:
 		// A bypass change refreshes desktop ignore-hosts, managed env, npm and
-		// the optional system helper after committing the routing change; the
-		// 5s default could report a committed change as a timeout.
+		// the optional system helper after committing the routing change, and
+		// an env socks toggle rewrites the same managed surfaces; the 5s default
+		// could report a committed change as a timeout.
 		return 30 * time.Second
 	case OpTunEnable, OpTunDisable, OpMode:
 		// The TUN service allows a 30s operation, the client outlives that

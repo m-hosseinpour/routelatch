@@ -156,8 +156,13 @@ func ParseProxyEnvMode(raw string) (ProxyEnvMode, bool) {
 // apply; it is cleared on revert. Values are never persisted: they are rebuilt
 // from the configured loopback listeners.
 type ProxyEnvState struct {
-	Mode      ProxyEnvMode `json:"mode,omitempty"`
-	AppliedAt time.Time    `json:"applied_at,omitzero"`
+	Mode ProxyEnvMode `json:"mode,omitempty"`
+	// SOCKS is the D66 opt-in that renders ALL_PROXY/all_proxy as the SOCKS5
+	// listener (socks5h, remote DNS) while HTTP(S)_PROXY stay HTTP. It is
+	// additive and off by default, so an older state decodes to false and
+	// renders exactly the previous values.
+	SOCKS     bool      `json:"socks,omitempty"`
+	AppliedAt time.Time `json:"applied_at,omitzero"`
 }
 
 // DesktopProxyState is the ownership marker for the optional desktop proxy

@@ -42,6 +42,7 @@ type EnvSystemData struct {
 type EnvStateData struct {
 	Mode           contract.ProxyEnvMode `json:"mode"`
 	FollowDesktop  bool                  `json:"follow_desktop"`
+	SOCKS          bool                  `json:"socks"`
 	Applied        bool                  `json:"applied"`
 	AppliedAt      string                `json:"applied_at"`
 	DesktopApplied bool                  `json:"desktop_applied"`
@@ -93,12 +94,61 @@ func (s *Service) envSetOp(ctx context.Context, raw string) (EnvStateData, error
 	return data, nil
 }
 
+// envSocksOp toggles the D66 ALL_PROXY rendering. It persists the preference
+// first, then reconciles exactly like a mode change: while the managed env is
+// applied and a listener runs, the files and restore point are rewritten with
+// the new ALL_PROXY value; while env is off only the preference is stored.
+func (s *Service) envSocksOp(ctx context.Context, raw string) (EnvStateData, error) {
+	enabled, ok := parseSOCKSEnabled(raw)
+	if !ok {
+		return EnvStateData{}, usage("env socks must be on or off")
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.pubMu.Lock()
+	snap, err := s.store.Mutate(ctx, func(st *contract.State) error {
+		st.ProxyEnv.SOCKS = enabled
+		return nil
+	})
+	if err == nil {
+		s.snap.Store(&snap)
+	}
+	s.pubMu.Unlock()
+	if err != nil {
+		return EnvStateData{}, err
+	}
+	notice, reconcileErr := s.reconcileProxyEnvLocked(ctx, false, "env.socks")
+	data := s.envStateLocked(notice)
+	if reconcileErr != nil {
+		return data, &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathLocal, Op: "control.env_socks",
+			Message: "the ALL_PROXY preference was saved but the managed files could not be updated",
+			Err:     reconcileErr,
+		}
+	}
+	return data, nil
+}
+
+// parseSOCKSEnabled accepts the two canonical values only; the CLI expands a
+// unique on/off prefix before the request reaches control.
+func parseSOCKSEnabled(raw string) (bool, bool) {
+	switch raw {
+	case "on":
+		return true, true
+	case "off":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
 // envStateLocked builds the status payload. The caller holds opMu.
 func (s *Service) envStateLocked(notice string) EnvStateData {
 	snap := s.Snapshot()
 	mode := snap.State.ProxyEnv.Mode.Effective()
 	out := EnvStateData{
 		Mode: mode, FollowDesktop: mode == contract.ProxyEnvAuto,
+		SOCKS:          snap.State.ProxyEnv.SOCKS,
 		DesktopApplied: snap.State.Desktop.Applied && !snap.State.Desktop.Cleared,
 		Keys:           platform.ProxyEnvKeys(),
 		Files:          []EnvFileData{},
@@ -233,7 +283,8 @@ func (s *Service) proxyEnvValues(snap contract.Snapshot) (platform.ProxyEnvValue
 	}
 	return platform.ProxyEnvValuesFor(platform.Targets{
 		HTTPListen: httpListen, SOCKSListen: socksListen,
-		NoProxy: platform.NoProxyFor(snap.State.Bypass),
+		NoProxy:       platform.NoProxyFor(snap.State.Bypass),
+		SOCKSAllProxy: snap.State.ProxyEnv.SOCKS,
 	})
 }
 

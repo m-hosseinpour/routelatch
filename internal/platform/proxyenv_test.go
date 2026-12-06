@@ -740,3 +740,129 @@ func TestProxyEnvKeysAndValuesMatchTheLauncherBuilder(t *testing.T) {
 		t.Fatalf("environment carries %d keys, want 8", len(values.Environment()))
 	}
 }
+
+// D66: enabling socks re-renders every managed surface while the env is
+// applied, updates the restore point's applied map, and reverts a previous
+// socks5 ALL_PROXY value instead of leaving the RouteLatch one behind.
+func TestProxyEnvSOCKSAllProxyRendersAndToggles(t *testing.T) {
+	f := newProxyEnvFixture(t)
+	httpTargets := Targets{HTTPListen: "127.0.0.1:8317", SOCKSListen: "127.0.0.1:8318"}
+	socksTargets := httpTargets
+	socksTargets.SOCKSAllProxy = true
+	plain, err := ProxyEnvValuesFor(httpTargets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socks, err := ProxyEnvValuesFor(socksTargets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellEnv := filepath.Join(f.config, "routelatch", "env.sh")
+
+	if _, err := f.manager.Apply(context.Background(), plain); err != nil {
+		t.Fatalf("default apply: %v", err)
+	}
+	if got := f.read(t, shellEnv); !strings.Contains(got, "export ALL_PROXY='http://127.0.0.1:8317'") {
+		t.Fatalf("default ALL_PROXY is not the HTTP listener:\n%s", got)
+	}
+
+	changed, err := f.manager.Apply(context.Background(), socks)
+	if err != nil {
+		t.Fatalf("socks apply: %v", err)
+	}
+	if !changed.Changed {
+		t.Fatal("enabling socks did not rewrite the managed files")
+	}
+	shell := f.read(t, shellEnv)
+	for _, want := range []string{
+		"export HTTP_PROXY='http://127.0.0.1:8317'",
+		"export HTTPS_PROXY='http://127.0.0.1:8317'",
+		"export ALL_PROXY='socks5h://127.0.0.1:8318'",
+		"export all_proxy='socks5h://127.0.0.1:8318'",
+		"export http_proxy='http://127.0.0.1:8317'",
+	} {
+		if !strings.Contains(shell, want) {
+			t.Fatalf("socks env.sh missing %q:\n%s", want, shell)
+		}
+	}
+	envD := f.read(t, filepath.Join(f.config, "environment.d", ProxyEnvEnvironmentFile))
+	if !strings.Contains(envD, "ALL_PROXY=socks5h://127.0.0.1:8318\n") ||
+		!strings.Contains(envD, "HTTP_PROXY=http://127.0.0.1:8317\n") {
+		t.Fatalf("socks environment.d was not rendered:\n%s", envD)
+	}
+
+	// The restore point must carry the new ALL_PROXY value, not a stale one.
+	raw, err := os.ReadFile(filepath.Join(f.state, ProxyEnvRestoreFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var point struct {
+		Applied map[string]string `json:"applied"`
+	}
+	if err := json.Unmarshal(raw, &point); err != nil {
+		t.Fatal(err)
+	}
+	if point.Applied["ALL_PROXY"] != "socks5h://127.0.0.1:8318" ||
+		point.Applied["HTTP_PROXY"] != "http://127.0.0.1:8317" {
+		t.Fatalf("restore point applied map = %v", point.Applied)
+	}
+
+	// A second apply with the same preference is idempotent.
+	second, err := f.manager.Apply(context.Background(), socks)
+	if err != nil {
+		t.Fatalf("second socks apply: %v", err)
+	}
+	if second.Changed {
+		t.Fatal("an idempotent socks re-apply rewrote a file")
+	}
+
+	// Turning it off restores every value exactly.
+	if _, err := f.manager.Apply(context.Background(), plain); err != nil {
+		t.Fatalf("disable apply: %v", err)
+	}
+	shell = f.read(t, shellEnv)
+	if strings.Contains(shell, "socks5h://") {
+		t.Fatalf("socks value survived the toggle off:\n%s", shell)
+	}
+	if !strings.Contains(shell, "export ALL_PROXY='http://127.0.0.1:8317'") {
+		t.Fatalf("ALL_PROXY was not restored to HTTP:\n%s", shell)
+	}
+}
+
+func TestProxyEnvRevertRestoresPreviousSOCKSAllProxy(t *testing.T) {
+	f := newProxyEnvFixture(t)
+	f.runner.env = map[string]string{
+		"ALL_PROXY": "socks5://old.example:1080",
+		"all_proxy": "socks5://old.example:1080",
+	}
+	targets := Targets{
+		HTTPListen: "127.0.0.1:8317", SOCKSListen: "127.0.0.1:8318", SOCKSAllProxy: true,
+	}
+	values, err := ProxyEnvValuesFor(targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.Apply(context.Background(), values); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	beforeRevert := len(f.runner.calls)
+	if _, err := f.manager.Revert(context.Background()); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+	restored := false
+	for _, call := range f.runner.calls[beforeRevert:] {
+		if len(call) > 2 && call[2] == "set-environment" {
+			for _, arg := range call[3:] {
+				if arg == "ALL_PROXY=socks5://old.example:1080" {
+					restored = true
+				}
+				if strings.Contains(arg, "socks5h://127.0.0.1:8318") {
+					t.Fatalf("revert left the RouteLatch SOCKS value behind: %v", call)
+				}
+			}
+		}
+	}
+	if !restored {
+		t.Fatalf("revert did not restore the previous ALL_PROXY value: %v", f.runner.calls)
+	}
+}

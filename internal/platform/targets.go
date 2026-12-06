@@ -31,6 +31,10 @@ type Targets struct {
 	// user's bypass entries pass NoProxyFor(bypass); an empty value keeps the
 	// fixed local/LAN list, so existing callers and tests are unchanged.
 	NoProxy string
+	// SOCKSAllProxy points ALL_PROXY/all_proxy at the SOCKS5 listener as a
+	// remote-DNS socks5h URL while HTTP(S)_PROXY stay HTTP (D66). It is off by
+	// default so every pre-existing rendering is byte-identical.
+	SOCKSAllProxy bool
 }
 
 // noProxy returns the effective NO_PROXY value.

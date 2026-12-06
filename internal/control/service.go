@@ -901,6 +901,8 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.envStatusOp()
 	case OpEnvSet:
 		return s.envSetOp(ctx, req.Mode)
+	case OpEnvSocks:
+		return s.envSocksOp(ctx, req.SOCKS)
 	case OpDesktopStatus:
 		return s.desktopStatus(ctx)
 	case OpDesktopSet:

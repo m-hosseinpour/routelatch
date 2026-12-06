@@ -575,6 +575,15 @@ func TestEnvStartAfterShutdownReapplies(t *testing.T) {
 		t.Fatalf("shutdown did not revert the environment (err=%v)", err)
 	}
 
+	// D66: the socks preference survives the process. The next start renders
+	// ALL_PROXY through the SOCKS5 listener without a separate write.
+	if _, err := st.Mutate(ctx, func(state *contract.State) error {
+		state.ProxyEnv.SOCKS = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	second := newTestService(t, st, paths)
 	second.proxyEnv = newManager(&envTestRunner{})
 	if err := second.StartNetwork(ctx); err != nil {
@@ -583,6 +592,13 @@ func TestEnvStartAfterShutdownReapplies(t *testing.T) {
 	t.Cleanup(func() { _ = second.Close(context.Background()) })
 	if _, err := os.Stat(shellEnv); err != nil {
 		t.Fatalf("start did not re-apply the saved mode: %v", err)
+	}
+	raw, err := os.ReadFile(shellEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "export ALL_PROXY='socks5h://"+socksAddr+"'") {
+		t.Fatalf("start did not render the saved socks preference:\n%s", raw)
 	}
 	if second.Snapshot().State.ProxyEnv.AppliedAt.IsZero() {
 		t.Fatal("start did not record the applied time")
@@ -651,7 +667,7 @@ func TestEnvStatusJSONShape(t *testing.T) {
 	}
 	want := []string{
 		"applied", "applied_at", "desktop_applied", "files", "follow_desktop",
-		"keys", "mode", "notice", "system",
+		"keys", "mode", "notice", "socks", "system",
 	}
 	var got []string
 	for key := range top {
@@ -676,5 +692,229 @@ func TestEnvStatusJSONShape(t *testing.T) {
 	}
 	if top["applied"] != true || top["mode"] != "on" || top["follow_desktop"] != false {
 		t.Fatalf("unexpected values: %v", top)
+	}
+}
+
+// D66: the socks preference is independent of the three-state mode. It renders
+// only while env is applied, atomically rewrites the files and restore point
+// when toggled, persists in state, and reaches the bare env/exec view.
+func TestEnvSocksPreferenceRenderingAndPersistence(t *testing.T) {
+	f := newEnvTestService(t)
+	f.runner.track = true
+
+	if status := f.env(t, Request{Op: OpEnvStatus}); status.SOCKS {
+		t.Fatalf("default status already reports socks: %+v", status)
+	}
+
+	// Toggling while env is off stores only the preference.
+	off := f.env(t, Request{Op: OpEnvSocks, SOCKS: "on"})
+	if !off.SOCKS || off.Applied || off.AppliedAt != "" {
+		t.Fatalf("env socks on while off = %+v", off)
+	}
+	if _, err := os.Stat(f.shellEnv()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("env socks on wrote files while env was off (err=%v)", err)
+	}
+	if !f.svc.Snapshot().State.ProxyEnv.SOCKS {
+		t.Fatal("socks preference was not persisted")
+	}
+
+	// Applying env uses the stored preference.
+	on := f.env(t, Request{Op: OpEnvSet, Mode: "on"})
+	if !on.Applied || !on.SOCKS {
+		t.Fatalf("env on with socks = %+v", on)
+	}
+	shell := f.readEnvFile(t, f.shellEnv())
+	for _, want := range []string{
+		"export ALL_PROXY='socks5h://127.0.0.1:8318'",
+		"export all_proxy='socks5h://127.0.0.1:8318'",
+		"export HTTP_PROXY='http://127.0.0.1:8317'",
+	} {
+		if !strings.Contains(shell, want) {
+			t.Fatalf("applied socks env.sh missing %q:\n%s", want, shell)
+		}
+	}
+	if got := f.runner.env["ALL_PROXY"]; got != "socks5h://127.0.0.1:8318" {
+		t.Fatalf("systemd ALL_PROXY = %q", got)
+	}
+
+	// The preference survives a reload (the restart path).
+	reloaded, err := f.svc.Store().Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.State.ProxyEnv.SOCKS {
+		t.Fatal("reloaded state lost the socks preference")
+	}
+
+	// Toggling off while applied rewrites every managed surface, including the
+	// restore point's applied map, leaving no stale socks value.
+	back := f.env(t, Request{Op: OpEnvSocks, SOCKS: "off"})
+	if !back.Applied || back.SOCKS {
+		t.Fatalf("env socks off while applied = %+v", back)
+	}
+	shell = f.readEnvFile(t, f.shellEnv())
+	if strings.Contains(shell, "socks5h://") {
+		t.Fatalf("socks value survived the applied toggle off:\n%s", shell)
+	}
+	if !strings.Contains(shell, "export ALL_PROXY='http://127.0.0.1:8317'") {
+		t.Fatalf("ALL_PROXY was not restored to HTTP:\n%s", shell)
+	}
+	if got := f.runner.env["ALL_PROXY"]; got != "http://127.0.0.1:8317" {
+		t.Fatalf("systemd ALL_PROXY after toggle off = %q", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.state, platform.ProxyEnvRestoreFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var point struct {
+		Applied map[string]string `json:"applied"`
+	}
+	if err := json.Unmarshal(raw, &point); err != nil {
+		t.Fatal(err)
+	}
+	if got := point.Applied["ALL_PROXY"]; got != "http://127.0.0.1:8317" {
+		t.Fatalf("restore point kept a stale ALL_PROXY = %q", got)
+	}
+
+	// Enabling again is applied, idempotent, and visible in status plus the
+	// bare env view that `exec` consumes.
+	if got := f.env(t, Request{Op: OpEnvSocks, SOCKS: "on"}); !got.SOCKS || !got.Applied {
+		t.Fatalf("env socks on while applied = %+v", got)
+	}
+	before := f.readEnvFile(t, f.shellEnv())
+	if got := f.env(t, Request{Op: OpEnvSocks, SOCKS: "on"}); !got.SOCKS || !got.Applied {
+		t.Fatalf("second env socks on = %+v", got)
+	}
+	if after := f.readEnvFile(t, f.shellEnv()); after != before {
+		t.Fatalf("an idempotent socks re-apply rewrote env.sh:\n%s", after)
+	}
+	if got := strings.Count(before, platform.ProxyEnvFileMarker); got != 1 {
+		t.Fatalf("env.sh has %d markers, want 1", got)
+	}
+	bare := f.bareEnv(t)
+	if !bare.SOCKS || bare.ALLProxy != "socks5h://127.0.0.1:8318" ||
+		bare.HTTPProxy != "http://127.0.0.1:8317" {
+		t.Fatalf("bare env = %+v", bare)
+	}
+
+	// Stopping reverts the files and user-manager values, so no dead listener
+	// is advertised with a SOCKS ALL_PROXY.
+	if _, err := f.svc.Handle(context.Background(), Request{Op: OpMode, Mode: "stopped"}); err != nil {
+		t.Fatalf("mode stopped: %v", err)
+	}
+	if _, err := os.Stat(f.shellEnv()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stopped left env.sh behind (err=%v)", err)
+	}
+	if got, ok := f.runner.env["ALL_PROXY"]; ok {
+		t.Fatalf("stopped left systemd ALL_PROXY = %q", got)
+	}
+}
+
+// D66: a socks toggle while the listener is closed must revert a recorded
+// apply instead of leaving the previous socks ALL_PROXY pointing at a dead
+// port. The preference stays saved for the next start.
+func TestEnvSocksWithClosedListenerRevertsAppliedValue(t *testing.T) {
+	f := newEnvTestService(t)
+	f.runner.track = true
+	if got := f.env(t, Request{Op: OpEnvSocks, SOCKS: "on"}); !got.SOCKS || got.Applied {
+		t.Fatalf("env socks on while off = %+v", got)
+	}
+	if got := f.env(t, Request{Op: OpEnvSet, Mode: "on"}); !got.Applied || !got.SOCKS {
+		t.Fatalf("env on with socks = %+v", got)
+	}
+	if got := f.runner.env["ALL_PROXY"]; got != "socks5h://127.0.0.1:8318" {
+		t.Fatalf("applied systemd ALL_PROXY = %q", got)
+	}
+
+	// A listener closed without a full stopped transition still has the
+	// recorded apply, so the reconcile must revert the managed surfaces.
+	f.svc.listenersOpen = false
+	got := f.env(t, Request{Op: OpEnvSocks, SOCKS: "on"})
+	if !got.SOCKS || got.Applied || got.AppliedAt != "" {
+		t.Fatalf("env socks with a closed listener = %+v", got)
+	}
+	if _, err := os.Stat(f.shellEnv()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed listener left env.sh behind (err=%v)", err)
+	}
+	if value, ok := f.runner.env["ALL_PROXY"]; ok {
+		t.Fatalf("closed listener left systemd ALL_PROXY = %q", value)
+	}
+	if !strings.Contains(got.Notice, "no traffic listener") {
+		t.Fatalf("closed listener notice = %q", got.Notice)
+	}
+	if !f.svc.Snapshot().State.ProxyEnv.SOCKS {
+		t.Fatal("the preference was not saved for the next start")
+	}
+}
+
+// D66: auto follows an applied desktop proxy, and a socks toggle then writes
+// the remote-DNS ALL_PROXY because the listener gate is open.
+func TestEnvSocksInAutoFollowsAppliedDesktop(t *testing.T) {
+	desktop, _ := gnomeDesktopService(t)
+	f := newEnvTestService(t)
+	f.runner.track = true
+	desktop.proxyEnv = f.svc.proxyEnv
+	desktop.httpAddr = f.svc.httpAddr
+	desktop.socksAddr = f.svc.socksAddr
+	desktop.listenersOpen = true
+	if _, err := desktop.Handle(context.Background(), Request{Op: OpDesktopSet}); err != nil {
+		t.Fatalf("desktop set: %v", err)
+	}
+	if snap := desktop.Snapshot(); !snap.State.Desktop.Applied ||
+		snap.State.ProxyEnv.Mode != contract.ProxyEnvAuto {
+		t.Fatalf("desktop/auto state = %+v", snap.State)
+	}
+
+	fixture := &envTestFixture{svc: desktop, runner: f.runner, home: f.home, state: f.state}
+	got := fixture.env(t, Request{Op: OpEnvSocks, SOCKS: "on"})
+	if !got.SOCKS || !got.Applied || !got.DesktopApplied {
+		t.Fatalf("env socks in auto = %+v", got)
+	}
+	shell := fixture.readEnvFile(t, fixture.shellEnv())
+	for _, want := range []string{
+		"export ALL_PROXY='socks5h://127.0.0.1:8318'",
+		"export all_proxy='socks5h://127.0.0.1:8318'",
+		"export HTTP_PROXY='http://127.0.0.1:8317'",
+	} {
+		if !strings.Contains(shell, want) {
+			t.Fatalf("auto socks env.sh missing %q:\n%s", want, shell)
+		}
+	}
+	if got := f.runner.env["ALL_PROXY"]; got != "socks5h://127.0.0.1:8318" {
+		t.Fatalf("systemd ALL_PROXY = %q", got)
+	}
+}
+
+func (f *envTestFixture) readEnvFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(raw)
+}
+
+func (f *envTestFixture) bareEnv(t *testing.T) EnvData {
+	t.Helper()
+	raw, err := f.svc.Handle(context.Background(), Request{Op: OpEnv})
+	if err != nil {
+		t.Fatalf("bare env: %v", err)
+	}
+	data, ok := raw.(EnvData)
+	if !ok {
+		t.Fatalf("bare env returned %T", raw)
+	}
+	return data
+}
+
+func TestEnvSocksInvalidValueIsUsageAndChangesNothing(t *testing.T) {
+	f := newEnvTestService(t)
+	_, err := f.svc.Handle(context.Background(), Request{Op: OpEnvSocks, SOCKS: "maybe"})
+	var opErr *OpError
+	if !errors.As(err, &opErr) || opErr.Exit != contract.ExitUsage {
+		t.Fatalf("invalid env socks error = %v, want usage", err)
+	}
+	if f.svc.Snapshot().State.ProxyEnv.SOCKS {
+		t.Fatal("invalid value changed the persisted preference")
 	}
 }

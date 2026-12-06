@@ -386,8 +386,11 @@ func (c *cli) env(ctx context.Context, args []string) int {
 	if args[0] == "system" {
 		return c.envSystem(ctx, args[1:])
 	}
+	if args[0] == "socks" {
+		return c.envSocks(ctx, args[1:])
+	}
 	if len(args) != 1 {
-		return c.localFailure("env", usageErr("env takes no arguments, or one of status, on, off, auto or system"))
+		return c.localFailure("env", usageErr("env takes no arguments, or one of status, on, off, auto, socks or system"))
 	}
 	switch args[0] {
 	case "status":
@@ -395,8 +398,21 @@ func (c *cli) env(ctx context.Context, args []string) int {
 	case "on", "off", "auto":
 		return c.call(ctx, control.Request{Op: control.OpEnvSet, Mode: args[0]})
 	default:
-		return c.localFailure("env", usageErr("env takes status, on, off, auto or system; run 'routelatch help env'"))
+		return c.localFailure("env", usageErr("env takes status, on, off, auto, socks or system; run 'routelatch help env'"))
 	}
+}
+
+// envSocks toggles the D66 ALL_PROXY rendering. It accepts the same unique
+// prefix rule as the other enum values and sends the canonical on/off value.
+func (c *cli) envSocks(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		return c.localFailure("env socks", usageErr("env socks needs on or off"))
+	}
+	value, err := resolvePrefixValue("env socks", args[0], socksValues)
+	if err != nil {
+		return c.localFailure("env socks", err)
+	}
+	return c.call(ctx, control.Request{Op: control.OpEnvSocks, SOCKS: value})
 }
 
 // call sends one request and prints either the JSON envelope or human output.
@@ -814,7 +830,7 @@ func (c *cli) human(env contract.Envelope) {
 			}
 			return
 		}
-	case "env status", "env set":
+	case "env status", "env set", "env socks":
 		if d, ok := env.Data.(map[string]any); ok {
 			c.printEnvState(d)
 			return
@@ -950,6 +966,7 @@ func (c *cli) printEnvState(d map[string]any) {
 	}
 	fmt.Fprintln(c.stdout, applied)
 	fmt.Fprintf(c.stdout, "desktop proxy applied: %v\n", yesNo(d["desktop_applied"]))
+	fmt.Fprintf(c.stdout, "socks5 ALL_PROXY: %v\n", yesNo(d["socks"]))
 	if system, ok := d["system"].(map[string]any); ok {
 		fmt.Fprintf(c.stdout, "system package managers: installed=%v applied=%v\n",
 			yesNo(system["installed"]), yesNo(system["applied"]))

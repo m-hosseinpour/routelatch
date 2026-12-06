@@ -72,6 +72,51 @@ func TestBuildProxyEnvironmentReplacesInheritedProxySettings(t *testing.T) {
 	}
 }
 
+// D66: the opt-in swaps only ALL_PROXY to a remote-DNS SOCKS5 URL. HTTP and
+// HTTPS stay on the HTTP listener, and an inherited ALL_PROXY is still dropped.
+func TestBuildProxyEnvironmentSOCKSAllProxy(t *testing.T) {
+	inherited := []string{
+		"ALL_PROXY=socks5://corp.example:1080",
+		"all_proxy=socks5://corp.example:1080",
+		"HTTP_PROXY=http://corp.example:8080",
+	}
+	targets := Targets{
+		HTTPListen: "127.0.0.1:8317", SOCKSListen: "127.0.0.1:8318", SOCKSAllProxy: true,
+	}
+	env, err := BuildProxyEnvironment(inherited, targets)
+	if err != nil {
+		t.Fatalf("BuildProxyEnvironment: %v", err)
+	}
+	got := envMap(env)
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		if got[name] != "http://127.0.0.1:8317" {
+			t.Errorf("%s = %q, want the HTTP listener", name, got[name])
+		}
+	}
+	for _, name := range []string{"ALL_PROXY", "all_proxy"} {
+		if got[name] != "socks5h://127.0.0.1:8318" {
+			t.Errorf("%s = %q, want socks5h://127.0.0.1:8318", name, got[name])
+		}
+		if n := countEnvKey(env, name); n != 1 {
+			t.Errorf("environment has %d entries for %s, want 1", n, name)
+		}
+	}
+	if got["NO_PROXY"] != NoProxy {
+		t.Fatalf("NO_PROXY = %q, want the unchanged fixed list", got["NO_PROXY"])
+	}
+
+	// Off is the byte-identical default: ALL_PROXY is the HTTP listener.
+	plain, err := BuildProxyEnvironment(inherited, Targets{
+		HTTPListen: "127.0.0.1:8317", SOCKSListen: "127.0.0.1:8318",
+	})
+	if err != nil {
+		t.Fatalf("BuildProxyEnvironment default: %v", err)
+	}
+	if plainMap := envMap(plain); plainMap["ALL_PROXY"] != "http://127.0.0.1:8317" {
+		t.Fatalf("default ALL_PROXY = %q, want the HTTP listener", plainMap["ALL_PROXY"])
+	}
+}
+
 func TestBuildProxyEnvironmentRejectsNonLoopbackListener(t *testing.T) {
 	for _, targets := range []Targets{
 		{HTTPListen: "0.0.0.0:8317", SOCKSListen: "127.0.0.1:8318"},

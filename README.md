@@ -312,8 +312,8 @@ environment, so a new program uses the pool without `routelatch exec` and
 without changing the desktop proxy setting. The values are the ones
 `routelatch env` prints for `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and
 `NO_PROXY`, written in both upper and lower case and built by the same code.
-The proxy URL is the loopback HTTP listener and `NO_PROXY` is the fixed
-loopback/private list plus the bypass entries it can express safely (domain
+`HTTP_PROXY`/`HTTPS_PROXY` use the loopback HTTP listener and `NO_PROXY` is the
+fixed loopback/private list plus the bypass entries it can express safely (domain
 suffixes, IPs and IPv4 CIDRs; exact domains and IPv6 CIDR prefixes stay
 router-enforced), so the values contain no secret. IPv6 prefixes stay out of
 `NO_PROXY` because httpx 0.27–0.29 abort client construction on any IPv6 CIDR
@@ -324,11 +324,25 @@ routelatch env status     # mode, applied state, managed files and drift
 routelatch env on         # apply and keep it on
 routelatch env auto       # follow the desktop proxy (default)
 routelatch env off        # revert everything RouteLatch wrote
+routelatch env socks on   # optional: ALL_PROXY through the SOCKS5 listener
 sudo routelatch env system setup  # optional: also configure APT/DNF5 (one-time)
 ```
 
 `routelatch env` with no subcommand is unchanged: it still prints the four
 variables for one child process.
+
+By default `ALL_PROXY`/`all_proxy` use the HTTP listener
+(`http://127.0.0.1:8317`). `routelatch env socks on` switches only those two
+values to the SOCKS5 listener as a remote-DNS URL
+`socks5h://127.0.0.1:8318`; `HTTP_PROXY`/`HTTPS_PROXY` stay HTTP and `NO_PROXY`
+is unchanged. The preference is off by default and persists in state, so it is
+applied again on the next start. Toggling it while the managed environment is
+applied rewrites the managed files and the systemd restore point; toggling
+while the environment is off only stores the preference, and stopping RouteLatch
+never leaves a SOCKS value pointing at a dead listener. Clients that do not
+understand `socks5h` can set `ALL_PROXY=socks5://127.0.0.1:8318` manually. The
+SOCKS5 listener carries TCP and, with `udp_mode=on-block`/`on-fallback`, UDP
+ASSOCIATE for UDP-aware applications; **browser QUIC is only covered with TUN**.
 
 The mode is one three-state switch:
 
@@ -1092,7 +1106,10 @@ other software.
   refused. Coverage is the SOCKS5 listener plus the optional TUN route, with
   VLESS (plain/XUDP, and Vision with the `xtls-rprx-vision-udp443` flow), Trojan,
   SOCKS5 exit nodes through our own UDP ASSOCIATE adapter, and hysteria2 through
-  the local sing-box sidecar's `mixed` inbound. VLESS and Trojan carry UDP over
+  the local sing-box sidecar's `mixed` inbound. UDP-aware applications can point
+  at the SOCKS5 listener directly (or use `routelatch env socks on` to make
+  `ALL_PROXY` do it); browsers do not use SOCKS5 for QUIC, so **browser QUIC is
+  only covered by TUN**. VLESS and Trojan carry UDP over
   `raw`, `tls`, `ws` and `grpc` on IPv4 and IPv6 in the loopback matrix. Caps are
   1472 bytes on IPv4 / 1452 on IPv6 for the pool path, 64 queued datagrams per
   flow, 1024 TUN flows, 2048 global and 256 per-association engine flows, 512

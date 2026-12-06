@@ -572,16 +572,19 @@ var helpEntries = []helpEntry{
 		summary: "print the launcher proxy environment",
 		usage: []string{
 			"routelatch [--json] [--data-dir DIR] env [status|on|off|auto]",
+			"routelatch [--json] [--data-dir DIR] env socks on|off",
 			"routelatch [--json] [--data-dir DIR] env system setup|uninstall",
 		},
 		global: []string{
 			"env                       print the launcher proxy environment",
 			"env status|on|off|auto    managed system-wide proxy environment for new processes",
+			"env socks on|off          render ALL_PROXY through the SOCKS5 listener (default off)",
 			"env system setup|uninstall install/remove the privileged package-manager helper (CLI only, sudo)",
 		},
 		notes: []string{
 			"With no argument it prints HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for one child; it exits 3 when RouteLatch is not running and is unchanged by the managed environment.",
 			"The managed subcommands write ~/.config/environment.d/90-routelatch-proxy.conf, ~/.config/routelatch/env.sh and a guarded block in the user's existing shell rc files, ~/.gitconfig (through a managed include), ~/.npmrc and the user pip config. auto (the default) follows the desktop proxy, on and off are explicit and are not overridden by desktop changes.",
+			"env socks on writes ALL_PROXY/all_proxy as socks5h://<SOCKS5 listener> (remote DNS) while HTTP_PROXY/HTTPS_PROXY stay HTTP; env socks off restores the default http://<HTTP listener>. It is a separate preference, not a fourth mode. Clients that do not understand socks5h can set ALL_PROXY to socks5://<SOCKS5 listener> manually; socks5://127.0.0.1:8318 is only the default listener. Browser QUIC is only covered with TUN.",
 			"When the optional root helper is installed, the same apply writes the APT and DNF5 drop-ins and off removes them. Install it once with 'sudo routelatch env system setup'.",
 			"Only new processes read the variables. Already-running programs keep their environment; the desktop proxy covers applications that read system settings instead.",
 		},
@@ -623,7 +626,20 @@ var helpEntries = []helpEntry{
 		summary: "show the managed system-wide proxy environment",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] env status"},
 		notes: []string{
-			"Takes no arguments or flags. Reports the mode, whether it follows the desktop proxy, the derived applied state, the managed files and any drift.",
+			"Takes no arguments or flags. Reports the mode, whether it follows the desktop proxy, the ALL_PROXY SOCKS5 preference, the derived applied state, the managed files and any drift.",
+		},
+	},
+	{
+		path:    "env socks",
+		summary: "opt in to a SOCKS5 ALL_PROXY (default off)",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] env socks on|off"},
+		args: []helpField{
+			{"<on|off>", "required: on writes ALL_PROXY as socks5h://<SOCKS5 listener>; off restores the HTTP default"},
+		},
+		notes: []string{
+			"Unique prefixes are accepted (on, of) and an ambiguous prefix is a usage error. HTTP_PROXY/HTTPS_PROXY and NO_PROXY keep their existing HTTP values in both states.",
+			"on uses the configured SOCKS5 listener (127.0.0.1:8318 by default) with socks5h so destination names resolve at the exit. Clients without socks5h support can set ALL_PROXY=socks5://<SOCKS5 listener> manually; socks5://127.0.0.1:8318 is only the default listener. The SOCKS5 listener carries TCP and, with udp_mode on-block/on-fallback, UDP ASSOCIATE for UDP-aware applications; browser QUIC still needs TUN.",
+			"Toggling while the managed environment is applied rewrites the managed files atomically and updates the systemd restore point; toggling while env is off only stores the preference. A stopped service never leaves a SOCKS ALL_PROXY pointing at a dead listener.",
 		},
 	},
 	{

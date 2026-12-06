@@ -108,14 +108,20 @@ func BuildProxyEnvironment(inherited []string, targets Targets) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	if _, err := targets.socks(); err != nil {
+	socksListener, err := targets.socks()
+	if err != nil {
 		return nil, err
 	}
 
 	proxyURL := "http://" + httpListener.hostPort()
+	// ALL_PROXY uses the HTTP listener by default because its CONNECT path
+	// handles any TCP destination. D66's opt-in swaps only ALL_PROXY to the
+	// SOCKS5 listener as a remote-DNS socks5h URL; HTTP(S)_PROXY stay HTTP.
+	allProxyURL := proxyURL
+	if targets.SOCKSAllProxy {
+		allProxyURL = "socks5h://" + socksListener.hostPort()
+	}
 	noProxy := targets.noProxy()
-	// ALL_PROXY uses the HTTP listener because its CONNECT path handles any
-	// TCP destination. It is not a SOCKS URL and it does not name a fallback.
 	env := make([]string, 0, len(inherited)+8)
 	for _, entry := range inherited {
 		key := entry
@@ -130,11 +136,11 @@ func BuildProxyEnvironment(inherited []string, targets Targets) ([]string, error
 	env = append(env,
 		EnvHTTPProxy+"="+proxyURL,
 		EnvHTTPSProxy+"="+proxyURL,
-		EnvALLProxy+"="+proxyURL,
+		EnvALLProxy+"="+allProxyURL,
 		EnvNoProxy+"="+noProxy,
 		"http_proxy="+proxyURL,
 		"https_proxy="+proxyURL,
-		"all_proxy="+proxyURL,
+		"all_proxy="+allProxyURL,
 		"no_proxy="+noProxy,
 	)
 	return env, nil
