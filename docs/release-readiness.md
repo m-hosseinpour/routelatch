@@ -56,7 +56,11 @@ terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
 `bypass` list (D64, R41). **v1.22.0** adds the opt-in
 `routelatch env socks on|off` preference so `ALL_PROXY` can use the SOCKS5
 listener with remote DNS while the HTTP proxy variables stay HTTP (D66, R43-6).
-**v1.22.1**, the current public release, is a patch that hardens the offline
+**v1.23.0**, the current public release, is a minor release that enables UDP for
+Shadowsocks and VMess exits and fixes the frontend pool reply-relay regression
+introduced in `v1.13.1`; its evidence is in "Shadowsocks/VMess UDP and pooled
+reply relay (v1.23.0, 2026-12-06)" below.
+**v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,
 caps and no-persist behaviour are unchanged.
@@ -73,7 +77,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.22.1 under the standing authorization recorded in
+the project owner (v1.2.0–v1.23.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -146,6 +150,67 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## Shadowsocks/VMess UDP and pooled reply relay (v1.23.0, 2026-12-06)
+
+Minor release `v1.23.0` from `v1.22.1` (R43-2): the pinned core now carries UDP
+for Shadowsocks and VMess exits, and the frontend relays pooled UDP replies
+again. Shadowsocks sends each datagram over its own per-packet UDP socket to the
+server's port; the AEAD methods (`aes-128-gcm`, `aes-256-gcm`,
+`chacha20-poly1305`, `xchacha20-poly1305`) are runtime-proven on loopback over
+IPv4/IPv6, while SS2022 shares that path but was not executed and stays
+source-inferred. VMess uses XUDP over its existing stream for destinations other
+than 53/443 and the plain UDP command for 53/443; the XUDP path is
+runtime-proven and the plain command stays source-inferred because the loopback
+matrix cannot bind those privileged destination ports. Payloads of
+1200/1400/1472/1452 bytes pass within the existing caps and over-cap datagrams
+are counted. An explicit refusal becomes tracked `blocked_capability` with a
+cache entry; an ambiguous timeout or error is `DestinationUnconfirmed` and
+creates no cache entry or counter, so TCP health/ranking/cooldown samples stay
+unchanged. XHTTP and the Vision UDP/443 gap remain out of scope.
+
+The release also fixes a defect introduced by `6c03aad` in `v1.13.1` and present
+through `v1.21.2`: the frontend started its pool reply reader only for the
+direct route, so a datagram sent through the SOCKS5 listener (or the TUN route)
+got no reply from a pooled exit even when the exit carried it. The reader now
+starts for the pool path too, with the shared-direct path still served by
+`serveDirect`; `TestUDPPoolReplyRelayedToClient` and the acceptance cell cover
+it. Because the v1.21.2 build used for the 2026-12-06 R43-1 sample contained
+that defect, the sample's 0/10 STUN/NTP/QUIC result is no longer evidence that
+providers block UDP; the earlier J-5 0/10 sample predates the defect and remains
+separately valid. Real-exit UDP carriage is still unproven.
+
+- **Scope:** `internal/engine` (`udp.go` gap removal and tests),
+  `internal/frontend` (reply reader and tests),
+  `internal/acceptance/r43_2_udp_test.go`, `docs/{requirements,contracts,
+  architecture,research,implementation-plan}.md`, `internal/engine/doc.go`,
+  `spike/tun/R43-1-REAL-POOL.md` and `README.md`.
+- **Checks run:** `gofmt -l internal cmd` clean; `git diff --check` clean;
+  overlay `go build ./...` and `go vet ./...` green; focused
+  `go test -count=1` on engine/frontend green (12.2s/6.8s); full overlay
+  `go test -count=1 ./...` green including acceptance (141.2s); `go test -race
+  -count=1` on engine/frontend/acceptance green (40.5s/7.9s/174.6s). After
+  review the loopback matrix gained SS `chacha20-poly1305`/`xchacha20-poly1305`
+  and VMess `aes-128-gcm` (runtime PASS), the D21 canary claim was narrowed to
+  the levels actually tested, and the R43-1 provider-evidence text was
+  withdrawn; the repeated focused/full/race runs were green. The first CI run on
+  `72533a8` failed in the unrelated env status leak canary
+  `TestEnvStatusNeverLeaksRestorePointValues`, whose bare `"8080"` matched a
+  random test temp-directory path; `47df063` matched `":8080"` instead, and the
+  main CI run on that commit was green.
+- **Publication:** annotated tag `v1.23.0` (object
+  `8b7bd48d5e351d4506295c0679f618c6b97ed649`, created with
+  `--cleanup=verbatim`) on commit
+  `47df0636b3f78beaca6cee52d4cb7480973589a8`. Main CI run `47685485911` was
+  green on that commit; the tag push run `47686100324` was also green. Release
+  run `47686100279` succeeded and published public release id `471441013`
+  (`2026-12-06T18:42:42Z`), neither draft nor prerelease, with 17 assets. The
+  downloaded `routelatch-v1.23.0-linux-amd64.tar.gz` passed its `SHA256SUMS`
+  line (`9504f349…`) and the extracted binary reports `RouteLatch v1.23.0` at
+  commit `47df063`. No local build or upload was used.
+- **D60:** the release body has no post-install/migration section and no manual
+  action is needed; the change adds an outbound UDP path and fixes the reply
+  relay, without changing the install layout, units or persisted data.
 
 ## QUIC sniff hardening (v1.22.1, 2026-12-06)
 

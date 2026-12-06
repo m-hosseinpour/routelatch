@@ -21,7 +21,7 @@ behaviour: set `udp_mode=off` to restore the previous direct/`0x07` behaviour.
 Its limits are documented: provider-side filtering may still block UDP, but the
 2026-12-06 10-exit STUN/NTP/QUIC sample is not provider-block evidence — the
 tested v1.21.2 build dropped pooled UDP replies before they reached the client,
-and that reply-relay defect is fixed in this source tree; the earlier
+and that reply-relay defect is fixed in `v1.23.0`; the earlier
 2026-11-30 0/10 sample predates the defect and real-exit UDP remains unproven.
 ECH or incomplete QUIC Initials are IP/CIDR-only, and
 XHTTP over h3/QUIC remains unsupported. The published `v1.8.0` assets include
@@ -29,10 +29,14 @@ one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
 releases added the managed proxy environment, tray/CLI and menu refinements,
 pool-health maintenance, the direct-UDP media fix, recoverable pool file sources
-and REALITY/Shadowsocks/VMess outbounds. `v1.22.1` is the current release: it
-hardens the offline QUIC sniff so v1/v2/draft29 packet types, coalesced and
-split Initials, large/pq ClientHellos and legacy ECH are handled within the
-existing caps, while ECH/unknown/corrupt input stays IP-only. `v1.22.0` added
+and REALITY/Shadowsocks/VMess outbounds. `v1.23.0` is the current release: it
+enables UDP for Shadowsocks (AEAD/SS2022 method set; its own per-packet UDP
+socket) and VMess (`alterId = 0`; XUDP except destination ports 53/443, the
+plain UDP command there), and fixes the pooled UDP reply relay that `v1.13.1`
+broke; real-exit UDP is still unproven. `v1.22.1` hardened the offline QUIC
+sniff so v1/v2/draft29 packet types, coalesced and split Initials, large/pq
+ClientHellos and legacy ECH are handled within the existing caps, while
+ECH/unknown/corrupt input stays IP-only. `v1.22.0` added
 `routelatch env socks on`, which optionally makes `ALL_PROXY` a `socks5h://`
 SOCKS5 URL with remote DNS while `HTTP_PROXY`/`HTTPS_PROXY` stay HTTP; browser
 QUIC still needs TUN. `v1.21.2` stopped diagnostics from proposing a pool
@@ -52,8 +56,9 @@ independent resource domains together, so the
 Coverage, Env proxy, Desktop proxy, Backup, Doctor and Autostart actions stay
 usable during a pool check. `v1.15.0` added `pool sources`/`repoint`/
 `remove-source` and the inert VMess raw/tcp host rule; `v1.14.0` added REALITY
-for VLESS/Trojan and Shadowsocks/VMess outbounds through the pinned core, with
-SS/VMess were TCP-only in that batch; R43-2 (2026-12-06) added their UDP path with the same import limits.
+for VLESS/Trojan and Shadowsocks/VMess outbounds through the pinned core
+(SS/VMess were TCP-only in that batch; `v1.23.0` added their UDP path with the
+same import limits).
 
 You import share links (VLESS, Trojan, Shadowsocks, VMess, SOCKS5 or
 hysteria2), approve destinations by domain, domain suffix, IP or CIDR, and pick
@@ -272,7 +277,7 @@ all (including deliberate gaps). The matrix covers local/loopback runtime; **no
 real public exit has carried UDP**: the 2026-11-30 sample carried 0/10 (valid,
 pre-`6c03aad`), while the 2026-12-06 R43-1 sample is invalid as provider-block
 evidence because its v1.21.2 build dropped pooled UDP replies before the client
-(the relay is fixed in this source tree); real-exit UDP remains unproven and no
+(the relay is fixed in `v1.23.0`); real-exit UDP remains unproven and no
 exit cell is `runtime-proven`.
 
 | Protocol | Transport | Local/loopback status | Real-exit status |
@@ -312,7 +317,7 @@ exit. The 2026-12-06 R43-1 exit timeouts are invalid as provider-block
 evidence: the tested v1.21.2 build contained `6c03aad`, whose frontend omitted
 the pool reply reader and dropped replies before the client. J-5's 2026-11-30
 0/10 predates that defect and remains a separate negative observation; the
-reply-relay defect is fixed in this source tree.
+reply-relay defect is fixed in `v1.23.0`.
 
 The tray adds a root `UDP` submenu: a status line `UDP: <mode>` (plus `· route
 direct|proxied|blocked` only while TUN is confirmed on) and three single-click
@@ -467,16 +472,16 @@ It never claims coverage for a process that was already running.
 
 ## Install
 
-The current published release, `v1.22.1`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.22.1):
+The current published release, `v1.23.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.23.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.22.1-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.22.1` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-1.23.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v1.23.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.22.1` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v1.23.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -507,7 +512,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.22.1` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.23.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -523,14 +528,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.22.1-linux-amd64.tar.gz
-cd routelatch-v1.22.1-linux-amd64
+tar xzf routelatch-v1.23.0-linux-amd64.tar.gz
+cd routelatch-v1.23.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.22.1` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v1.23.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -1142,8 +1147,8 @@ other software.
   are counted (ordinary direct LAN/DNS paths are not capped). Honest limits: a
   real pool exit may block or rate-limit UDP; the 2026-11-30 10-exit sample
   carried no UDP (0/10), while the later R43-1 sample is invalid as provider
-  evidence because its v1.21.2 build dropped pooled replies (fixed in this
-  source tree), so no real-exit UDP claim is made; a real hysteria2/QUIC server is unproven and
+  evidence because its v1.21.2 build dropped pooled replies (fixed in
+  `v1.23.0`), so no real-exit UDP claim is made; a real hysteria2/QUIC server is unproven and
   a privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH/ESNI and unknown QUIC
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root
