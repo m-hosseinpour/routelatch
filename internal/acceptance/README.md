@@ -300,7 +300,8 @@ them until the suite is updated.
   ownership-conflict and `kill -9` desktop sequences are recorded as manual R2
   evidence rather than automated here.
 * **A12:** redirects, `101` upgrades, slowloris/size limits and real IPv6 egress
-  are not exercised; UDP is asserted only as an explicit refusal.
+  are not exercised. This A12 cell asserts the explicit refusal when UDP is off;
+  successful loopback UDP is covered separately by the R43-2 and R43-3 cells.
 * **A13 / platform:** the old packaged-unit lifecycle cell was retired with the
   unit; the default suite covers crash recovery and corrupt state with
   `run --headless`. A real `service install`/uninstall/rollback and real linger
@@ -315,13 +316,18 @@ them until the suite is updated.
   certificate trusted only via `SSL_CERT_FILE`, and only one loopback server and
   one destination peer are exercised (bandwidth negotiation and roaming are
   not; the obfs variants have their own gated cell above).
-* **Transport limits:** WS/gRPC/XHTTP are runtime-verified only over TLS against a
+* **Transport limits:** the R6 matrix verifies WS/gRPC/XHTTP over TLS against a
   local pinned exit, with the ALPN above and one VLESS stream per test
   request. REALITY has its own local cell (`TestRealityPeer`): a loopback REALITY
   exit (raw transport) with a generated X25519 key and cover TLS server carries
-  one CONNECT and rejects a wrong public key (no destination data). ECH, mKCP,
-  HTTPUpgrade, XHTTP over h3/QUIC, and mux/XUDP are not exercised; REALITY over
-  gRPC/XHTTP is config-load verified only. One core per process is
+  one CONNECT and rejects a wrong public key (no destination data). The R43-3
+  cell exercises XHTTP over H2/TLS, REALITY over XHTTP and XHTTP over H3/QUIC
+  (ALPN exactly `h3`) for TCP CONNECT and UDP echo; that exact match comes from
+  the pinned core/config, so an imported multi-entry ALPN negotiates H2 and is
+  not H3-proven. A VLESS Vision flow over XHTTP stays a UDP capability gap.
+  VMess XHTTP, ECH, mKCP and HTTPUpgrade are still not exercised; public
+  mux/XUDP configuration remains out, while the UDP path uses the core's
+  internal XUDP carrier where applicable. One core per process is
   kept throughout, so these cells do not test multiple embedded cores. Transport
   reuse counts and a long-lived
   WS/TLS tunnel are covered only by the gated

@@ -73,19 +73,27 @@ func TestHelperExit(t *testing.T) {
 }
 
 type exitSpec struct {
-	Protocol  string `json:"protocol"` // "vless" | "trojan" | "shadowsocks" | "vmess"
-	Port      int    `json:"port"`
-	UUID      string `json:"uuid,omitempty"`
-	Password  string `json:"password,omitempty"`
-	Method    string `json:"method,omitempty"` // shadowsocks cipher
-	CertFile  string `json:"cert_file,omitempty"`
-	KeyFile   string `json:"key_file,omitempty"`
-	SNI       string `json:"sni,omitempty"`
-	Transport string `json:"transport,omitempty"` // "", "ws" or "grpc"; "" means TCP
-	Path      string `json:"path,omitempty"`
-	Service   string `json:"service,omitempty"`
-	Listen    string `json:"listen,omitempty"` // defaults to 127.0.0.1
-	Flow      string `json:"flow,omitempty"`   // VLESS server account flow
+	Protocol  string   `json:"protocol"` // "vless" | "trojan" | "shadowsocks" | "vmess"
+	Port      int      `json:"port"`
+	UUID      string   `json:"uuid,omitempty"`
+	Password  string   `json:"password,omitempty"`
+	Method    string   `json:"method,omitempty"` // shadowsocks cipher
+	CertFile  string   `json:"cert_file,omitempty"`
+	KeyFile   string   `json:"key_file,omitempty"`
+	SNI       string   `json:"sni,omitempty"`
+	Transport string   `json:"transport,omitempty"` // "", "ws", "grpc" or "xhttp"; "" means TCP
+	Path      string   `json:"path,omitempty"`
+	Service   string   `json:"service,omitempty"`
+	Mode      string   `json:"mode,omitempty"`   // xhttpSettings.mode; defaults to auto
+	ALPN      []string `json:"alpn,omitempty"`   // tlsSettings.alpn
+	Listen    string   `json:"listen,omitempty"` // defaults to 127.0.0.1
+	Flow      string   `json:"flow,omitempty"`   // VLESS server account flow
+	// REALITY server settings replace TLS files: the inbound terminates
+	// REALITY and steals Dest's cover certificate.
+	RealityDest       string   `json:"reality_dest,omitempty"`
+	RealityServerName string   `json:"reality_server_name,omitempty"`
+	RealityPrivateKey string   `json:"reality_private_key,omitempty"`
+	RealityShortIDs   []string `json:"reality_short_ids,omitempty"`
 }
 
 func (s exitSpec) config() []byte {
@@ -96,7 +104,7 @@ func (s exitSpec) config() []byte {
 	network := "tcp"
 	switch s.Transport {
 	case "", "tcp":
-	case "ws", "grpc":
+	case "ws", "grpc", "xhttp":
 		network = s.Transport
 	default:
 		panic("exitSpec: unknown transport " + s.Transport)
@@ -107,14 +115,41 @@ func (s exitSpec) config() []byte {
 		stream["wsSettings"] = map[string]any{"path": s.Path}
 	case "grpc":
 		stream["grpcSettings"] = map[string]any{"serviceName": s.Service}
+	case "xhttp":
+		mode := s.Mode
+		if mode == "" {
+			mode = "auto"
+		}
+		stream["xhttpSettings"] = map[string]any{"path": s.Path, "mode": mode}
 	}
 	if s.CertFile != "" {
-		stream["security"] = "tls"
-		stream["tlsSettings"] = map[string]any{
+		tlsSettings := map[string]any{
 			"serverName": s.SNI,
 			"certificates": []any{
 				map[string]any{"certificateFile": s.CertFile, "keyFile": s.KeyFile},
 			},
+		}
+		if len(s.ALPN) > 0 {
+			alpn := make([]any, len(s.ALPN))
+			for i, item := range s.ALPN {
+				alpn[i] = item
+			}
+			tlsSettings["alpn"] = alpn
+		}
+		stream["security"] = "tls"
+		stream["tlsSettings"] = tlsSettings
+	}
+	if s.RealityPrivateKey != "" {
+		shortIDs := make([]any, len(s.RealityShortIDs))
+		for i, item := range s.RealityShortIDs {
+			shortIDs[i] = item
+		}
+		stream["security"] = "reality"
+		stream["realitySettings"] = map[string]any{
+			"dest":        s.RealityDest,
+			"serverNames": []any{s.RealityServerName},
+			"privateKey":  s.RealityPrivateKey,
+			"shortIds":    shortIDs,
 		}
 	}
 
@@ -399,6 +434,18 @@ func freePort(t *testing.T) uint16 {
 	}
 	defer l.Close()
 	return uint16(l.Addr().(*net.TCPAddr).Port)
+}
+
+// freeUDPPort reserves a UDP port on the given loopback address. A QUIC/XHTTP
+// H3 exit binds UDP, so the TCP freePort helper is not sufficient.
+func freeUDPPort(t *testing.T, ip net.IP) uint16 {
+	t.Helper()
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: ip})
+	if err != nil {
+		t.Fatalf("free udp port on %s: %v", ip, err)
+	}
+	defer conn.Close()
+	return uint16(conn.LocalAddr().(*net.UDPAddr).Port)
 }
 
 func randomUUID(t *testing.T) string {

@@ -164,9 +164,9 @@ func TestUDPFlowThroughPinnedCore(t *testing.T) {
 // TestUDPTransportMatrix is the runtime transport matrix evidence for R16-J-4:
 // VLESS and Trojan over raw TCP, TLS, WebSocket and gRPC, on IPv4 and IPv6,
 // each carrying 1200/1400-byte datagrams (plus the 1472/1452 pool cap) through
-// a loopback UDP echo exit. Every cell here is proved to carry UDP, so the
-// static gap table in udp.go stays exactly as wide as this evidence (XHTTP
-// only).
+// a loopback UDP echo exit. Every cell here is proved to carry UDP. XHTTP is
+// covered by TestUDPXHTTPTransportMatrix in udp_xhttp_test.go (R43-3); only
+// HTTP and the Vision/443 flow remain static gaps.
 func TestUDPTransportMatrix(t *testing.T) {
 	certFile, keyFile, pin := tlsFixture(t)
 

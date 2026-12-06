@@ -40,9 +40,10 @@
 // path uses. VLESS (XUDP), Trojan, VMess (UDP command/mux.cool XUDP) and
 // Shadowsocks (separate per-packet UDP socket) travel through the pinned core;
 // SOCKS5 exits use the adapter's own UDP ASSOCIATE client, and hysteria2 reuses
-// that client against the sing-box sidecar's loopback mixed inbound. HTTP and
-// XHTTP remain explicit capability gaps reported as blocked_capability, never a
-// silent direct path (§11.5). QUICSniffer
+// that client against the sing-box sidecar's loopback mixed inbound. XHTTP is
+// carried by the same core path (H2 TLS, REALITY and H3, R43-3); HTTP remains an
+// explicit capability gap reported as blocked_capability, never a silent direct
+// path (§11.5). QUICSniffer
 // recovers an in-memory policy domain from a new flow's first QUIC datagrams
 // with an ECH guard; it never logs, persists or returns a domain in an error
 // (D21, §11.6). The UDP capability cache and counters are process-local and

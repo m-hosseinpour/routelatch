@@ -405,8 +405,9 @@ opt-in گرفت و قرارداد/پذیرش آن در `contracts.md §۱۱` ن�
 v1.4.0** همچنان UDP غیرDNS را بلاک می‌کند؛ در source، UDP روی listener SOCKS و
 مسیر TUN برای VLESS (plain/XUDP و Vision `-udp443`)، Trojan، Shadowsocks
 (AEAD/SS2022) و VMess، SOCKS5 و hysteria2 سرو می‌شود،
-`raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 در runtime اثبات شده‌اند، XHTTP
-همچنان gap است و در `off` مسیر مستقیم است؛ **D58 در ۲۰۲۶-۱۲-۰۶ به‌صورت محدود
+`raw`/`tls`/`ws`/`grpc` و از R43-3 (۲۰۲۶-۱۲-۰۷) `xhttp` روی H2/TLS، REALITY/H2
+و H3/QUIC با IPv4/IPv6 در runtime اثبات شده‌اند (flow-empty؛ real-exit XHTTP unproven است)
+و در `off` مسیر مستقیم است؛ **D58 در ۲۰۲۶-۱۲-۰۶ به‌صورت محدود
 اصلاح شد و R43-2 UDP Shadowsocks (سوکت UDP جداگانه) و VMess (فرمان UDP روی
 stream؛ XUDP برای غیر53/443) را روی loopback IPv4/IPv6 برای مقصد غیر53/443
 اثبات کرد؛ محدودیت‌های
@@ -556,8 +557,13 @@ pool یک reader مستقل دارد که پاسخ engine را به کلاینت
 نبودن این reader یک رگرسیون از `6c03aad` (v1.13.1) بود و تا v1.21.2 وجود داشت که در
 R43-2 با تست pool-reply و acceptance SS/VMess بسته شد. Vision
 `-udp443` روی TLS عبور کرده، ولی bind واقعی پورت 443 برای کاربر غیرroot ممکن
-نبود؛ خود UDP/443 فقط config/source-inferred است. XHTTP خارج از pilot و تنها
-gap transportی است (Vision ساده/443 جدا gap می‌ماند). خروجی SOCKS5 با adapter خودمان یک UDP ASSOCIATE واقعی باز
+نبود؛ خود UDP/443 فقط config/source-inferred است. XHTTP در R43-3 (۲۰۲۶-۱۲-۰۷)
+برای رکوردهای flow-empty VLESS/Trojan روی H2/TLS، REALITY/H2 و H3/QUIC در همان
+pilot باز و روی loopback اثبات شد؛ flow Vision روی XHTTP برای UDP gap ثابت
+می‌ماند (هیچ سلولی اجرا نشد)، VMess XHTTP، mux عمومی و h3 عمومی بیرون‌اند و
+XHTTP real-exit unproven است (Vision ساده/443 جدا gap می‌ماند). ALPN دقیق
+`["h3"]` را هسته/config اعمال می‌کند نه validation محصول؛ ALPN چندعضوی H2
+می‌شود و H3-proven نیست. خروجی SOCKS5 با adapter خودمان یک UDP ASSOCIATE واقعی باز
 می‌کند: کانال کنترل تا پایان flow می‌ماند، BND wildcard با آدرس سرور جایگزین
 می‌شود و RSV/FRAG/ATYP خودمان framing می‌شود. hysteria2 همان کلاینت را روی
 `mixed` inbound لوپ‌بک sidecar استفاده می‌کند؛ نبود runtime یا refusal/timeout

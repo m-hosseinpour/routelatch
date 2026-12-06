@@ -176,8 +176,7 @@ type udpSession struct {
 // control connection for the flow's lifetime; hysteria2 reuses that client
 // against the sing-box sidecar's loopback mixed inbound (§11.5). Every other
 // combination is an explicit, documented capability gap handled as
-// blocked_capability: HTTP has no UDP, and XHTTP is outside the UDP pilot
-// (D24/D42). A gap is never
+// blocked_capability: HTTP has no UDP (D24/D42). A gap is never
 // a silent direct path; the caller decides drop (on-block) or direct fallback
 // (on-fallback). The caller must not send DNS/53 here: port policy belongs to
 // the router (§11.7).
@@ -305,8 +304,13 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 	rec := spec.record
 	switch rec.Protocol {
 	case contract.ProtocolVLESS:
-		if rec.Transport == contract.TransportXHTTP {
-			return "XHTTP is outside the UDP pilot"
+		// Vision over XHTTP was not part of the R43-3 matrix: the cells used a
+		// flow-empty VLESS/Trojan record. Keep the combination a documented
+		// capability gap for UDP until a cell proves it; import/config still
+		// accepts the record for TCP (docs/contracts.md §11.5).
+		if rec.Transport == contract.TransportXHTTP &&
+			(rec.Flow == "xtls-rprx-vision" || rec.Flow == "xtls-rprx-vision-udp443") {
+			return "Vision flow over XHTTP is unproven for UDP"
 		}
 		// The pinned core rejects UDP/443 for VLESS vision unless the record
 		// carries the xtls-rprx-vision-udp443 flow (docs/contracts.md §11.5).
@@ -315,12 +319,11 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 		}
 		// Plain VLESS UDP/443 goes out without XUDP; the core does not refuse
 		// it, so it is not a static gap. R16-J-4 proved raw/tls/ws/grpc carry
-		// UDP for VLESS, so only XHTTP above stays a gap.
+		// UDP, and R43-3 proved flow-empty XHTTP over H2 TLS/REALITY/H3.
 		return ""
 	case contract.ProtocolTrojan:
-		if rec.Transport == contract.TransportXHTTP {
-			return "XHTTP is outside the UDP pilot"
-		}
+		// Trojan packetizes datagrams on its TLS stream, so XHTTP carries them
+		// like the other stream transports (R43-3).
 		return ""
 	case contract.ProtocolSOCKS5:
 		// The adapter opens its own UDP ASSOCIATE, so the exit is not a static

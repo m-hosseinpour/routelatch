@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -218,6 +219,100 @@ func TestRealityOutboundConfig(t *testing.T) {
 		}
 		if kind := failureKindOf(t, err); kind != tc.kind {
 			t.Fatalf("%s: kind = %q, want %q", tc.name, kind, tc.kind)
+		}
+	}
+}
+
+// TestXHTTPOutboundHasNoMuxOrXUDP pins the structural half of the XHTTP UDP
+// claim: the generated outbound carries only allow-listed xhttpSettings and an
+// explicit TLS ALPN, with no mux block, xudpConcurrency, xudpProxyUDP443 or
+// downloadSettings. H3 keeps exactly ["h3"]; REALITY keeps no TLS block or ALPN.
+func TestXHTTPOutboundHasNoMuxOrXUDP(t *testing.T) {
+	for _, proto := range []contract.Protocol{contract.ProtocolVLESS, contract.ProtocolTrojan} {
+		for _, tc := range []struct {
+			name     string
+			security contract.Security
+			alpn     []string
+		}{
+			{"tls-h2", contract.SecurityTLS, []string{"h2"}},
+			{"tls-h3", contract.SecurityTLS, []string{"h3"}},
+			{"reality", contract.SecurityReality, nil},
+		} {
+			rec := contract.Record{
+				ID: "x-xhttp", DedupeKey: "sha256:x-xhttp",
+				Protocol: proto, Server: "127.0.0.1", Port: 8443,
+				Transport: contract.TransportXHTTP, Security: tc.security,
+				Path: "/rl-xhttp", XHTTPExtra: map[string]any{"mode": "packet-up"},
+				Status: contract.RecordUnknown,
+			}
+			if proto == contract.ProtocolVLESS {
+				rec.Credentials = contract.Credentials{UserID: flowTestUUID}
+			} else {
+				rec.Credentials = contract.Credentials{Password: "trojan-secret"}
+			}
+			if tc.security == contract.SecurityTLS {
+				rec.SNI = "xhttp.rl.test"
+				rec.ALPN = tc.alpn
+				rec.PinnedPeerCertSHA256 = strings.Repeat("ab", 32)
+			} else {
+				rec.SNI = "cover.rl.test"
+				rec.Fingerprint = "chrome"
+				rec.PublicKey = realityFlowKey
+				rec.ShortID = "ab12"
+				rec.SpiderX = "/"
+			}
+			if err := validateRecord(rec); err != nil {
+				t.Fatalf("%s/%s: validateRecord: %v", proto, tc.name, err)
+			}
+			ob, err := buildOutbound(rec)
+			if err != nil {
+				t.Fatalf("%s/%s: buildOutbound: %v", proto, tc.name, err)
+			}
+			if _, err := singleOutboundConfig(*ob); err != nil {
+				t.Fatalf("%s/%s: the pinned core rejected the outbound: %v", proto, tc.name, err)
+			}
+			raw, err := generatedConfig("warning", []coreOutbound{*ob})
+			if err != nil {
+				t.Fatalf("%s/%s: generatedConfig: %v", proto, tc.name, err)
+			}
+			for _, forbidden := range []string{`"mux"`, `"xudpConcurrency"`, `"xudpProxyUDP443"`, `"downloadSettings"`} {
+				if strings.Contains(string(raw), forbidden) {
+					t.Fatalf("%s/%s emitted %s: %s", proto, tc.name, forbidden, raw)
+				}
+			}
+
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("%s/%s: config is not JSON: %v", proto, tc.name, err)
+			}
+			outbounds := doc["outbounds"].([]any)
+			stream := outbounds[1].(map[string]any)["streamSettings"].(map[string]any)
+			if stream["network"] != "xhttp" {
+				t.Fatalf("%s/%s: network = %v", proto, tc.name, stream["network"])
+			}
+			xhttp, ok := stream["xhttpSettings"].(map[string]any)
+			if !ok || xhttp["mode"] != "packet-up" || xhttp["path"] != "/rl-xhttp" {
+				t.Fatalf("%s/%s: xhttpSettings = %v", proto, tc.name, stream["xhttpSettings"])
+			}
+			if tc.security == contract.SecurityReality {
+				if _, ok := stream["tlsSettings"]; ok {
+					t.Fatalf("%s/%s emitted tlsSettings for REALITY: %s", proto, tc.name, raw)
+				}
+				continue
+			}
+			tlsBlock, ok := stream["tlsSettings"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s/%s has no tlsSettings: %s", proto, tc.name, raw)
+			}
+			alpn, ok := tlsBlock["alpn"].([]any)
+			if !ok || len(alpn) != len(tc.alpn) {
+				t.Fatalf("%s/%s alpn = %v, want %v", proto, tc.name, tlsBlock["alpn"], tc.alpn)
+			}
+			for i, want := range tc.alpn {
+				if alpn[i] != want {
+					t.Fatalf("%s/%s alpn = %v, want %v", proto, tc.name, tlsBlock["alpn"], tc.alpn)
+				}
+			}
 		}
 	}
 }

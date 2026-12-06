@@ -65,9 +65,11 @@ matrix runtime VLESS/Trojan روی `raw`/`tls`/`ws`/`grpc` با IPv4/IPv6 و
 ۱۲۰۰/۱۴۰۰/۱۴۷۲ (v4) و ۱۴۵۲ (v6)؛ ۱۴۷۳ (runtime) و ۱۴۵۳ (source) `blocked_payload`،
 oversize در `on-fallback` یک‌بار direct و در `on-block` بدون تلاش drop، و bypass
 seam برای سوکت‌های engine. بازبینی پس از رفع‌ها `Ready with findings` شد. پس UDP از TUN در `on-*`
-proxied و در `off` direct است (نه بلاک سرتاسری)؛ **XHTTP gap، خروجی واقعی
-عمومی/hysteria2 QUIC/UDP-443 واقعی و ۱۴۵۳/۱۵۰۰ IPv6 در آن زمان آزمون‌نشده
-بودند** (J-6 بعداً ۱۴۵۳/۱۵۰۰ محلی را پوشش داد). **R16-J-5 (۲۰۲۶-۱۱-۳۰)** نمونهٔ واقعی pool را اجرا کرد: ۱۰ exit و ۳۰ datagram،
+proxied و در `off` direct است (نه بلاک سرتاسری)؛ **XHTTP gap (در R43-3 برای
+رکوردهای flow-empty VLESS/Trojan روی loopback بسته شد؛ flow Vision روی XHTTP
+gap ماند)، خروجی واقعی عمومی/hysteria2 QUIC/UDP-443
+واقعی و ۱۴۵۳/۱۵۰۰ IPv6 در آن زمان آزمون‌نشده بودند** (J-6 بعداً ۱۴۵۳/۱۵۰۰
+محلی را پوشش داد). **R16-J-5 (۲۰۲۶-۱۱-۳۰)** نمونهٔ واقعی pool را اجرا کرد: ۱۰ exit و ۳۰ datagram،
 **۰ carried** (همه timeout مبهم، بدون شمارنده/`udp_blocked`)، در حالی که کنترل
 direct عبور کرد؛ hysteria2/SOCKS5/raw/IPv6/UDP-443 واقعی نمونه نشدند
 (`spike/tun/R16-J-5-REAL-POOL.md`). **R16-J-6 (همان تاریخ)** ماتریس
@@ -77,7 +79,7 @@ D21 canary، سقف association per peer، flood bounded، هدر domain صری�
 reason ECH در fallback و drop+count نوشتن direct. **A18 Accepted with limits و
 R16-J کامل است**؛ شاهد `spike/tun/R16-J-6-A18-ACCEPTANCE.md` و
 `spike/tun/evidence/r16j6-2026-11-30/`. محدودیت‌ها: real-exit (۰/۱۰)،
-hysteria2/QUIC واقعی، UDP/443 واقعی، XHTTP gap، نبود RSS sampler، D21 سطح tray
+hysteria2/QUIC واقعی، UDP/443 واقعی، XHTTP واقعی (loopback در R43-3 اثبات شد)، نبود RSS sampler، D21 سطح tray
 ساختاری، و per-app/DNS-through-pool/Windows/Android/GUI خارج از دامنه؛ بازبینی
 مستقل batch J-6 pending است. **D43/D44 (همان تاریخ):** مدل سه‌حالتی `off` (TUN
 همهٔ UDP غیرDNS را مستقیم می‌فرستد، SOCKS `0x07`)، `on-block` (پیش‌فرض؛

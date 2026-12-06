@@ -213,13 +213,17 @@ func TestUDPStaticGapMatrix(t *testing.T) {
 		{"vless raw", contract.ProtocolVLESS, contract.TransportRaw, "", 443, false},
 		{"vless ws", contract.ProtocolVLESS, contract.TransportWS, "", 8443, false},
 		{"vless grpc", contract.ProtocolVLESS, contract.TransportGRPC, "", 8443, false},
-		{"vless xhttp", contract.ProtocolVLESS, contract.TransportXHTTP, "", 8443, true},
+		{"vless xhttp", contract.ProtocolVLESS, contract.TransportXHTTP, "", 8443, false},
+		{"vless vision xhttp 443", contract.ProtocolVLESS, contract.TransportXHTTP, "xtls-rprx-vision", 443, true},
+		{"vless vision xhttp 8443", contract.ProtocolVLESS, contract.TransportXHTTP, "xtls-rprx-vision", 8443, true},
+		{"vless vision udp443 xhttp 443", contract.ProtocolVLESS, contract.TransportXHTTP, "xtls-rprx-vision-udp443", 443, true},
+		{"vless vision udp443 xhttp 8443", contract.ProtocolVLESS, contract.TransportXHTTP, "xtls-rprx-vision-udp443", 8443, true},
 		{"vless vision 443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision", 443, true},
 		{"vless vision 8443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision", 8443, false},
 		{"vless vision udp443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision-udp443", 443, false},
 		{"vless vision udp443 8443", contract.ProtocolVLESS, contract.TransportTLS, "xtls-rprx-vision-udp443", 8443, false},
 		{"trojan tls", contract.ProtocolTrojan, contract.TransportTLS, "", 443, false},
-		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, true},
+		{"trojan xhttp", contract.ProtocolTrojan, contract.TransportXHTTP, "", 8443, false},
 		{"socks5", contract.ProtocolSOCKS5, contract.TransportRaw, "", 443, false},
 		{"hysteria2", contract.ProtocolHysteria2, contract.TransportRaw, "", 443, false},
 		{"shadowsocks", contract.ProtocolShadowsocks, contract.TransportRaw, "", 443, false},
@@ -265,6 +269,43 @@ func TestUDPVisionUDP443ReachesTheCorePath(t *testing.T) {
 	}
 	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
 		t.Fatalf("blocked_capability = %d, want 0", got)
+	}
+}
+
+// TestUDPVisionXHTTPIsCapabilityGap keeps the R43-3 XHTTP opening scoped to
+// flow-empty VLESS/Trojan records. A Vision flow is accepted at import/config
+// for TCP, but no R43-3 cell exercised it, so UDP over XHTTP stays a static
+// capability gap at every destination port, including the udp443 variant.
+func TestUDPVisionXHTTPIsCapabilityGap(t *testing.T) {
+	for _, flow := range []string{"xtls-rprx-vision", "xtls-rprx-vision-udp443"} {
+		t.Run(flow, func(t *testing.T) {
+			opened := 0
+			e, id := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportXHTTP, flow,
+				func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+					opened++
+					return nil, errors.New("the guard should keep the core path closed")
+				})
+			for _, port := range []uint16{443, 8443} {
+				target := domainTarget("canary-vision-xhttp.example", port)
+				_, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(id, target, 1))
+				flowErr := asUDPError(t, err)
+				if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
+					t.Fatalf("port %d: capability=%v counter=%q", port, flowErr.Capability, flowErr.Counter)
+				}
+				if flowErr.Failure.Kind != contract.Unsupported || flowErr.Failure.Path != contract.PathPool {
+					t.Fatalf("port %d: kind/path = %q/%q", port, flowErr.Failure.Kind, flowErr.Failure.Path)
+				}
+				if strings.Contains(strings.ToLower(err.Error()), "canary") {
+					t.Fatalf("port %d: error leaked the destination: %q", port, err.Error())
+				}
+			}
+			if opened != 0 {
+				t.Fatalf("the core path was attempted %d times, want 0", opened)
+			}
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 2 {
+				t.Fatalf("blocked_capability = %d, want 2", got)
+			}
+		})
 	}
 }
 
@@ -469,6 +510,99 @@ func TestUDPSSVMessRefusalClassification(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestUDPXHTTPFailureClassification proves removing the XHTTP static gap did not
+// widen capability learning: an explicit core refusal is cached, while a timeout
+// or ambiguous transport error creates no entry and no capability flag (R43-3).
+func TestUDPXHTTPFailureClassification(t *testing.T) {
+	t.Run("explicit refusal", func(t *testing.T) {
+		conn := newFakeUDPConn()
+		conn.writeErr = io.ErrClosedPipe
+		tracker := &errorTracker{}
+		target := domainTarget("canary-xhttp-refusal.example", 8443)
+		e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportXHTTP, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+			return fakeSession(conn, tracker), nil
+		})
+		flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+
+		tracker.SubmitError(errors.New("the exit does not support UDP"))
+		flowErr := asUDPError(t, flow.Send([]byte("datagram"), time.Time{}))
+		if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
+			t.Fatalf("send error = %+v, want a cached capability refusal", flowErr)
+		}
+		if !e.udpCapabilityCache().incapable(exit, 8443) {
+			t.Fatalf("the definitive refusal did not create a cache entry")
+		}
+		if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+			t.Fatalf("error leaked the destination: %q", flowErr.Error())
+		}
+	})
+
+	t.Run("ambiguous transport error", func(t *testing.T) {
+		conn := newFakeUDPConn()
+		conn.writeErr = io.ErrClosedPipe
+		tracker := &errorTracker{}
+		target := domainTarget("canary-xhttp-ambiguous.example", 8443)
+		e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportXHTTP, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+			return fakeSession(conn, tracker), nil
+		})
+		flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+
+		flowErr := asUDPError(t, flow.Send([]byte("datagram"), time.Time{}))
+		if flowErr.Capability || flowErr.Counter != "" {
+			t.Fatalf("ambiguous failure = %+v, must not carry a capability/counter", flowErr)
+		}
+		if flowErr.Failure.Kind != contract.DestinationUnconfirmed {
+			t.Fatalf("kind = %q, want destination_unconfirmed", flowErr.Failure.Kind)
+		}
+		if e.udpCapabilityCache().entryCount() != 0 {
+			t.Fatalf("an ambiguous failure created a capability entry")
+		}
+		if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+			t.Fatalf("error leaked the destination: %q", flowErr.Error())
+		}
+	})
+
+	t.Run("deadline expiry", func(t *testing.T) {
+		conn := newFakeUDPConn()
+		tracker := &errorTracker{}
+		target := domainTarget("canary-xhttp-timeout.example", 8443)
+		e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportXHTTP, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+			return fakeSession(conn, tracker), nil
+		})
+		flow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+
+		_, err = flow.Recv(make([]byte, contract.UDPPayloadIPv4), time.Now().Add(20*time.Millisecond))
+		flowErr := asUDPError(t, err)
+		if flowErr.Capability || flowErr.Counter != "" {
+			t.Fatalf("timeout = %+v, must not carry a capability/counter", flowErr)
+		}
+		if flowErr.Failure.Kind != contract.Timeout {
+			t.Fatalf("kind = %q, want timeout", flowErr.Failure.Kind)
+		}
+		if e.udpCapabilityCache().entryCount() != 0 {
+			t.Fatalf("a timeout created a capability entry")
+		}
+		if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+			t.Fatalf("blocked_capability = %d, want 0", got)
+		}
+		if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+			t.Fatalf("error leaked the destination: %q", flowErr.Error())
+		}
+	})
 }
 
 func TestUDPFlowAmbiguousFailureDoesNotCache(t *testing.T) {

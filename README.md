@@ -30,8 +30,17 @@ STUN/NTP reply, and their QUIC attempts timed out except the Vision exit's
 UDP/443 refusal by the documented gap. Real-exit UDP is therefore proven only
 for those exact cases over the SOCKS5 UDP path; the TUN path, Trojan, VLESS,
 SS2022, hysteria2, SOCKS5 exits and IPv6 remain unproven.
-ECH or incomplete QUIC Initials are IP/CIDR-only, and
-XHTTP over h3/QUIC remains unsupported. The published `v1.8.0` assets include
+ECH or incomplete QUIC Initials are IP/CIDR-only. R43-3 removed only the UDP
+static gap for flow-empty VLESS/Trojan XHTTP (H2 TLS, REALITY/H2 and H3/QUIC;
+loopback proven, real exits unproven); a VLESS Vision flow over XHTTP stays a
+UDP capability gap. H3 requires ALPN exactly `["h3"]` — the pinned core/config
+enforces that, not RouteLatch validation — so an imported XHTTP record with a
+multi-entry ALPN negotiates H2 and is not H3-proven. An imported XHTTP record
+with `alpn=h3` already selected H3 for TCP too; this batch did not change that
+path, and loopback acceptance exercised TCP and UDP through H3. General H3
+outside XHTTP and VMess XHTTP remain out; public mux/XUDP configuration remains
+out, while the UDP path uses the core's internal XUDP carrier where applicable.
+The published `v1.8.0` assets include
 one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
 releases added the managed proxy environment, tray/CLI and menu refinements,
@@ -296,12 +305,15 @@ UDP/443 attempt was refused by the documented gap), so only those cells are
 | Protocol | Transport | Local/loopback status | Real-exit status |
 | --- | --- | --- | --- |
 | VLESS (plain/XUDP) | `raw`, `tls`, `ws`, `gRPC` (each alone, IPv4/IPv6) | runtime-proven | unproven |
-| VLESS | `ws+TLS` / `gRPC+TLS` combinations, `XHTTP` | unproven | unproven |
+| VLESS | `ws+TLS` / `gRPC+TLS` combinations | unproven | unproven |
+| VLESS (flow-empty) | `XHTTP` (H2 TLS: packet-up/stream-up/stream-one; REALITY/H2: stream-one/stream-up; H3/QUIC: all three) | runtime-proven | unproven |
+| VLESS Vision | `XHTTP` (any Vision flow) | unproven (static UDP gap) | unproven |
 | VLESS Vision | `xtls-rprx-vision-udp443` over TLS | runtime-proven | unproven |
 | VLESS Vision | actual privileged UDP/443 port | source-inferred | unproven |
 | VLESS Vision (no flow) | `tls`/443 | unproven | unproven |
 | Trojan | `raw`, `tls`, `ws`, `gRPC` (each alone, IPv4/IPv6) | runtime-proven | unproven |
-| Trojan | `ws+TLS` / `gRPC+TLS` combinations, `XHTTP` | unproven | unproven |
+| Trojan | `ws+TLS` / `gRPC+TLS` combinations | unproven | unproven |
+| Trojan | `XHTTP` (H2 TLS: packet-up/stream-up/stream-one; REALITY/H2: stream-one/stream-up; H3/QUIC: all three) | runtime-proven | unproven |
 | hysteria2 | sidecar `mixed` inbound to direct loopback (SOCKS5 UDP) | runtime-proven | unproven |
 | hysteria2 | QUIC server (local loopback; deployed real) | runtime-proven | unproven |
 | SOCKS5 exit | UDP ASSOCIATE loopback relay (IPv4/IPv6/domain) | runtime-proven | unproven |
@@ -314,6 +326,21 @@ UDP/443 attempt was refused by the documented gap), so only those cells are
 Vision `xtls-rprx-vision-udp443` is runtime-proven only as flow acceptance/XUDP
 over TLS to a non-443 loopback destination; the UDP/443 destination permission
 itself was not exercised, and the privileged port remains `source-inferred`.
+
+XHTTP is runtime-proven for flow-empty VLESS and Trojan records on IPv4/IPv6 over H2 TLS
+(packet-up, stream-up and stream-one), REALITY over H2 (stream-one/stream-up),
+and H3/QUIC with ALPN exactly `["h3"]` (all three modes), up to the same payload
+caps. The generated config contains no mux, xudpConcurrency, xudpProxyUDP443 or
+downloadSettings. Plain XHTTP without TLS (HTTP/1.1) was not sampled and stays
+source-inferred. A VLESS Vision flow over XHTTP remains a UDP capability gap:
+import/config accepts it for TCP, but no cell exercised its UDP path, so it
+stays `blocked_capability` at every destination port, including the `udp443`
+variant. The exact `["h3"]` match is enforced by the pinned core and generated
+config, not by RouteLatch validation; an imported multi-entry ALPN such as
+`["h3","h2"]` negotiates H2 and is not H3-proven. H3 uses Go TLS, so an `fp`/uTLS
+fingerprint does not apply there; certificate pinning still does. H3
+head-of-line behavior, MTU and latency were not measured. These cells are
+loopback-only and do not claim any real exit.
 
 Shadowsocks AEAD (`aes-128-gcm`, `aes-256-gcm`, `chacha20-poly1305`,
 `xchacha20-poly1305`) and VMess (`auto`, `aes-128-gcm`,
@@ -1169,7 +1196,12 @@ other software.
   VMess exit over the SOCKS5 UDP path; those are the only real-exit UDP claims,
   and the TUN path, Trojan, VLESS, SS2022,
   SOCKS5 exits, IPv6 and a real hysteria2/QUIC server remain unproven.
-  A privileged UDP/443 bind is source-inferred; XHTTP remains a capability gap; ECH/ESNI and unknown QUIC
+  A privileged UDP/443 bind is source-inferred; XHTTP is loopback-proven for
+  flow-empty VLESS/Trojan over H2 TLS/REALITY/H3 (R43-3), a Vision flow over
+  XHTTP stays a UDP capability gap, and real-exit XHTTP is unproven. H3 requires
+  ALPN exactly `["h3"]` — a core/config rule, not product validation — so a
+  multi-entry ALPN negotiates H2 and is not H3-proven; H3 uses Go TLS
+  so `fp`/uTLS does not apply there; ECH/ESNI and unknown QUIC
   versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
   a TUN service restart opens a short fail-open window; and there is no MITM, root
   CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published
@@ -1187,8 +1219,9 @@ other software.
   fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is proxied in
   `on-block`/`on-fallback` (direct in `on-fallback` when the engine is down) and
   direct in `off`; the loopback matrix proves VLESS/Trojan over `raw`, `tls`,
-  `ws` and `grpc`, plus SOCKS5 and hysteria2 sidecar UDP, but XHTTP and real
-  public exits remain outside that evidence (R16-J-5 carried 0/10). The pilot is
+  `ws`, `grpc` and XHTTP (H2 TLS/REALITY/H3, R43-3), plus SOCKS5 and hysteria2
+  sidecar UDP, but real public exits remain outside that evidence (R16-J-5
+  carried 0/10). The pilot is
   accepted with these limits and published since v1.5.0, on by default with
   `udp_mode=off` as the rollback; v1.6.0 adds the CLI/tray/menu controls,
   v1.7.0 adds suffix rules for private PSL namespaces, and v1.8.0 adds the pool
@@ -1340,7 +1373,8 @@ Three different kinds of gap are kept separate:
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
   pool remains later design work (D30/R16-I-1). The UDP pilot still lacks real
   public-exit evidence (J-5: 0/10) and a real hysteria2/QUIC or privileged
-  UDP/443 run; XHTTP, ECH-only identity and per-app routing remain limits. The
+  UDP/443 run; real-exit XHTTP, ECH-only identity and per-app routing remain
+  limits (XHTTP loopback is proven in R43-3). The
   UDP pilot and its control surface are both in the published v1.8.0 artifacts.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**

@@ -411,6 +411,57 @@ R15-B **Ready** است، با همین شکاف‌های ثبت‌شده.
   ۰/۱۰ معتبر و پیش از `6c03aad`؛ نمونهٔ R43-1 به‌دلیل drop پاسخ‌های pool باطل
   شد).
 
+## شواهد XHTTP/XUDP/H3 برای UDP (۲۰۲۶-۱۲-۰۷، R43-3)
+
+این snapshot ترکیبی از **سورس‌خوانی هستهٔ pin‌شده** و **اجرای loopback** است؛
+هیچ exit عمومی، TUN، سرویس نصب‌شده/کاربر یا تغییر env استفاده نشد. سلول
+محصول یک نمونهٔ ایزولهٔ `routelatch run --headless` با HOME/data-dir موقت بود،
+نه سرویس سیستم. revision هستهٔ pin‌شده
+`v1.260327.1-0.20261109052709-676eaf66f8f0` است.
+
+- **VLESS:** در `proxy/vless/outbound/outbound.go` فرمان UDP برای غیر53/443 (با
+  `cone`) به `RequestCommandMux` روی `v1.mux.cool:666` تبدیل و با
+  `xudp.NewPacketWriter/Reader` روی stream بسته‌بندی می‌شود؛ 53/443 فرمان UDP
+  ساده می‌ماند. این مسیر به `mux` عمومی یا `xudpConcurrency` وابسته نیست و
+  config محصول هیچ‌کدام را نمی‌سازد.
+- **Trojan:** در `proxy/trojan/client.go` هر datagram با `PacketWriter` روی همان
+  تونل TLS/stream فرستاده می‌شود؛ XHTTP فقط stream را تأمین می‌کند و packetization
+  تغییر نمی‌کند.
+- **XHTTP mode:** در `transport/internet/splithttp/dialer.go` مقدار خالی/`auto`
+  برای H1/H2/H3 TLS به `packet-up` و برای REALITY به `stream-one` (یا
+  `stream-up` با `downloadSettings`) تبدیل می‌شود؛ `packet-up`/`stream-up`/
+  `stream-one` صریح هم پذیرفته می‌شوند. `downloadSettings` در allow-list محصول
+  نیست و config تولیدی آن را ندارد.
+- **H3:** `decideHTTPVersion` فقط وقتی `"3"` می‌دهد که ALPN دقیقاً یک عضو `h3`
+  باشد؛ سرور `ListenXH` هم فقط با `len(NextProtos)==1 && NextProtos[0]=="h3"`
+  مسیر QUIC را باز می‌کند. مسیر H3 از `gotls.Config` استفاده می‌کند، پس
+  `fp`/uTLS روی آن اعمال نمی‌شود؛ pin گواهی و نام معتبر همچنان اعمال می‌شوند.
+- **اجرای engine (loopback):** `TestUDPXHTTPTransportMatrix` در
+  `internal/engine/udp_xhttp_test.go` با هستهٔ pin‌شده و UDP echo، VLESS/Trojan،
+  H2/TLS (هر سه mode)، REALITY/H2 (stream-one/stream-up) و H3/QUIC با ALPN
+  `["h3"]` (هر سه mode)، IPv4/IPv6 و payloadهای ۱۲۰۰/۱۴۰۰/۱۴۷۲(v4)/۱۴۵۲(v6)
+  datagram برگشتی گرفت؛ over-cap ۱۴۷۳/۱۴۵۳ با `blocked_payload` drop شد.
+- **اجرای محصول (loopback):** `TestXHTTPUDPThroughPinnedCore` در
+  `internal/acceptance/r43_3_udp_test.go` با باینری واقعی مسیر XHTTP را برای
+  VLESS/Trojan و H2/H3/REALITY روی IPv4 با payload ۱۴۰۰ و مقصد domain با echo،
+  TCP health/EWMA/selection و `pool rerank` بدون تغییر و canary D21 در
+  status/log/state PASS کرد؛ IPv6 و بقیهٔ payload capها فقط در ماتریس engine
+  اجرا شدند.
+- **config:** `TestXHTTPOutboundHasNoMuxOrXUDP` پین می‌کند که document تولیدی
+  `mux`، `xudpConcurrency`، `xudpProxyUDP443` و `downloadSettings` ندارد و ALPN
+  H3 دقیقاً `["h3"]` است؛ REALITY هیچ `tlsSettings`/ALPN ندارد.
+- **محدودیت:** این شاهدها فقط loopback/local هستند. provider/exit واقعی،
+  رفتار سرور XHTTP/H3، NAT/filter و IPv6 از exit واقعی با این snapshot اثبات
+  نمی‌شوند. VMess XHTTP همچنان در import/engine رد می‌شود و mux عمومی باز نشده
+  است. `fp`/uTLS برای H3 ادعا نمی‌شود (Go TLS). XHTTP بدون TLS (H1) اجرا
+  نشد. ترکیب flow Vision با XHTTP هم اجرا/ادعا نشد و به‌صورت gap ثابت UDP
+  (`blocked_capability`) نگه داشته می‌شود، هرچند import/config آن را برای TCP
+  می‌پذیرد. ALPN دقیق `["h3"]` قاعدهٔ هسته/config است، نه validation محصول؛
+  رکورد XHTTP با ALPN چندعضوی H2 را انتخاب می‌کند و H3-proven نیست. رفتار
+  HOL/MTU/latency روی H3 اندازه‌گیری نشد. انتخاب H3 برای TCP از قبل با ALPN
+  رکورد فعال بود و این snapshot آن را تغییر نداد؛ TCP-over-H3 فقط در سلول
+  acceptance محصول (loopback) عبور کرد، نه روی exit واقعی.
+
 ## شواهد پوشش UDP/QUIC در مرورگر و transportها (۲۰۲۶-۱۲-۰۴، R43)
 
 این snapshot فقط **مستند/سورس‌خوانی** است؛ هیچ مرورگر، exit عمومی یا سرور واقعی
