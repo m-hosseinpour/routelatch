@@ -53,9 +53,13 @@ Auto/Pin/Select exit usable while a pool test or scan runs (D56 revision, R39).
 **v1.19.0** tests every usable pool exit by default, adds `pool test --limit N`,
 commits partial evidence at the internal probe budget, and exposes the matching
 terminal/tray entries (D63, R40). **v1.20.0** adds the user-managed direct
-`bypass` list (D64, R41). **v1.22.0**, the current public release, adds the
-opt-in `routelatch env socks on|off` preference so `ALL_PROXY` can use the SOCKS5
+`bypass` list (D64, R41). **v1.22.0** adds the opt-in
+`routelatch env socks on|off` preference so `ALL_PROXY` can use the SOCKS5
 listener with remote DNS while the HTTP proxy variables stay HTTP (D66, R43-6).
+**v1.22.1**, the current public release, is a patch that hardens the offline
+QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
+split Initials, legacy ECH, and bounded handling of corrupt input; routing,
+caps and no-persist behaviour are unchanged.
 **v1.21.2** stopped diagnostics from proposing a pool exit's own server address
 and refused stale or suffix acceptances that would cover an exit (D65, R44).
 **v1.21.1** keeps IPv6 CIDR prefixes out of the managed `NO_PROXY` so httpx-based
@@ -69,7 +73,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.22.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.22.1 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -142,6 +146,50 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## QUIC sniff hardening (v1.22.1, 2026-12-06)
+
+Patch release `v1.22.1` from `v1.22.0` (R43-7): the sniff used for domain
+decisions on UDP now parses long headers by version, so v2 Retry (type 0) is no
+longer skipped as an Initial with a fake Length and v2 Handshake (type 3) is not
+rejected as Retry; v1 and draft29 keep their type numbers. Coalesced
+Initial+Initial and Initial+0-RTT datagrams, non-Initial packets with a Length,
+and duplicate, overlapping or out-of-order CRYPTO fragments are reassembled
+within the existing 4-datagram/8 KiB/10 ms cap. A large or post-quantum
+ClientHello within that cap yields a domain; one that needs more than 8 KiB or
+four datagrams stays IP/CIDR-only, as do the legacy ESNI/ECH `0xffce` marker and
+unknown versions. Empty, zero-filled, truncated or corrupt input is bounded and
+falls back to IP-only without panic, while a genuinely split Initial waits up to
+the cap. Non-QUIC traffic keeps its immediate decision, and no domain is
+persisted or logged; the routing, `udp_mode` and D21 boundaries did not change.
+
+- **Scope:** `internal/engine` (`sniff.go` and its tests/fuzz seeds),
+  `internal/frontend/udp_sniff_test.go`, `docs/contracts.md` (§11.3/§11.6),
+  `README.md` and the implementation plan.
+- **Checks run:** `gofmt` clean; `git diff --check` clean; overlay
+  `go build ./...` and `go vet` on `internal/engine`/`internal/frontend` green;
+  focused `go test -count=1` on both packages green; overlay full
+  `go test -count=1 ./...` green (acceptance 132.5s); `-race` green on
+  engine/frontend. Independent review returned "Ready with findings"; the
+  corrected Initial/split texts, corrupt-input versus cap separation, D21
+  assertion scope and nondeterministic wall-clock bound were fixed.
+- **Publication:** annotated tag `v1.22.1` (object
+  `4e3f246b114c52b9ef6bca2fb2dbe076fa17cf87`, created with
+  `--cleanup=verbatim`) on commit
+  `6b2a83688b68d68fd01515bf3bf4ef03f4b57800`. The main CI run `47671684537`
+  failed on its first attempt in the unrelated flaky
+  `TestManualRestartDoesNotConsumeAutomaticBudget`
+  (`internal/app/restart_test.go:447`, "engine was not replaced", 8.28s). The
+  diff does not touch supervisor/restart, the test passed 20/20 local runs
+  (20.285s), and the re-run (attempt 2) was green, so the release gate accepted
+  it. Release run `47672994826` succeeded and published public release id
+  `471347687` (`2026-12-06T16:33:02Z`), neither draft nor prerelease, with 17
+  assets. The downloaded `routelatch-v1.22.1-linux-amd64.tar.gz` passed its
+  `SHA256SUMS` line and the extracted binary reports `RouteLatch v1.22.1` at
+  commit `6b2a836`. No local build or upload was used.
+- **D60:** the release body has no post-install/migration section and no manual
+  action is needed; the patch changes only the offline QUIC sniff, not the
+  install layout, units or runtime defaults.
 
 ## Opt-in SOCKS5 ALL_PROXY (v1.22.0, 2026-12-06)
 
