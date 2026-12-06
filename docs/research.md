@@ -448,3 +448,184 @@ NAT و full-cone) با این شواهد قابل‌اثبات نیست و به 
 - **محدودیت:** فقط Python 3.14 و این سه نسخهٔ httpx آزموده شدند؛ patchهای
   0.27.0/0.28.0 و کلاینت‌های دیگر آزمون نشدند. شاهد معتبر همین snapshot است و
   رفتار نسخه‌های آینده باید دوباره سنجیده شود.
+
+## امکان‌سنجی CONNECT-UDP/MASQUE برای QUIC مرورگر (۲۰۲۶-۱۲-۰۶، R43-9)
+
+این snapshot فقط **مستند/سورس‌خوانی** است. هیچ مرورگر، listener، سرور، probe
+شبکه، نصب یا تغییر سرویس/TUN/DNS/proxy اجرا نشد. مبنای محصول HEAD `77ebb76`
+است و هیچ رفتار یا artifactی تغییر نکرد.
+
+### نسخه‌ها و revisionها
+
+- **Chromium:** شاخهٔ `main` در commit `4bc2d359dd3392bbd01414ed430519154cce89ec`
+  (۲۰۲۶-۱۲-۰۶)؛ Stable همان روز `158.0.8127.107` (ChromiumDash). منبع اصلی:
+  `https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md`.
+- **Firefox:** شاخهٔ `main` در commit `3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc`
+  (۲۰۲۶-۱۲-۰۶)؛ release فعلی `161.0.1` (۲۰۲۶-۱۲-۰۴)، devel `162.0b5`،
+  ESR `153.8.0esr` از `https://product-details.mozilla.org/1.0/firefox_versions.json`.
+  اسناد Necko: `https://firefox-source-docs.mozilla.org/networking/http/connect_udp.html`.
+- **Xray pin‌شده:** `v1.260327.1-0.20261109052709-676eaf66f8f0`
+  (commit `676eaf66f8f0`، پس از `v26.11.9`) از `go.mod` همین repo؛ سورس
+  `proxy/masque/*`، `transport/internet/masque/*` و `infra/conf/masque.go`.
+  مستند inbound: `https://xtls.github.io/en/config/inbounds/masque.html`.
+- **sing-box pin‌شده:** `v1.14.4` (commit `c005f353…`، انتشار رسمی
+  `2026-10-24T01:04:25Z`)؛ `1.15.0-alpha.7` در `2026-09-22T12:15:00Z`.
+  اسناد: `https://sing-box.sagernet.org/changelog/`،
+  `https://sing-box.sagernet.org/configuration/inbound/http/`،
+  `https://sing-box.sagernet.org/configuration/outbound/http/` و
+  `https://sing-box.sagernet.org/configuration/endpoint/masque-client/`.
+- **استانداردها:** RFC 9298 (CONNECT-UDP) `https://www.rfc-editor.org/info/rfc9298/`
+  و RFC 9484 (CONNECT-IP) `https://www.rfc-editor.org/info/rfc9484/`.
+- **پیوندهای مستقیم کلیدی:** [MDN ProxyInfo](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/proxy/ProxyInfo)،
+  [nsIProtocolProxyService.idl@3e9b55e](https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/netwerk/base/nsIProtocolProxyService.idl)،
+  [Http3Session.cpp@3e9b55e](https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/netwerk/protocol/http/Http3Session.cpp)،
+  [StaticPrefList.yaml@3e9b55e](https://github.com/mozilla-firefox/firefox/blob/3e9b55ee9bf86e8de3b35bab1770b9474f9cf6dc/modules/libpref/init/StaticPrefList.yaml)،
+  [Xray masque server@676eaf6](https://github.com/XTLS/Xray-core/blob/676eaf66f8f0/proxy/masque/server.go)،
+  [Bug 1978893](https://bugzilla.mozilla.org/show_bug.cgi?id=1978893)،
+  [Bug 1985341](https://bugzilla.mozilla.org/show_bug.cgi?id=1985341)،
+  [Bug 2006660](https://bugzilla.mozilla.org/show_bug.cgi?id=2006660)،
+  [Bug 2005211](https://bugzilla.mozilla.org/show_bug.cgi?id=2005211)،
+  [Bug 378637](https://bugzilla.mozilla.org/show_bug.cgi?id=378637)،
+  [SUMO cert errors](https://support.mozilla.org/en-US/kb/error-codes-secure-websites).
+
+### مرورگرها
+
+- **Chromium/Chrome/Edge:** فهرست رسمی schemeها فقط
+  `DIRECT`/`HTTP`/`HTTPS`/`SOCKSv4`/`SOCKSv5` است. سند می‌گوید HTTPS proxy
+  «may negotiate HTTP/2 (but not QUIC)» و «In Chrome SOCKSv5 is only used to
+  proxy TCP-based URL requests. It cannot be used to relay UDP traffic.» پس
+  QUIC/MASQUE proxy قابل‌تنظیم وجود ندارد؛ پیکربندی با flag/PAC/policy/extension
+  همان schemeها را می‌دهد. (مستند، نه اجرا.)
+- **Firefox:** سند Necko صریح است: «Firefox only supports CONNECT-UDP over
+  HTTP/3. Support over HTTP/2 or HTTP/1.1 is not implemented.» در fallback
+  بیرونی به H2/H1، H3 برای inner connection خاموش و تونل به HTTP CONNECT
+  معمولی (TCP) برمی‌گردد؛ پس UDP تونل نمی‌شود. پیاده‌سازی در Firefox 145
+  (۲۰۲۵-۱۱-۱۱) land شد (Bug 1978803/1986006/1835615) و نوع proxy `masque`
+  با `masqueTemplate` از Firefox 146 مستند شده است (MDN؛ `nsIProxyInfo.idl`).
+  مسیر کاربردیِ مستند، WebExtension `proxy.onRequest`/`ProxyInfo` است
+  (`toolkit/components/extensions/ProxyChannelFilter.sys.mjs` فقط از همین
+  مسیر `newMASQUEProxyInfo` می‌سازد)؛ `nsIProtocolProxyService.idl` می‌گوید
+  «MASQUE support in Firefox is still experimental» (Bug 1978893). در
+  سورس بررسی‌شده مسیر Settings/سیستم‌wide/profile-agnostic برای `masque`
+  پیدا نشد. `username`/`password` برای `masque` ممنوع است (MDN).
+- **سایر:** Edge همان Chromium است. Safari/Apple مسیر MASQUE را در
+  Network.framework/WebKit و به‌صورت app/OS-level (MDM یا `NERelayManager`)
+  دارد، نه به‌عنوان یک proxy عمومی قابل‌تنظیم کاربر برای این listener
+  (Apple WWDC23، `https://developer.apple.com/videos/play/wwdc2023/10002/`).
+  سیستم‌اپ‌ها مسیر CONNECT-UDP ندارند.
+- **باقی‌ماندهٔ Firefox:** حتی در خود Firefox، MASQUE برای origin HTTP/3
+  کامل نیست: Bug 2005211 (باز، ASSIGNED؛ 2001701 duplicate آن) نشان می‌دهد
+  Firefox در MASQUE به HTTPS DNS records سیستم/DoH دسترسی ندارد، proxy
+  خودش DNS را انجام می‌دهد و origin H3 در تلاش اول ممکن است H2 بماند.
+
+### موتورهای pin‌شده
+
+- **Xray:** `proxy/masque/client.go` و `server.go` و
+  `transport/internet/masque/connectip/*` فقط **CONNECT-IP** هستند:
+  `requestProtocol = "connect-ip"`، مسیر پیش‌فرض
+  `/.well-known/masque/ip/*/*/`، تخصیص آدرس از `address`، و Basic auth
+  اجباری (`users` خالی یعنی رد همه). سند inbound هم «A MASQUE CONNECT-IP
+  (RFC 9484) server» می‌گوید. در کل سورس pin‌شده رشتهٔ `connect-udp` پیدا
+  نشد. این با `masque` Firefox که RFC 9298 `connect-udp` با URI template
+  می‌فرستد interoperable نیست؛ auth اجباری Xray هم با مدل D14 نمی‌خواند
+  (هرچند Firefox می‌تواند `proxyAuthorizationHeader` بفرستد).
+- **sing-box:** `v1.14.4` (pin فعلی sidecar) پیش از MASQUE و HTTP/3 است.
+  changelog می‌گوید `1.15.0-alpha.7` «Add MASQUE client and server support»
+  و «Add HTTP/2, HTTP/3 and UDP support for HTTP proxy» را آورد؛ اسناد
+  masque-client/server و `version` در HTTP inbound/outbound هم «Since
+  sing-box 1.15.0» هستند. `1.15.0-alpha.17` آخرین alpha در ۲۰۲۶-۱۲-۰۶ است
+  و stable 1.15 وجود ندارد. پس pin فعلی نمی‌تواند endpoint CONNECT-UDP
+  بسازد؛ upgrade به alpha یک dependency جدید و خارج از pin است.
+- **مجوز/اندازه:** sing-box یک executable جدا و **GPL-3.0** است
+  (`packaging/README.md`؛ LICENSE upstream)؛ archive رسمی amd64
+  `31,710,753` بایت و arm64 `29,140,599` بایت، و باینری استخراج‌شدهٔ محلی
+  amd64/arm64 به‌ترتیب ۷۸/۷۳ MB. Xray در باینری لینک است (**MPL-2.0**،
+  به‌همراه `connectip` با MIT) و process جدا اضافه نمی‌کند؛ ولی قابلیت
+  CONNECT-UDP را ندارد. هزینهٔ یک listener جدید (QUIC stack، cert، حالت
+  connection/stream) اندازه‌گیری نشد.
+
+### اعتماد گواهی loopback
+
+- H3 به TLS نیاز دارد. گواهی self-signed یا CA محلی برای `127.0.0.1` یک
+  **root غیر built-in** است. در Firefox، `Http3Session::Authenticated`
+  (فایل `netwerk/protocol/http/Http3Session.cpp`، حدود خطوط ۳۰۳۱–۳۰۵۹)
+  وقتی `network.http.http3.disable_when_third_party_roots_found` روشن باشد
+  و `!mSocketControl->IsBuiltCertChainRootBuiltInRoot()` باشد، H3 را
+  غیرفعال و transaction را می‌بندد. این pref پیش‌فرض `true` است
+  (`modules/libpref/init/StaticPrefList.yaml`). بررسی روی H3 session مشترک
+  است و در revision بررسی‌شده شرط «origin در برابر proxy» ندارد؛ بنابراین
+  **source-inferred** اما مستقیم: گواهی محلی همان چیزی است که CONNECT-UDP
+  را از کار می‌اندازد.
+- Bug 1985341 (Firefox 142) همین را برای origin تأیید می‌کند: با CA سفارشی
+  H3 بالا نمی‌آید تا `disable_when_third_party_roots_found=false` شود؛
+  Mozilla می‌گوید rootهای user-imported هم third-party حساب می‌شوند و
+  `security.enterprise_roots.enabled` پیش‌فرض `true` است. Bug 2006660
+  در زمان بررسی می‌گفت enterprise policy برای این pref وجود ندارد
+  (open، priority P5).
+- راه‌های trust: import CA/root (نقض D18؛ در Firefox هم per-profile و
+  قابل‌حذف است ولی یک trust anchor است)؛ یا per-host exception. SUMO
+  می‌گوید «Firefox does not allow permanent certificate exceptions for most
+  sites» و برای LAN نصب cert معتبر/trusted را پیشنهاد می‌کند؛ برای HTTPS
+  proxy، روش تاریخی TOFU این بود که proxy را خاموش کنید، آدرس خود proxy
+  (همان host/port) را در نوار آدرس باز کنید و exception ذخیره کنید
+  (Bug 378637 comment 65؛ قدیمی و برای H3 آزمون‌نشده). حتی اگر exception
+  برای TLS کار کند، بررسی root غیر built-in بالا در H3 باقی می‌ماند.
+- Chromium هم برای QUIC گواهی default-CA می‌خواهد و custom CA را با
+  `--ignore-certificate-errors-spki-list` (per-SPKI، نه CA) می‌پذیرد؛ ولی
+  Chromium اصلاً MASQUE proxy قابل‌تنظیم ندارد. (سند Chromium؛ برای مقایسه.)
+
+### امنیت/عملیات و پوشش
+
+- **مدل D14:** listener لوپ‌بک بدون auth با مدل فعلی HTTP/SOCKS سازگار است،
+  ولی UDP/QUIC peer credential ندارد؛ هر process/کاربر محلی می‌تواند از آن
+  به‌عنوان open UDP relay استفاده کند. سطح حملهٔ جدید: QUIC handshake،
+  HTTP/3 و capsule parser، state/stream/connection، cert/key lifecycle.
+  سقف connection/stream/flow و timeout باید کران‌دار باشد.
+- **D21:** مسیر CONNECT-UDP شامل target host/port است
+  (`/.well-known/masque/udp/{target_host}/{target_port}/`). هر listener
+  باید access log را کامل حذف کند و مقصد را در error/state ننویسد. Xray
+  MASQUE server در سورس `outbound connection to <destination>` log می‌کند؛
+  استفادهٔ مستقیم از آن با D21 سازگار نیست. sing-box runtime فعلی log را
+  discard می‌کند، ولی این یک listener جدید است.
+- **بدون fallback بی‌صدا:** fallback در Firefox (H3→H2/H1) داخل مرورگر است
+  و RouteLatch نمی‌تواند آن را fail-closed کند؛ سند فقط می‌گوید inner
+  connection به HTTP CONNECT معمولی می‌رود، نه اینکه UDP مستقیم می‌شود.
+  رفتار دقیق UDP پس از fallback مستند/آزمون‌نشده است. اگر listener یا cert
+  از کار بیفتد، پوشش QUIC از دید RouteLatch بی‌صدا از دست می‌رود.
+- **DNS:** Firefox در MASQUE خودش DNS نمی‌کند و proxy را resolve می‌کند
+  (Bug 2001701 comment 3)، ولی HTTPS RR/DoH را از دست می‌دهد. R16-I-1
+  (DNS-through-pool) همچنان جدا و شروع‌نشده است؛ این listener هیچ ادعای
+  DNS ندارد و سیستم DNS را تغییر نمی‌دهد.
+- **هم‌زیستی:** یک پورت UDP جدید روی loopback، بدون تغییر firewall/DNS؛
+  با HTTP/SOCKS فعلی تعارضی ندارد اگر پورت جدا باشد. هزینهٔ نگه‌داری
+  (engine جدید/alpha، cert، extension Firefox، تست نسخه‌ها، بازبینی امنیتی)
+  برای پوشش فقط-Firefox توجیه ندارد.
+- **TUN:** TUN موجود (D29) تنها مسیر ضبط سیستم‌wide برای همهٔ برنامه‌ها و
+  TCP/UDP است، ولی این پوشش فقط مسیر capture را می‌گوید: حمل UDP تا یک
+  خروجی واقعی اثبات‌نشده است (R43-1: 0/10؛ محدودیت‌های مستند). یک listener
+  MASQUE فقط Firefox را (آن هم با extension و trust دستی) پوشش می‌دهد و
+  معیار D42 «پوشش حداکثری» را برآورده نمی‌کند.
+
+### تفکیک اثبات
+
+- **مستند/سورس‌خوانی‌شده:** فهرست schemeهای Chromium؛ H3-only بودن
+  CONNECT-UDP در Firefox و رفتار fallback؛ وجود نوع `masque` و
+  `masqueTemplate` در WebExtension API؛ «still experimental» در
+  `nsIProtocolProxyService.idl`؛ CONNECT-IP-only بودن Xray pin‌شده؛
+  نبود MASQUE/HTTP3 در sing-box 1.14.4 و وجود آن از 1.15.0-alpha.7؛
+  مجوز/اندازه؛ pref پیش‌فرض `disable_when_third_party_roots_found` و
+  code path غیرفعال‌کردن H3.
+- **استنباط سورس:** اعمال همان بررسی root غیر built-in بر outer/proxy H3
+  (کد شرط origin/proxy ندارد)؛ اینکه per-host exception هم root غیر
+  built-in باقی می‌ماند؛ نبود مسیر Settings برای `masque` در فایل‌های
+  بررسی‌شده؛ Safari مسیر عمومی متناظر ندارد.
+- **اثبات‌نشده/آزمون‌نشده:** اجرای Firefox 161 با listener محلی؛ مسیر
+  دقیق cert exception برای proxy H3؛ اینکه UDP پس از fallback مستقیم
+  می‌شود یا TCP؛ performance؛ Windows/macOS؛ interop Xray/sing-box؛
+  عبور واقعی QUIC origin از listener؛ و هر ادعای پوشش real-exit.
+- **محدودیت:** docs/main ممکن است از release جلوتر باشد؛ فقط Linux/desktop
+  بررسی شد؛ هیچ browser/runtime/network probe اجرا نشد؛ Xray docs ممکن
+  است از pin جلوتر باشد و فقط revision pin‌شده برای تصمیم معتبر است.
+  دسترسی خودکار مجدد به Bugzilla/SUMO/MDN و ویدیوی Apple در ۲۰۲۶-۱۲-۰۶
+  برای برخی URLها timeout/403 داد؛ محتوای همان صفحات پیش‌تر در همین تحقیق
+  خوانده شد و URLها برای بازبینی انسانی باقی مانده‌اند.
