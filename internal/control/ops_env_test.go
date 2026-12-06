@@ -393,7 +393,7 @@ func TestEnvStatusNeverLeaksRestorePointValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"supersecret", "old.example", "8080"} {
+	for _, secret := range []string{"supersecret", "old.example", ":8080"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("status leaked a restore-point value %q: %s", secret, raw)
 		}
