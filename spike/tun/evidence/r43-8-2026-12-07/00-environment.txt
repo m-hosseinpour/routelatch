@@ -1,0 +1,100 @@
+R43-8 cap/MTU validation — environment
+date: 2026-12-07T14:00:00Z (re-run of the isolated cells)
+
+## host / kernel
+Linux 7.0.0-48-generic x86_64
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+VERSION_ID="26.04"
+ID=ubuntu
+arch: x86_64
+
+## revision
+product code: 67cb4d4fd94c0c80138a8a00c6e42d3ca3a1eddf (unchanged by this
+evidence-only unit; the amended docs/spike commit, pre-amend 6ce4277, adds
+only this harness/evidence and the plan entry, no product code, cap, service
+or contract change)
+harness: this unit's working tree (amends the R43-8 docs/spike commit)
+
+## toolchain
+go version go1.27.4 linux/amd64
+
+## network isolation
+unshare -rn probe:
+- a user namespace maps the caller to uid 0 inside; the network namespace is new.
+- the namespace has CAP_NET_ADMIN, loopback present, and no external route.
+- no sudo and no setuid helper were used.
+probe TUN device (inside the namespace), MTU 1500, qlen 500.
+
+## /dev/net/tun
+crw-rw-rw- 1 root root 10, 200 Dec  7 14:34 /dev/net/tun
+
+## isolates/image
+host kernel: 7.0.0-48-generic
+netns loopback MTU: 1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
+probe tun MTU: 2: rlprobe: <POINTOPOINT,MULTICAST,NOARP> mtu 1500 qdisc noop state DOWN mode DEFAULT group default qlen 500
+
+## product test binary
+RouteLatch r43-8
+commit: 67cb4d4
+build date: 2026-12-07T13:52:18Z
+3844b9d72798c0c5eae1d31175ac868f433952476c490a9a3f17464096ec07b6  /tmp/opencode/r43-8/routelatch
+
+## overlay
+995d94687cd6ede36e503602ddb498b60cf0741b71a0c8a57e0460a3eef5ee3f  .build/xray-core/overlay.json
+23e754a075460b4763d547ead0380e75b39dba2a460f8a081e7f7cb1f7ad679f  .build/xray-core/overlay.mod
+
+## cap sources under test
+321:	udpQueueLimit = 64
+324:	maxUDPFlows = 1024
+27:// udpIdleTimeout is the RouteLatch pilot's per-flow UDP idle bound.
+28:const udpIdleTimeout = 120 * time.Second
+202:		IdleTimeout: udpIdleTimeout,
+157:	UDPPayloadIPv4 = 1472 // MTU 1500 minus IPv4/UDP headers
+158:	UDPPayloadIPv6 = 1452 // MTU 1500 minus IPv6/UDP headers
+161:	UDPFlowQueueDepth = 64
+163:	MaxUDPFlows = 2048
+165:	MaxUDPFlowsPerAssociation = 256
+
+## fragment reassembly bound under test (pinned core)
+34:	// fragmentsMost is how many packets can be waiting for the rest of their fragments,
+35:	// fragmentsTime how long they are waited for at most
+36:	fragmentsMost = 64
+37:	fragmentsTime = 30 * time.Second
+key: {src, dst, proto, id} — the UDP ports are not part of the key.
+The bound test fills 64 distinct IDs, inserts a 65th, and checks that the
+oldest is evicted while a retained set still completes.
+
+## measurement-only variant (not product code)
+--- patches/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/proxy/tun/udp_fullcone.go
++++ /tmp/opencode/r43-8/variant/udp_fullcone.go
+@@ -318,10 +318,10 @@
+ const (
+ 	// udpQueueLimit bounds the packets waiting for one UDP flow. The pilot
+ 	// contract (docs/contracts.md §11.8) fixes 64 datagrams per flow.
+-	udpQueueLimit = 64
++	udpQueueLimit = 256
+ 	// maxUDPFlows bounds the source-keyed flow table; a flood of source ports
+ 	// drops at this point instead of growing the map.
+-	maxUDPFlows = 1024
++	maxUDPFlows = 4096
+ )
+
+## live service (read-only)
+helper PID 165311, started Mon Dec 7 16:34:41 2026 by socket activation,
+unchanged before and after the re-run. State off, desired=false, interface
+rl-tun0, no applied UDP route, no rl-tun0 link. See 07-live-state.txt.
+
+## traffic fixtures
+Loopback and TEST-NET/local fixtures only (203.0.113.0/24, 2001:db8::/32,
+10.77.0.0/24, 10.88.0.0/24). 1.1.1.1 appears only as the synthetic
+destination inside TUN packet headers and is never dialed; the netns has no
+external route. No public network, no probes, no subscription/exit data.
+
+## limits
+- Only loopback/TEST-NET/local fixtures were used; no public network, no real
+  exit, no real torrent/QUIC client, no probes, no subscription data.
+- The TUN cap tests drive the patched stack in-process; TestTUNRealDeviceSmoke
+  uses a real /dev/net/tun inside the disposable netns.
+- No sudo, no service install/restart, no intentional TUN/DNS/route configuration
+  outside the netns. The first unmasked run's exact helper exchange is unproven,
+  so a no-op `tun.disable` cannot be excluded; no live data dir access.

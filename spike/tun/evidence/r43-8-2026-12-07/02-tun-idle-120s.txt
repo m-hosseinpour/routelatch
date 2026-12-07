@@ -1,0 +1,10 @@
+R43-8 idle 120s TUN cell (fresh netns, 2026-12-07)
+==================================================
+run: unshare -rn ... RL_CAP_SPIKE=1 RL_CAP_RUN_IDLE=1
+     go test ... -run TestTUNIdleTimeout
+
+=== RUN   TestTUNIdleTimeout
+    tun_caps_test.go:533: idle_120s closed after 2m0.011s (reaper interval 15s)
+--- PASS: TestTUNIdleTimeout (120.01s)
+PASS
+ok  	routelatch/spike/tun/capval	120.018s

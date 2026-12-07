@@ -1,0 +1,68 @@
+R43-8 checks — 2026-12-07T14:02:20Z
+====================================
+
+## git diff --check
+clean
+
+## gofmt -l spike/tun/capval
+clean
+
+## go vet (overlay)
+pass
+
+## harness skips without RL_CAP_SPIKE
+ok  	routelatch/spike/tun/capval	0.005s
+
+## fail-closed mask guard (run without the mask)
+RL_CAP_SPIKE=1 RL_BIN=/tmp/opencode/r43-8/routelatch go test ... -run TestProductCaps
+--- FAIL: TestProductCaps (0.00s)
+    refusing to run: installed TUN helper socket /run/routelatch-tun/control.sock
+    is reachable (mode Srw-------); run under unshare -rmn with an empty bind
+    mount over /run/routelatch-tun
+This is the intended abort; the product process is not started.
+
+## fresh-netns runs (all pass)
+- TestTUNFlowCap / QueueDepth / FragmentReassembly / HighChurn / RealDeviceSmoke
+  in one unshare -rn run: ok 0.816s
+- TestTUNIdleTimeout: ok 120.018s (2m00.011s)
+- measurement-only variant: ok 0.246s
+- TestProductCaps, three masked unshare -rmn runs: ok 5.306s / 5.241s / 5.147s
+
+## git status --short
+ M docs/implementation-plan.md
+ M spike/tun/R43-8-CAP-VALIDATION.md
+ M spike/tun/capval/product_caps_test.go
+ M spike/tun/capval/tun_caps_test.go
+ M spike/tun/evidence/r43-8-2026-12-07/00-environment.txt
+ M spike/tun/evidence/r43-8-2026-12-07/01-tun-caps-default.txt
+ M spike/tun/evidence/r43-8-2026-12-07/02-tun-idle-120s.txt
+ M spike/tun/evidence/r43-8-2026-12-07/03-tun-caps-variant-4096-256.txt
+ M spike/tun/evidence/r43-8-2026-12-07/04-product-caps-run1.txt
+ M spike/tun/evidence/r43-8-2026-12-07/04-product-caps-run2.txt
+ M spike/tun/evidence/r43-8-2026-12-07/04-product-caps-run3.txt
+ M spike/tun/evidence/r43-8-2026-12-07/05-commands.txt
+?? spike/tun/evidence/r43-8-2026-12-07/07-live-state.txt
+
+## no product test process left
+none
+
+## no host TUN device left (cells ran inside netns)
+Device "rlcap0" does not exist.
+Device "rlprobe" does not exist.
+Device "rl-tun0" does not exist.
+
+## live helper PID/start unchanged (read-only)
+ 165311 Mon Dec  7 16:34:41 2026 /usr/libexec/routelatch/tun-service __tun-service --config /etc/routelatch/tun.json
+helper control status: state=off desired=false interface=rl-tun0 udp=blocked
+udp_applied_route="" (same before and after; see 07-live-state.txt)
+
+## host route/DNS snapshot after the runs
+ip route show | sort | sha256sum:
+3c0b2389409fffd9754308035d1c3066b7b59f4d7db740f75ff5124560a0b05d
+/etc/resolv.conf sha256:
+ebdf560272a77357195c39e98340b77e18c8a8ce2025ee950e9e0c7b01467ab8
+The route lines are identical to the pre-run snapshot; the netns cells cannot
+change the host route table, and no cell writes the host resolver file.
+
+## cleanup
+/tmp/opencode/r43-8 and the scratch logs were removed after evidence was copied.

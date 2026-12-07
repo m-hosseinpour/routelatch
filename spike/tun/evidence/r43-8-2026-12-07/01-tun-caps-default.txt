@@ -1,0 +1,33 @@
+R43-8 default-cap TUN cells (fresh netns, 2026-12-07)
+=====================================================
+run: unshare -rn ... RL_CAP_SPIKE=1 RL_CAP_MAX_FLOWS=1024 RL_CAP_QUEUE=64
+     go test ... -run 'TestTUNFlowCap|TestTUNQueueDepth|TestTUNFragmentReassembly|TestTUNHighChurn|TestTUNRealDeviceSmoke'
+Note: the pinned core's debug logger prints queue-overflow lines for synthetic
+fixtures only; those lines were filtered from the stored log. Test log lines and
+PASS/FAIL are unchanged.
+
+=== RUN   TestTUNFlowCap
+    tun_caps_test.go:373: flow_cap=1024 over=64 flows=1024 dropped=64 elapsed=12.101576ms heap_delta=3107 KiB rss_delta=6876 KiB goroutines=3->1027
+    tun_caps_test.go:383: after_close goroutines=2 baseline=3
+--- PASS: TestTUNFlowCap (0.04s)
+=== RUN   TestTUNQueueDepth
+    tun_caps_test.go:417: queue=64 overflow=100 dropped=100 queued_bytes=89600 heap_before_kb=3409 heap_filled_kb=1420 rss_delta=792 KiB
+--- PASS: TestTUNQueueDepth (0.11s)
+=== RUN   TestTUNHighChurn
+    tun_caps_test.go:509: high_churn flows_total=4096 batch=256 delivered=4096 dropped=0 flows_after=0 elapsed=38ms heap_delta=-83 KiB rss_delta=-564 KiB goroutines=4->4
+--- PASS: TestTUNHighChurn (0.04s)
+=== RUN   TestTUNFragmentReassembly
+    tun_caps_test.go:598: out-of-order delivered=3000 bytes content=verified
+    tun_caps_test.go:617: fragment_bound sets=64 flows=1 dropped=0 evicted=0 heap_before_kb=1407 heap_after_kb=1466 rss_delta=-156 KiB goroutines=5->5
+    tun_caps_test.go:629: evicted oldest set: dropped (not delivered)
+    tun_caps_test.go:639: oldest set after eviction / newest retained set delivered=3000 bytes content=verified
+    tun_caps_test.go:641: fragment_bound evicted=1 retained_completed=1 flows=2
+    tun_caps_test.go:657: overlapping fragment set: dropped (not delivered)
+    tun_caps_test.go:665: post-flood fresh set delivered=3000 bytes content=verified
+--- PASS: TestTUNFragmentReassembly (0.61s)
+=== RUN   TestTUNRealDeviceSmoke
+    tun_caps_test.go:718: real_tun_fragmented_datagram=3000 delivered=3000
+    tun_caps_test.go:718: real_tun_fragmented_datagram=9000 delivered=9000
+--- PASS: TestTUNRealDeviceSmoke (0.01s)
+PASS
+ok  	routelatch/spike/tun/capval	0.816s

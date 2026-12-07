@@ -1,0 +1,18 @@
+R43-8 product-path run 1 (local SOCKS5 UDP exit, all-proxy, on-block)
+===============================================================
+command: unshare -rmn sh -ec 'ip link set lo up; mount --bind <empty> /run/routelatch-tun;
+  mountpoint -q /run/routelatch-tun; test ! -S /run/routelatch-tun/control.sock;
+  RL_CAP_SPIKE=1 RL_BIN=/tmp/opencode/r43-8/routelatch go test ... -run TestProductCaps'
+=== RUN   TestProductCaps
+    product_caps_test.go:616: payload: ipv4-1472=1472 carried ipv4-1473=1473 blocked ipv6-1452=1452 carried ipv6-1453=1453 blocked quic-like-1200=1200 carried pq-like-9000=9000 blocked large-60000=60000 blocked blocked_payload=4
+    product_caps_test.go:617: blocked_frag delta=1
+    product_caps_test.go:631: sequential n=100 payload=1200 mean=179µs p50=139µs p95=363µs max=1.312ms throughput=5589 pkt/s
+    product_caps_test.go:697: burst n=2000 window=16 echoed=2000 elapsed=75ms throughput=26680 pkt/s 30.5 MiB/s bad=0 blocked_pool_delta=0 blocked_direct_delta=0 rss_kb=36180->40400 peak=40396 cpu_ticks=20
+    product_caps_test.go:733: overflow_burst n=128 echoed=78 product_drops=50 unexplained=0
+    product_caps_test.go:778: many_flows associations=6 destinations=192 datagrams=768 bad=0 elapsed=191ms open_connections=3->195 blocked_pool_delta=0 blocked_direct_delta=0 rss_peak_kb=48460
+    product_caps_test.go:802: per_association_cap destinations=300 expected_drops=44 blocked_pool_delta=44 open_connections=451
+    product_caps_test.go:832: high_churn associations=32 per_assoc=8 datagrams=256 echoed=256 bad=0 elapsed=163ms blocked_pool_delta=0 blocked_direct_delta=0
+    product_caps_test.go:840: product baseline rss_kb=36180 peak_rss_kb=65212 final_rss_kb=66152 cpu_ticks_total=103
+--- PASS: TestProductCaps (5.30s)
+PASS
+ok  	routelatch/spike/tun/capval	5.306s

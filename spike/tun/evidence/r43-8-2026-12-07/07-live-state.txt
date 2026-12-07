@@ -1,0 +1,61 @@
+R43-8 live host state, before and after the re-run (read-only)
+==============================================================
+No command here mutates the helper, TUN, routes, DNS or the live service; the
+helper query is the private `status` command only.
+
+## helper status before the re-run
+state=off
+desired=false
+interface=rl-tun0
+dns=direct
+ipv6=true
+udp=blocked
+udp_applied_route=""
+udp_desired=""
+udp_mode=""
+udp_state=""
+
+## helper status after the re-run
+state=off
+desired=false
+interface=rl-tun0
+dns=direct
+ipv6=true
+udp=blocked
+udp_applied_route=""
+udp_desired=""
+udp_mode=""
+udp_state=""
+
+## helper process (same before and after)
+PID 165311, started Mon Dec 7 16:34:41 2026
+/usr/libexec/routelatch/tun-service __tun-service --config /etc/routelatch/tun.json
+
+## TUN link
+before: Device "rl-tun0" does not exist.
+after:  Device "rl-tun0" does not exist.
+
+## host routes (identical before and after; raw addresses removed)
+Raw host LAN, gateway, interface and bridge addresses are not retained in this
+evidence; see 06 for the recorded IPv4/IPv6 route hashes. No rl-tun route was
+present before or after.
+
+## DNS
+no resolver file was written by any cell; /etc/resolv.conf sha256 after the
+re-run:
+ebdf560272a77357195c39e98340b77e18c8a8ce2025ee950e9e0c7b01467ab8
+(the cells have no resolver-configuration path; the hash is unchanged)
+
+## caveat: first unmasked product start (16:34)
+The exact helper status before the first unmasked product start was not kept,
+so "no tun.disable was sent" is source-inferred, not measured:
+- the product test config omits tun_enabled, which decodes to false;
+- with TUN not requested, startNetwork calls reconcileUnwantedTun, which sends
+  `status` and sends `disable` only when status is not `off`;
+- the helper had just been socket-activated and its retained state has been
+  `off` throughout, so the inferred first exchange is a `status` only.
+What is measured: the helper PID/start is unchanged and the post-run state is
+off with no TUN link or route. The socket activation itself is a real side
+effect. The harness now refuses to start the product path if the live control
+socket is reachable, and the documented run command checks the empty bind
+mount before starting.

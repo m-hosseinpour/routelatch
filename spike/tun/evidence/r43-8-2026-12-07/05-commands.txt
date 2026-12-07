@@ -1,0 +1,96 @@
+R43-8 exact commands (re-run 2026-12-07; product code 67cb4d4)
+================================================================
+
+# toolchain and overlay
+export PATH=$PWD/.toolchain/go/bin:$PATH
+scripts/xray-overlay.sh .build/xray-core/overlay.json
+
+# product binary (product code at 67cb4d4 + overlay; not the live service)
+mkdir -p /tmp/opencode/r43-8
+export VERSION=r43-8 COMMIT=67cb4d4 DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+go build -modfile=.build/xray-core/overlay.mod -mod=readonly -trimpath \
+  -overlay=.build/xray-core/overlay.json \
+  -ldflags "-X main.version=$VERSION -X main.commit=$COMMIT -X main.buildDate=$DATE" \
+  -o /tmp/opencode/r43-8/routelatch ./cmd/routelatch
+/tmp/opencode/r43-8/routelatch version
+sha256sum /tmp/opencode/r43-8/routelatch
+
+# compile/vet the spike harness
+gofmt -l spike/tun/capval
+go vet -modfile=.build/xray-core/overlay.mod -mod=readonly \
+  -overlay=.build/xray-core/overlay.json ./spike/tun/capval
+
+# TUN cap cells (default caps 1024/64/120s, 64-entry fragment bound, churn)
+unshare -rn env PATH=$PWD/.toolchain/go/bin:$PATH RL_CAP_SPIKE=1 \
+  RL_CAP_MAX_FLOWS=1024 RL_CAP_QUEUE=64 RL_CAP_CHURN=4096 RL_CAP_CHURN_BATCH=256 \
+  go test -modfile=.build/xray-core/overlay.mod -mod=readonly \
+  -overlay=.build/xray-core/overlay.json -count=1 -v \
+  -run 'TestTUNFlowCap|TestTUNQueueDepth|TestTUNFragmentReassembly|TestTUNHighChurn|TestTUNRealDeviceSmoke' \
+  ./spike/tun/capval
+
+# idle 120s cell
+unshare -rn env PATH=$PWD/.toolchain/go/bin:$PATH RL_CAP_SPIKE=1 \
+  RL_CAP_RUN_IDLE=1 \
+  go test -modfile=.build/xray-core/overlay.mod -mod=readonly \
+  -overlay=.build/xray-core/overlay.json -count=1 -v \
+  -run TestTUNIdleTimeout ./spike/tun/capval
+
+# measurement-only higher-cap variant: a copy of the patched file in /tmp with
+# maxUDPFlows 1024->4096 and udpQueueLimit 64->256, plus an overlay JSON whose
+# only changed replacement points at that copy. Not product code.
+mkdir -p /tmp/opencode/r43-8/variant
+cp patches/xray-core/v1.260327.1-0.20261109052709-676eaf66f8f0/proxy/tun/udp_fullcone.go \
+  /tmp/opencode/r43-8/variant/udp_fullcone.go
+sed -i 's/udpQueueLimit = 64/udpQueueLimit = 256/; s/maxUDPFlows = 1024/maxUDPFlows = 4096/' \
+  /tmp/opencode/r43-8/variant/udp_fullcone.go
+# Python: copy .build/xray-core/overlay.json, replace the udp_fullcone.go RHS
+# with /tmp/opencode/r43-8/variant/udp_fullcone.go, write variant/overlay.json.
+unshare -rn env PATH=$PWD/.toolchain/go/bin:$PATH RL_CAP_SPIKE=1 \
+  RL_CAP_MAX_FLOWS=4096 RL_CAP_QUEUE=256 \
+  go test -modfile=.build/xray-core/overlay.mod -mod=readonly \
+  -overlay=/tmp/opencode/r43-8/variant/overlay.json -count=1 -v \
+  -run 'TestTUNFlowCap|TestTUNQueueDepth|TestTUNHighChurn' \
+  ./spike/tun/capval
+
+# product frontend/engine path with a local SOCKS5 UDP exit, three runs.
+# FAIL-CLOSED masking: set -e, verify the bind mount, and require that the live
+# helper socket is absent before the product can start. startProduct also
+# refuses to run if /run/routelatch-tun/control.sock is reachable.
+mkdir -p /tmp/opencode/r43-8/mask
+for i in 1 2 3; do
+  unshare -rmn sh -ec '
+    set -eu
+    ip link set lo up
+    mount --bind /tmp/opencode/r43-8/mask /run/routelatch-tun
+    mountpoint -q /run/routelatch-tun
+    test ! -S /run/routelatch-tun/control.sock
+    RL_CAP_SPIKE=1 RL_BIN=/tmp/opencode/r43-8/routelatch \
+    go test -modfile=.build/xray-core/overlay.mod -mod=readonly \
+    -overlay=.build/xray-core/overlay.json -count=1 -v \
+    -run TestProductCaps ./spike/tun/capval
+  '
+done
+
+# namespace/device probe used for the environment record
+unshare -rn sh -c 'ip link set lo up; ip tuntap add dev rlprobe mode tun;
+  ip -brief link show rlprobe; ip link del rlprobe'
+
+# read-only helper status (private status command only; no mutation)
+python3 - <<'PY'
+import socket, json
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect('/run/routelatch-tun/control.sock')
+s.sendall(b'{"cmd":"status"}\n')
+data = b''
+while b'\n' not in data:
+    data += s.recv(65536)
+print(json.loads(data.decode())['status'])
+PY
+
+# cleanup of scratch (after evidence was copied)
+rm -rf /tmp/opencode/r43-8
+
+# Note: the in-process TUN harness leaves the core's default debug logger on, so
+# a queue-overflow run printed "drop udp ... to <fixture>" lines. Those lines
+# named only synthetic fixtures and were filtered from the stored logs; the
+# test log lines and PASS/FAIL result are unchanged.

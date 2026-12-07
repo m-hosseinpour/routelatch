@@ -1,0 +1,18 @@
+R43-8 measurement-only higher-cap variant (fresh netns, 2026-12-07)
+====================================================================
+Copy of the patched proxy/tun/udp_fullcone.go in /tmp with
+maxUDPFlows 1024->4096 and udpQueueLimit 64->256, selected with a separate
+overlay JSON. Not product code and not a proposal.
+
+=== RUN   TestTUNFlowCap
+    tun_caps_test.go:373: flow_cap=4096 over=64 flows=4096 dropped=64 elapsed=44.347949ms heap_delta=12370 KiB rss_delta=23276 KiB goroutines=3->4099
+    tun_caps_test.go:383: after_close goroutines=2 baseline=3
+--- PASS: TestTUNFlowCap (0.07s)
+=== RUN   TestTUNQueueDepth
+    tun_caps_test.go:417: queue=256 overflow=100 dropped=100 queued_bytes=358400 heap_before_kb=11240 heap_filled_kb=3418 rss_delta=260 KiB
+--- PASS: TestTUNQueueDepth (0.11s)
+=== RUN   TestTUNHighChurn
+    tun_caps_test.go:509: high_churn flows_total=4096 batch=256 delivered=4096 dropped=0 flows_after=0 elapsed=46ms heap_delta=-475 KiB rss_delta=-7784 KiB goroutines=4->4
+--- PASS: TestTUNHighChurn (0.05s)
+PASS
+ok  	routelatch/spike/tun/capval	0.246s
