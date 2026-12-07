@@ -45,8 +45,15 @@ one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
 releases added the managed proxy environment, tray/CLI and menu refinements,
 pool-health maintenance, the direct-UDP media fix, recoverable pool file sources
-and REALITY/Shadowsocks/VMess outbounds. `v1.24.0` is the current release: it
-carries UDP for flow-empty VLESS and Trojan exits over XHTTP (splithttp) on
+and REALITY/Shadowsocks/VMess outbounds. `v1.25.0` is the current release: it
+adds the passive per-exit `udp_capability` display (`capable`/`incapable`/
+`unknown` from already-seen replies or explicit refusals, kept in memory for 30
+minutes, exposing no destination, port or persistence; `capable` is not
+destination-delivery proof) and the opt-in `udp failover on|off` (default off)
+that retries once before sending only when an exit explicitly refuses UDP
+capability, with no manual-pin failover and no retry on timeout or after a send.
+There is no active probe and no initial UDP-aware exit preference. `v1.24.0`
+carried UDP for flow-empty VLESS and Trojan exits over XHTTP (splithttp) on
 H2/TLS (packet-up/stream-up/stream-one), REALITY/H2 (stream-one/stream-up) and
 H3/QUIC (all three modes, ALPN exactly `["h3"]`); loopback proves IPv4/IPv6 and
 the payload caps, while real exits remain unproven. A VLESS Vision flow over
@@ -556,16 +563,16 @@ It never claims coverage for a process that was already running.
 
 ## Install
 
-The current published release, `v1.24.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.24.0):
+The current published release, `v1.25.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.25.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.24.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.24.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-1.25.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v1.25.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.24.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v1.25.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -596,7 +603,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.24.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.25.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -612,14 +619,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.24.0-linux-amd64.tar.gz
-cd routelatch-v1.24.0-linux-amd64
+tar xzf routelatch-v1.25.0-linux-amd64.tar.gz
+cd routelatch-v1.25.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.24.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v1.25.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -651,8 +658,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.24.0_amd64.deb
-sudo rpm -i routelatch-1.24.0-1.x86_64.rpm
+sudo apt install ./routelatch_1.25.0_amd64.deb
+sudo rpm -i routelatch-1.25.0-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under

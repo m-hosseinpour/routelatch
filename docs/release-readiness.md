@@ -59,9 +59,12 @@ listener with remote DNS while the HTTP proxy variables stay HTTP (D66, R43-6).
 **v1.23.0** is a minor release that enables UDP for Shadowsocks and VMess exits
 and fixes the frontend pool reply-relay regression introduced in `v1.13.1`; its
 evidence is in "Shadowsocks/VMess UDP and pooled reply relay (v1.23.0,
-2026-12-06)" below. **v1.24.0**, the current public release, is a minor release
-that carries flow-empty VLESS/Trojan UDP over XHTTP on H2/TLS, REALITY/H2 and
-H3/QUIC; its evidence is in "UDP over XHTTP (v1.24.0, 2026-12-07)" below.
+2026-12-06)" below. **v1.24.0** is a minor release that carries flow-empty
+VLESS/Trojan UDP over XHTTP on H2/TLS, REALITY/H2 and H3/QUIC; its evidence is in
+"UDP over XHTTP (v1.24.0, 2026-12-07)" below. **v1.25.0**, the current public
+release, is a minor release that adds the passive per-exit `udp_capability`
+display and the opt-in `udp failover` preference; its evidence is in "Passive
+UDP capability and opt-in failover (v1.25.0, 2026-12-07)" below.
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,
@@ -79,7 +82,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.24.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.25.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -152,6 +155,66 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## Passive UDP capability and opt-in failover (v1.25.0, 2026-12-07)
+
+Minor release `v1.25.0` from `v1.24.0` (R43-4, D69). `pool list` gains an
+additive per-exit `udp_capability` field with three states: `capable` only when
+passive positive evidence exists without negative evidence, `incapable` only
+with negative evidence, and `unknown` for mixed, expired, absent or
+engine-absent exits. The cache is in memory for 30 minutes and bounded; it
+learns only from an already-existing explicit refusal or a positive reply. It
+exposes no destination, port or domain and persists nothing. `capable` means a
+reply was seen for that exit, not that a destination was delivered (R-32) and
+not full coverage; a timeout still creates no entry.
+
+The new opt-in `udp failover on|off` (default off, also
+`config set udp_failover on|off`) performs exactly one pre-send retry through a
+second exit, and only when the first exit returns an explicit
+`UDPFlowError{Capability:true}` refusal. The retry keeps the same
+`PolicyVersion`; it never fires on timeout, ambiguity, payload or sidecar
+errors, after a send, or after `migrateDirect`; it never replays bytes; and it
+does not break a manual pin (the pin returns the same exit and no retry is
+made). The second selection is read-only — it does not touch `Selector.Current`,
+health, ranking or persisted state — and all-fail keeps the existing
+block/direct policy. `udp status` shows the setting and the destination-free
+`failover_attempts`/`failover_success`/`failover_refused` counters plus a fixed
+`udp_failover_used` warning. There is no active probe and no initial UDP-aware
+exit preference; both remain separate decisions.
+
+- **Scope:** `internal/contract`, `internal/engine`, `internal/pool`,
+  `internal/frontend`, `internal/control`, `cmd/routelatch`, and
+  `docs/{requirements,contracts,architecture,implementation-plan}.md` plus
+  `README.md`. No package path, 17-asset layout, unit, helper or state/config
+  schema changed; the new config field is additive and defaults off.
+- **Checks run:** `gofmt -l internal cmd` clean; `git diff --check` clean;
+  overlay `go build ./...` and `go vet ./...` green; focused contract/pool,
+  engine (UDP capability and core reply), frontend (failover/guards), control
+  (setting, pool field, warning) and `cmd/routelatch` tests green; full overlay
+  `go test -count=1 ./...` green (acceptance 147.574s); `-race` on
+  contract/pool/frontend/control/cmd/routelatch and engine green. After
+  independent review the `blocked_capability` counter was corrected to count
+  queued datagrams once per open rather than per attempt; the focused and
+  race checks above were repeated and stayed green (acceptance 130.893s on the
+  corrected run).
+- **Limits:** every test is offline/loopback. No active UDP probe, real exit,
+  TUN or NAT mapping was exercised, and `capable` is not destination-delivery
+  proof. The tray has no failover item in this batch; the CLI/menu surface is
+  the documented one.
+- **Publication:** annotated tag `v1.25.0` (object
+  `68cba41814dabfb191303c43c8152b6d54320a41`, created with `--cleanup=verbatim`)
+  on commit `4c9c32d937465c437966e17e7189e4608da1134c`. Main CI push run
+  `47777570091` and the tag push run `47778440988` succeeded. Release run
+  `47778441036` published public release id `471989426`
+  (`2026-12-07T08:22:10Z`), neither draft nor prerelease, with 17 assets. The
+  downloaded `routelatch-v1.25.0-linux-amd64.tar.gz` (`5b30e7e8…`) and
+  `routelatch_1.25.0_amd64.deb` (`e694dbbc…`) both passed their `SHA256SUMS`
+  lines, and the extracted binary reports `RouteLatch v1.25.0` at commit
+  `4c9c32d`. No local build or upload was used.
+- **D60:** the release body has no post-install/migration section and no manual
+  action is needed; the release adds a passive display field and an opt-in
+  setting that defaults off, and does not change the install layout, units or
+  persisted-data format.
 
 ## UDP over XHTTP (v1.24.0, 2026-12-07)
 
