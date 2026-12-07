@@ -199,6 +199,51 @@ func TestUDPCapabilityCacheTTLSizeAndIsolation(t *testing.T) {
 	}
 }
 
+// TestUDPCapabilityCachePassiveAggregation pins D69: a reply alone is capable, a
+// refusal alone is incapable, and mixed/expired evidence is unknown. A positive
+// entry never clears a live negative one.
+func TestUDPCapabilityCachePassiveAggregation(t *testing.T) {
+	cache := newUDPCapabilityCache()
+	now := time.Unix(6000, 0)
+	cache.now = func() time.Time { return now }
+
+	if got := cache.capability("a"); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("empty cache = %q, want unknown", got)
+	}
+	cache.markCapable("a", 443)
+	cache.markCapable("a", 8443)
+	if got := cache.capability("a"); got != contract.UDPCapabilityCapable {
+		t.Fatalf("positive entries = %q, want capable", got)
+	}
+	if cache.incapable("a", 443) {
+		t.Fatalf("a reply marked the exit incapable")
+	}
+	if got := cache.capability("b"); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("per-exit isolation = %q, want unknown", got)
+	}
+
+	cache.markIncapable("a", 443)
+	if !cache.incapable("a", 443) {
+		t.Fatalf("a later reply cleared the live negative entry")
+	}
+	if got := cache.capability("a"); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("mixed evidence = %q, want unknown", got)
+	}
+
+	cache.markIncapable("b", 443)
+	if got := cache.capability("b"); got != contract.UDPCapabilityIncapable {
+		t.Fatalf("negative entries = %q, want incapable", got)
+	}
+
+	now = now.Add(contract.UDPCapabilityCacheTTL + time.Second)
+	if got := cache.capability("a"); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("expired evidence = %q, want unknown", got)
+	}
+	if cache.entryCount() != 0 {
+		t.Fatalf("expired entries were not pruned: %d", cache.entryCount())
+	}
+}
+
 // ---- capability classification ----
 
 func TestUDPStaticGapMatrix(t *testing.T) {
@@ -302,8 +347,8 @@ func TestUDPVisionXHTTPIsCapabilityGap(t *testing.T) {
 			if opened != 0 {
 				t.Fatalf("the core path was attempted %d times, want 0", opened)
 			}
-			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 2 {
-				t.Fatalf("blocked_capability = %d, want 2", got)
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+				t.Fatalf("blocked_capability = %d, want 0 for a refused open", got)
 			}
 		})
 	}
@@ -322,8 +367,8 @@ func TestUDPHysteria2WithoutSidecarIsBlockedCapability(t *testing.T) {
 	if flowErr.Counter != contract.UDPCounterBlockedCapability || flowErr.Capability {
 		t.Fatalf("refusal = %+v, want a transient blocked_capability without a cache claim", flowErr)
 	}
-	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
-		t.Fatalf("blocked_capability = %d, want 1", got)
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for a refused open", got)
 	}
 	// A missing sidecar is not proof that the exit cannot carry UDP, so no
 	// capability entry may be created (a restarted sidecar must work again).
@@ -415,8 +460,8 @@ func TestUDPFlowExplicitRejectionCachesCapability(t *testing.T) {
 	if !flowErr.Capability || flowErr.Counter != contract.UDPCounterBlockedCapability {
 		t.Fatalf("cached error = %+v", flowErr)
 	}
-	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 2 {
-		t.Fatalf("blocked_capability = %d, want 2", got)
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
+		t.Fatalf("blocked_capability = %d, want 1 from the failed Send only", got)
 	}
 }
 
@@ -1000,4 +1045,30 @@ type closeErrConn struct {
 func (c *closeErrConn) Close() error {
 	_ = c.fakeUDPConn.Close()
 	return c.err
+}
+
+// TestUDPCapabilityDisplay pins the destination-free tri-state: no evidence is
+// unknown, an unconditional static gap is incapable, and passive cache evidence
+// decides capable/incapable/unknown without dialing.
+func TestUDPCapabilityDisplay(t *testing.T) {
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportRaw, "", nil)
+	if got := e.UDPCapability(exit); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("no evidence = %q, want unknown", got)
+	}
+	if got := e.UDPCapability("x-missing"); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("unknown exit = %q, want unknown", got)
+	}
+	e.udpCapabilityCache().markCapable(exit, 443)
+	if got := e.UDPCapability(exit); got != contract.UDPCapabilityCapable {
+		t.Fatalf("reply evidence = %q, want capable", got)
+	}
+	e.udpCapabilityCache().markIncapable(exit, 443)
+	if got := e.UDPCapability(exit); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("mixed evidence = %q, want unknown", got)
+	}
+
+	httpEngine, httpExit := udpTestEngine(t, contract.ProtocolHTTP, contract.TransportRaw, "", nil)
+	if got := httpEngine.UDPCapability(httpExit); got != contract.UDPCapabilityIncapable {
+		t.Fatalf("HTTP static gap = %q, want incapable", got)
+	}
 }

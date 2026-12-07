@@ -354,7 +354,7 @@ Release run `47381561219` موفق و Release عمومی id `469462944` منتش
 دانلودشده خط `SHA256SUMS` را پاس کرد و `RouteLatch v1.21.2` روی commit
 `28f8e94` را گزارش داد؛ بخش D60 لازم نبود. قدم بعد: R43 (پس از تصمیم/مجوز).
 
-**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 در ۲۰۲۶-۱۲-۰۶ با R43-1b تکمیل شد (نمونهٔ اول باطل شد؛ یک exit SS AEAD و یک VMess عبور کردند)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-3 در ۲۰۲۶-۱۲-۰۷ با همین batch انجام و با `v1.24.0` منتشر شد؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 انجام شد (verdict تعویق TPROXY/cgroup و تعویق/رد Windows/macOS/Android)؛ R43-4/5/8 و R16-I-1 و R27 همچنان pending/نیازمند تصمیم‌اند).**
+**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 در ۲۰۲۶-۱۲-۰۶ با R43-1b تکمیل شد (نمونهٔ اول باطل شد؛ یک exit SS AEAD و یک VMess عبور کردند)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-3 در ۲۰۲۶-۱۲-۰۷ با همین batch انجام و با `v1.24.0` منتشر شد؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 انجام شد (verdict تعویق TPROXY/cgroup و تعویق/رد Windows/macOS/Android)؛ R43-4 در ۲۰۲۶-۱۲-۰۷ با D69 (passive-only) انجام شد؛ R43-5/8 و R16-I-1 و R27 همچنان pending/نیازمند تصمیم‌اند).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.2` (HEAD
 `28f8e94`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
 exit واقعی در R16-J-5 صفر از ده (`0/10`) و محدودیت‌های مستند. هدف، بیشترین
@@ -384,8 +384,9 @@ exitها timeout/refusal بودند و پروتکل‌های دیگر همچنا
 (XHTTP) در ۲۰۲۶-۱۲-۰۷ انجام شد و H2/TLS، REALITY/H2 و H3/QUIC را روی loopback
 (engine + محصول) اثبات کرد؛ real-exit آن unproven است. `R43-10` در ۲۰۲۶-۱۲-۰۷ با
 verdict تعویق/رد بسته شد (D68: TPROXY/nftables/cgroup جایگزین capture است نه پوشش
-بیشتر؛ Windows/macOS/Android milestone جدا می‌خواهند). `R43-5` فقط با محیط hysteria2/UDP443 واقعی و
-`R43-4/8` (تصمیم/محیط ایزوله) باقی مانده‌اند. در سشن جدید،
+بیشتر؛ Windows/macOS/Android milestone جدا می‌خواهند). `R43-4` در ۲۰۲۶-۱۲-۰۷ با
+D69 (passive-only) انجام شد؛ `R43-5` فقط با محیط hysteria2/UDP443 واقعی و
+`R43-8` (محیط ایزوله) باقی مانده‌اند. در سشن جدید،
 پیش از شروع، gate همان task، وضعیت plan و `git status` بررسی شود؛ taskهای
 «نیازمند تصمیم» بدون پاسخ صریح کاربر شروع نشوند.
 
@@ -621,8 +622,8 @@ VMess XHTTP همچنان یک feature جدا (TCP+UDP) و بیرون از این
 `routelatch_1.24.0_amd64.deb` (`6a968d49…`) دانلودشده هر دو خط `SHA256SUMS` را
 پاس کردند و باینری استخراج‌شده `RouteLatch v1.24.0` روی commit `484801a` را
 گزارش داد؛ بخش D60 لازم نبود (هیچ اقدام دستی پس از نصب/ارتقا نیست).
-**قدم بعد:** R43-4/8 (تصمیم/محیط ایزوله) یا R43-5 با محیط واقعی
-hysteria2/UDP443؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 بسته شد (تعویق/رد capture جایگزین و
+**قدم بعد:** R43-5 با محیط واقعی hysteria2/UDP443 یا R43-8 (محیط ایزوله)؛ R43-4 در
+۲۰۲۶-۱۲-۰۷ با D69 (passive-only) انجام شد. R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 بسته شد (تعویق/رد capture جایگزین و
 پلتفرم‌های دیگر).
 
 **R43-4 — انتخاب exit آگاه از UDP و failover کنترل‌شده.**
@@ -642,6 +643,58 @@ block/direct می‌شود. **طرح پیشنهادی:** (۱) نمایش capabil
 all-fail، تغییر `PolicyVersion`، عدم نشت مقصد/دامنه، عدم تغییر health TCP،
 و شمارنده/هشدار failover. **ریسک:** probe فعال می‌تواند مصرف/دیده‌شدن exit را
 زیاد کند؛ بودجه و رضایت صریح لازم است.
+
+**انجام شد (۲۰۲۶-۱۲-۰۷) — passive-only، D69.** تصمیم کاربر: هیچ probe فعال UDP،
+هیچ exit واقعی/TUN/سرویس/تغییر محیط، و هیچ «ترجیح اولیهٔ exit آگاه از UDP» در
+این batch نیست؛ دلیل تعویق ترجیح اولیه: شاهد passive به ازای exit+port است و
+انتخاب exit دیگر، انتخاب مشترک TCP را عوض می‌کرد. **پیاده‌سازی:** (۱) کش
+capability همان bounded/TTL به شاهد مثبت passive (پاسخ datagram) و منفی
+(رد صریح/گپ ثابت غیرشرطی) گسترش یافت؛ `pool list` فیلد `udp_capability`
+سه‌حالتی دارد (capable فقط با شاهد مثبت بدون منفی؛ incapable فقط منفی؛
+mixed/expired/absent/engine غایب → unknown) و هیچ port/مقصد/دامنه‌ای افشا
+نمی‌شود. (۲) `udp_failover` additive در config (پیش‌فرض false، `omitempty`،
+schema بدون تغییر) با `udp failover on|off` و `config set udp_failover on|off`؛
+toggle زنده، بدون close/PolicyVersion/D13. (۳) در `frontend/udp.go` فقط پیش از
+هر `Send` و فقط برای `*engine.UDPFlowError{Capability:true}` یک retry با همان
+PolicyVersion و exclude exit اول؛ `PreviewUDPExit`/`PreviewForExcluding`
+read-only است (نه `Selector.Current`/`switchedAt`، نه pin/health/ranking/
+`state.SelectedExit`). pin دستی همان exit را برمی‌گرداند و retry نمی‌شود؛
+timeout/ambiguous/payload/sidecar، بعد از Send و `migrateDirect` retry ندارند؛
+bytes replay نمی‌شوند و exit نهایی registry می‌شود؛ all-fail همان block/direct
+موجود است. (۴) شمارنده‌های flow `failover_attempts`/`failover_success`/
+`failover_refused` و warning ثابت `udp_failover_used` بدون مقصد؛ `udp status`
+setting + counters را additive نشان می‌دهد و human/JSON/tray build شدند (tray
+در این batch آیتم failover ندارد و این صریح مستند است). **فایل‌ها:**
+`internal/contract/{udp,state,udp_test}.go`،
+`internal/engine/{udp,socks_udp,export_test,udp_test,udp_core_test}.go`،
+`internal/pool/{select,select_exit,view,udp_select_test}.go`،
+`internal/frontend/{frontend,udp,udp_helpers,helpers_test,udp_fakes_test,udp_test}.go`،
+`internal/control/{udp,ops_udp,ops_pool,ops_status,service,protocol,ops_udp_test}.go` و
+`internal/control/udp_failover_fence_test.go`،
+`cmd/routelatch/{commands,execute,help,udp_test}.go`،
+`docs/{requirements,contracts,architecture,implementation-plan}.md` و `README.md`.
+**check:** `gofmt -l internal cmd` خالی؛ `git diff --check` تمیز؛ overlay
+`go build ./...`/`go vet ./...` سبز؛ focused tests سبز: contract/pool، engine (UDP
+capability و core reply)، frontend (failover/guards)، control (setting/pool
+field/warning)، cmd/routelatch؛ full overlay `go test -count=1 ./...` همهٔ
+پکیج‌ها ok (acceptance ۱۴۷٫۵۷۴s)؛ `-race` روی contract/pool/frontend/control/
+cmd/routelatch و engine سبز. **اصلاح پس از بازبینی مستقل (۲۰۲۶-۱۲-۰۷):**
+شمارندهٔ `blocked_capability` به واحد datagram برگشت: engine در open ردشده
+چیزی نمی‌شمارد و frontend در `admit` همهٔ datagramهای queue را یک‌بار
+(نه به‌ازای هر attempt) اضافه می‌کند؛ retry موفق صفر و all-fail یک-datagram
+دقیقاً ۱ است (on-fallback که direct حمل می‌کند صفر). تست‌های تازه: مسیر واقعی
+`pool.Dialer` + refusal تولیدشدهٔ engine، شاخهٔ مثبت capability در SOCKS5،
+`unknown` بلافاصله پس از open در core، off/nil-wiring بدون preview، و
+`fencedPool.PreviewUDPExit` واقعی برای stale/canceled که retry نمی‌سازد.
+**check اصلاح:** `gofmt -l` خالی؛ `git diff --check` تمیز؛ overlay
+`go build ./...`/`go vet ./...` سبز؛ engine/frontend/control/pool focused سبز؛
+full overlay `go test -count=1 ./...` همهٔ پکیج‌ها ok (acceptance ۱۳۰٫۸۹۳s)؛
+`-race` روی engine/frontend/control سبز. **شاهد/محدودیت:** همه تست‌ها
+offline/loopback‌اند؛ هیچ UDP probe فعال، exit واقعی، TUN یا NAT-mapping
+اندازه‌گیری نشد. نمایش `capable` فقط یعنی پاسخی برای همان exit+port دیده شده،
+نه تحویل مقصد (R-32) و نه پوشش کامل؛ timeout همچنان entry نمی‌سازد. **قدم بعد:**
+R43-5 (محیط واقعی hysteria2/UDP443) یا R43-8؛ هر تصمیم تازه برای probe فعال یا
+ترجیح اولیهٔ exit باید جدا و با شاهد/بودجه ثبت شود.
 
 **R43-5 — شاهد واقعی hysteria2/QUIC، UDP/443 و IPv6.**
 **دروازه:** سرور واقعی hysteria2 و bind ممتاز UDP/443 نیازمند مجوز/محیط

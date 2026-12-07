@@ -430,3 +430,107 @@ func TestUDPStatusOpDoesNotExposeDestinations(t *testing.T) {
 		t.Fatalf("udp status exposed the destination canary: %s", raw)
 	}
 }
+
+// TestUDPFailoverStatusAndConfig pins D69's opt-in setting: default off, live
+// status/config agreement, canonical on/off validation, and no fabricated
+// engine counters when the engine is unavailable.
+func TestUDPFailoverStatusAndConfig(t *testing.T) {
+	svc, st, _, ctx := newTunService(t, nil)
+	data, err := svc.udpStatusOp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.UDPFailover {
+		t.Fatal("default udp_failover is on, want off")
+	}
+	if _, err := svc.udpFailoverOp(ctx, "on"); err != nil {
+		t.Fatal(err)
+	}
+	svc.noteUDPWarning(contract.UDPWarningFailoverUsed)
+	if snap, _ := st.Load(ctx); !snap.Config.UDPFailover {
+		t.Fatal("udp failover on was not persisted")
+	}
+	data, err = svc.udpStatusOp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !data.UDPFailover {
+		t.Fatal("udp status did not report the live setting")
+	}
+	found := false
+	for _, w := range data.Warnings {
+		if w == string(contract.UDPWarningFailoverUsed) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %v, want udp_failover_used", data.Warnings)
+	}
+	for _, id := range []contract.UDPCounter{
+		contract.UDPCounterFailoverAttempts,
+		contract.UDPCounterFailoverSuccess,
+		contract.UDPCounterFailoverRefused,
+	} {
+		if data.UDPCounters[id] != nil {
+			t.Fatalf("%s=%v without an engine, want null", id, *data.UDPCounters[id])
+		}
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"udp_failover":true`) {
+		t.Fatalf("JSON lacks the setting: %s", raw)
+	}
+	for _, bad := range []string{"true", "on-", "yes"} {
+		if _, err := svc.udpFailoverOp(ctx, bad); err == nil {
+			t.Fatalf("udp failover %q was accepted", bad)
+		}
+	}
+	if _, err := svc.udpFailoverOp(ctx, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _ := st.Load(ctx); snap.Config.UDPFailover {
+		t.Fatal("udp failover off was not persisted")
+	}
+}
+
+// TestPoolListUDPCapabilityIsAdditiveAndDestinationFree pins the additive
+// pool-list field: without an engine it is unknown, never a fabricated
+// capable/incapable value, and it carries no port or destination.
+func TestPoolListUDPCapabilityIsAdditiveAndDestinationFree(t *testing.T) {
+	svc, st, _, ctx := newTunService(t, nil)
+	if _, err := st.Mutate(ctx, func(state *contract.State) error {
+		state.Records = append(state.Records, contract.Record{
+			ID: "x-cap", DedupeKey: "sha256:" + strings.Repeat("0", 64),
+			Protocol: contract.ProtocolVLESS, Server: "example.com", Port: 443,
+			Transport: contract.TransportRaw, Security: contract.SecurityTLS,
+			Status: contract.RecordUnknown,
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := st.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.snap.Store(&snap)
+	data, err := svc.listPool(ctx, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Records) != 1 {
+		t.Fatalf("pool rows = %+v, want one", data.Records)
+	}
+	if data.Records[0].UDPCapability != contract.UDPCapabilityUnknown {
+		t.Fatalf("udp_capability = %q, want unknown without an engine", data.Records[0].UDPCapability)
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"udp_capability":"unknown"`) {
+		t.Fatalf("pool JSON lacks udp_capability: %s", raw)
+	}
+}

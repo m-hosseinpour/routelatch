@@ -106,6 +106,7 @@ type Options struct {
 	// for an association to be accepted. Missing wiring refuses ASSOCIATE,
 	// never silently sends it direct.
 	UDPMode          func() contract.UDPMode
+	UDPFailover      func() bool
 	UDPEngine        UDPEngine
 	UDPSelector      UDPSelector
 	UDPDirect        UDPDirectDialer

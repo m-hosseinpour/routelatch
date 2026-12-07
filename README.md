@@ -290,6 +290,42 @@ proxy, SOCKS `UDP ASSOCIATE` is refused with `0x07`, and TUN sends non-DNS UDP
 direct. `on-block` (the default) never falls back to direct, while
 `on-fallback` does so with a fixed warning.
 
+### UDP capability and opt-in failover
+
+`pool list` includes an additive `udp_capability` value per exit. It is passive
+evidence only: `capable` means a datagram reply was observed for that exit
+(without conflicting negative evidence), `incapable` means an explicit exit
+refusal or an unconditional static gap, and `unknown` covers mixed, expired or
+absent evidence — including when no engine is running. The value never carries
+a port, destination or domain, is kept in memory only (30-minute TTL, bounded
+cache) and never changes TCP health, ranking, cooldown or selection.
+
+An opt-in, pre-send failover retries at most one other exit when the selected
+exit explicitly refuses UDP capability:
+
+```sh
+routelatch udp failover on|off   # default off; same as config set udp_failover
+```
+
+The retry happens only before the first datagram is sent. It never fires after a
+send, on a timeout, ambiguous failure, oversized payload, unavailable sidecar,
+or for a manual pin, and it never replays bytes. The second selection is
+read-only: TCP health, ranking, the automatic current exit and the pin stay
+unchanged. If the retry also fails, the normal `on-block`/`on-fallback` policy
+applies. Blocked-datagram counters count only the datagrams finally dropped in
+`on-block`: a successful retry adds none and an all-fail pre-send flow with one
+datagram adds exactly one, regardless of how many open attempts it made. In
+`on-fallback` a failed pre-send attempt falls back to direct with no blocked
+datagram; a failed pool send can still be counted as a pool refusal and then
+succeed via direct. `udp status` reports the
+setting plus destination-free `failover_attempts`, `failover_success` and
+`failover_refused` counters and the fixed `udp_failover_used` warning. Toggling
+is live and closes no flow.
+
+There is no active UDP probe and no initial UDP-aware exit preference in this
+batch: passive evidence is per exit and port, and selecting a different exit
+from it would change the shared TCP selection. Both need a separate decision.
+
 ### UDP coverage matrix
 
 The labels mean the same thing throughout the documentation:

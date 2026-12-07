@@ -104,20 +104,38 @@ type UDPFlowKey struct {
 	Header      Destination
 }
 
+// UDPCapability is the honest per-exit UDP capability display. It is derived
+// from passive evidence only: a reply proves capable, an explicit refusal (or an
+// unconditional static gap) proves incapable, and anything mixed, expired or
+// absent stays unknown. It carries no port or destination (docs/contracts.md
+// §11.2, D69).
+type UDPCapability string
+
+const (
+	UDPCapabilityUnknown   UDPCapability = "unknown"
+	UDPCapabilityCapable   UDPCapability = "capable"
+	UDPCapabilityIncapable UDPCapability = "incapable"
+)
+
 // UDPCounter is a stable, destination-free UDP counter identifier. Counters are
 // in-memory and monotonic from their owner's start; they are never persisted
 // (docs/contracts.md §11.2).
 type UDPCounter string
 
 const (
-	// The engine owns these. All except policy_fallbacks count datagrams;
-	// policy_fallbacks counts flows.
+	// The engine owns these. All except policy_fallbacks and the three failover
+	// flow counters count datagrams; those count flows.
 	UDPCounterBlockedPool           UDPCounter = "blocked_pool"
 	UDPCounterBlockedCapability     UDPCounter = "blocked_capability"
 	UDPCounterBlockedPayload        UDPCounter = "blocked_payload"
 	UDPCounterBlockedDirectRejected UDPCounter = "blocked_direct_rejected"
 	UDPCounterBlockedFrag           UDPCounter = "blocked_frag"
 	UDPCounterPolicyFallbacks       UDPCounter = "policy_fallbacks"
+	// The opt-in pre-send failover counts retries (flows): a retry actually
+	// attempted, one that opened a flow, and one that did not.
+	UDPCounterFailoverAttempts UDPCounter = "failover_attempts"
+	UDPCounterFailoverSuccess  UDPCounter = "failover_success"
+	UDPCounterFailoverRefused  UDPCounter = "failover_refused"
 
 	// The TUN service owns these; R16-J-3 implements their behavior.
 	UDPCounterBlockedEngineDown UDPCounter = "blocked_engine_down" // datagrams
@@ -129,7 +147,8 @@ const (
 )
 
 // EngineUDPCounters lists the engine-owned counters in status order. Each
-// except policy_fallbacks counts datagrams; policy_fallbacks counts flows.
+// except policy_fallbacks and the three failover counters counts datagrams;
+// those count flows.
 func EngineUDPCounters() []UDPCounter {
 	return []UDPCounter{
 		UDPCounterBlockedPool,
@@ -138,6 +157,9 @@ func EngineUDPCounters() []UDPCounter {
 		UDPCounterBlockedDirectRejected,
 		UDPCounterBlockedFrag,
 		UDPCounterPolicyFallbacks,
+		UDPCounterFailoverAttempts,
+		UDPCounterFailoverSuccess,
+		UDPCounterFailoverRefused,
 	}
 }
 
@@ -166,6 +188,7 @@ func UDPWarnings() []UDPWarning {
 		UDPWarningModeMigrated,
 		UDPWarningUnapprovedDirect,
 		UDPWarningECHIPOnly,
+		UDPWarningFailoverUsed,
 	}
 }
 
@@ -206,4 +229,8 @@ const (
 	// UDPWarningECHIPOnly: UDP is active, so ECH/incomplete-Initial flows are
 	// IP/CIDR-only identities.
 	UDPWarningECHIPOnly UDPWarning = "udp_ech_ip_only"
+	// UDPWarningFailoverUsed: the opt-in pre-send failover retried one flow on
+	// another exit after an explicit capability refusal. It is fixed and names
+	// no destination.
+	UDPWarningFailoverUsed UDPWarning = "udp_failover_used"
 )

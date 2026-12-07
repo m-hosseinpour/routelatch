@@ -331,7 +331,7 @@ func (c *cli) proposalsList(ctx context.Context) int {
 // udp_mode and reports the live switch's closes.
 func (c *cli) udpCmd(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("udp", usageErr("udp needs status or mode <off|on-block|on-fallback>; run 'routelatch help udp'"))
+		return c.localFailure("udp", usageErr("udp needs status, mode <off|on-block|on-fallback> or failover <on|off>; run 'routelatch help udp'"))
 	}
 	switch args[0] {
 	case "status":
@@ -348,6 +348,15 @@ func (c *cli) udpCmd(ctx context.Context, args []string) int {
 			return c.localFailure("udp mode", err)
 		}
 		return c.call(ctx, control.Request{Op: control.OpUDPMode, Mode: value})
+	case "failover":
+		if len(args) != 2 {
+			return c.localFailure("udp failover", usageErr("udp failover needs on or off"))
+		}
+		value, err := resolvePrefixValue("udp failover", args[1], socksValues)
+		if err != nil {
+			return c.localFailure("udp failover", err)
+		}
+		return c.call(ctx, control.Request{Op: control.OpUDPFailover, Failover: value})
 	case "help", "--help", "-h":
 		c.printHelp("udp")
 		return int(contract.ExitOK)

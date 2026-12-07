@@ -93,12 +93,35 @@ func TestUDPConfigRoundTrip(t *testing.T) {
 	if _, present := decoded["udp_mode"]; !present {
 		t.Fatalf("config JSON = %s, want udp_mode always emitted", encoded)
 	}
+	if _, present := decoded["udp_failover"]; present {
+		t.Fatalf("config JSON = %s, want udp_failover omitted when false", encoded)
+	}
+	encoded, err = json.Marshal(contract.Config{SchemaVersion: contract.SchemaVersionCurrent, UDPFailover: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["udp_failover"] != true || decoded["schema_version"] != float64(contract.SchemaVersionCurrent) {
+		t.Fatalf("config JSON = %s, want udp_failover true and schema unchanged", encoded)
+	}
 }
 
 // TestUDPIdentifiersStable pins the identifiers later units and A18 consume.
 func TestUDPIdentifiersStable(t *testing.T) {
 	if contract.ConnSOCKS5UDP != "socks5_udp" {
 		t.Fatalf("ConnSOCKS5UDP = %q", contract.ConnSOCKS5UDP)
+	}
+	capabilities := map[contract.UDPCapability]string{
+		contract.UDPCapabilityUnknown:   "unknown",
+		contract.UDPCapabilityCapable:   "capable",
+		contract.UDPCapabilityIncapable: "incapable",
+	}
+	for got, want := range capabilities {
+		if string(got) != want {
+			t.Fatalf("capability %q, want %q", got, want)
+		}
 	}
 	warnings := map[contract.UDPWarning]string{
 		contract.UDPWarningDirect:           "udp_direct",
@@ -112,6 +135,7 @@ func TestUDPIdentifiersStable(t *testing.T) {
 		contract.UDPWarningModeMigrated:     "udp_mode_migrated",
 		contract.UDPWarningUnapprovedDirect: "udp_unapproved_direct",
 		contract.UDPWarningECHIPOnly:        "udp_ech_ip_only",
+		contract.UDPWarningFailoverUsed:     "udp_failover_used",
 	}
 	for got, want := range warnings {
 		if string(got) != want {
@@ -128,6 +152,9 @@ func TestUDPIdentifiersStable(t *testing.T) {
 		contract.UDPCounterBlockedDirectRejected: "blocked_direct_rejected",
 		contract.UDPCounterBlockedFrag:           "blocked_frag",
 		contract.UDPCounterPolicyFallbacks:       "policy_fallbacks",
+		contract.UDPCounterFailoverAttempts:      "failover_attempts",
+		contract.UDPCounterFailoverSuccess:       "failover_success",
+		contract.UDPCounterFailoverRefused:       "failover_refused",
 	}
 	for got, want := range engine {
 		if string(got) != want {

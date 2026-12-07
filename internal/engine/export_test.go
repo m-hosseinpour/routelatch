@@ -16,6 +16,12 @@ func (e *Engine) UDPIncapableForTest(exit contract.ExitID, port uint16) bool {
 	return e.udpCapabilityCache().incapable(exit, port)
 }
 
+// UDPCapabilityForTest reports the passive per-exit display state so a test can
+// prove a reply, not a dial, produces positive evidence.
+func (e *Engine) UDPCapabilityForTest(exit contract.ExitID) contract.UDPCapability {
+	return e.UDPCapability(exit)
+}
+
 // SetBypassForTest installs a fake TUN bypass control so the external test
 // package can prove the engine's own sockets carry it without privileges.
 func (e *Engine) SetBypassForTest(fn func(network, address string, c syscall.RawConn) error) {

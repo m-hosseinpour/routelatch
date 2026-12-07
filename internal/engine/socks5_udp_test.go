@@ -93,6 +93,23 @@ func TestSocks5UDPExitDomainTargetAndSizes(t *testing.T) {
 	}
 }
 
+// TestSocks5UDPExitReplyMarksCapable proves the positive passive-evidence
+// branch: a relayed reply marks the exit+port capable, while the open alone
+// stays unknown.
+func TestSocks5UDPExitReplyMarksCapable(t *testing.T) {
+	p := newSocksPeer(t, socksPeerConfig{})
+	e := startEngine(t, 1, socksRecord("x-udp-capable", "127.0.0.1", p.port(), "", ""))
+	target := domainDestination("capable.example", 9999)
+	flow := openSocksUDPFlow(t, e, "x-udp-capable", target)
+	if got := e.UDPCapabilityForTest("x-udp-capable"); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("capability immediately after open = %q, want unknown", got)
+	}
+	exchangeUDP(t, flow, []byte("capable"))
+	if got := e.UDPCapabilityForTest("x-udp-capable"); got != contract.UDPCapabilityCapable {
+		t.Fatalf("capability after a reply = %q, want capable", got)
+	}
+}
+
 func TestSocks5UDPExitAuthenticatedAssociation(t *testing.T) {
 	p := newSocksPeer(t, socksPeerConfig{requireAuth: true, user: "alice", pass: "s3cret"})
 	e := startEngine(t, 1, socksRecord("x-udp-auth", "127.0.0.1", p.port(), "alice", "s3cret"))
@@ -194,8 +211,8 @@ func TestSocks5UDPExitRefusalCachesCapability(t *testing.T) {
 	if !e.UDPIncapableForTest("x-udp-refuse", 9999) {
 		t.Fatalf("0x07 did not create a capability cache entry")
 	}
-	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
-		t.Fatalf("blocked_capability = %d, want 1", got)
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for a refused open", got)
 	}
 	if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
 		t.Fatalf("refusal error leaked the destination: %q", flowErr.Error())
@@ -211,8 +228,8 @@ func TestSocks5UDPExitRefusalCachesCapability(t *testing.T) {
 	if p.conns.Load() != conns {
 		t.Fatalf("a cached incapable exit was dialed again")
 	}
-	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 2 {
-		t.Fatalf("blocked_capability = %d, want 2", got)
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for a cached refused open", got)
 	}
 }
 
@@ -397,12 +414,11 @@ func TestSocks5UDPRefusalCodesCacheOnlyExplicitRefusals(t *testing.T) {
 			if got := e.UDPIncapableForTest(id, 9999); got != tc.cache {
 				t.Fatalf("0x%02x capability entry = %v, want %v", tc.code, got, tc.cache)
 			}
-			wantCounter := uint64(0)
-			if tc.cache {
-				wantCounter = 1
-			}
-			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != wantCounter {
-				t.Fatalf("0x%02x blocked_capability = %d, want %d", tc.code, got, wantCounter)
+			// A refused open has no datagram yet, so it never moves the
+			// datagram-unit counter; the caller that drops queued datagrams
+			// counts them once.
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+				t.Fatalf("0x%02x blocked_capability = %d, want 0 for a refused open", tc.code, got)
 			}
 
 			// A cached refusal is never dialed again; a transient one is a

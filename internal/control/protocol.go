@@ -39,6 +39,9 @@ type Request struct {
 	// SOCKS carries the on/off value for env.socks (D66). The status payload
 	// reports the persisted state as the additive boolean `socks`.
 	SOCKS string `json:"socks,omitempty"`
+	// Failover carries the on/off value for udp.failover (D69). It never
+	// applies to an already open flow.
+	Failover string `json:"failover,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and
@@ -100,6 +103,10 @@ const (
 	// (docs/contracts.md §11.2).
 	OpUDPStatus = "udp.status"
 	OpUDPMode   = "udp.mode"
+	// udp.failover opts in to one pre-send retry on another exit after an
+	// explicit capability refusal (D69). The request field is failover=on|off;
+	// it is live for new admission and closes no flow.
+	OpUDPFailover = "udp.failover"
 	// The system-wide proxy environment is an independent user surface (D49):
 	// env.status reports the derived applied state and env.set persists the
 	// three-state preference and reconciles the managed files. The bare `env`
@@ -174,6 +181,8 @@ func CommandName(op string) string {
 		return "udp status"
 	case OpUDPMode:
 		return "udp mode"
+	case OpUDPFailover:
+		return "udp failover"
 	case OpEnvStatus:
 		return "env status"
 	case OpEnvSet:

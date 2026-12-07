@@ -151,9 +151,11 @@ var helpEntries = []helpEntry{
 		usage:   []string{"routelatch [--json] [--data-dir DIR] udp <command>"},
 		global: []string{
 			"udp status|mode <mode>    UDP pilot preference, applied TUN UDP route and counters",
+			"udp failover <on|off>     opt-in pre-send retry on one other exit after a capability refusal",
 		},
 		notes: []string{
 			"'udp mode' applies the same live switch as 'config set udp_mode': when TUN is on the route is configured first, then the relay, then the value is persisted. The response reports closed live/pending flows.",
+			"'udp failover' changes only new flow admission; open flows, TCP health/selection and a manual pin are unchanged.",
 		},
 	},
 	{
@@ -174,6 +176,19 @@ var helpEntries = []helpEntry{
 		notes: []string{
 			"off disables UDP proxying; on-block proxies UDP while the pool allows it and blocks otherwise; on-fallback proxies UDP and falls back to direct when the pool cannot carry it.",
 			"Unique prefixes are accepted: of (off), on-b (on-block), on-f (on-fallback). An ambiguous prefix is a usage error (exit 2) that lists the candidates.",
+		},
+	},
+	{
+		path:    "udp failover",
+		summary: "opt in to one pre-send UDP exit retry after a capability refusal",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] udp failover <on|off>"},
+		args: []helpField{
+			{"<on|off>", "required: off (default) or on"},
+		},
+		notes: []string{
+			"on retries at most one other exit, only before the first datagram is sent and only after an explicit exit capability refusal. Timeout/ambiguous/payload/sidecar failures, a sent datagram and a manual pin never trigger a retry.",
+			"The retry uses a read-only selection: TCP health, ranking, the automatic current exit and the manual pin are unchanged. The default is off.",
+			"Unique on/off prefixes are accepted. Toggling is live for new flows and closes nothing.",
 		},
 	},
 	{

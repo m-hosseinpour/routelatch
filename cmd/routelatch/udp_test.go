@@ -32,6 +32,31 @@ func TestCLIUDPStatusAndMode(t *testing.T) {
 	if _, present := data["udp_desired"]; present {
 		t.Fatalf("udp status claimed a route without TUN: %v", data)
 	}
+	if data["udp_failover"] != false {
+		t.Fatalf("default udp_failover = %v, want false", data["udp_failover"])
+	}
+
+	failover := runCLI(t, dir, "udp", "failover", "on")
+	if failover.code != 0 || !failover.env.OK || failover.env.Command != "udp failover" {
+		t.Fatalf("udp failover = %+v (code %d, stderr %s)", failover.env, failover.code, failover.stderr)
+	}
+	failoverData, _ := failover.env.Data.(map[string]any)
+	if failoverData["udp_failover"] != true {
+		t.Fatalf("udp failover returned %v, want true", failoverData["udp_failover"])
+	}
+	if status := runCLI(t, dir, "udp", "status"); status.code != 0 {
+		t.Fatalf("udp status after failover = %+v", status.env)
+	} else if afterData, _ := status.env.Data.(map[string]any); afterData["udp_failover"] != true {
+		t.Fatalf("status udp_failover = %v after enable", afterData["udp_failover"])
+	}
+	if got := runCLI(t, dir, "config", "set", "udp_failover", "off"); got.code != 0 {
+		t.Fatalf("config set udp_failover = %+v", got.env)
+	}
+	if off := runCLI(t, dir, "udp", "failover", "of"); off.code != 0 {
+		t.Fatalf("udp failover off prefix = %+v", off.env)
+	} else if offData, _ := off.env.Data.(map[string]any); offData["udp_failover"] != false {
+		t.Fatalf("udp failover off prefix returned %v", offData["udp_failover"])
+	}
 
 	mode := runCLI(t, dir, "udp", "mode", "on-fallback")
 	if mode.code != 0 || !mode.env.OK || mode.env.Command != "udp mode" {
@@ -69,6 +94,8 @@ func TestCLIUDPUsageErrors(t *testing.T) {
 		{"udp"},
 		{"udp", "mode"},
 		{"udp", "mode", "direct"},
+		{"udp", "failover"},
+		{"udp", "failover", "maybe"},
 		{"udp", "status", "extra"},
 		{"udp", "frobnicate"},
 	}
@@ -92,10 +119,20 @@ func TestCLIUDPModeHumanOutput(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("human udp status exit = %d (stderr %s)", code, errOut.String())
 	}
-	for _, want := range []string{"udp mode: on-block", "tun: off", "udp counters:"} {
+	for _, want := range []string{"udp mode: on-block", "udp failover: false", "tun: off", "udp counters:", "udp failover counters:"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("human udp status output missing %q: %q", want, out.String())
 		}
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = Execute(context.Background(), []string{"--data-dir", dir, "udp", "failover", "on"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("human udp failover exit = %d (stderr %s)", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "udp failover: true") {
+		t.Fatalf("human udp failover output = %q", out.String())
 	}
 
 	out.Reset()

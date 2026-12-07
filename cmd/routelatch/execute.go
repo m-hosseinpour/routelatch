@@ -508,6 +508,14 @@ func (c *cli) human(env contract.Envelope) {
 			}
 			return
 		}
+	case "udp failover":
+		if d, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintf(c.stdout, "udp failover: %v\n", d["udp_failover"])
+			if notice, _ := d["notice"].(string); notice != "" {
+				fmt.Fprintln(c.stderr, notice)
+			}
+			return
+		}
 	case "tun setup":
 		if d, ok := env.Data.(map[string]any); ok {
 			fmt.Fprintf(c.stdout, "TUN helper installed for uid %v (changed: %v)\n", d["allowed_uid"], yesNo(d["changed"]))
@@ -623,11 +631,12 @@ func (c *cli) human(env contract.Envelope) {
 							fmt.Sprint(r["id"]), status, delay, fmt.Sprint(r["protocol"]),
 							poolEndpoint(r),
 							fmt.Sprint(r["transport"]), fmt.Sprint(r["security"]),
+							fmt.Sprint(r["udp_capability"]),
 							fmt.Sprint(r["display_name"]),
 						})
 					}
 				}
-				c.humanTable([]string{"ID", "STATUS", "DELAY", "PROTOCOL", "EXIT", "TRANSPORT", "SECURITY", "NAME"}, rows)
+				c.humanTable([]string{"ID", "STATUS", "DELAY", "PROTOCOL", "EXIT", "TRANSPORT", "SECURITY", "UDP", "NAME"}, rows)
 			}
 			if counts, ok := d["counts"].(map[string]any); ok {
 				fmt.Fprintf(c.stdout, "total %v, usable %v, healthy %v, cooling %v\n", counts["total"], counts["usable"], counts["healthy"], counts["cooling"])
@@ -1120,6 +1129,7 @@ func counterText(v any) any {
 // inventing a route.
 func (c *cli) printUDPStatus(d map[string]any) {
 	fmt.Fprintf(c.stdout, "udp mode: %v\n", d["udp_mode"])
+	fmt.Fprintf(c.stdout, "udp failover: %v\n", d["udp_failover"])
 	if _, ok := d["udp_desired"]; ok {
 		fmt.Fprintf(c.stdout, "tun udp: desired %v, state %v, route %v\n",
 			d["udp_desired"], d["udp_state"], d["udp_applied_route"])
@@ -1143,6 +1153,9 @@ func (c *cli) printUDPStatus(d map[string]any) {
 		fmt.Fprintf(c.stdout, "udp counters: blocked_engine_down=%v flushed_flows=%v dropped_caps=%v\n",
 			counterText(counters["blocked_engine_down"]), counterText(counters["flushed_flows"]),
 			counterText(counters["dropped_caps"]))
+		fmt.Fprintf(c.stdout, "udp failover counters: attempts=%v success=%v refused=%v\n",
+			counterText(counters["failover_attempts"]), counterText(counters["failover_success"]),
+			counterText(counters["failover_refused"]))
 	}
 	if warnings, ok := d["warnings"].([]any); ok {
 		for _, w := range warnings {

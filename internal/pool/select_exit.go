@@ -16,6 +16,19 @@ import (
 // not usable is PoolUnavailable, exactly like DialPool; the caller decides
 // between a drop (on-block) and the documented direct fallback (on-fallback).
 func (d *Dialer) SelectUDPExit(ctx context.Context, req contract.PoolDialRequest) (contract.ExitID, error) {
+	return d.udpExit(ctx, req, "", false)
+}
+
+// PreviewUDPExit makes the same selection as SelectUDPExit while removing one
+// already-tried exit, without changing the shared automatic selection, its
+// switch time, the manual pin, health or ranking (D69). It is the read-only path
+// for the opt-in UDP pre-send failover. A manual pin ignores exclude, so the
+// caller sees the same exit and must not retry it.
+func (d *Dialer) PreviewUDPExit(ctx context.Context, req contract.PoolDialRequest, exclude contract.ExitID) (contract.ExitID, error) {
+	return d.udpExit(ctx, req, exclude, true)
+}
+
+func (d *Dialer) udpExit(ctx context.Context, req contract.PoolDialRequest, exclude contract.ExitID, preview bool) (contract.ExitID, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return "", &contract.Failure{
@@ -44,7 +57,19 @@ func (d *Dialer) SelectUDPExit(ctx context.Context, req contract.PoolDialRequest
 			Destination: req.Destination,
 		}
 	}
-	rec, fail := d.selector.SelectForExcluding(snap.State, req.Exit, req.Exclude, d.now())
+	var (
+		rec  contract.Record
+		fail *contract.Failure
+	)
+	excludes := append([]contract.ExitID(nil), req.Exclude...)
+	if exclude != "" {
+		excludes = append(excludes, exclude)
+	}
+	if preview {
+		rec, fail = d.selector.PreviewForExcluding(snap.State, req.Exit, excludes, d.now())
+	} else {
+		rec, fail = d.selector.SelectForExcluding(snap.State, req.Exit, excludes, d.now())
+	}
 	if fail != nil {
 		fail.Destination = req.Destination
 		return "", fail

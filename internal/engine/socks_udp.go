@@ -389,7 +389,8 @@ type socksUDPFlow struct {
 	readMu  sync.Mutex
 	readBuf []byte
 
-	closeOnce sync.Once
+	capableOnce sync.Once
+	closeOnce   sync.Once
 }
 
 // socksUDPHeaderMax is the largest relay framing header: RSV(2)+FRAG(1)+
@@ -552,6 +553,12 @@ func (f *socksUDPFlow) Recv(buf []byte, deadline time.Time) (int, error) {
 		if len(payload) > len(buf) {
 			payload = payload[:len(buf)]
 		}
+		// A relayed reply is passive positive evidence that this exit carries
+		// UDP for the port; it never feeds TCP health, ranking or selection
+		// (D21, D69).
+		f.capableOnce.Do(func() {
+			f.engine.udpCapabilityCache().markCapable(f.exit, f.target.Port)
+		})
 		return copy(buf, payload), nil
 	}
 }

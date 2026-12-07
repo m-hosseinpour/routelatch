@@ -219,6 +219,11 @@ type Row struct {
 	Health      *contract.ExitHealth  `json:"health,omitempty"`
 	InsecureTLS bool                  `json:"insecure_tls,omitempty"`
 	Order       int                   `json:"order"`
+	// UDPCapability is the passive, destination-free capability display
+	// (D69). Pool.List has no engine evidence, so it starts unknown; the
+	// control layer fills it from the live engine and leaves unknown when the
+	// engine is unavailable.
+	UDPCapability contract.UDPCapability `json:"udp_capability"`
 }
 
 // List returns stable rows with effective status and cached health.
@@ -231,6 +236,7 @@ func (p *Pool) List() []Row {
 			Server: rec.Server, Port: rec.Port, Transport: rec.Transport,
 			Security: rec.Security, Sources: append([]contract.SourceID(nil), rec.SourceIDs...),
 			InsecureTLS: rec.InsecureTLS, Order: rec.Order,
+			UDPCapability: contract.UDPCapabilityUnknown,
 		}
 		if h, ok := p.health[contract.ExitID(rec.ID)]; ok {
 			copy := h

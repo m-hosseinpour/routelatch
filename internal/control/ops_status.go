@@ -607,6 +607,8 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 	switch key {
 	case "log_level", "probes.targets", "probes.timeout_ms", "probes.cooldown_base", "probes.cooldown_max":
 		notice = key + " is stored but the running engine/prober keeps its startup value until a restart"
+	case "udp_failover":
+		notice = "udp_failover applies to new UDP flow admission; open flows are unchanged"
 	}
 	if s.diag != nil {
 		if snap.Config.Diagnostics.Enabled {
@@ -712,8 +714,14 @@ func applyConfigValue(cfg *contract.Config, key, value string) error {
 			return usage("udp_mode must be off, on-block or on-fallback")
 		}
 		cfg.UDPMode = mode
+	case "udp_failover":
+		enabled, ok := parseUDPFailover(value)
+		if !ok {
+			return usage("udp_failover must be on or off")
+		}
+		cfg.UDPFailover = enabled
 	default:
-		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, diagnostics.* or probes.*")
+		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, diagnostics.* or probes.*")
 	}
 	cfg.SchemaVersion = contract.SchemaVersionCurrent
 	return nil

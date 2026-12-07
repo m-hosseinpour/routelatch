@@ -356,11 +356,10 @@ func udpStaticGap(spec *exitSpec, port uint16) string {
 }
 
 func (e *Engine) udpCapabilityBlocked(exit contract.ExitID, target contract.Destination, message string) error {
-	// One refused open counts one blocked event. The counter's documented unit
-	// is datagrams; a refused flow has no datagram yet, so a caller that drops
-	// further datagrams for the same negative decision adds those to the same
-	// counter instead of counting the first one twice.
-	e.UDPCounters().Add(contract.UDPCounterBlockedCapability, 1)
+	// A refused open never reaches a datagram, so it does not move the
+	// datagram-unit blocked_capability counter here. The caller that owns the
+	// queue counts the datagrams it actually drops, once for the final
+	// decision; this keeps a pre-send retry from inflating the count (§11.2).
 	return &UDPFlowError{
 		Failure: &contract.Failure{
 			Kind:        contract.Unsupported,
@@ -382,7 +381,6 @@ func (e *Engine) udpCapabilityBlocked(exit contract.ExitID, target contract.Dest
 // immediately (§11.4). The caller's mode still decides drop (on-block) or
 // direct fallback (on-fallback); this function never routes anywhere.
 func (e *Engine) udpCapabilityUnavailable(exit contract.ExitID, target contract.Destination, message string) error {
-	e.UDPCounters().Add(contract.UDPCounterBlockedCapability, 1)
 	return &UDPFlowError{
 		Failure: &contract.Failure{
 			Kind:        contract.Unsupported,
@@ -462,19 +460,29 @@ type udpCapabilityKey struct {
 	port uint16
 }
 
-// udpCapabilityCache is the bounded, expiring, in-memory record of exits that
-// definitively refused UDP for a port. It is keyed by exit+port, holds only
-// definitive protocol/feature rejections (never a timeout or an ambiguous
-// failure), is never persisted and never feeds TCP health, ranking or cooldown
-// (docs/contracts.md §11.4, §11.8).
+// udpCapabilityEntry holds the live evidence for one exit+port. Both flags can
+// be set when a reply and a later refusal contradict each other; the display
+// then stays unknown while the negative flag keeps the open path conservative.
+type udpCapabilityEntry struct {
+	capable   bool
+	incapable bool
+	expires   time.Time
+}
+
+// udpCapabilityCache is the bounded, expiring, in-memory record of passive UDP
+// capability evidence. It is keyed by exit+port, takes a positive entry only
+// from an observed reply and a negative one only from a definitive
+// protocol/feature rejection (never a timeout or an ambiguous failure), is never
+// persisted and never feeds TCP health, ranking or cooldown (docs/contracts.md
+// §11.4, §11.8; D69).
 type udpCapabilityCache struct {
 	mu      sync.Mutex
 	now     func() time.Time // test seam; nil means time.Now
-	entries map[udpCapabilityKey]time.Time
+	entries map[udpCapabilityKey]udpCapabilityEntry
 }
 
 func newUDPCapabilityCache() *udpCapabilityCache {
-	return &udpCapabilityCache{entries: make(map[udpCapabilityKey]time.Time)}
+	return &udpCapabilityCache{entries: make(map[udpCapabilityKey]udpCapabilityEntry)}
 }
 
 func (e *Engine) udpCapabilityCache() *udpCapabilityCache {
@@ -493,50 +501,100 @@ func (c *udpCapabilityCache) clock() time.Time {
 	return time.Now()
 }
 
-// incapable reports a live entry. An expired entry is removed on the way.
+// incapable reports a live negative entry. An expired entry is removed on the
+// way.
 func (c *udpCapabilityCache) incapable(exit contract.ExitID, port uint16) bool {
 	key := udpCapabilityKey{exit: exit, port: port}
 	now := c.clock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	expires, ok := c.entries[key]
+	entry, ok := c.entries[key]
 	if !ok {
 		return false
 	}
-	if !now.Before(expires) {
+	if !now.Before(entry.expires) {
 		delete(c.entries, key)
 		return false
 	}
-	return true
+	return entry.incapable
 }
 
-// markIncapable records one definitive rejection. Expired entries are pruned
-// first, then the earliest-expiring entry is evicted so the cache never
-// exceeds contract.UDPCapabilityCacheEntries.
+// markIncapable records one definitive rejection. A live positive entry for the
+// same key is kept: the contradiction is displayed as unknown and the negative
+// flag stays authoritative for opening. Expired entries are pruned first, then
+// the earliest-expiring entry is evicted so the cache never exceeds
+// contract.UDPCapabilityCacheEntries.
 func (c *udpCapabilityCache) markIncapable(exit contract.ExitID, port uint16) {
+	c.mark(exit, port, false)
+}
+
+// markCapable records one observed reply. It can never clear a live negative
+// entry: a refusal stays authoritative for opening until its TTL expires.
+func (c *udpCapabilityCache) markCapable(exit contract.ExitID, port uint16) {
+	c.mark(exit, port, true)
+}
+
+func (c *udpCapabilityCache) mark(exit contract.ExitID, port uint16, capable bool) {
 	now := c.clock()
 	key := udpCapabilityKey{exit: exit, port: port}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k, expires := range c.entries {
-		if !now.Before(expires) {
+	for k, entry := range c.entries {
+		if !now.Before(entry.expires) {
 			delete(c.entries, k)
 		}
 	}
+	entry := c.entries[key]
 	if _, ok := c.entries[key]; !ok && len(c.entries) >= contract.UDPCapabilityCacheEntries {
 		var oldestKey udpCapabilityKey
 		var oldest time.Time
 		first := true
-		for k, expires := range c.entries {
-			if first || expires.Before(oldest) {
-				oldestKey, oldest, first = k, expires, false
+		for k, e := range c.entries {
+			if first || e.expires.Before(oldest) {
+				oldestKey, oldest, first = k, e.expires, false
 			}
 		}
 		if !first {
 			delete(c.entries, oldestKey)
 		}
 	}
-	c.entries[key] = now.Add(contract.UDPCapabilityCacheTTL)
+	if capable {
+		entry.capable = true
+	} else {
+		entry.incapable = true
+	}
+	entry.expires = now.Add(contract.UDPCapabilityCacheTTL)
+	c.entries[key] = entry
+}
+
+// capability aggregates every live entry for one exit into the honest
+// destination-free display state. Positive evidence alone is capable; negative
+// evidence alone is incapable; both (including one contradictory key) or no
+// evidence at all is unknown.
+func (c *udpCapabilityCache) capability(exit contract.ExitID) contract.UDPCapability {
+	now := c.clock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	capable, incapable := false, false
+	for key, entry := range c.entries {
+		if !now.Before(entry.expires) {
+			delete(c.entries, key)
+			continue
+		}
+		if key.exit != exit {
+			continue
+		}
+		capable = capable || entry.capable
+		incapable = incapable || entry.incapable
+	}
+	switch {
+	case capable && !incapable:
+		return contract.UDPCapabilityCapable
+	case incapable && !capable:
+		return contract.UDPCapabilityIncapable
+	default:
+		return contract.UDPCapabilityUnknown
+	}
 }
 
 // entryCount is a test-only view of the bounded size.
@@ -544,6 +602,25 @@ func (c *udpCapabilityCache) entryCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries)
+}
+
+// UDPCapability reports the honest, destination-free display state for one exit
+// (D69). An exit the engine does not know is unknown. An unconditional static
+// gap is negative evidence; a port-specific gap alone is not aggregated because
+// it does not prove the other ports. Otherwise the in-memory passive cache
+// decides capable/incapable/unknown. Nothing here dials, probes, persists or
+// changes TCP health, ranking or selection.
+func (e *Engine) UDPCapability(exit contract.ExitID) contract.UDPCapability {
+	e.mu.RLock()
+	spec, ok := e.exits[exit]
+	e.mu.RUnlock()
+	if !ok {
+		return contract.UDPCapabilityUnknown
+	}
+	if udpStaticGap(spec, 0) != "" {
+		return contract.UDPCapabilityIncapable
+	}
+	return e.udpCapabilityCache().capability(exit)
 }
 
 // ---- core-backed flow ----
@@ -655,7 +732,7 @@ func (f *coreUDPFlow) run(op func() (int, error), deadline time.Time, read bool)
 		n, err := op()
 		if n > 0 {
 			if read {
-				f.gotDown.Store(true)
+				f.noteDown()
 			}
 			return n, nil
 		}
@@ -679,7 +756,7 @@ func (f *coreUDPFlow) run(op func() (int, error), deadline time.Time, read bool)
 	case result := <-done:
 		if result.n > 0 {
 			if read {
-				f.gotDown.Store(true)
+				f.noteDown()
 			}
 			return result.n, nil
 		}
@@ -694,6 +771,15 @@ func (f *coreUDPFlow) run(op func() (int, error), deadline time.Time, read bool)
 		case <-time.After(contract.LocalCloseDeadline):
 		}
 		return 0, f.deadlineFailure()
+	}
+}
+
+// noteDown records the first observed reply for this flow. A reply is passive
+// positive evidence that the exit carried UDP for this port; it never changes a
+// TCP health, ranking, cooldown or selection decision (D21, D69).
+func (f *coreUDPFlow) noteDown() {
+	if f.gotDown.CompareAndSwap(false, true) {
+		f.engine.udpCapabilityCache().markCapable(f.exit, f.target.Port)
 	}
 }
 

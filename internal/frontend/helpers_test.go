@@ -292,6 +292,7 @@ type testStack struct {
 	report    func(contract.ExitID, contract.ErrorKind)
 
 	udpMode     contract.UDPMode
+	udpFailover bool
 	udpEngine   *testUDPEngine
 	udpSelector *testUDPSelector
 	udpDirect   *testUDPDirect
@@ -345,6 +346,7 @@ func newStack(t *testing.T, mutate func(*testStack)) *testStack {
 		Normalize:         s.normalize,
 		ReportExitFailure: s.report,
 		UDPMode:           func() contract.UDPMode { return s.udpMode },
+		UDPFailover:       func() bool { return s.udpFailover },
 		UDPEngine:         s.udpEngine,
 		UDPSelector:       s.udpSelector,
 		UDPDirect:         udpDirect,

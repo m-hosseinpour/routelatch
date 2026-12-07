@@ -583,6 +583,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 			reportDirectTLSStall(diagSlot.Load(), dst)
 		},
 		UDPMode:          s.currentUDPMode,
+		UDPFailover:      s.currentUDPFailover,
 		UDPEngine:        eng,
 		UDPSelector:      fenced,
 		UDPDirect:        udpDirect,
@@ -925,6 +926,8 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.udpStatusOp(ctx)
 	case OpUDPMode:
 		return s.udpModeOp(ctx, req.Mode)
+	case OpUDPFailover:
+		return s.udpFailoverOp(ctx, req.Failover)
 	default:
 		return nil, &contract.Failure{Kind: contract.Unsupported, Path: contract.PathLocal, Op: "control.handle", Message: "unknown management operation"}
 	}
@@ -1176,6 +1179,36 @@ func (p *fencedPool) SelectUDPExit(ctx context.Context, req contract.PoolDialReq
 			Kind: contract.Canceled, Path: contract.PathLocal, Op: "control.udp",
 			Destination: req.Destination, Retryable: true,
 			Message: "policy changed while the UDP exit was selected; select again",
+		}
+	}
+	return exit, nil
+}
+
+// PreviewUDPExit is the read-only selection used by the opt-in pre-send
+// failover. It keeps the same policy fence as SelectUDPExit and never mutates
+// the shared selector's current exit or switch time (D69).
+func (p *fencedPool) PreviewUDPExit(ctx context.Context, req contract.PoolDialRequest, exclude contract.ExitID) (contract.ExitID, error) {
+	if err := p.admitted(req.PolicyVersion); err != nil {
+		return "", err
+	}
+	selector, ok := p.inner.(interface {
+		PreviewUDPExit(context.Context, contract.PoolDialRequest, contract.ExitID) (contract.ExitID, error)
+	})
+	if !ok {
+		return "", &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathPool, Op: "control.udp",
+			Destination: req.Destination, Message: "the pool dialer cannot preview a UDP exit",
+		}
+	}
+	exit, err := selector.PreviewUDPExit(ctx, req, exclude)
+	if err != nil {
+		return "", err
+	}
+	if !p.current(req.PolicyVersion) && !p.completedUnderCurrentPolicy(ctx, req.Destination, exit) {
+		return "", &contract.Failure{
+			Kind: contract.Canceled, Path: contract.PathLocal, Op: "control.udp",
+			Destination: req.Destination, Retryable: true,
+			Message: "policy changed while the UDP failover exit was selected; select again",
 		}
 	}
 	return exit, nil

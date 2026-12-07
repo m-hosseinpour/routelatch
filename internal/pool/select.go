@@ -88,6 +88,18 @@ func (s *Selector) SelectForExcluding(state contract.State, requested contract.E
 	return rec, fail
 }
 
+// PreviewForExcluding makes the same selection as SelectForExcluding without
+// changing this selector's automatic current exit or switch time. It exists for
+// the opt-in UDP pre-send failover, which must not mutate the TCP selection
+// shared with the pool (D69). A manual pin still ignores excludes and is
+// returned unchanged, so the caller can decline the retry by comparing exits.
+func (s *Selector) PreviewForExcluding(state contract.State, requested contract.ExitID, excludes []contract.ExitID, now time.Time) (contract.Record, *contract.Failure) {
+	s.mu.Lock()
+	preview := &Selector{current: s.current, switchedAt: s.switchedAt}
+	s.mu.Unlock()
+	return preview.SelectForExcluding(state, requested, excludes, now)
+}
+
 // Rerank recomputes the automatic selection without dialing. It honours a
 // pinned state.SelectedExit, reports the previous and new exit with skip
 // reasons, and never changes rules, mode, connections or policy version.

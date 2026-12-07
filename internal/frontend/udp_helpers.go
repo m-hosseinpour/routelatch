@@ -1,6 +1,7 @@
 package frontend
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -73,6 +74,35 @@ func (f *Frontend) count(counter contract.UDPCounter, n uint64) {
 	f.opts.UDPCounters.Add(counter, n)
 }
 
+// udpFailoverEnabled reads the live opt-in preference. A missing wiring means
+// off, so a defect cannot turn on the retry (D69).
+func (f *Frontend) udpFailoverEnabled() bool {
+	return f.opts.UDPFailover != nil && f.opts.UDPFailover()
+}
+
+// udpCapabilityRefusal reports the only error class the pre-send failover may
+// retry: an explicit engine capability refusal. Timeout, ambiguous, payload and
+// sidecar-unavailable failures stay non-retryable.
+func udpCapabilityRefusal(err error) bool {
+	var flowErr *engine.UDPFlowError
+	return errors.As(err, &flowErr) && flowErr.Capability
+}
+
+// udpFailoverExit asks the read-only selector for one other exit. A missing
+// optional selector, a selection error (including a stale policy version) or a
+// manual pin that returns the same exit declines the retry.
+func (f *Frontend) udpFailoverExit(ctx context.Context, req contract.PoolDialRequest, first contract.ExitID) (contract.ExitID, bool) {
+	selector, ok := f.opts.UDPSelector.(UDPFailoverSelector)
+	if !ok || first == "" {
+		return "", false
+	}
+	next, err := selector.PreviewUDPExit(ctx, req, first)
+	if err != nil || next == "" || next == first {
+		return "", false
+	}
+	return next, true
+}
+
 func (f *Frontend) warn(warning contract.UDPWarning) {
 	if f.opts.ReportUDPWarning != nil {
 		f.opts.ReportUDPWarning(warning)
@@ -80,18 +110,22 @@ func (f *Frontend) warn(warning contract.UDPWarning) {
 }
 
 // countPoolRefusal counts the datagrams dropped by one refused pool attempt.
-// The engine already counted the first datagram of a typed refusal (a failed
-// open or a failed Send), so only the remaining queued datagrams are added
-// here; an untyped selection/transport failure was not counted by the engine,
-// so all of them are blocked_pool (§11.2).
-func (f *Frontend) countPoolRefusal(err error, datagrams int) {
+// An open refusal never handed a datagram to the engine, so firstCounted is
+// false there and all queued datagrams are added. A failed Send did hand one
+// datagram to the engine, which counted a typed refusal, so firstCounted is
+// true and only the remaining queued datagrams are added; an untyped
+// selection/transport failure counts all of them as blocked_pool (§11.2).
+func (f *Frontend) countPoolRefusal(err error, datagrams int, firstCounted bool) {
 	if datagrams < 1 {
 		datagrams = 1
 	}
 	var flowErr *engine.UDPFlowError
 	if errors.As(err, &flowErr) && flowErr.Counter != "" {
-		if datagrams > 1 {
-			f.count(flowErr.Counter, uint64(datagrams-1))
+		if firstCounted {
+			datagrams--
+		}
+		if datagrams > 0 {
+			f.count(flowErr.Counter, uint64(datagrams))
 		}
 		return
 	}

@@ -112,8 +112,8 @@ func TestHysteria2UDPRefusalMapsToBlockedCapability(t *testing.T) {
 	if flowErr.Failure.Kind != contract.Unsupported || flowErr.Failure.Path != contract.PathPool {
 		t.Fatalf("kind/path = %q/%q", flowErr.Failure.Kind, flowErr.Failure.Path)
 	}
-	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
-		t.Fatalf("blocked_capability = %d, want 1", got)
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for a refused open", got)
 	}
 	if e.UDPIncapableForTest("x-hy-refuse", 443) {
 		t.Fatalf("the sidecar's refusal was cached as an exit capability gap")
@@ -149,8 +149,8 @@ func TestHysteria2UDPSidecarDownMapsToBlockedCapability(t *testing.T) {
 			if flowErr.Counter != contract.UDPCounterBlockedCapability || flowErr.Capability {
 				t.Fatalf("error = %+v, want a transient blocked_capability", flowErr)
 			}
-			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
-				t.Fatalf("blocked_capability = %d, want 1", got)
+			if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+				t.Fatalf("blocked_capability = %d, want 0 for a refused open", got)
 			}
 			if e.UDPIncapableForTest("x-hy-down", 443) {
 				t.Fatalf("a sidecar outage was cached as an exit capability gap")

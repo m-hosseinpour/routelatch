@@ -16,8 +16,9 @@ import (
 // instead of a fabricated route, while TunState explains why. UDPCounters keeps
 // the existing owner rule: an unavailable owner is null, not a false zero.
 type UDPStatusData struct {
-	UDPMode  contract.UDPMode  `json:"udp_mode"`
-	TunState contract.TunState `json:"tun_state"`
+	UDPMode     contract.UDPMode  `json:"udp_mode"`
+	UDPFailover bool              `json:"udp_failover"`
+	TunState    contract.TunState `json:"tun_state"`
 	// The TUN UDP view, present only while coverage is confirmed on.
 	UDPDesired      *contract.TunUDPRoute   `json:"udp_desired,omitempty"`
 	UDPState        *contract.TunUDPState   `json:"udp_state,omitempty"`
@@ -41,6 +42,7 @@ func (s *Service) udpStatusOp(ctx context.Context) (UDPStatusData, error) {
 	st := s.tunStatus(ctx, snap)
 	out := UDPStatusData{
 		UDPMode:     effectiveUDPMode(snap.Config.UDPMode),
+		UDPFailover: snap.Config.UDPFailover,
 		TunState:    st.State,
 		UDPCounters: s.udpCountersStatus(&st),
 	}
@@ -89,4 +91,43 @@ func (s *Service) udpModeOp(ctx context.Context, raw string) (UDPModeData, error
 		Closed:  CloseData{Count: applied.Report.Closed, Pending: applied.Report.PendingCancel},
 		Notice:  udpModeNotice,
 	}, nil
+}
+
+// UDPFailoverData is the `udp failover` payload. A toggle changes only new flow
+// admission: it closes no flow, touches no TUN route and does not move the
+// policy version (D69).
+type UDPFailoverData struct {
+	UDPFailover bool   `json:"udp_failover"`
+	Notice      string `json:"notice,omitempty"`
+}
+
+// udpFailoverOp validates and persists the opt-in pre-send failover. It reuses
+// the config set path so there is one stored value and no second policy.
+func (s *Service) udpFailoverOp(ctx context.Context, raw string) (UDPFailoverData, error) {
+	enabled, ok := parseUDPFailover(raw)
+	if !ok {
+		return UDPFailoverData{}, usage("udp failover must be on or off")
+	}
+	canonical := "off"
+	if enabled {
+		canonical = "on"
+	}
+	data, err := s.configSet(ctx, "udp_failover", canonical)
+	if err != nil {
+		return UDPFailoverData{}, err
+	}
+	return UDPFailoverData{UDPFailover: data.Values.UDPFailover, Notice: data.Notice}, nil
+}
+
+// parseUDPFailover accepts the two canonical values only; the CLI expands a
+// unique on/off prefix before the request reaches control.
+func parseUDPFailover(raw string) (bool, bool) {
+	switch raw {
+	case "on":
+		return true, true
+	case "off":
+		return false, true
+	default:
+		return false, false
+	}
 }

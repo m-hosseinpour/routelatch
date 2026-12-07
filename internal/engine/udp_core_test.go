@@ -115,6 +115,11 @@ func TestUDPFlowThroughPinnedCore(t *testing.T) {
 				t.Fatalf("open UDP flow: %v", err)
 			}
 			defer flow.Close()
+			// Opening a flow is not evidence that the exit carries UDP: only a
+			// returned datagram is. Marking capable at open would fail here.
+			if got := e.UDPCapabilityForTest(contract.ExitID(rec.ID)); got != contract.UDPCapabilityUnknown {
+				t.Fatalf("capability immediately after open = %q, want unknown", got)
+			}
 
 			for _, size := range []int{1, 1200, contract.UDPPayloadIPv4} {
 				payload := make([]byte, size)
@@ -132,6 +137,11 @@ func TestUDPFlowThroughPinnedCore(t *testing.T) {
 				if n != size || string(buf[:n]) != string(payload) {
 					t.Fatalf("echo n=%d, want %d bytes", n, size)
 				}
+			}
+			// A returned datagram is passive positive evidence for this exit;
+			// merely opening the flow was not enough (D69).
+			if got := e.UDPCapabilityForTest(contract.ExitID(rec.ID)); got != contract.UDPCapabilityCapable {
+				t.Fatalf("capability after a reply = %q, want capable", got)
 			}
 
 			// The payload cap is drop + counter, not a silent truncation.
@@ -472,8 +482,8 @@ func TestUDPVisionOn443IsCapabilityGap(t *testing.T) {
 	if strings.Contains(strings.ToLower(err.Error()), "canary") {
 		t.Fatalf("error leaked the destination: %q", err.Error())
 	}
-	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 1 {
-		t.Fatalf("blocked_capability = %d, want 1", got)
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0 for a refused open", got)
 	}
 }
 

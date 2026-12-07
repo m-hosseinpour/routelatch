@@ -547,6 +547,18 @@ flow را حمل کند block/drop می‌شود؛ در `on-fallback` همان f
 (`udp_direct_fallback`، نه بلاک) و در `off` از ابتدا direct است. TCP همیشه
 fail-closed می‌ماند؛ در `on-block` قطع کامل engine برای UDP هم fail-closed است
 و در `on-fallback` TUN مسیر direct را می‌گیرد.
+**D69 (۲۰۲۶-۱۲-۰۷):** capability هر exit فقط passive نمایش داده می‌شود
+(`pool list.udp_capability`: `capable|incapable|unknown`). پاسخ datagram شاهد
+مثبت است، رد صریح/گپ ثابت غیرشرطی شاهد منفی، و شاهد مختلط/منقضی/غایب یا نبود
+engine → `unknown`؛ هیچ probe فعالی اجرا نمی‌شود. کش همان حافظهٔ bounded
+(TTL ۳۰m، ۲۵۶ entry) است، port/مقصد را بیرون نمی‌دهد و به health/ranking/
+cooldown/selection TCP وصل نمی‌شود. `udp_failover` (پیش‌فرض off) پیش از ارسال
+اولین datagram و فقط برای رد صریح capability حداکثر یک exit دیگر را با همان
+PolicyVersion امتحان می‌کند؛ انتخاب دوم read-only است و `Selector.Current`، pin،
+health و ranking را عوض نمی‌کند. timeout/ambiguous/payload/sidecar، بعد از هر
+Send و `migrateDirect` retry نمی‌سازند؛ bytes replay نمی‌شوند و اگر retry هم
+ناتوان بود همان block/direct موجود اعمال می‌شود. «ترجیح اولیهٔ exit آگاه از UDP»
+و probe فعال در این batch تعویق شده‌اند (D69).
 health/ranking/cooldown TCP تغییر نمی‌کند و جدول flow/capability فقط در حافظه و
 کران‌دار است. R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN و R16-J-4
 transport/exit را پیاده کردند؛ patch dispatcher تأخیر sniff UDP را حذف کرد و

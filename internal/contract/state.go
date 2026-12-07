@@ -37,6 +37,11 @@ type Config struct {
 	// proof that the TUN service applied the matching UDP route
 	// (docs/contracts.md §11.1–11.2).
 	UDPMode UDPMode `json:"udp_mode"`
+	// UDPFailover opts in to one pre-send retry on another exit after an
+	// explicit capability refusal (D69). It is additive and omitted when false;
+	// schema_version does not change. It never changes TCP selection, health,
+	// ranking or a manual pin (docs/contracts.md §11.2).
+	UDPFailover bool `json:"udp_failover,omitempty"`
 }
 
 // DiagnosticsConfig is user-controlled automatic diagnosis (D09). Enabled

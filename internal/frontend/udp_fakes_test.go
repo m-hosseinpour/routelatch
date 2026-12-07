@@ -123,14 +123,67 @@ func (f *testUDPFlow) datagrams() [][]byte {
 	return append([][]byte(nil), f.sent...)
 }
 
+// echoUDPFlow is a loopback engine flow for failover tests: Send writes to a
+// local UDP echo peer and Recv returns its reply, so a client response proves
+// the final route carried exactly one datagram.
+type echoUDPFlow struct {
+	conn   *net.UDPConn
+	mu     sync.Mutex
+	sends  int
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newEchoUDPFlow(addr *net.UDPAddr) (*echoUDPFlow, error) {
+	conn, err := net.DialUDP("udp", nil, addr)
+	if err != nil {
+		return nil, err
+	}
+	return &echoUDPFlow{conn: conn, closed: make(chan struct{})}, nil
+}
+
+func (f *echoUDPFlow) Send(datagram []byte, deadline time.Time) error {
+	_ = f.conn.SetWriteDeadline(deadline)
+	_, err := f.conn.Write(datagram)
+	if err == nil {
+		f.mu.Lock()
+		f.sends++
+		f.mu.Unlock()
+	}
+	return err
+}
+
+func (f *echoUDPFlow) Recv(buf []byte, deadline time.Time) (int, error) {
+	_ = f.conn.SetReadDeadline(deadline)
+	return f.conn.Read(buf)
+}
+
+func (f *echoUDPFlow) Close() error {
+	f.once.Do(func() {
+		close(f.closed)
+		_ = f.conn.Close()
+	})
+	return nil
+}
+
+func (f *echoUDPFlow) sent() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sends
+}
+
 // failureUDPFlow is unused; engine.UDPFlowError is the real typed refusal.
 
 // testUDPSelector returns a fixed exit or error.
 type testUDPSelector struct {
-	mu   sync.Mutex
-	exit contract.ExitID
-	err  error
-	reqs []contract.PoolDialRequest
+	mu          sync.Mutex
+	exit        contract.ExitID
+	err         error
+	previewExit contract.ExitID
+	previewErr  error
+	reqs        []contract.PoolDialRequest
+	previews    []contract.PoolDialRequest
+	excludes    []contract.ExitID
 }
 
 func (s *testUDPSelector) SelectUDPExit(_ context.Context, req contract.PoolDialRequest) (contract.ExitID, error) {
@@ -141,10 +194,31 @@ func (s *testUDPSelector) SelectUDPExit(_ context.Context, req contract.PoolDial
 	return exit, err
 }
 
+func (s *testUDPSelector) PreviewUDPExit(_ context.Context, req contract.PoolDialRequest, exclude contract.ExitID) (contract.ExitID, error) {
+	s.mu.Lock()
+	s.previews = append(s.previews, req)
+	s.excludes = append(s.excludes, exclude)
+	exit, err := s.previewExit, s.previewErr
+	s.mu.Unlock()
+	return exit, err
+}
+
 func (s *testUDPSelector) calls() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.reqs)
+}
+
+func (s *testUDPSelector) previewCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.previews)
+}
+
+func (s *testUDPSelector) previewExcluded() []contract.ExitID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]contract.ExitID(nil), s.excludes...)
 }
 
 // testUDPDirect returns a connected UDP socket to a test server, recording the

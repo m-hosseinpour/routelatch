@@ -2273,6 +2273,12 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 غیرصفر باشد ` · 1 flow closed` / ` · N flows closed` (برای N>1) و/یا
 ` · N pending closed` اضافه می‌شود؛ هیچ
 مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
+**D69 (۲۰۲۶-۱۲-۰۷):** `udp failover on|off` در این batch فقط از CLI/config در
+دسترس است و زیرمنوی `UDP` tray بدون آیتم failover می‌ماند (بی‌صدا ساخته نمی‌شود).
+`udp status` فیلد additive `udp_failover` و شمارنده‌های `failover_attempts`/
+`failover_success`/`failover_refused` را بدون مقصد نشان می‌دهد؛ `pool list` هم
+فیلد `udp_capability` سه‌حالتی را اضافه می‌کند. هیچ‌کدام destination/port/domain
+یا credential ندارند و toggle زنده هیچ flow‌ای را نمی‌بندد.
 
 **Env proxy (D49).** زیرمنوی ریشهٔ `Env proxy` (کلید گره `envproxy`) بین
 `Desktop proxy` و `Diagnostics` قرار می‌گیرد و فقط نمای `env.status` و op
@@ -3094,14 +3100,14 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-29 | sidecar hysteria2 برای جلوگیری از loop زیر TUN به `route.default_interface` نسخهٔ pin‌شده وابسته است | R16-A پشتیبانی sing-box 1.14.4 و hysteria2 را runtime تأیید کرد (container، root)؛ unit hardened آزمون‌نشده است. fallback برای نسخهٔ بدون پشتیبانی/خطای runtime همچنان `unsupported`/`sidecar_loop_risk` است، نه loop |
 | R-30 | هم‌زمانی TUN با VPN/TUN دیگر یا route/firewall خارجی آزمون‌نشده است و ممکن است تصادم route/blackhole بدهد (R16-A فقط routeهای هاست را read-only و LAN/VPN را شبیه‌سازی کرد؛ VPN کامل هم‌زمان آزمون‌نشده) | `tun setup` وضعیت را بررسی و conflict را روشن گزارش می‌کند؛ coexistence کامل تصمیم/آزمون جدا می‌خواهد |
 | R-31 | صفحه‌بندی تودرتوی tray عمق منو را با طول فهرست رشد می‌دهد: سقف ساخت ۵۱۲ سطح است (با PageSize=20 حدود ۱۰٬۰۰۰ رکورد در یک فهرست؛ ۲۰۰۰ رکورد ≈ ۱۰۰ سطح). رفتار host واقعی StatusNotifier/D-Bus با منوی بسیار عمیق، محدودیت‌های خود host و هزینهٔ رسیدن به صفحهٔ آخر با کلیک‌های زنجیره‌ای آزمون‌نشده است | آزمون روی host واقعی با فهرست بزرگ؛ در صورت نیاز صفحه‌بندی تخت/گروهی جایگزین یا سقف کمتر با پیام روشن |
-| R-32 | UDP هیچ اثبات مقصد ندارد: موفقیت dial یعنی exit/transport پذیرفت (`ProofAccepted`)، نه اینکه مقصد datagram را دریافت کرده؛ سکوت یک relay مرده از loss عادی قابل تفکیک نیست. پس از اولین datagram هیچ failover خودکار به exit دیگر مجاز نیست و UDP هرگز `ProofConfirmed` یا Healthy نمی‌سازد. در `on-block` محدودیت pool/exit/pin/payload drop/counter است؛ در `on-fallback` direct fallback با warning/reason؛ در `off` از ابتدا direct. قطع engine در `on-block` و TCP fail-closed است و در `on-fallback` UDP direct می‌شود | قرارداد §۱۱.۳–۱۱.۴؛ `udp_direct_fallback`/`udp_blocked`؛ کش capability فقط با شاهد قطعی و فقط در حافظه؛ timeout مبهم entry نمی‌سازد؛ شاهد واقعی pool در R16-J-5 |
+| R-32 | UDP هیچ اثبات مقصد ندارد: موفقیت dial یعنی exit/transport پذیرفت (`ProofAccepted`)، نه اینکه مقصد datagram را دریافت کرده؛ سکوت یک relay مرده از loss عادی قابل تفکیک نیست. پس از اولین datagram هیچ failover خودکار به exit دیگر مجاز نیست (تنها استثنا retry opt-in پیش از ارسال با `udp_failover` است، D69) و UDP هرگز `ProofConfirmed` یا Healthy نمی‌سازد. در `on-block` محدودیت pool/exit/pin/payload drop/counter است؛ در `on-fallback` direct fallback با warning/reason؛ در `off` از ابتدا direct. قطع engine در `on-block` و TCP fail-closed است و در `on-fallback` UDP direct می‌شود | قرارداد §۱۱.۳–۱۱.۴؛ `udp_direct_fallback`/`udp_blocked`؛ کش capability فقط با شاهد قطعی و فقط در حافظه؛ timeout مبهم entry نمی‌سازد؛ شاهد واقعی pool در R16-J-5 |
 | R-33 | دامنه برای QUIC فقط با sniff نسخه‌های v1/v2/draft29 در engine (از payload؛ از R16-J-3، TUN UDP را sniff نمی‌کند) قابل بازیابی است؛ Initial split تنها وقتی دامنه می‌دهد که در سقف ۴ datagram/۸KiB/۱۰ms کامل شود، وگرنه همراه ECH و نسخهٔ ناشناس فقط IP/CIDR دارند. در targeted، مقصد تأییدشده‌ای که هویتش قابل بازیابی نیست مانند TCP/ECH «other» شمرده می‌شود و مستقیم می‌رود؛ ادعای حفاظت ECH یا «همهٔ UDP تأییدشده از pool» مجاز نیست | محدودیت در status/docs و قرارداد §۱۱.۳؛ FakeIP/DNS capture تصمیم جدا (R16-I-1) |
 | R-34 | در targeted، UDP مقصد غیرتأییدشده عمداً مستقیم است (همان رفتار TCP)؛ بنابراین WebRTC/QUIC به IP یا دامنهٔ بدون قانون مستقیم می‌رود. برای عبور از pool باید قانون IP/CIDR اضافه شود یا mode برابر all-proxy باشد؛ این یک انتخاب صریح D42/D44 است، نه نشت پنهان | warning ثابت `udp_unapproved_direct` در targeted با `on-*`؛ docs |
 | R-35 | transportهای UDP هزینه/محدودیت دارند: VLESS/Trojan روی TCP (HOL و setup RTT)، XUDP برای غیر53/443، Vision/UDP-443 فقط با `xtls-rprx-vision-udp443`، hysteria2 با loss burst و وابستگی به sidecar، SOCKS5 با relay وابسته به deployment، Shadowsocks با سوکت UDP جداگانه و AEAD هر بسته (سرور باید UDP همان پورت را bind کند و موفقیت TCP شاهد نیست؛ timeout مبهم است) و VMess با فرمان UDP روی stream (غیر53/443 از mux.cool/XUDP و 53/443 فرمان UDP ساده)؛ datagram بزرگ‌تر از سقف payload (۱۴۷۲ IPv4/۱۴۵۲ IPv6 با MTU 1500) در `on-fallback` direct و در `on-block` drop می‌شود (اگر direct هم نپذیرد drop) و IPv6 UDP از خروجی واقعی هنوز آزمون‌نشده است | R16-J-5 و R43-2 (loopback SS/VMess)؛ اگر طرف مقابل/direct پشتیبانی نکند drop؛ fallback با warning؛ محدودیت در docs |
 | R-36 | UDP host-wide است (بدون per-app/per-UID)؛ سقف flow/صف/idle قابل‌تنظیم نیست و یک برنامهٔ محلی می‌تواند منابع را مصرف کند. R16-J-3 سقف TUN-side را اعمال کرد (۱۰۲۴ flow، queue ۶۴، idle ۱۲۰s با reaper و `dropped_caps`)؛ سقف engine جدا می‌ماند. پنجرهٔ fail-open restart سرویس TUN با UDP هم دیده می‌شود و kill-switch دائمی وجود ندارد | R-24/R-25 و §۱۱.۸؛ اعمال caps در J-3 و soak/acceptance در R16-J-6 انجام شد (بدون RSS sampler؛ سقف bounded + بازگشت goroutine) |
 | R-37 | استثنای XUDP/mux فقط برای مسیر UDP pilot است؛ mux عمومی، h3 عمومی و ECH همچنان پشتیبانی نمی‌شوند (REALITY از ۲۰۲۶-۱۲-۰۲ جدا و برای TCP پشتیبانی می‌شود). **اصلاحیهٔ R43-3 (۲۰۲۶-۱۲-۰۷):** XHTTP برای VLESS/Trojan در همان مسیر UDP باز شد (H2/TLS، REALITY/H2 و H3/QUIC با ALPN دقیق `["h3"]`؛ VMess XHTTP بیرون است). تأخیر ~۲۰۰ms sniff برای UDP غیرQUIC (و DNS) با patch J-3 رفع شد و اولین datagram در ~۰٫۷ms عبور کرد | تصمیم D42/D44؛ رفع در R16-J-3 انجام و runtime-verified شد؛ sniff TCP/TLS/HTTP بدون رگرسیون آزموده شد |
 | R-38 | helper قدیمی‌تر از build فعلی UDP را به engine/مسیر direct نمی‌دهد؛ با `on-block`/`on-fallback`/`off`، status باید `blocked` و `tun_udp_mode_mismatch` بماند و `tun setup` دوباره لازم است. برعکس، helper جدید با engine قدیمی هم باید با capability/version check به blocked برسد، نه routed جعلی. نسخهٔ باینری سرویس از `/proc/self/exe` هنگام setup کپی می‌شود و upgrade خودکار نیست | R16-J-3/§۱۱.۲؛ status صادق و warning ثابت؛ تست version skew هر دو جهت؛ هیچ ادعای UDP بدون مسیر واقعی |
-| R-39 | **D43/D44** در `on-fallback` برای UDP غیرDNS، در صورت نبود مسیر pool (pool مرده/exit ناتوان/pin ناتوان/payload بزرگ) direct fallback می‌دهد؛ بنابراین مقصد تأییدشده ممکن است IP واقعی را ببیند. در `on-block` همان موارد drop می‌شوند (fail-closed) و در `off` UDP از ابتدا direct است. این استثنا با `udp_direct_fallback`/`udp_blocked` و reason ثابت دیده می‌شود؛ TCP fail-closed است؛ fallback به exit دیگر یا fallback بی‌صدا مجاز نیست | تصمیم D43/D44 و §۱۱.۳–۱۱.۴؛ acceptance 7/18/20؛ docs/status این پیامد را صریح نشان می‌دهند |
+| R-39 | **D43/D44** در `on-fallback` برای UDP غیرDNS، در صورت نبود مسیر pool (pool مرده/exit ناتوان/pin ناتوان/payload بزرگ) direct fallback می‌دهد؛ بنابراین مقصد تأییدشده ممکن است IP واقعی را ببیند. در `on-block` همان موارد drop می‌شوند (fail-closed) و در `off` UDP از ابتدا direct است. این استثنا با `udp_direct_fallback`/`udp_blocked` و reason ثابت دیده می‌شود؛ TCP fail-closed است؛ fallback به exit دیگر یا fallback بی‌صدا مجاز نیست (تنها استثنا retry opt-in پیش از ارسال D69 است) | تصمیم D43/D44 و §۱۱.۳–۱۱.۴؛ acceptance 7/18/20؛ docs/status این پیامد را صریح نشان می‌دهند |
 | R-40 | در `on-block`، UDP پس از پذیرش ASSOCIATE هیچ کانال خطای پروتکلی ندارد؛ یک محدودیت فقط timeout در برنامه دیده می‌شود. برای اینکه fail-closed پیش‌فرض «بی‌صدا» نباشد، counters بدون مقصد (`blocked_*`) و warning `udp_blocked` و `tun_udp_blocked` الزام‌اند؛ `0x07` فقط پیش از پذیرش. این با D11 برای TCP (خطای روشن) متفاوت است و مستند می‌شود | §۱۱.۲/§۱۱.۴؛ acceptance 1/7/8؛ docs/status |
 
 **تصمیم‌های باز برای کاربر:** فقط مجوز انتشار (remote/push/tag/release) و بستن
@@ -3672,6 +3678,11 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   مقدار `on-block` می‌ماند و warning یک‌بارهٔ `udp_mode_migrated` صادر می‌شود
   (نگاشت خودکار `false`→`on-block` که proxy را روشن کند مجاز نیست). مقدار
   ناشناخته/نامعتبر `on-block` + warning `udp_mode_invalid` می‌شود، نه direct.
+- `Config` فیلد additive `udp_failover` (boolean، پیش‌فرض `false`، `omitempty`) می‌گیرد؛
+  schema_version تغییر نمی‌کند. این گزینه فقط failover کنترل‌شدهٔ پیش از ارسال را
+  روشن می‌کند (بند ۱۱.۴، D69)؛ هیچ probe فعال، ترجیح اولیهٔ exit یا تغییر
+  policy/TUN را مجاز نمی‌کند. toggle زنده است، flow باز را نمی‌بندد و D13 sweep
+  نمی‌خواهد. مقدار فقط `on|off` است؛ CLI prefix یکتا (`on`/`of`) را می‌پذیرد.
 - `state.json` هیچ flow، destination، capability یا تاریخچهٔ UDP نمی‌گیرد
   (D21). کش capability فقط در حافظه است (بند ۱۱.۴). شمارنده‌های بدون مقصد در
   status نگه داشته می‌شوند، نه state.
@@ -3680,7 +3691,9 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   - **engine-owned** (in-memory، monotonic از start پروسس engine):
     `blocked_pool`، `blocked_capability`، `blocked_payload`،
     `blocked_direct_rejected`، `blocked_frag` هر کدام **datagram** می‌شمارند و
-    `policy_fallbacks` **flow**؛
+    `policy_fallbacks` **flow**؛ سه شمارندهٔ `failover_attempts`،
+    `failover_success` و `failover_refused` هم **flow** و فقط با
+    `udp_failover=on` حرکت می‌کنند (بند ۱۱.۴).
   - **TUN-service-owned** (in-memory، monotonic از start سرویس):
     `blocked_engine_down` (datagramهای drop‌شده در `on-block` وقتی مسیر UDP
     مرده/`rl-block` است)، `flushed_flows` (flowهای بسته‌شده در switch/configure)
@@ -3755,13 +3768,19 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   - `udp_unapproved_direct` وقتی `on-block`/`on-fallback`، mode=`targeted` و UDP
     فعال است؛
   - `udp_ech_ip_only` وقتی UDP فعال است (ECH/Initial ناقص فقط IP/CIDR).
+  - `udp_failover_used` وقتی `udp_failover=on` یک flow پس از رد صریح capability
+    پیش از ارسال روی یک exit دیگر retry شده است (۶۰ ثانیهٔ اخیر؛ ثابت و بدون
+    مقصد/دامنه).
   در `stopped` هیچ‌کدام؛ warning پوشش جعلی ساخته نمی‌شود.
 - CLI/op: `routelatch config set udp_mode off|on-block|on-fallback` (و
   `config get`) سوئیچ را عوض می‌کند؛ `status` هم `udp_mode` و هم
   `tun.udp`/`tun.udp_desired`/`tun.udp_state` را نشان می‌دهد. از D45
   `routelatch udp status` و `routelatch udp mode <m>` هم وجود دارند
   (§۷.۱/§۷.۳) و همان `applyUDPModeSetting` را صدا می‌زنند؛ هیچ مسیر سیاست دوم
-  نیست. تغییر زنده است،
+  نیست. `routelatch udp failover on|off` (و `config set udp_failover on|off`)
+  همان setting additive را زنده عوض می‌کند و فقط admission flowهای جدید را
+  می‌بیند؛ هیچ flow/TUN/PolicyVersion را تغییر نمی‌دهد. `udp status` مقدار
+  `udp_failover` و شمارنده‌های failover را بدون مقصد گزارش می‌کند. تغییر زنده است،
   با این ضمانت دقیق **نه «همه‌چیز اتمیک»**:
   1. اگر TUN on است، ابتدا `tun.configure` با enum معتبر به سرویس فرستاده
      می‌شود. سرویس rule ثابت UDP را با **replace-all** (`AddRule(shouldAppend=false)`
@@ -3843,7 +3862,10 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   اضافه شود یا mode=`all-proxy` باشد (در `on-*`).
 - **pool مرده/خالی یا exit ناتوان:** در `on-block` flow UDP تأییدشده
   block/drop می‌شود؛ در `on-fallback` همان flow با `udp_direct_fallback`
-  مستقیم می‌رود (fallback به exit دیگر نیست)؛ در `off` از ابتدا direct است.
+  مستقیم می‌رود. استثنای opt-in `udp_failover` پیش از ارسال و فقط برای رد صریح
+  capability، حداکثر یک exit دیگر را امتحان می‌کند (بند ۱۱.۴، D69)؛ اگر آن هم
+  ناتوان بود fallback مستقیم بیشتر نیست، بلکه همان block/direct سیاست جاری
+  اعمال می‌شود. در `off` از ابتدا direct است.
   TCP همان خانه را در هر حالت fail-closed نگه می‌دارد.
 - **all-direct:** UDP مستقیم است؛ `off` همیشه direct است. تفاوت `on-*` و `off`
   در all-direct عملاً صفر است، ولی `off` مسیر engine را هم حذف می‌کند.
@@ -3951,9 +3973,9 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   شمارندهٔ loop در acceptance صفر می‌ماند (§۱۰.۶).
 - **pool و fallback:** در `on-block`/`on-fallback` packet dial per-flow با
   همان انتخاب pool/manual pin؛ نتیجه حداکثر `ProofAccepted` است، هرگز
-  `ProofConfirmed` (R-32). پس از اولین datagram failover به exit دیگر نیست.
-  در `on-fallback`، اگر pool/exit/pin/payload نتواند، همان flow مستقیم می‌رود
-  (`Decision.Route=direct`، reason `udp_direct_fallback`، warning)؛ در
+  `ProofConfirmed` (R-32). پس از اولین datagram failover خودکار به exit دیگر
+  نیست. در `on-fallback`، اگر pool/exit/pin/payload نتواند، همان flow مستقیم
+  می‌رود (`Decision.Route=direct`، reason `udp_direct_fallback`، warning)؛ در
   `on-block` drop + counter `blocked_pool`/`blocked_capability`/`blocked_payload`
   + warning `udp_blocked`. افت capability فقط با شاهد قطعی (رد صریح
   protocol/feature) در کش حافظه‌ای bounded (کلید exit+port؛ TTL ۳۰ دقیقه، حداکثر
@@ -3962,7 +3984,29 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   supported) و `0x08` (address type not supported) است. کدهای `0x01`/`0x03`/
   `0x04`/`0x05`/`0x06` و timeout/شکست مبهم گذرا هستند: همان تلاش
   `exit_unreachable` می‌شود و entry نمی‌سازد. این کش persist نمی‌شود و
-  health/ranking/cooldown **TCP** را تغییر نمی‌دهد.
+  health/ranking/cooldown/انتخاب **TCP** را تغییر نمی‌دهد.
+- **شاهد مثبت passive (D69):** یک datagram پاسخ‌داده‌شده برای همان exit+port
+  یک entry مثبت در همان کش حافظه‌ای می‌سازد؛ dial موفق یا Send موفق شاهد نیست.
+  entry مثبت هرگز entry منفی زنده را پاک نمی‌کند. نمایش per-exit در `pool list`
+  (`udp_capability`) و status فقط از همین شاهد و gap ثابت غیرشرطی ساخته می‌شود:
+  `capable` فقط با شاهد مثبت بدون منفی؛ `incapable` فقط با شاهد منفی/گپ
+  غیرشرطی؛ شاهد مختلط، منقضی یا غایب → `unknown`. هیچ port/مقصد/دامنه‌ای در
+  نمایش نمی‌آید و وقتی engine در دسترس نیست مقدار `unknown` است، نه صفر/حدس.
+- **failover opt-in پیش از ارسال (D69):** فقط با `udp_failover=on` و فقط وقتی
+  `OpenUDPFlow` یک `*engine.UDPFlowError` با `Capability=true` برگرداند،
+  `admit` پیش از هر `Send` حداکثر **یک** exit دیگر را با همان PolicyVersion و
+  exclude کردن exit اول امتحان می‌کند. انتخاب exit دوم از مسیر read-only
+  (`PreviewUDPExit`) است: `Selector.Current`، `switchedAt`، pin، health و
+  ranking تغییر نمی‌کنند. pin دستی exclude را نادیده می‌گیرد و همان exit را
+  برمی‌گرداند، پس retry لغو می‌شود. timeout/ambiguous/payload/
+  sidecar-unavailable، هر Send (موفق یا ناموفق) و `migrateDirect` هرگز retry
+  نمی‌سازند؛ bytes replay نمی‌شوند. exit نهایی registry می‌شود. اگر retry هم
+  ناتوان بود، همان block/direct سیاست جاری اعمال می‌شود. شمارنده‌های
+  `blocked_*` همان واحد **datagram** را نگه می‌دارند: یک open ردشده به‌تنهایی
+  شمرده نمی‌شود و retry موفق هیچ datagram block‌شده اضافه نمی‌کند؛ در all-fail
+  فقط datagramهای نهایتاً drop‌شده یک‌بار شمرده می‌شوند. شمارنده‌ها
+  `failover_attempts`/`failover_success`/`failover_refused` (flow) و warning
+  `udp_failover_used` هستند؛ هیچ‌کدام مقصد ندارند.
 - **DNS/53:** در مسیر TUN قبل از engine و در engine هم (وقتی DNS switch خاموش
   است) مستقیم است؛ هرگز pool نمی‌شود.
 - **IPv6:** dual-stack با همان قاعده؛ اگر exit IPv6 UDP نداشته باشد در
@@ -4002,6 +4046,16 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
 | Shadowsocks (AEAD/SS2022) | بله | سوکت UDP جداگانه با AEAD هر بسته؛ streamSettings/TLS روی آن اثر ندارد و سرور باید UDP را روی همان پورت bind کند. مقصد domain هم مثل TCP به سرور می‌رسد. timeout/ICMP مبهم است (نه capability cache)؛ refusal صریح protocol/feature طبق قاعدهٔ tracked error یک entry کش می‌سازد. محدودیت‌های TCP import (AEAD/SS2022، بدون plugin) عیناً برقرارند | runtime (loopback): R43-2 با `aes-128-gcm`/`aes-256-gcm`/`chacha20-poly1305`/`xchacha20-poly1305` و IPv4/IPv6؛ SS2022 فقط source-inferred |
 | VMess | بله | فرمان UDP روی stream؛ برای غیر53/443 از mux.cool/XUDP و برای 53/443 فرمان UDP ساده استفاده می‌شود. mux عمومی و `xudpConcurrency` لازم/فعال نمی‌شوند. timeout مبهم است؛ refusal صریح tracked طبق قاعدهٔ cache. محدودیت‌های TCP import (`alterId=0`، cipherهای مجاز، transportهای مجاز) عیناً برقرارند | runtime (loopback): R43-2 با `auto`/`aes-128-gcm`/`chacha20-poly1305` و IPv4/IPv6 برای مقصد غیر53/443؛ فرمان سادهٔ 53/443 فقط source-inferred |
 | HTTP CONNECT | نه | HTTP UDP ندارد؛ مسیر TCP/A12 جدا | — |
+
+**نمایش capability (D69، ۲۰۲۶-۱۲-۰۷).** ستون «UDP؟» یک قابلیت **طراحی/مسیر**
+است، نه ادعای per-exit. `pool list` فیلد additive `udp_capability` را از شاهد
+passive می‌سازد (بند ۱۱.۴): `capable` فقط اگر برای همان exit حداقل یک پاسخ
+datagram دیده شده و هیچ شاهد منفی زنده نباشد؛ `incapable` فقط با رد صریح
+protocol/feature یا گپ ثابت غیرشرطی؛ شاهد مختلط/منقضی/غایب یا engine غایب →
+`unknown`. این مقدار port یا مقصد را افشا نمی‌کند و چون شاهد per exit+port است،
+یک exit می‌تواند برای یک port capable و برای port دیگر incapable باشد؛ نمایش
+تجمیعی در آن حالت `unknown` است. timeout/شکست مبهم هرگز `capable` نمی‌سازد و
+هیچ probe فعالی اجرا نمی‌شود.
 
 **ماتریس پوشش UDP (R43-11؛ ۲۰۲۶-۱۲-۰۵).** سه برچسب، با یک معنا در کل سند:
 `runtime-proven` یعنی همین ترکیب با datagram برگشتی در شاهد موجود اجرا شده؛
@@ -4103,7 +4157,8 @@ XHTTP در `internal/engine/udp_xhttp_test.go` (`TestUDPXHTTPTransportMatrix`) �
   ثبت‌اند.
 - انتخاب exit همان انتخاب pool/manual pin است؛ ranking جداگانهٔ UDP در pilot
   وجود ندارد و hysteria2 اجباری/ترجیحی نیست (فقط برای پوشش اضافه شده است).
-  exit ناتوان برای UDP فقط از مسیر UDP کنار گذاشته می‌شود و به exit دیگر
+  exit ناتوان برای UDP فقط از مسیر UDP کنار گذاشته می‌شود؛ **به‌جز** یک retry
+  opt-in پیش از ارسال با `udp_failover` (D69، بند ۱۱.۴) به exit دیگر
   failover نمی‌شود؛ در `on-fallback` همان flow direct و در `on-block` drop
   می‌شود؛ اگر direct رد کند drop.
 - XUDP/mux **فقط** در همین مسیر UDP و فقط با `on-block`/`on-fallback` مجاز است؛
@@ -4294,6 +4349,7 @@ association) در J-6
 | 18 | `on-fallback` D43: فقط flowهایی که تصمیم pool گرفته‌اند و pool/exit/pin/payload آن را نبرد، `Decision.Route=direct` + `udp_direct_fallback` + warning دارند؛ Class Other/هویت نامعلوم reasonهای `udp_ech_ip_only`/`udp_unapproved_direct` را نگه می‌دارد؛ هیچ fallback بی‌صدایی نیست؛ TCP fail-closed |
 | 19 | fallback/engine-down که direct آن را رد کند یا `FRAG != 0` → drop + شمارنده، بدون `ProofConfirmed`/Healthy، بدون تغییر health/ranking/cooldown TCP، بدون entry capability و بدون حلقهٔ retry؛ warning ادعای تحویل نمی‌کند؛ sweep D13 با reason تطبیق می‌دهد |
 | 20 | `on-fallback` engine-down: مسیر TUN به direct سوییچ می‌کند، `engine_down{since,until?,route,count}`/`udp_last` و warning `udp_direct_engine_down` **پس از restart** از lease/فایل status خوانده می‌شوند، و پس از بازگشت engine به proxied برمی‌گردد؛ `on-block` در همان قطعی drop می‌ماند (**«بدون switch» یعنی بدون switch به direct**؛ swap به `rl-block` انجام می‌شود و همان است که drop را قابل‌شمارش می‌کند: `engine_down{route=blocked,count≥1}`، `blocked_engine_down` و `tun_udp_blocked` دیده می‌شوند) و `off` همیشه direct است |
+| 21 | D69: `pool list` مقدار `udp_capability` سه‌حالتی را از شاهد passive می‌دهد (`capable` فقط با پاسخ datagram بدون شاهد منفی؛ `incapable` فقط با رد صریح/گپ غیرشرطی؛ mixed/expired/absent یا engine غایب → `unknown`) و هیچ port/مقصد/دامنه‌ای افشا نمی‌کند؛ `udp_failover` پیش‌فرض off است و toggle زنده flow را نمی‌بندد/PolicyVersion را عوض نمی‌کند؛ با `on` فقط یک retry پیش از ارسال برای `UDPFlowError.Capability=true` انجام می‌شود، exclude exit اول، همان PolicyVersion، بدون تغییر `Selector.Current`/pin/health/ranking، بدون retry برای timeout/ambiguous/payload/sidecar/بعد از Send/`migrateDirect`، بدون replay bytes، ثبت exit نهایی؛ all-fail → block/direct موجود؛ `failover_attempts`/`failover_success`/`failover_refused` و `udp_failover_used` بدون مقصد؛ D21 canary در pool/status/tray دیده نمی‌شود |
 
 **وضعیت پذیرش (۲۰۲۶-۱۱-۳۰):** R16-J-6 این جدول را روی درخت محصول `be630ef` + تست‌های همان واحد (بعداً `ca4b174`؛ تست/شاهد،
 بدون تغییر کد محصول) اجرا کرد؛ هر ۲۰ ردیف PASS (چند ردیف با محدودیت مستند) و
@@ -4304,6 +4360,8 @@ association) در J-6
 ردیف ۱۵ شاهد RSS ندارد (سقف bounded + بازگشت goroutine)؛ ردیف ۱۱ سطح tray
 ساختاری/source-inspected است؛ per-app/per-UID، DNS-through-pool و
 Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل batch J-6 pending است.
+**ردیف ۲۱ (D69) در R43-4 (۲۰۲۶-۱۲-۰۷) اضافه شد؛** شاهد آن تست‌های واحد/لوپ‌بک
+همین batch است (بدون probe فعال/exit واقعی) و یک اجرای کامل تازهٔ J-6 نیست.
 
 ### ۱۱.۱۰ خارج از دامنه و دروازه‌ها
 

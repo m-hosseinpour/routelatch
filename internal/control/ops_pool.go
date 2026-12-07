@@ -51,6 +51,7 @@ func (s *Service) listPool(ctx context.Context, limit, offset int) (PoolListData
 	for _, row := range rows[offset:end] {
 		row.DisplayName = SanitizeTerminal(row.DisplayName)
 		row.Reason = SanitizeTerminal(row.Reason)
+		row.UDPCapability = s.udpCapabilityDisplay(contract.ExitID(row.ID))
 		page = append(page, row)
 	}
 	return PoolListData{Records: page, Counts: p.Counts(), Truncated: end < total}, nil

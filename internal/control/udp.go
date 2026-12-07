@@ -178,6 +178,13 @@ func (s *Service) currentUDPMode() contract.UDPMode {
 	return effectiveUDPMode(s.Snapshot().Config.UDPMode)
 }
 
+// currentUDPFailover returns the live opt-in pre-send failover preference. It
+// is read on each admission, so a toggle applies without closing flows and
+// without any TUN/policy action (D69).
+func (s *Service) currentUDPFailover() bool {
+	return s.Snapshot().Config.UDPFailover
+}
+
 // udpModeMismatchWarning is the fixed status text for a failed rollback. It
 // names no destination or route and is cleared by the next successful switch.
 const udpModeMismatchWarning = "udp_mode rollback failed; the live UDP mode differs from the saved preference until the next successful set or restart"
@@ -209,6 +216,16 @@ func (s *Service) udpActiveWarnings() []contract.UDPWarning {
 	}
 	s.udpWarnMu.Unlock()
 	return out
+}
+
+// udpCapabilityDisplay returns the per-exit passive capability view. Without a
+// live engine there is no evidence, so it reports unknown instead of a
+// fabricated capable/incapable value (docs/contracts.md §11.2, D69).
+func (s *Service) udpCapabilityDisplay(exit contract.ExitID) contract.UDPCapability {
+	if s.engine == nil || s.stopped {
+		return contract.UDPCapabilityUnknown
+	}
+	return s.engine.UDPCapability(exit)
 }
 
 // udpCountersSnapshot returns the engine-owned counters for status. A missing

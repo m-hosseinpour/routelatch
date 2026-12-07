@@ -72,6 +72,13 @@ type UDPSelector interface {
 	SelectUDPExit(ctx context.Context, req contract.PoolDialRequest) (contract.ExitID, error)
 }
 
+// UDPFailoverSelector is the optional read-only selection path for the opt-in
+// pre-send failover (D69). A selector that does not implement it disables the
+// retry instead of falling back to the mutating selection path.
+type UDPFailoverSelector interface {
+	PreviewUDPExit(ctx context.Context, req contract.PoolDialRequest, exclude contract.ExitID) (contract.ExitID, error)
+}
+
 // UDPDirectDialer opens one direct, connected UDP socket. The production
 // implementation resolves locally (D15) and binds through the egress
 // controller so TUN mode stays outside the tunnel (§10.6).
@@ -1045,8 +1052,8 @@ func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool, bool) {
 }
 
 // admit decides the policy destination, opens exactly one route and registers
-// the flow. No route other than the selected one is ever attempted, and there
-// is no second-exit failover.
+// the flow. The only second-exit attempt is the opt-in pre-send failover on an
+// explicit capability refusal; after a datagram is sent there is no failover.
 func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIPOnly bool) bool {
 	if fl.ctx.Err() != nil {
 		// A mode switch, a sweep or Stop canceled the flow while it was being
@@ -1137,16 +1144,41 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 
 	switch dec.Route {
 	case contract.RoutePool:
-		selected, err := fl.f.opts.UDPSelector.SelectUDPExit(fl.ctx, contract.PoolDialRequest{
+		poolReq := contract.PoolDialRequest{
 			Destination: policyDst, RuleID: dec.RuleID, PolicyVersion: dec.PolicyVersion,
-		})
-		if err == nil {
+		}
+		selected, selErr := fl.f.opts.UDPSelector.SelectUDPExit(fl.ctx, poolReq)
+		err = selErr
+		if selErr == nil {
 			engineFlow, err = fl.f.opts.UDPEngine.OpenUDPFlow(fl.ctx, engineUDPFlowRequest{
 				Exit: selected, Target: contract.DialTarget{Destination: fl.head},
 				PolicyVersion: dec.PolicyVersion,
 			})
 			if err == nil {
 				exit, route = selected, udpRoutePool
+			} else if fl.f.udpFailoverEnabled() && udpCapabilityRefusal(err) {
+				// The first datagram has not been sent: admit opens the route
+				// before run() sends pending. Retry at most one other exit only
+				// for an explicit capability refusal (D69). The read-only
+				// preview never changes TCP selection, the pin or health, and a
+				// manual pin returns the same exit so no retry happens.
+				if retryExit, ok := fl.f.udpFailoverExit(fl.ctx, poolReq, selected); ok {
+					fl.f.count(contract.UDPCounterFailoverAttempts, 1)
+					fl.f.warn(contract.UDPWarningFailoverUsed)
+					retryFlow, retryErr := fl.f.opts.UDPEngine.OpenUDPFlow(fl.ctx, engineUDPFlowRequest{
+						Exit: retryExit, Target: contract.DialTarget{Destination: fl.head},
+						PolicyVersion: dec.PolicyVersion,
+					})
+					if retryErr == nil {
+						engineFlow, exit, route, err = retryFlow, retryExit, udpRoutePool, nil
+						fl.f.count(contract.UDPCounterFailoverSuccess, 1)
+					} else {
+						// The retry's refusal is the final pool failure; the
+						// caller's on-block/on-fallback policy decides next.
+						err = retryErr
+						fl.f.count(contract.UDPCounterFailoverRefused, 1)
+					}
+				}
 			}
 		}
 		if route != udpRoutePool {
@@ -1170,7 +1202,7 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 				fl.f.count(contract.UDPCounterPolicyFallbacks, 1)
 				fl.f.warn(contract.UDPWarningDirectFallback)
 			} else {
-				fl.f.countPoolRefusal(err, len(pending))
+				fl.f.countPoolRefusal(err, len(pending), false)
 				fl.f.warn(contract.UDPWarningBlocked)
 				return false
 			}
@@ -1303,7 +1335,7 @@ func (fl *udpFlow) sendWith(datagram []byte, counted bool) bool {
 			}
 			return fl.sendWith(datagram, already)
 		}
-		fl.f.countPoolRefusal(err, 1)
+		fl.f.countPoolRefusal(err, 1, true)
 		fl.f.warn(contract.UDPWarningBlocked)
 		return !poolFlowFatal(err)
 	case udpRouteDirect, udpRouteDirectShared:

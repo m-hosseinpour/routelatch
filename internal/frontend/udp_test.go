@@ -7,11 +7,13 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"routelatch/internal/contract"
 	"routelatch/internal/engine"
+	"routelatch/internal/pool"
 	"routelatch/internal/routing"
 )
 
@@ -561,8 +563,8 @@ func TestUDPOnBlockExplicitCapabilityRefusalDropsWithoutDirect(t *testing.T) {
 			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
 		}
 		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
-			// The real engine counts the first datagram of a typed refusal.
-			s.udpCounters.Add(contract.UDPCounterBlockedCapability, 1)
+			// A refused open has no datagram, so the engine adds no counter;
+			// the frontend counts the queued datagram once.
 			return nil, &engine.UDPFlowError{
 				Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "no udp"},
 				Counter: contract.UDPCounterBlockedCapability, Capability: true,
@@ -817,9 +819,8 @@ func TestUDPFailedOpenCountsEveryQueuedDatagram(t *testing.T) {
 			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1}, nil
 		}
 		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
-			// Mirror the production engine: one refused open counts one event,
-			// and the frontend adds the remaining queued datagrams.
-			s.udpCounters.Add(contract.UDPCounterBlockedCapability, 1)
+			// A refused open has no datagram; the frontend counts every
+			// queued datagram once.
 			return nil, &engine.UDPFlowError{
 				Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "no udp"},
 				Counter: contract.UDPCounterBlockedCapability,
@@ -1302,5 +1303,425 @@ func TestUDPBypassRuleGoesDirectInOnBlock(t *testing.T) {
 	}
 	if hasUDPWarning(s.warnings(), contract.UDPWarningDirectFallback) {
 		t.Fatalf("warnings = %v, want no direct-fallback warning", s.warnings())
+	}
+}
+
+// udpCapabilityError is the typed pre-send refusal the failover may retry.
+func udpCapabilityError() error {
+	return &engine.UDPFlowError{
+		Failure:    &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "no udp"},
+		Counter:    contract.UDPCounterBlockedCapability,
+		Capability: true,
+	}
+}
+
+func TestUDPFailoverRetriesOneOtherExitBeforeSend(t *testing.T) {
+	echo := startUDPEcho(t)
+	var carriedMu sync.Mutex
+	var carried *echoUDPFlow
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpFailover = true
+		s.udpSelector.exit = "x-first"
+		s.udpSelector.previewExit = "x-second"
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(req engineUDPFlowRequest) (engineUDPFlow, error) {
+			if req.Exit == "x-first" {
+				// A refused open has no datagram, so the engine counts
+				// nothing; the successful retry carries the datagram.
+				return nil, udpCapabilityError()
+			}
+			fl, err := newEchoUDPFlow(echo.LocalAddr().(*net.UDPAddr))
+			if err != nil {
+				return nil, err
+			}
+			carriedMu.Lock()
+			carried = fl
+			carriedMu.Unlock()
+			return fl, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	canary := "rl-udp-failover-canary.invalid"
+	sendUDPDatagram(t, client, relay, mustDestination(t, canary+":443"), []byte("one"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "one" {
+		t.Fatalf("failover reply = %q", got)
+	}
+	waitFor(t, time.Second, func() bool { return s.udpEngine.count() == 2 }, "failover retry")
+	reqs := s.udpEngine.requests()
+	if reqs[0].Exit != "x-first" || reqs[1].Exit != "x-second" {
+		t.Fatalf("failover exits = %q then %q, want x-first then x-second", reqs[0].Exit, reqs[1].Exit)
+	}
+	if excluded := s.udpSelector.previewExcluded(); len(excluded) != 1 || excluded[0] != "x-first" {
+		t.Fatalf("failover excludes = %v, want [x-first]", excluded)
+	}
+	carriedMu.Lock()
+	finalFlow := carried
+	carriedMu.Unlock()
+	if finalFlow == nil || finalFlow.sent() != 1 {
+		t.Fatalf("final exit carried %v datagrams, want exactly 1", finalFlow)
+	}
+	if h := s.registry.firstHandle(); h == nil || h.info().Exit != "x-second" {
+		t.Fatalf("registered exit = %+v, want x-second", h)
+	}
+	if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 1 ||
+		s.udpCounters.get(contract.UDPCounterFailoverSuccess) != 1 ||
+		s.udpCounters.get(contract.UDPCounterFailoverRefused) != 0 {
+		t.Fatalf("failover counters = attempts %d, success %d, refused %d",
+			s.udpCounters.get(contract.UDPCounterFailoverAttempts),
+			s.udpCounters.get(contract.UDPCounterFailoverSuccess),
+			s.udpCounters.get(contract.UDPCounterFailoverRefused))
+	}
+	if !hasUDPWarning(s.warnings(), contract.UDPWarningFailoverUsed) {
+		t.Fatalf("warnings = %v, want udp_failover_used", s.warnings())
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != 0 {
+		t.Fatalf("blocked_capability = %d after a successful retry, want 0", got)
+	}
+	for _, w := range s.warnings() {
+		if strings.Contains(string(w), canary) {
+			t.Fatalf("warning leaked the destination: %q", w)
+		}
+	}
+	if extra, ok := readUDPReplyWithin(t, client, 250*time.Millisecond); ok {
+		t.Fatalf("failover replayed a datagram: %q", extra)
+	}
+}
+
+// splitFailoverEngine delegates the first exit to a real engine (which returns
+// an engine-generated capability refusal) and carries the retry on a loopback
+// echo flow, so the real pool preview path can be exercised without a network
+// exit.
+type splitFailoverEngine struct {
+	real *engine.Engine
+	echo *net.UDPAddr
+}
+
+func (s splitFailoverEngine) OpenUDPFlow(ctx context.Context, req engineUDPFlowRequest) (engineUDPFlow, error) {
+	if req.Exit == "x-first" {
+		return s.real.OpenUDPFlow(ctx, req)
+	}
+	return newEchoUDPFlow(s.echo)
+}
+
+// TestUDPFailoverUsesRealPoolPreviewAndEngineRefusal runs the failover through
+// the real pool.Dialer exclude/preview path and a real engine open refusal,
+// rather than a hand-built selector and UDPFlowError.
+func TestUDPFailoverUsesRealPoolPreviewAndEngineRefusal(t *testing.T) {
+	echo := startUDPEcho(t)
+	uuid := "11111111-1111-4111-8111-111111111111"
+	engineRecord := contract.Record{
+		ID: "x-first", DedupeKey: "sha256:x-first", Protocol: contract.ProtocolVLESS,
+		Server: "127.0.0.1", Port: 1, Credentials: contract.Credentials{UserID: uuid},
+		Transport: contract.TransportTLS, Security: contract.SecurityTLS,
+		Flow: "xtls-rprx-vision", Status: contract.RecordUnknown,
+	}
+	eng, err := engine.Start(engine.Options{
+		Exits: []contract.Record{engineRecord}, PolicyVersion: 1, LogLevel: "none",
+	})
+	if err != nil {
+		t.Fatalf("start engine: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := eng.Stop(ctx); err != nil {
+			t.Errorf("stop engine: %v", err)
+		}
+	})
+	second := engineRecord
+	second.ID = "x-second"
+	second.DedupeKey = "sha256:x-second"
+	second.Order = 1
+	state := contract.State{
+		Mode: contract.ModeTargeted, PolicyVersion: 1,
+		Records: []contract.Record{engineRecord, second},
+	}
+	dialer := pool.NewDialer(func() (contract.Snapshot, bool) {
+		return contract.Snapshot{State: state}, true
+	}, nil, nil)
+
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpFailover = true
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+	})
+	s.f.opts.UDPSelector = dialer
+	s.f.opts.UDPEngine = splitFailoverEngine{real: eng, echo: echo.LocalAddr().(*net.UDPAddr)}
+
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.77:443"), []byte("one"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "one" {
+		t.Fatalf("real-path failover reply = %q", got)
+	}
+	if h := s.registry.firstHandle(); h == nil || h.info().Exit != "x-second" {
+		t.Fatalf("registered exit = %+v, want x-second", h)
+	}
+	// The preview excluded the first exit without changing the shared current
+	// selection, and the successful retry blocked no datagram.
+	if got := dialer.Current(); got != "x-first" {
+		t.Fatalf("preview changed the shared current exit to %q", got)
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != 0 {
+		t.Fatalf("blocked_capability = %d after a successful retry, want 0", got)
+	}
+}
+
+func TestUDPFailoverDoesNotRetryNonCapabilityFailures(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"timeout", &engine.UDPFlowError{Failure: &contract.Failure{
+			Kind: contract.Timeout, Path: contract.PathPool, Message: "timeout",
+		}}},
+		{"ambiguous", &engine.UDPFlowError{Failure: &contract.Failure{
+			Kind: contract.DestinationUnconfirmed, Path: contract.PathPool, Message: "ambiguous",
+		}}},
+		{"payload", &engine.UDPFlowError{
+			Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "payload"},
+			Counter: contract.UDPCounterBlockedPayload,
+		}},
+		{"sidecar", &engine.UDPFlowError{
+			Failure: &contract.Failure{Kind: contract.Unsupported, Path: contract.PathPool, Message: "sidecar"},
+			Counter: contract.UDPCounterBlockedCapability,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			echo := startUDPEcho(t)
+			s := newStack(t, func(s *testStack) {
+				s.udpMode = contract.UDPModeOnFallback
+				s.udpFailover = true
+				s.udpDirect.server = echo
+				s.udpSelector.exit = "x-first"
+				s.udpSelector.previewExit = "x-second"
+				s.router.fn = func(contract.Destination) (contract.Decision, error) {
+					return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+				}
+				s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) { return nil, tc.err }
+			})
+			client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+			sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.71:443"), []byte("x"))
+			if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "x" {
+				t.Fatalf("direct fallback reply = %q", got)
+			}
+			if s.udpEngine.count() != 1 || s.udpSelector.previewCalls() != 0 {
+				t.Fatalf("non-capability failure retried: opens=%d previews=%d", s.udpEngine.count(), s.udpSelector.previewCalls())
+			}
+			if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 0 {
+				t.Fatalf("failover_attempts = %d, want 0", s.udpCounters.get(contract.UDPCounterFailoverAttempts))
+			}
+		})
+	}
+}
+
+// TestUDPFailoverOffOrUnwiredDoesNotPreview pins the opt-in gate: the default
+// off value and a nil UDPFailover wiring both keep an explicit capability
+// refusal non-retryable, so a wiring defect cannot enable a preview or retry.
+func TestUDPFailoverOffOrUnwiredDoesNotPreview(t *testing.T) {
+	cases := []struct {
+		name   string
+		unwire bool
+	}{
+		{name: "off"},
+		{name: "nil-wiring", unwire: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStack(t, func(s *testStack) {
+				s.udpMode = contract.UDPModeOnBlock
+				s.udpFailover = false
+				s.udpSelector.exit = "x-first"
+				s.udpSelector.previewExit = "x-second"
+				s.router.fn = func(contract.Destination) (contract.Decision, error) {
+					return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+				}
+				s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+					return nil, udpCapabilityError()
+				}
+			})
+			if tc.unwire {
+				s.f.opts.UDPFailover = nil
+			}
+			client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+			sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.76:443"), []byte("x"))
+			waitFor(t, time.Second, func() bool {
+				return s.udpCounters.get(contract.UDPCounterBlockedCapability) == 1
+			}, "explicit capability refusal")
+			if s.udpEngine.count() != 1 || s.udpSelector.previewCalls() != 0 {
+				t.Fatalf("off/unwired failover retried: opens=%d previews=%d", s.udpEngine.count(), s.udpSelector.previewCalls())
+			}
+			if got := s.udpCounters.get(contract.UDPCounterFailoverAttempts); got != 0 {
+				t.Fatalf("failover_attempts = %d, want 0", got)
+			}
+			if hasUDPWarning(s.warnings(), contract.UDPWarningFailoverUsed) {
+				t.Fatalf("warnings = %v, want no failover warning", s.warnings())
+			}
+		})
+	}
+}
+
+func TestUDPFailoverDoesNotRetryAfterSend(t *testing.T) {
+	echo := startUDPEcho(t)
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnFallback
+		s.udpFailover = true
+		s.udpDirect.server = echo
+		s.udpSelector.exit = "x-first"
+		s.udpSelector.previewExit = "x-second"
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			fl := newTestUDPFlow(0)
+			fl.sendErr = udpCapabilityError()
+			return fl, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.72:443"), []byte("x"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "x" {
+		t.Fatalf("direct fallback reply = %q", got)
+	}
+	if s.udpEngine.count() != 1 || s.udpSelector.previewCalls() != 0 {
+		t.Fatalf("send-time refusal retried: opens=%d previews=%d", s.udpEngine.count(), s.udpSelector.previewCalls())
+	}
+	if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 0 {
+		t.Fatalf("failover_attempts = %d, want 0", s.udpCounters.get(contract.UDPCounterFailoverAttempts))
+	}
+}
+
+func TestUDPFailoverManualPinDoesNotFailOver(t *testing.T) {
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpFailover = true
+		// A manual pin ignores the exclude list, so preview returns the pin.
+		s.udpSelector.exit = "x-pin"
+		s.udpSelector.previewExit = "x-pin"
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			return nil, udpCapabilityError()
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.73:443"), []byte("x"))
+	waitFor(t, time.Second, func() bool {
+		return s.udpCounters.get(contract.UDPCounterBlockedCapability) == 1
+	}, "pinned capability refusal")
+	if s.udpEngine.count() != 1 {
+		t.Fatalf("manual pin was retried: opens=%d", s.udpEngine.count())
+	}
+	if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 0 {
+		t.Fatalf("manual pin used failover: attempts=%d", s.udpCounters.get(contract.UDPCounterFailoverAttempts))
+	}
+	reqs := s.udpEngine.requests()
+	if reqs[0].Exit != "x-pin" {
+		t.Fatalf("pinned exit = %q, want x-pin", reqs[0].Exit)
+	}
+}
+
+func TestUDPFailoverRetryFailureKeepsExistingPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode contract.UDPMode
+	}{
+		{"on-block", contract.UDPModeOnBlock},
+		{"on-fallback", contract.UDPModeOnFallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			echo := startUDPEcho(t)
+			s := newStack(t, func(s *testStack) {
+				s.udpMode = tc.mode
+				s.udpFailover = true
+				s.udpDirect.server = echo
+				s.udpSelector.exit = "x-first"
+				s.udpSelector.previewExit = "x-second"
+				s.router.fn = func(contract.Destination) (contract.Decision, error) {
+					return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+				}
+				s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+					return nil, udpCapabilityError()
+				}
+			})
+			client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+			sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.74:443"), []byte("x"))
+			if tc.mode == contract.UDPModeOnFallback {
+				if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "x" {
+					t.Fatalf("all-fail fallback reply = %q", got)
+				}
+			} else {
+				waitFor(t, time.Second, func() bool {
+					return s.udpCounters.get(contract.UDPCounterBlockedCapability) == 1
+				}, "all-fail block")
+			}
+			waitFor(t, time.Second, func() bool { return s.udpEngine.count() == 2 }, "one retry")
+			if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 1 ||
+				s.udpCounters.get(contract.UDPCounterFailoverSuccess) != 0 ||
+				s.udpCounters.get(contract.UDPCounterFailoverRefused) != 1 {
+				t.Fatalf("all-fail counters = attempts %d, success %d, refused %d",
+					s.udpCounters.get(contract.UDPCounterFailoverAttempts),
+					s.udpCounters.get(contract.UDPCounterFailoverSuccess),
+					s.udpCounters.get(contract.UDPCounterFailoverRefused))
+			}
+			// One datagram was blocked once in on-block. In on-fallback the
+			// direct attempt carried it, so no blocked datagram is counted.
+			wantBlocked := uint64(1)
+			if tc.mode == contract.UDPModeOnFallback {
+				wantBlocked = 0
+			}
+			if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != wantBlocked {
+				t.Fatalf("blocked_capability = %d, want %d for one all-fail datagram", got, wantBlocked)
+			}
+			if tc.mode == contract.UDPModeOnBlock {
+				if s.udpDirect.count() != 0 {
+					t.Fatalf("on-block all-fail went direct %d time(s)", s.udpDirect.count())
+				}
+			} else if s.udpDirect.count() != 1 {
+				t.Fatalf("on-fallback all-fail direct = %d, want 1", s.udpDirect.count())
+			}
+		})
+	}
+}
+
+func TestUDPFailoverStalePreviewCancelsRetry(t *testing.T) {
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpFailover = true
+		s.udpSelector.exit = "x-first"
+		s.udpSelector.previewExit = "x-second"
+		s.udpSelector.previewErr = &contract.Failure{
+			Kind: contract.Canceled, Path: contract.PathLocal, Message: "policy changed",
+		}
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(engineUDPFlowRequest) (engineUDPFlow, error) {
+			return nil, udpCapabilityError()
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.75:443"), []byte("x"))
+	waitFor(t, time.Second, func() bool { return s.udpEngine.count() == 1 }, "first refusal")
+	waitFor(t, time.Second, func() bool { return s.udpSelector.previewCalls() == 1 }, "stale preview")
+	if s.udpEngine.count() != 1 || s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 0 {
+		t.Fatalf("stale preview retried: opens=%d attempts=%d", s.udpEngine.count(), s.udpCounters.get(contract.UDPCounterFailoverAttempts))
+	}
+	if got := s.udpCounters.get(contract.UDPCounterBlockedCapability); got != 1 {
+		t.Fatalf("blocked_capability = %d, want 1 for the one dropped datagram", got)
 	}
 }
