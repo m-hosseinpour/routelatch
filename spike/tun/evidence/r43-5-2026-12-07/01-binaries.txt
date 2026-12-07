@@ -1,0 +1,9 @@
+d2353cf1967b02b3dcadc80a4cbca41a26dc28e8fe9e45e10a4ff00e4a6a06e9  routelatch
+1264361b5f8868c8768f7555d3e77e20118bf503c41ac08bb290a0d99056aa3a  sing-box
+85c6776d5036c27429798288a736d6e8cc396454dc5cec9cf9eb7b6ef749735b  vision-server
+git_head=2730a5c53a317cb2fad27ec3869d51d5e510f171
+go=go version go1.27.4 linux/amd64
+overlay_json=995d94687cd6ede36e503602ddb498b60cf0741b71a0c8a57e0460a3eef5ee3f
+overlay_mod=23e754a075460b4763d547ead0380e75b39dba2a460f8a081e7f7cb1f7ad679f
+singbox=sing-box version 1.14.4  Environment: go1.26.10 linux/amd64 
+product=RouteLatch dev (unstamped build) commit: unknown build date: unknown 

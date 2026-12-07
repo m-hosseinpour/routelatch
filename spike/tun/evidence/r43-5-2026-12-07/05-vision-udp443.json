@@ -1,0 +1,138 @@
+{
+  "destination_echo": {
+    "datagrams": 1,
+    "lengths": [
+      1452
+    ]
+  },
+  "note": "Product SOCKS5 UDP to destination UDP/443 -> VLESS xtls-rprx-vision-udp443 over TCP/443 -> local Xray Vision server -> UDP/443 echo; loopback only.",
+  "pool": [
+    {
+      "display_name": "r43-5-vision-udp443",
+      "port": 443,
+      "protocol": "vless",
+      "status": "unknown",
+      "udp_capability": "capable"
+    },
+    {
+      "display_name": "r43-5-vision-plain",
+      "port": 443,
+      "protocol": "vless",
+      "status": "unknown",
+      "udp_capability": "unknown"
+    }
+  ],
+  "probe": {
+    "byte_identical": true,
+    "ok": true,
+    "received": 1452,
+    "rtt_ms": 4.07,
+    "sent": 1452,
+    "stage": "echo"
+  },
+  "product": {
+    "mode": "all-proxy",
+    "pool": {
+      "active_exit": "x-6414146376348579",
+      "alert": {
+        "active": false,
+        "retrying": false
+      },
+      "cooling": 0,
+      "healthy": 0,
+      "total": 2,
+      "usable": 2
+    },
+    "selected_exit": "x-6414146376348579",
+    "udp_counters": {
+      "blocked_capability": 0,
+      "blocked_direct_rejected": 0,
+      "blocked_engine_down": 0,
+      "blocked_frag": 0,
+      "blocked_payload": 0,
+      "blocked_pool": 0,
+      "dropped_caps": 0,
+      "failover_attempts": 0,
+      "failover_refused": 0,
+      "failover_success": 0,
+      "flushed_flows": 0,
+      "policy_fallbacks": 0
+    },
+    "udp_mode": "on-block"
+  },
+  "scenario": "vision-udp443-tcp443",
+  "tcp443_udp443_observer": {
+    "family": {
+      "ipv4": {
+        "tcp": {
+          "client_to_server": 22,
+          "packets": 36,
+          "payload_bytes": 7508,
+          "payload_lengths": [],
+          "payload_max": 1981,
+          "payload_packets": 10,
+          "server_to_client": 14,
+          "syn_packets": 2
+        },
+        "udp": {
+          "client_to_server": 2,
+          "packets": 4,
+          "payload_bytes": 2904,
+          "payload_max": 1452,
+          "server_to_client": 2
+        }
+      },
+      "ipv6": {
+        "tcp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_lengths": [],
+          "payload_max": 0,
+          "payload_packets": 0,
+          "server_to_client": 0,
+          "syn_packets": 0
+        },
+        "udp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_max": 0,
+          "server_to_client": 0
+        }
+      }
+    },
+    "filter": "port_443",
+    "observer": "af_packet_lo",
+    "quic_initial_packets": 0,
+    "quic_long_header_packets": 0,
+    "quic_versions": [],
+    "tcp": {
+      "client_to_server": 22,
+      "packets": 36,
+      "payload_bytes": 7508,
+      "payload_lengths": [
+        1981,
+        1981,
+        64,
+        64,
+        1208,
+        1208,
+        477,
+        477
+      ],
+      "payload_max": 1981,
+      "payload_packets": 10,
+      "server_to_client": 14,
+      "syn_packets": 2
+    },
+    "udp": {
+      "client_to_server": 2,
+      "packets": 4,
+      "payload_bytes": 2904,
+      "payload_max": 1452,
+      "server_to_client": 2
+    },
+    "window_seconds": 4.0
+  }
+}

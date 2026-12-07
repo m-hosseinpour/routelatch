@@ -29,7 +29,11 @@ VMess (`raw+tls`) exit; the other eight sampled exits (Trojan/VLESS
 STUN/NTP reply, and their QUIC attempts timed out except the Vision exit's
 UDP/443 refusal by the documented gap. Real-exit UDP is therefore proven only
 for those exact cases over the SOCKS5 UDP path; the TUN path, Trojan, VLESS,
-SS2022, hysteria2, SOCKS5 exits and IPv6 remain unproven.
+SS2022, deployed hysteria2 exits, SOCKS5 exits and IPv6 remain unproven.
+R43-5 (2026-12-07) then carried a 1452-byte UDP echo through the real product
+and sidecar to a local hysteria2 server bound to UDP/443 on IPv4 and IPv6, and
+through the local Vision `-udp443` path to a UDP/443 destination; those are
+isolated loopback results, not a deployed provider or a real exit.
 ECH or incomplete QUIC Initials are IP/CIDR-only. R43-3 removed only the UDP
 static gap for flow-empty VLESS/Trojan XHTTP (H2 TLS, REALITY/H2 and H3/QUIC;
 loopback proven, real exits unproven); a VLESS Vision flow over XHTTP stays a
@@ -357,13 +361,13 @@ UDP/443 attempt was refused by the documented gap), so only those cells are
 | VLESS (flow-empty) | `XHTTP` (H2 TLS: packet-up/stream-up/stream-one; REALITY/H2: stream-one/stream-up; H3/QUIC: all three) | runtime-proven | unproven |
 | VLESS Vision | `XHTTP` (any Vision flow) | unproven (static UDP gap) | unproven |
 | VLESS Vision | `xtls-rprx-vision-udp443` over TLS | runtime-proven | unproven |
-| VLESS Vision | actual privileged UDP/443 port | source-inferred | unproven |
+| VLESS Vision | actual privileged UDP/443 port | runtime-proven (isolated loopback, R43-5) | unproven |
 | VLESS Vision (no flow) | `tls`/443 | unproven | unproven |
 | Trojan | `raw`, `tls`, `ws`, `gRPC` (each alone, IPv4/IPv6) | runtime-proven | unproven |
 | Trojan | `ws+TLS` / `gRPC+TLS` combinations | unproven | unproven |
 | Trojan | `XHTTP` (H2 TLS: packet-up/stream-up/stream-one; REALITY/H2: stream-one/stream-up; H3/QUIC: all three) | runtime-proven | unproven |
-| hysteria2 | sidecar `mixed` inbound to direct loopback (SOCKS5 UDP) | runtime-proven | unproven |
-| hysteria2 | QUIC server (local loopback; deployed real) | runtime-proven | unproven |
+| hysteria2 | sidecar `mixed` inbound to direct loopback (SOCKS5 UDP) | runtime-proven (R43-5: product → sidecar → local server on UDP/443) | unproven |
+| hysteria2 | QUIC server (local loopback; deployed real) | runtime-proven (R43-5: privileged UDP/443, IPv4/IPv6, 1452 B) | unproven |
 | SOCKS5 exit | UDP ASSOCIATE loopback relay (IPv4/IPv6/domain) | runtime-proven | unproven |
 | Shadowsocks (AEAD) | separate per-packet UDP socket (`aes-128-gcm`, `aes-256-gcm`, `chacha20-poly1305`, `xchacha20-poly1305`) | runtime-proven | runtime-proven (one exit, `raw`/none, `aes-256-gcm`: STUN, NTP and QUIC H3; other methods/exits unproven) |
 | Shadowsocks (SS2022) | separate per-packet UDP socket | source-inferred | unproven |
@@ -371,9 +375,11 @@ UDP/443 attempt was refused by the documented gap), so only those cells are
 | VMess | plain UDP command (destination port 53 or 443) | source-inferred | unproven (443 attempted via E10's QUIC and timed out; 53 not sampled) |
 | HTTP CONNECT | — (no UDP) | — | — |
 
-Vision `xtls-rprx-vision-udp443` is runtime-proven only as flow acceptance/XUDP
-over TLS to a non-443 loopback destination; the UDP/443 destination permission
-itself was not exercised, and the privileged port remains `source-inferred`.
+Vision `xtls-rprx-vision-udp443` is runtime-proven for flow acceptance/XUDP
+over TLS; R43-5 exercised an actual privileged UDP/443 destination and bind on
+loopback (TCP/443 Vision server plus a UDP/443 echo) with a 1452-byte datagram.
+The real-exit status remains `unproven`, and a Vision record without the flow
+was not exercised in R43-5.
 
 XHTTP is runtime-proven for flow-empty VLESS and Trojan records on IPv4/IPv6 over H2 TLS
 (packet-up, stream-up and stream-one), REALITY over H2 (stream-one/stream-up),
@@ -1243,8 +1249,9 @@ other software.
   and a QUIC H3 handshake through one Shadowsocks AEAD exit and NTP through one
   VMess exit over the SOCKS5 UDP path; those are the only real-exit UDP claims,
   and the TUN path, Trojan, VLESS, SS2022,
-  SOCKS5 exits, IPv6 and a real hysteria2/QUIC server remain unproven.
-  A privileged UDP/443 bind is source-inferred; XHTTP is loopback-proven for
+  SOCKS5 exits, IPv6 and a deployed hysteria2/QUIC provider remain unproven.
+  A privileged UDP/443 bind is loopback runtime-proven in R43-5; a real exit is
+  unproven. XHTTP is loopback-proven for
   flow-empty VLESS/Trojan over H2 TLS/REALITY/H3 (R43-3), a Vision flow over
   XHTTP stays a UDP capability gap, and real-exit XHTTP is unproven. H3 requires
   ALPN exactly `["h3"]` — a core/config rule, not product validation — so a
@@ -1425,9 +1432,10 @@ Three different kinds of gap are kept separate:
   `463342326`, v1.7.0 id `463567620`, v1.8.0 id `463882232`).
   R16-H accepted A17 with the environmental limits listed above; DNS-through-
   pool remains later design work (D30/R16-I-1). The UDP pilot still lacks real
-  public-exit evidence (J-5: 0/10) and a real hysteria2/QUIC or privileged
-  UDP/443 run; real-exit XHTTP, ECH-only identity and per-app routing remain
-  limits (XHTTP loopback is proven in R43-3). The
+  public-exit evidence (J-5: 0/10) and a deployed hysteria2/QUIC run; the
+  isolated loopback hysteria2/QUIC and privileged UDP/443 run is R43-5.
+  Real-exit XHTTP, ECH-only identity and per-app routing remain limits (XHTTP
+  loopback is proven in R43-3). The
   UDP pilot and its control surface are both in the published v1.8.0 artifacts.
 - **Implemented but not yet exercised:** long hysteria2 sessions.
 - **Deferred by user decision (2026-11-21), or not yet proven by us:**

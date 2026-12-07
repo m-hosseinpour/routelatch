@@ -579,8 +579,10 @@ source-inferred است (مقصد ممتاز bind نشد). در frontend، هر f
 pool یک reader مستقل دارد که پاسخ engine را به کلاینت SOCKS برمی‌گرداند؛
 نبودن این reader یک رگرسیون از `6c03aad` (v1.13.1) بود و تا v1.21.2 وجود داشت که در
 R43-2 با تست pool-reply و acceptance SS/VMess بسته شد. Vision
-`-udp443` روی TLS عبور کرده، ولی bind واقعی پورت 443 برای کاربر غیرroot ممکن
-نبود؛ خود UDP/443 فقط config/source-inferred است. XHTTP در R43-3 (۲۰۲۶-۱۲-۰۷)
+`-udp443` روی TLS عبور کرده و R43-5 (۲۰۲۶-۱۲-۰۷) در محیط ایزولهٔ `unshare -rn`
+(uid 0، `CAP_NET_BIND_SERVICE`) سرور Vision را روی TCP/443 و echo مقصد را روی
+UDP/443 با bind ممتاز اجرا کرد و datagram ۱۴۵۲ عبور کرد؛ این شاهد ایزوله/loopback
+است و UDP/443 روی exit/provider واقعی همچنان unproven است. XHTTP در R43-3 (۲۰۲۶-۱۲-۰۷)
 برای رکوردهای flow-empty VLESS/Trojan روی H2/TLS، REALITY/H2 و H3/QUIC در همان
 pilot باز و روی loopback اثبات شد؛ flow Vision روی XHTTP برای UDP gap ثابت
 می‌ماند (هیچ سلولی اجرا نشد)، VMess XHTTP، mux عمومی و h3 عمومی بیرون‌اند و

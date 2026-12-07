@@ -1,0 +1,71 @@
+{
+  "note": "AF_PACKET observation of loopback UDP/443 started before the sidecar: QUIC long-header/Initial counts and versions by family, aggregate only.",
+  "scenario": "hysteria2-quic-handshake",
+  "udp443_observer": {
+    "family": {
+      "ipv4": {
+        "tcp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_lengths": [],
+          "payload_max": 0,
+          "payload_packets": 0,
+          "server_to_client": 0,
+          "syn_packets": 0
+        },
+        "udp": {
+          "client_to_server": 24,
+          "packets": 44,
+          "payload_bytes": 14652,
+          "payload_max": 1250,
+          "server_to_client": 20
+        }
+      },
+      "ipv6": {
+        "tcp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_lengths": [],
+          "payload_max": 0,
+          "payload_packets": 0,
+          "server_to_client": 0,
+          "syn_packets": 0
+        },
+        "udp": {
+          "client_to_server": 40,
+          "packets": 74,
+          "payload_bytes": 23486,
+          "payload_max": 1438,
+          "server_to_client": 34
+        }
+      }
+    },
+    "filter": "port_443",
+    "observer": "af_packet_lo",
+    "quic_initial_packets": 14,
+    "quic_long_header_packets": 22,
+    "quic_versions": [
+      "00000001"
+    ],
+    "tcp": {
+      "client_to_server": 0,
+      "packets": 0,
+      "payload_bytes": 0,
+      "payload_lengths": [],
+      "payload_max": 0,
+      "payload_packets": 0,
+      "server_to_client": 0,
+      "syn_packets": 0
+    },
+    "udp": {
+      "client_to_server": 64,
+      "packets": 118,
+      "payload_bytes": 38138,
+      "payload_max": 1438,
+      "server_to_client": 54
+    },
+    "window_seconds": 15.0
+  }
+}

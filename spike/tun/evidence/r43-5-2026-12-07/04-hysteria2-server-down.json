@@ -1,0 +1,17 @@
+{
+  "destination_echo": {
+    "datagrams": 1,
+    "lengths": [
+      1452
+    ]
+  },
+  "note": "Same pinned hysteria2 exit after its UDP/443 server was stopped; no direct fallback echo is expected.",
+  "probe": {
+    "ok": false,
+    "received": 0,
+    "sent": 1452,
+    "stage": "recv_timeout"
+  },
+  "probe_label_note": "Recorded with the probe before it distinguished control/associate failures; the recv_timeout label alone does not prove the control exchange succeeded. The authoritative no-fallback evidence is destination_echo: exactly one earlier 1452-byte datagram and no new datagram after the server stopped.",
+  "scenario": "hysteria2-v4-server-down"
+}

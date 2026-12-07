@@ -1,0 +1,5 @@
+UDP/443 sockets after hysteria2 server start (inside netns):
+UNCONN 0      0           loopback-v4:443       0.0.0.0:*    users:(("sing-box",pid=399622,fd=8))
+UNCONN 0      0               loopback-v6:443          [::]:*    users:(("sing-box",pid=399623,fd=8))
+TCP/443 socket after Vision fixture start (inside netns):
+LISTEN 0      4096       loopback-v4:443       0.0.0.0:*    users:(("vision-server",pid=400296,fd=3))

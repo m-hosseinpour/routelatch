@@ -1,0 +1,8 @@
+workdir removed: yes
+host processes matching workdir: 0
+host listeners on 443/8317/8318 (TCP+UDP):
+none
+named network namespaces in ip netns list: 0
+limit: anonymous unshare -rn namespaces are not enumerable via ip netns;
+host-wide listener/route/TUN changes are covered by the 09/11 snapshot diff,
+not by this port-limited cleanup sweep.

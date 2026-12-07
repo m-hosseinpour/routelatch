@@ -1,0 +1,131 @@
+{
+  "destination_echo": {
+    "datagrams": 1,
+    "lengths": [
+      1452
+    ]
+  },
+  "note": "Product SOCKS5 UDP -> sidecar mixed inbound -> hysteria2/QUIC -> local hysteria2 server on UDP/443 -> TEST-NET v6 echo.",
+  "pool": [
+    {
+      "display_name": "r43-5-hy-v4",
+      "port": 443,
+      "protocol": "hysteria2",
+      "status": "unknown",
+      "udp_capability": "capable"
+    },
+    {
+      "display_name": "r43-5-hy-v6",
+      "port": 443,
+      "protocol": "hysteria2",
+      "status": "unknown",
+      "udp_capability": "capable"
+    }
+  ],
+  "probe": {
+    "byte_identical": true,
+    "ok": true,
+    "received": 1452,
+    "rtt_ms": 4.83,
+    "sent": 1452,
+    "stage": "echo"
+  },
+  "product": {
+    "mode": "all-proxy",
+    "pool": {
+      "active_exit": "x-a463fd564ab9c892",
+      "alert": {
+        "active": false,
+        "retrying": false
+      },
+      "cooling": 0,
+      "healthy": 0,
+      "total": 2,
+      "usable": 2
+    },
+    "selected_exit": "x-a463fd564ab9c892",
+    "udp_counters": {
+      "blocked_capability": 0,
+      "blocked_direct_rejected": 0,
+      "blocked_engine_down": 0,
+      "blocked_frag": 0,
+      "blocked_payload": 0,
+      "blocked_pool": 0,
+      "dropped_caps": 0,
+      "failover_attempts": 0,
+      "failover_refused": 0,
+      "failover_success": 0,
+      "flushed_flows": 0,
+      "policy_fallbacks": 0
+    },
+    "udp_mode": "on-block"
+  },
+  "scenario": "hysteria2-ipv6",
+  "tcp443_udp443_observer": {
+    "family": {
+      "ipv4": {
+        "tcp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_lengths": [],
+          "payload_max": 0,
+          "payload_packets": 0,
+          "server_to_client": 0,
+          "syn_packets": 0
+        },
+        "udp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_max": 0,
+          "server_to_client": 0
+        }
+      },
+      "ipv6": {
+        "tcp": {
+          "client_to_server": 0,
+          "packets": 0,
+          "payload_bytes": 0,
+          "payload_lengths": [],
+          "payload_max": 0,
+          "payload_packets": 0,
+          "server_to_client": 0,
+          "syn_packets": 0
+        },
+        "udp": {
+          "client_to_server": 40,
+          "packets": 74,
+          "payload_bytes": 23486,
+          "payload_max": 1438,
+          "server_to_client": 34
+        }
+      }
+    },
+    "filter": "port_443",
+    "observer": "af_packet_lo",
+    "quic_initial_packets": 6,
+    "quic_long_header_packets": 10,
+    "quic_versions": [
+      "00000001"
+    ],
+    "tcp": {
+      "client_to_server": 0,
+      "packets": 0,
+      "payload_bytes": 0,
+      "payload_lengths": [],
+      "payload_max": 0,
+      "payload_packets": 0,
+      "server_to_client": 0,
+      "syn_packets": 0
+    },
+    "udp": {
+      "client_to_server": 40,
+      "packets": 74,
+      "payload_bytes": 23486,
+      "payload_max": 1438,
+      "server_to_client": 34
+    },
+    "window_seconds": 3.0
+  }
+}

@@ -1,0 +1,7 @@
+UDP listener sweep in the namespace (ss -lunp, ports 443/8317/8318; TCP not swept):
+none
+Processes matching the work directory in the namespace:
+none
+Limit: anonymous unshare -rn namespaces are not listed by ip netns;
+this file records only the UDP listener/process sweep above, not a
+namespace-existence proof.

@@ -1,0 +1,6 @@
+namespace: unshare -rn (user+network), netns uid=0
+cap_net_bind_service=yes cap_net_admin=yes
+net.ipv4.ip_unprivileged_port_start=1024
+loopback: up; disposable dummy0 carries a default route; no external route
+fixture families: loopback v4/v6 and TEST-NET v4/v6 only
+kernel: Linux 7.0.0-48-generic x86_64
