@@ -106,8 +106,9 @@ SOCKS5 با remote DNS، `v1.22.1` سخت‌کردن offline sniff QUIC (نسخ�
 Initialهای coalesced/تقسیم‌شده، ECH قدیمی) و `v1.23.0` (minor؛ UDP شادوساکس/VMess و
 رفع رگرسیون relay پاسخ UDP در pool)، `v1.24.0` (minor؛ UDP روی XHTTP برای VLESS/Trojan
 بدون flow روی H2/TLS، REALITY/H2 و H3/QUIC) و `v1.25.0` (minor؛ passive
-`udp_capability` هر exit و failover opt-in) منتشر شدند و `v1.25.0` آخرین ریلیز عمومی است. R16-I-1 (DNS) همچنان
-design-only و شروع‌نشده است و DNS مستقیم می‌ماند.
+`udp_capability` هر exit و failover opt-in) منتشر شدند و `v1.25.0` آخرین ریلیز عمومی است. R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷
+پیشنهاد design/contract گرفت (`r16-i-1-dns-through-pool.md`) و همچنان
+design-only/pending تصمیم است؛ DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و
@@ -172,6 +173,7 @@ probeی که همین بودجه قطعش کند canceled/بدون شاهد اس
 | [نیازمندی‌ها](requirements.md) | تصمیم‌های کاربر، رفتار محصول و معیارهای پذیرش |
 | [معماری](architecture.md) | مرز اجزا، امنیت و «چرا»ی تصمیم‌ها |
 | [قراردادها](contracts.md) | مدل مقصد، ماتریس مسیر، تاکسونومی خطا، state، pool/import، probe، CLI و `internal/contract` |
+| [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طراحی/قرارداد پیشنهادی R16-I-1؛ design-only و تأییدنشده، بدون تغییر رفتار |
 | [شواهد](research.md) | قابلیت‌های بررسی‌شده، منابع، نسخه‌ها و محدودیت تحقیق |
 | [مجوز و ممیزی](licensing.md) | تصمیم Apache-2.0، روش ممیزی باینری، تعهد MPL/LGPL و مجوزهای ثالث |
 | [آمادگی انتشار](release-readiness.md) | اسکن تاریخچه، بستهٔ release و checksum، بررسی نام، و تصمیم‌های باز پیش از انتشار |

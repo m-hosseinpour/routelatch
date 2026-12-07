@@ -271,7 +271,7 @@ R15 (سطح کنترل tray) یک capability پس از v1 است که در بخ�
 | A10/A11 | T5/T6، CLI/menu/launcher/desktop recovery در T7 |
 | A16 | R15، سطح کنترل tray: نگاشت actionها، اجرای تک‌کلیکی (D33)، pagination، حالت unavailable/stopped، sanitize/D21، restart و Quit/restore؛ check نهایی در R15-H |
 | A17 | R16، پوشش TUN: helper/setup، dual-stack، TCP→router/pool، sniffing، DNS مستقیم/UDP غیرDNS طبق `udp_mode` (محدودیت‌ها در `on-block`)، fail-closed، persistence، tray/icon، D21؛ check نهایی در R16-A/H و `contracts.md §۱۰.۸` |
-| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) همچنان design-only و شروع‌نشده است |
+| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷ پیشنهاد design/contract گرفت و همچنان design-only/pending تصمیم است |
 | A19 | R25 (D49–D53): env سه‌حالتی/فایل‌های managed/اتمیک و تراکنشی/revert روی stop/restore point `0600` و رد symlink؛ آیکن سه‌لایه + halo و بازخوانی ۲۰s؛ radio/checkbox و `rules.set-kind` (D13)؛ آلیاس‌ها؛ desktop entry در tarball/`.deb`/RPM و user-level؛ D21. checkها و محدودیت‌های واقعی در بخش R25 ثبت شده‌اند |
 | A14 | **مجوز/ممیزی/بسته (R3+R8):** Apache-2.0، ممیزی ۶۸ ماژول، بستهٔ release با checksum و source offer؛ طبق تصمیم کاربر بررسی رسمی نام لازم نیست، ایمیل committer قابل‌انتشار است، و push مجاز است — ./release-readiness.md |
 
@@ -293,6 +293,18 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 جداگانه تکرار نشود. هنگام شروع/پایان task، وضعیت، شاهد check و قدم بعدی اینجا
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
+
+**DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
+پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
+از مسیر TCP موجود pool با forwarder متعلق به engine و exception صریح DNS-egress،
+سوئیچ مستقل از mode و `udp_mode`، fail-closed بدون direct fallback (به‌جز پنجرهٔ
+fail-open restart سرویس TUN طبق D29/R-25)، مدل additive
+config/CLI/status/warning، ماتریس شکست، پذیرش پیشنهادی A-DNS (تأییدنشده)،
+migration/rollback و محدودیت‌های پوشش. هیچ کد/تست/DNS/سرویس/شبکه تغییر نکرد؛
+`docs/research.md` snapshot تازه لازم نداشت. **تصمیم‌های باز:** scope، resolver،
+opt-in surface، fallback policy، `all-direct`، per-app، live switch، حفاظت listener
+محلی، status shape و PolicyVersion. **قدم بعد:** تأیید/رد تصمیم‌ها و سپس یک
+milestone پیاده‌سازی جدا؛ هیچ ادعای پیاده‌سازی یا تغییر DNS تا آن زمان مجاز نیست.
 
 **سازگاری `NO_PROXY` با httpx (پیگیری D64؛ ۲۰۲۶-۱۲-۰۴؛ درخواست کاربر؛ پیاده/تست؛ بازبینی مستقل `Ready with findings` و nitها رفع شد).**
 روی یک VPS، پس از فعال‌شدن env مدیریت‌شده، یک سرویس پایتونی هنگام ساخت
@@ -2755,7 +2767,7 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 still design-only and not started; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 design proposal written 2026-12-07 and pending user decisions; not implemented; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**
@@ -3380,6 +3392,20 @@ engine، live-switch vs `tun off/on`، wording پوشش. implementation تا ت�
 پیاده‌سازی جدا مجاز نیست و v1.2.0 DNS مستقیم می‌ماند. **next:** R16-I-1
 (design/contract، بدون کد)؛ شروع آن درخواست/تأیید کاربر می‌خواهد.
 
+**به‌روزرسانی ۲۰۲۶-۱۲-۰۷ (R16-I-1 — پیشنهاد design/contract نوشته شد؛ design-only و pending تصمیم):**
+پیشنهاد کامل در `docs/r16-i-1-dns-through-pool.md` است: ماتریس گزینه‌ها (DNS
+مستقیم، DNS/UDP از pool، FakeIP، DoH/DoT)، توصیهٔ **DoH از مسیر TCP موجود pool با
+forwarder متعلق به engine** و سوئیچ مستقل از mode/`udp_mode`، exception صریح
+DNS-egress برای truthful بودن در `targeted`/`all-direct`، fail-closed با SERVFAIL و
+بدون direct fallback، مدل additive config/CLI/status/warning، ماتریس شکست، پذیرش
+پیشنهادی A-DNS (تأییدنشده)، migration/rollback و محدودیت‌های پوشش (systemd-resolved/
+stub، DoH مرورگر، captive portal، split DNS). هیچ کد محصول، تست، DNS، سرویس یا
+شبکه تغییر نکرد؛ `docs/research.md` snapshot تازه لازم نداشت. **تصمیم‌های باز:**
+scope (همه/approved-only)، resolver (IP-literal DoH بدون default)، opt-in surface،
+fallback policy، رفتار `all-direct`، per-app، live switch، حفاظت listener محلی،
+status shape و PolicyVersion. **پیاده‌سازی تا تأیید کاربر و milestone جدا شروع
+نمی‌شود.**
+
 #### R16-J — پوشش UDP/QUIC (تحقیق؛ بعد از H)
 
 **وابستگی:** R16-A/H و D30. **بخشی از A17 نیست** و تا verdict، UDP غیرDNS
@@ -3532,8 +3558,9 @@ capability gap مستند) تفسیر و ثبت شده است.
 
 #### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-6 انجام شدند؛ R16-I-1 قدم بعد و تنها کار باز R16 است)
 
-- **R16-I-1 — design/contract سوئیچ DNS (بدون کد). قدم بعد؛ نیازمند تصمیم/تأیید
-  جدا.** ورودی‌ها:
+- **R16-I-1 — design/contract سوئیچ DNS (بدون کد). پیشنهاد ۲۰۲۶-۱۲-۰۷ نوشته شد؛
+  design-only و pending تصمیم/تأیید.** خروجی
+  `docs/r16-i-1-dns-through-pool.md` است. ورودی‌ها:
   `spike/tun/R16-I-DNS-RESEARCH.md`، D30/D31 و `contracts.md §۱۰`. خروجی یک
   پیشنهاد است که این‌ها را روشن کند: دامنهٔ سیاست (approved-only یا همهٔ
   کوئری‌ها)، DoH با IP literal از کاربر و بدون پیش‌فرض عمومی، bootstrap بدون
