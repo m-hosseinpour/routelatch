@@ -694,6 +694,12 @@ func (s *supervisor) restartEngineChild(reason string) error {
 	if s.tray == nil || s.tray != trayAtStart || s.trayRegistered() != nil {
 		return s.trayDied(3, "")
 	}
+	// Drain what the tray queued while this restart was running BEFORE ready
+	// becomes visible. A restart request from that window is ignored (§7.5);
+	// quit/lost/error stay ordered for the loop. Draining after the ready
+	// publish would discard a request that arrived once ready was visible, so
+	// the replacement it asked for would never happen.
+	s.deferMessagesDuringRestart()
 	if err := s.writeState(MarkerReady); err != nil {
 		return s.failClosed(markerWriteFailed(err))
 	}
@@ -704,9 +710,6 @@ func (s *supervisor) restartEngineChild(reason string) error {
 		s.emitLifecycleReady(seq)
 	}
 	s.logf("supervisor.engine_restarted reason=%s pid=%d generation=%d token=%d", reason, s.engine.handle.PID, s.engineGeneration, seq)
-	// A request the tray queued while this restart was running is ignored, as
-	// §7.5 requires; quit/lost/error remain ordered for the loop.
-	s.deferMessagesDuringRestart()
 	return nil
 }
 

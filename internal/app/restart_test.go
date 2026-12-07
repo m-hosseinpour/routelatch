@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -431,6 +432,65 @@ func TestManualRestartDuringAutomaticRestartIsIgnored(t *testing.T) {
 	events := trayEvents(t, data)
 	if len(events) != 2 || events[0] != "restarting 1" || events[1] != "ready 1" {
 		t.Fatalf("automatic restart events = %v, want one pair", events)
+	}
+}
+
+// A manual restart request that arrives after the replacement's ready record is
+// already visible belongs to the next state, not to the restart that is still
+// finishing. The ready write is pinned open via the ownerWrite seam, a second
+// request is queued in that window, and the next generation must appear. Before
+// the drain moved ahead of the ready publish, the drain discarded such a
+// request (restart_ignored reason=queued_during_restart) and the engine was
+// never replaced.
+func TestManualRestartDuringReadyPublishIsHonored(t *testing.T) {
+	oldWrite := ownerWrite
+	var readyCount atomic.Int32
+	secondReady := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseSecond) }) }
+	ownerWrite = func(o *Owner, r Record) error {
+		err := oldWrite(o, r)
+		if r.State == MarkerReady && readyCount.Add(1) == 2 {
+			close(secondReady)
+			<-releaseSecond
+		}
+		return err
+	}
+	defer func() { ownerWrite = oldWrite }()
+
+	data := integrationData(t)
+	h := startSupervisor(t, data, "normal", "normal")
+	t.Cleanup(release)
+	h.waitReady(t, 5*time.Second)
+	old := readPIDFile(t, filepath.Join(data, "engine.pid"))
+
+	sendTraySignal(t, data, syscall.SIGUSR1)
+	select {
+	case <-secondReady:
+	case <-time.After(8 * time.Second):
+		t.Fatal("first restart never published its ready record")
+	}
+	// The record says ready, so a caller may legitimately ask for another
+	// restart now; the first restart is still inside restartEngineChild.
+	if rec, err := readRecordFile(h.paths.AppOwner); err != nil || rec.State != MarkerReady {
+		t.Fatalf("ready record not visible while the restart is finishing: %+v, %v", rec, err)
+	}
+	sendTraySignal(t, data, syscall.SIGUSR1)
+	time.Sleep(300 * time.Millisecond)
+	release()
+
+	second := waitRestartReady(t, h, data, old, 8*time.Second)
+	waitEngineChanged(t, data, second, 8*time.Second)
+	waitMarkerState(t, h.paths.AppOwner, MarkerReady, 8*time.Second)
+	waitTrayEvent(t, data, "ready 2", 5*time.Second)
+	if got := readCounter(filepath.Join(data, "engine-launch-count")); got != 3 {
+		t.Fatalf("engine launches = %d, want initial + two requested replacements", got)
+	}
+	select {
+	case <-h.exited:
+		t.Fatalf("supervisor exited while honoring the queued restart: %v", <-h.errCh)
+	default:
 	}
 }
 
