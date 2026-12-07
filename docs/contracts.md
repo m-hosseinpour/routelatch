@@ -3180,7 +3180,7 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 ### ۱۰.۲ config، state و status
 
 - `Config` یک فیلد additive و پیش‌فرض `false` به نام `tun_enabled` می‌گیرد؛
-  schema version فعلی (۱) تغییر نمی‌کند چون فایل قدیمی با مقدار صفر معتبر است.
+  schema version فعلی (۲) تغییر نمی‌کند چون فایل قدیمی با مقدار صفر معتبر است.
   این فیلد «خواست کاربر» است، نه اثبات فعال‌بودن TUN. در JSON کانفیگ همیشه
   نوشته می‌شود (مثل بقیهٔ فیلدهای scalar، بدون `omitempty`)، و فایل قدیمی بدون
   کلید با `false` decode می‌شود.

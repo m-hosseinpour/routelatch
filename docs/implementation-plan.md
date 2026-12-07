@@ -3397,7 +3397,9 @@ engine، live-switch vs `tun off/on`، wording پوشش. implementation تا ت�
 مستقیم، DNS/UDP از pool، FakeIP، DoH/DoT)، توصیهٔ **DoH از مسیر TCP موجود pool با
 forwarder متعلق به engine** و سوئیچ مستقل از mode/`udp_mode`، exception صریح
 DNS-egress برای truthful بودن در `targeted`/`all-direct`، fail-closed با SERVFAIL و
-بدون direct fallback، مدل additive config/CLI/status/warning، ماتریس شکست، پذیرش
+بدون direct fallback (به‌جز پنجرهٔ مستند R-25 در restart سرویس TUN که DNS
+uncaptured ممکن است direct شود؛ engine crash همچنان fail-closed است)، مدل additive
+config/CLI/status/warning، ماتریس شکست، پذیرش
 پیشنهادی A-DNS (تأییدنشده)، migration/rollback و محدودیت‌های پوشش (systemd-resolved/
 stub، DoH مرورگر، captive portal، split DNS). هیچ کد محصول، تست، DNS، سرویس یا
 شبکه تغییر نکرد؛ `docs/research.md` snapshot تازه لازم نداشت. **تصمیم‌های باز:**
