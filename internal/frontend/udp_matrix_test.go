@@ -98,7 +98,7 @@ func TestUDPAllProxyRouteMatrix(t *testing.T) {
 			waitFor(t, 2*time.Second, func() bool {
 				return s.udpEngine.count() == tc.wantEngine && s.udpDirect.count() == tc.wantDirect
 			}, "route counts")
-			waitFor(t, time.Second, func() bool {
+			waitFor(t, 5*time.Second, func() bool {
 				return s.udpCounters.get(contract.UDPCounterBlockedPool) >= tc.wantBlocked &&
 					s.udpCounters.get(contract.UDPCounterPolicyFallbacks) >= tc.wantFall
 			}, "udp counters")
@@ -348,14 +348,12 @@ func TestUDPSameSourceDistinctDestinationsAreSeparateFlows(t *testing.T) {
 			t.Fatalf("%s reply = %q", raw, got)
 		}
 	}
-	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 2 }, "two flows")
-	if got := s.registry.handleCount(); got != 2 {
-		t.Fatalf("registry handles = %d, want one per destination", got)
-	}
+	waitFor(t, 5*time.Second, func() bool { return s.f.udpFlowCount.Load() == 2 }, "two flows")
+	waitFor(t, 5*time.Second, func() bool { return s.registry.handleCount() == 2 }, "two registered flows")
 	if _, err := s.registry.CloseAll(context.Background(), contract.CloseModeSwitch); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
-	waitFor(t, time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "both flows closed")
+	waitFor(t, 5*time.Second, func() bool { return s.f.udpFlowCount.Load() == 0 }, "both flows closed")
 }
 
 // TestUDPAssociationCapPerPeer covers §11.9 row 12's association cap: a peer at

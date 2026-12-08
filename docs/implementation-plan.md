@@ -295,6 +295,17 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده، در انتظار push و مشاهدهٔ CI).**
+در ۲۳۱ اجرای workflow «CI»، ۳۵ اجرا ناموفق بود و ۳۴ مورد در step «Test» (شامل
+commitهای فقط‌مستندات) شکست خورد. علت‌ها: تست UDP sweep پیش از ثبت handle
+sweep می‌کرد، fixture تست D-Bus با AUTH خوانده‌نشده `ECONNRESET` می‌داد، و
+`go test ./...` چند باینری پکیج را هم‌زمان اجرا می‌کرد. رفع: صبر روی
+`handleCount`، drain سوکت با حفظ assertion `DeadlineExceeded`، و
+`go test -count=1 -p 1 -timeout=15m ./...` در CI. checkها: full `-p 1` سبز
+(۳m۵۸s)، UDP ۱۰٬۰۰۰ اجرا زیر بار، D-Bus ۲۰۰۰ iteration. **قدم بعد:** push
+و سبزشدن CI روی commit جدید؛ این batch فقط CI/تست/مستندات است و ریلیز ندارد.
+جزئیات در بخش «پایدارسازی دوبارهٔ CI».
+
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
 از مسیر TCP موجود pool با forwarder متعلق به engine و exception صریح DNS-egress،
@@ -2829,6 +2840,56 @@ test-only در `87cc759`: `liveProcessWithArg` فقط process زنده
 تگ/ریلیز تازه ساخته نشد و `v1.3.0` تا انتشار `v1.4.0` آخرین ریلیز عمومی ماند. **قدم بعدی:**
 push `87cc759`+`a259cf2` و سبزشدن CI؛ سپس R16-I/J (design-only، شروع‌نشده).
 
+### پایدارسازی دوبارهٔ CI — بستن فلیک‌های باقی‌ماندهٔ `Build, vet and test` (۲۰۲۶-۱۲-۰۸)
+
+**وضعیت واحد: ریشه‌یابی و رفع شد (۲۰۲۶-۱۲-۰۸، HEAD `fb5a543`).** درخواست کاربر
+بررسی علت شکست تکرارشوندهٔ job «Build, vet and test» بود. تاریخچهٔ ۲۳۱ اجرای
+workflow «CI» با API عمومی/مجاز GitHub بررسی شد: ۳۵ اجرا ناموفق بودند؛ ۳۴ مورد
+دقیقاً در step «Test» و یک مورد در job RPM (پنج شکست دیگر در workflow «Release»،
+یعنی release gate/dry-run). شکست‌ها شامل commitهای فقط-مستندات هم بودند، که
+نشان می‌دهد شکست به تغییر کد وابسته نیست. log jobهای
+ناموفق استخراج و signatureها دسته‌بندی شد: `TestManualRestartDoesNotConsumeAutomaticBudget`
+(رفع‌شده در `v1.25.1`/`9f84cf5`)، `TestEnvStatusNeverLeaksRestorePointValues`
+(رفع canary)، `TestQuitRestoreDesktopRestoresThenQuits` (رفع `1a27e99`)،
+`TestClientConfigureOldHelperIsUnsupported` (رفع fixture)،
+`TestStopClosesPendingSocksHandshake` (رفع مشاهدهٔ fd)، و فلیک‌های app/procfs
+که در R18 رفع شدند. دو سطح همچنان باز بود:
+
+1. **`TestUDPFlowSweepAndAssociationCloseReleaseFlows`:** تست فقط منتظر
+   `udpFlowCount` بود، ولی این شمارنده پیش از ثبت handle در registry افزایش
+   می‌یابد؛ بنابراین `CloseAll` می‌توانست snapshot خالی بگیرد و flow پس از sweep
+   ثبت شود. حالا تست تا `registry.handleCount()==1` (و در ماتریس دو flow،
+   `==2`) صبر می‌کند و sweep فقط پس از ثبت انجام می‌شود؛ bounded waitهای
+   asynchronous این پکیج هم از ۱s به ۵s رسیدند. رفتار محصول تغییر نکرد
+   (`CloseConflicting` production با version bump، ثبت دیرهنگام را رد می‌کند)؛
+   این fence مخصوص Registry تولیدی است و `testRegistry` حافظه‌ای نسخه را اعمال
+   نمی‌کند، پس تست ترتیب «ثبت handle سپس sweep» را تثبیت می‌کند.
+2. **`TestSessionBusHandshakeHonoursDeadline`:** fixture سوکت UNIX را می‌پذیرفت
+   ولی AUTH را نمی‌خواند؛ بستن سوکت با دادهٔ خوانده‌نشده می‌تواند در سمت دیگر
+   `ECONNRESET` بدهد. fixture اکنون داده را drain می‌کند و assertion سختِ قبلی
+   (`context.DeadlineExceeded`) حفظ شده است؛ تست همچنان deadline ۲۰۰ms و
+   مکث بیش از ۳s را FAIL می‌کند و صرفاً sentinel را شل نکرده است. اجرای
+   **۲۰۰۰ iteration** این تست در یک process سبز بود. نکتهٔ محیطی: اجرای
+   هم‌زمان چند باینری این تست (بدون `-p 1`) در همین workstation چند بار
+   تایمرهای ۲۰۰ms/۳s را متوقف کرد و با `-timeout` مرد؛ `-p 1` در CI این
+   هم‌زمانی را حذف می‌کند.
+
+**ریشهٔ سیستمی و تنظیم CI:** `go test ./...` چند باینری پکیج را هم‌زمان اجرا
+می‌کرد و acceptance/app/engine/frontend روی CPU runner برای bounded waitهای
+واقعی رقابت می‌کردند. step «Test» به `go test -count=1 -p 1 -timeout=15m ./...`
+تغییر کرد: پکیج‌ها سریال اجرا می‌شوند، بار deterministic است و مجموع زمان محلی
+۳m۵۸s (acceptance ۱۳۱s) همچنان بسیار کمتر از timeout ۳۰m job است. این تغییر
+رفتار، قرارداد یا artifact محصول را عوض نمی‌کند؛ فقط CI/تست است.
+
+**checkهای اجراشده:** `gofmt` روی سه فایل تست تمیز؛ `go vet ./internal/app
+./internal/frontend` سبز؛ `TestUDPFlowSweepAndAssociationCloseReleaseFlows`
+به‌همراه ماتریس دو-flow **۱۰٬۰۰۰ اجرا** زیر بار CPU (taskset دو هسته) سبز؛
+`TestSessionBusHandshakeHonoursDeadline` **۲۰۰۰ iteration** در یک process سبز؛
+`go test -count=5 -p 1 ./internal/app ./internal/frontend ./internal/trayui`
+سبز؛ full `go test -count=1 -p 1 -timeout=15m ./...` سبز (acceptance ۱۳۰٫۷۰۵s،
+engine ۵۴٫۷۱۳s، app ۲۰٫۵۱۷s). **قدم بعد:** push و مشاهدهٔ CI روی commit جدید؛
+چون batch فقط CI/تست/مستندات است، طبق `AGENTS.md` تگ/ریلیز ندارد.
+
 ### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 design proposal written 2026-12-07 and pending user decisions; not implemented; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
@@ -3681,7 +3742,10 @@ capability gap مستند) تفسیر و ثبت شده است.
   پیش از انتشار `ready` drain می‌شود و تست رگرسیون پنجرهٔ ready را pin می‌کند.
   **اجرای اول CI تگ `v1.26.0` (run `48056372838`، ۲۰۲۶-۱۲-۰۸) نیز یک‌بار در flake
   شناخته‌شدهٔ D-Bus `TestSessionBusHandshakeHonoursDeadline/tray_registration`
-  (۰٫۲۰s) شکست خورد و attempt ۲ سبز شد؛ تا تکرار نشود بررسی جدا لازم نیست.** **TUN-active
+  (۰٫۲۰s) شکست خورد و attempt ۲ سبز شد؛** fixture همان تست در ۲۰۲۶-۱۲-۰۸
+  ریشه‌یابی/اصلاح شد (drain سوکت با حفظ assertion `DeadlineExceeded`) و
+  bounded waitهای UDP هم اصلاح شدند؛ جزئیات و checkها در بخش «پایدارسازی
+  دوبارهٔ CI» بالا ثبت است. **TUN-active
   واقعی host دیگر باز نیست:** روی یک هاست Plasma/X11 با
   tray/آیکن/route/restore/uninstall PASS شد، با محدودیت رویدادهای D-Bus
   به‌جای کلیک فیزیکی panel و نبود ترافیک عمومی (`spike/tun/H-TRAY-HOST.md`).

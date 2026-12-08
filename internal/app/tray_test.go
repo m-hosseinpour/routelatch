@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
 	"math"
 	"net"
 	"os"
@@ -77,6 +78,11 @@ func TestSessionBusHandshakeHonoursDeadline(t *testing.T) {
 					if err != nil {
 						return
 					}
+					// Consume the client's AUTH instead of leaving it unread:
+					// closing a socket with unread data can surface as
+					// ECONNRESET on the other side and make this fixture fail
+					// for reasons unrelated to the deadline under test.
+					go func(c net.Conn) { _, _ = io.Copy(io.Discard, c) }(conn)
 					mu.Lock()
 					held = append(held, conn)
 					mu.Unlock()

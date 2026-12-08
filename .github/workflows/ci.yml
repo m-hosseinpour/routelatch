@@ -43,7 +43,13 @@ jobs:
         # status check stay skipped: a hosted runner has no desktop session and
         # installing a service is not part of CI. Set ROUTELATCH_DESKTOP_TEST
         # or ROUTELATCH_SYSTEMD_SERVICE_STATUS only on an authorized machine.
-        run: go test -count=1 ./...
+        #
+        # Run one package test binary at a time. The suite contains real
+        # process/socket lifecycle checks with bounded waits; letting
+        # acceptance, app, engine and frontend tests compete for the runner's
+        # CPUs made those waits expire intermittently. Serializing packages
+        # keeps the load deterministic and stays well inside the job timeout.
+        run: go test -count=1 -p 1 -timeout=15m ./...
 
   cross-build:
     name: Cross-build linux/${{ matrix.arch }}
