@@ -507,9 +507,13 @@ const (
 )
 
 // trayPixmapSizes are the resolutions sent in the IconPixmap array, smallest
-// first. 22/44/88 cover 1x, 2x and 4x; the host picks the smallest pixmap that
-// covers its scaled panel size and downsamples it.
-var trayPixmapSizes = [...]int{22, 44, 88}
+// logical size first. They cover the default 22px panel icon at the usual
+// scale factors (1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4), so the host can pick an
+// exact physical render instead of resampling a much larger one. Qt picks the
+// smallest pixmap whose area covers the requested physical size; a missing step
+// forces a soft rescale (44px to 28px on a 1.25x panel). 22 stays first so a
+// host that only reads the first entry keeps the previous logical size.
+var trayPixmapSizes = [...]int{22, 28, 33, 39, 44, 55, 66, 88}
 
 // trayStatusIcon renders the logical 22px icon for tests and callers that do
 // not need the HiDPI variants.

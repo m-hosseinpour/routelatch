@@ -164,6 +164,43 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
+## Exact-size tray renders on scaled panels (v1.26.2, 2026-12-09)
+
+Patch release `v1.26.2` from `v1.26.1` (D71 follow-up): v1.26.1 delivered 22,
+44 and 88px renders and the host read all three, but a 1.25× panel asks for a
+28-physical-pixel icon. Qt picked the 44px entry and resampled it to 28, so the
+icon still looked soft.
+
+- **Diagnosis:** a 1:1 crop of the panel icon matched a 44→28 bilinear
+  downscale (RMSE 3.54) far better than a native 28px render (RMSE 10.99) or a
+  22→28 upscale (RMSE 13.03). The host was selecting the right kind of pixmap;
+  the size step was simply missing.
+- **Scope:** the StatusNotifierItem now carries 22, 28, 33, 39, 44, 55, 66 and
+  88px renders, the physical sizes of the logical 22px panel icon at 1, 1.25,
+  1.5, 1.75, 2, 2.5, 3 and 4×. Qt picks the smallest pixmap whose area covers
+  the requested physical size, so the exact render is drawn 1:1 instead of
+  resampling a much larger one. 22 stays first for a host that only reads the
+  first entry. Colours, badges, tooltip, menu and routing behaviour are
+  unchanged; rendered sets are cached, so tooltip-only changes do not re-render.
+- **Artifact impact:** only the Go binary changes; no dependency, config/state
+  schema, persisted data or the 17-asset layout changed.
+- **Checks run (working tree, 2026-12-09):** `gofmt -l internal cmd` clean;
+  overlay `go build ./...` and `go vet ./...` green; full overlay suite
+  `go test -count=1 -p 1 -timeout=15m ./...` green (30 packages ok; acceptance
+  136.0 s); `-race` on `internal/app` (127.4 s) and `internal/trayui` (13.7 s)
+  green. One pixmap set renders in about 69 ms and is cached for icon-unchanged
+  updates. Live D-Bus check: the temporary `v1.26.2-dev` build served
+  `(22,22)`, `(28,28)`, `(33,33)`, `(39,39)`, `(44,44)`, `(55,55)`, `(66,66)`
+  and `(88,88)`. The offline 16× comparison of the native 28px render against
+  the previously captured 44→28 screen pixels shows tighter route and badge
+  edges. A fresh panel capture after the change was blocked because the session
+  was showing its lock screen; the selection is also settled by Qt's documented
+  smallest-covering-area rule.
+- **Limits:** a host that reads only the first `IconPixmap` entry keeps the 22px
+  render; a panel whose logical icon size is not 22 gets the nearest step and
+  may still resample slightly. The tray still needs a StatusNotifier host, and
+  Wayland/GNOME remain untested for this surface.
+
 ## High-resolution tray icon (v1.26.1, 2026-12-08)
 
 Patch release `v1.26.1` from `v1.26.0` (D71): the StatusNotifierItem carried one

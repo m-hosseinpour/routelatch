@@ -340,6 +340,26 @@ draft/prerelease؛ tarball amd64 دانلودشده خط `SHA256SUMS` را پا�
 **قدم بعد:** ندارد؛ unit موقت بررسی متوقف شد، app از همان desktop entry
 (KDE) دوباره راه‌اندازی شد و TUN on بازگردانده شد؛ نسخهٔ `v1.26.1` آمادهٔ نصب است.
 
+**پیگیری آیکن tray: رندر هم‌اندازهٔ دستگاه (D71؛ ۲۰۲۶-۱۲-۰۹؛ درخواست کاربر).**
+کاربر پس از نصب `v1.26.1` گزارش داد آیکن هنوز نرم است. مقایسهٔ پیکسلی کراپ
+۱:۱ پنل با رندرهای کد نشان داد پنل ۱٫۲۵x یک آیکن ۲۸px فیزیکی می‌خواهد و Qt
+pixmap ۴۴ را انتخاب و با فیلتر نرم به ۲۸ کوچک می‌کند (RMSE ۳٫۵ برابر ۱۱ برای
+رندر بومی ۲۸ و ۱۳ برای ۲۲→۲۸)؛ یعنی host رزولوشن‌ها را می‌خواند ولی پلهٔ دقیق
+۲۸px نداشت. اکنون `trayPixmapSizes` برابر ۲۲/۲۸/۳۳/۳۹/۴۴/۵۵/۶۶/۸۸ است
+(scaleهای ۱، ۱٫۲۵، ۱٫۵، ۱٫۷۵، ۲، ۲٫۵، ۳ و ۴ برای اندازهٔ منطقی ۲۲px) و ۲۲px
+اول می‌ماند تا host تک‌pixmap همان اندازهٔ قبلی را بگیرد؛ Qt کوچک‌ترین pixmap
+با مساحت کافی را برمی‌دارد و دیگر ۴۴→۲۸ نرم نمی‌شود. رندر هر مجموعه حدود ۶۹ms
+است و فقط برای تغییر واقعی ظاهر اجرا می‌شود (کش). فایل‌ها: `internal/app/tray.go`،
+`internal/app/tray_test.go`، `README.md` و
+`docs/{requirements,contracts,implementation-plan,release-readiness}.md`.
+check: `gofmt -l internal cmd` تمیز؛ overlay `go build ./...` و `go vet ./...`
+سبز؛ `go test -count=1 ./internal/app` سبز؛ suite کامل overlay با
+`-count=1 -p 1 -timeout=15m ./...` سبز (۳۰ پکیج ok؛ acceptance ۱۳۵٫۹۸s)؛
+`-race` روی `internal/app` (۱۲۷٫۴s) و `internal/trayui` (۱۳٫۷s) سبز؛
+رندر یک مجموعه ۸ pixmap حدود ۶۹ms (فقط هنگام تغییر واقعی ظاهر)؛ DBus زنده هر
+۸ اندازه را تأیید کرد. **قدم بعد:** انتشار patch `v1.26.2` و بررسی چشمی پس از
+بازشدن نشست.
+
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
 از مسیر TCP موجود pool با forwarder متعلق به engine و exception صریح DNS-egress،
