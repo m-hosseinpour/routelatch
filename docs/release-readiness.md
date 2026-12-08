@@ -61,10 +61,18 @@ and fixes the frontend pool reply-relay regression introduced in `v1.13.1`; its
 evidence is in "Shadowsocks/VMess UDP and pooled reply relay (v1.23.0,
 2026-12-06)" below. **v1.24.0** is a minor release that carries flow-empty
 VLESS/Trojan UDP over XHTTP on H2/TLS, REALITY/H2 and H3/QUIC; its evidence is in
-"UDP over XHTTP (v1.24.0, 2026-12-07)" below. **v1.25.0**, the current public
-release, is a minor release that adds the passive per-exit `udp_capability`
-display and the opt-in `udp failover` preference; its evidence is in "Passive
-UDP capability and opt-in failover (v1.25.0, 2026-12-07)" below.
+"UDP over XHTTP (v1.24.0, 2026-12-07)" below. **v1.25.0** is a minor release
+that adds the passive per-exit `udp_capability` display and the opt-in `udp
+failover` preference; its evidence is in "Passive UDP capability and opt-in
+failover (v1.25.0, 2026-12-07)" below. **v1.25.1** is a patch that fixes a
+manual restart request race: a request observed after `ready` was published was
+dropped as queued during restart, so the engine was never replaced; its evidence
+is in "Manual restart request race (v1.25.1, 2026-12-07)" below. **v1.26.0**,
+the current public release, is a minor release that warns and runs a bounded
+guardian sweep while targeted/all-proxy has usable exits but no proven healthy
+exit, asks for a cancelable all-proxy confirmation, and shows usable and healthy
+counts separately (R27, D70); its evidence is in "Zero healthy exits: alert,
+guardian and confirmation (v1.26.0, 2026-12-08)" below.
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,
@@ -82,7 +90,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.25.0 under the standing authorization recorded in
+the project owner (v1.2.0–v1.26.0 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -155,6 +163,90 @@ published body was corrected through the GitHub API. Create release tags with
 `git tag -a --cleanup=verbatim -F <file>`, then read the stored message back with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
+
+## Zero healthy exits: alert, guardian and confirmation (v1.26.0, 2026-12-08)
+
+Minor release `v1.26.0` from `v1.25.1` (R27, D70): a pool can have usable exits
+while none has proven egress. In targeted and all-proxy that means approved
+traffic fails even though `usable` looks healthy. The release adds four pieces.
+A persistent `urgency=2` alert fires once per `healthy == 0` episode in targeted
+and all-proxy, with one recovery notification and no repeat when the reason
+changes; it does not fire in all-direct or stopped. The existing D48 guardian
+sweep also runs on `healthy == 0`: bounded, with the existing cadence, budget
+and semaphore, and without changing mode, rules, selection, `PolicyVersion` or
+falling back direct. Without an egress target the alert stays
+`retrying=false` and normal rotation keeps its cadence. Switching to all-proxy
+while `healthy == 0` asks for a cancelable confirmation in the interactive CLI
+and the tray; JSON and non-interactive CLI calls get a notice and continue.
+`status` gains additive `usable_count`, `healthy_count` and `alert.reason`
+fields, and the tray and tooltip show usable and healthy separately. D48
+zero-usable behaviour, D11/A03 fail-closed routing, D21 redaction,
+health/cooldown/selection and the probe budget are unchanged.
+
+- **Scope:** `internal/contract`, `internal/control` (guardian, status and
+  service), `internal/trayui` (action, backend, controller, menu and types),
+  `cmd/routelatch` (execute, commands, help and menu),
+  `internal/acceptance/a21_zero_healthy_test.go`, and
+  `docs/{requirements,contracts,architecture,implementation-plan}.md` plus
+  `README.md`. No package path, 17-asset layout, unit, helper or persisted
+  state/config schema changed; the status fields are additive.
+- **Checks run:** `gofmt -l` clean on the changed files; `git diff --check`
+  clean; overlay `go build ./...` and `go vet ./...` green; focused
+  `go test -count=1` on `internal/control`, `internal/trayui`,
+  `cmd/routelatch`, `internal/pool` and `internal/probes` green; acceptance A13
+  recovery and A21 D70/D21 green; full overlay `go test -count=1 ./...` green;
+  `-race` green on the changed packages. Main CI run `48054782760` succeeded.
+  The first tag CI run `48056372838` failed only in the known D-Bus flake
+  `TestSessionBusHandshakeHonoursDeadline/tray_registration` (0.20s); attempt 2
+  of the same run succeeded.
+- **Limits:** a real Plasma/KDE tray session and the interactive TTY
+  confirmation prompt were not run; the evidence is source plus in-process
+  tests, and acceptance exercises only the non-interactive/`--json` path. A
+  targetless pool can keep the light alert until real traffic or a healthy
+  target appears, the same honest D36/D57 limit. No real-exit/provider or TUN
+  cell ran in this batch.
+- **Publication:** annotated tag `v1.26.0` (object
+  `637ff1904ba9d74dc797c0470ffb71120fe6cfc3`) on commit
+  `c7be6e89e9482935e48179cc60b60abc7705068e`. Release run `48056372646`
+  published public release id `473687605` (`2026-12-08T12:16:22Z`), neither
+  draft nor prerelease, with 17 assets. The downloaded
+  `routelatch-v1.26.0-linux-amd64.tar.gz` (`23e1951a…`) and
+  `routelatch_1.26.0_amd64.deb` (`3bcaf336…`) both passed their `SHA256SUMS`
+  lines, and the extracted binary reports `RouteLatch v1.26.0` at commit
+  `c7be6e8`. No local build or upload was used.
+- **D60:** the release body has no post-install/migration section and no manual
+  action is needed; the change adds alerts, a guardian trigger, a confirmation
+  and additive status fields without changing the install layout, units or
+  persisted data.
+
+## Manual restart request race (v1.25.1, 2026-12-07)
+
+Patch release `v1.25.1` from `v1.25.0`: a manual restart request that arrived
+once the supervisor had published `ready` was dropped as
+`queued_during_restart`, so the old engine kept running and the restart never
+happened. The restart queue is now drained before the `ready` record and event
+are published: requests from the actual restart window are still ignored, and
+requests observed after `ready` reach the loop. A regression test pins the
+`ready` write open through `ownerWrite`, queues a second request inside that
+window, and requires the next engine generation.
+
+- **Scope:** `internal/app/supervisor.go` and `internal/app/restart_test.go`. No
+  CLI, management, state/config, package path, unit, helper or 17-asset layout
+  changed.
+- **Checks run:** the tag commit's CI suite (main run `47910920171`, tag push
+  run `47912224922`) was green, including the new regression test. The
+  downloaded amd64 tarball passed its `SHA256SUMS` line and the extracted
+  binary reports `RouteLatch v1.25.1` at commit `9f84cf5`.
+- **Limits:** the evidence is the automated in-process suite; no live
+  desktop/tray restart session is recorded for this patch.
+- **Publication:** annotated tag `v1.25.1` (object
+  `4a53062394e9f83340d0459e6e288b98fa712b82`) on commit
+  `9f84cf54d47fd9f238a551ddf9bfcb91017931da`. Release run `47912224916`
+  published public release id `472860930` (`2026-12-07T20:39:35Z`), neither
+  draft nor prerelease, with 17 assets. No local build or upload was used.
+- **D60:** the release body has no post-install/migration section and no manual
+  action is needed; the patch changes only the supervisor's restart-queue
+  ordering.
 
 ## Passive UDP capability and opt-in failover (v1.25.0, 2026-12-07)
 
