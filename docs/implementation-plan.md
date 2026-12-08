@@ -332,7 +332,13 @@ acceptance ۱۳۸٫۱s)؛ `-race` روی `internal/app` (۱۲۱٫۴s) و `intern
 (`v1.26.1-dev`) پس از stop کردن unit موقت KDE با همان data-dir زنده اجرا شد؛
 DBus سه ورودی `(22,22)`، `(44,44)`، `(88,88)` را تأیید کرد و کراپ ۸× از tray
 مسیر/گوشهٔ نرم‌تر و همان بج‌ها را نشان داد (TUN پس از بررسی دوباره `on` شد).
-**قدم بعد:** commit/انتشار patch و بازگرداندن محیط زنده.
+**انتشار (۲۰۲۶-۱۲-۰۸):** tag annotated `v1.26.1` (object `b583ae5f…`) روی
+commit `545786c`؛ CI main run `48158523271`، CI تگ `48159951313` و Release
+`48159951535` سبز؛ Release عمومی id `474334933` با ۱۷ دارایی و بدون
+draft/prerelease؛ tarball amd64 دانلودشده خط `SHA256SUMS` را پاس کرد و
+`RouteLatch v1.26.1` روی `545786c` گزارش کرد؛ بخش D60 لازم نبود.
+**قدم بعد:** ندارد؛ unit موقت بررسی متوقف شد، app از همان desktop entry
+(KDE) دوباره راه‌اندازی شد و TUN on بازگردانده شد؛ نسخهٔ `v1.26.1` آمادهٔ نصب است.
 
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
