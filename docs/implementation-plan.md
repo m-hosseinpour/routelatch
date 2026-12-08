@@ -357,8 +357,17 @@ check: `gofmt -l internal cmd` تمیز؛ overlay `go build ./...` و `go vet ./
 `-count=1 -p 1 -timeout=15m ./...` سبز (۳۰ پکیج ok؛ acceptance ۱۳۵٫۹۸s)؛
 `-race` روی `internal/app` (۱۲۷٫۴s) و `internal/trayui` (۱۳٫۷s) سبز؛
 رندر یک مجموعه ۸ pixmap حدود ۶۹ms (فقط هنگام تغییر واقعی ظاهر)؛ DBus زنده هر
-۸ اندازه را تأیید کرد. **قدم بعد:** انتشار patch `v1.26.2` و بررسی چشمی پس از
-بازشدن نشست.
+۸ اندازه را تأیید کرد. کراپ تازهٔ پنل پس از تغییر ممکن نشد چون نشست قفل بود؛
+انتخاب exact-size با قاعدهٔ مستند «کوچک‌ترین pixmap با مساحت کافی» در Qt و
+مقایسهٔ آفلاین ۲۸ بومی با ۴۴→۲۸ تأیید شد.
+**انتشار (۲۰۲۶-۱۲-۰۹):** tag annotated `v1.26.2` (object `54af4d1a…`) روی
+commit `8794893`؛ CI main run `48181346904`، CI تگ `48182709856` و Release
+`48182709882` سبز؛ Release عمومی id `474453380` با ۱۷ دارایی و بدون
+draft/prerelease؛ tarball amd64 دانلودشده خط `SHA256SUMS` را پاس کرد و
+`RouteLatch v1.26.2` روی `8794893` گزارش کرد؛ D60 لازم نبود.
+**قدم بعد:** ندارد؛ unit موقت check2 متوقف شد، app نصب‌شده (`v1.26.1`) از همان
+desktop entry دوباره راه‌اندازی و TUN on بازگردانده شد؛ نصب `v1.26.2` رندر
+دقیق را دائمی می‌کند.
 
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH

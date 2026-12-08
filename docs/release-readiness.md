@@ -90,7 +90,7 @@ gates. The v1.0.1 evidence is in "v1.0.1 — first CI-built release
 (2026-11-25)". The v1.0.0, v0.1.3, v0.1.2, v0.1.1 and v0.1.0 sections,
 the history scan, name check and dependency audit remain historical evidence;
 they are not repeated here. The tags, pushes and releases were authorized by
-the project owner (v1.2.0–v1.26.1 under the standing authorization recorded in
+the project owner (v1.2.0–v1.26.2 under the standing authorization recorded in
 `AGENTS.md` on 2026-11-26).
 
 **CI release pipeline (D27, 2026-11-24).** From `v1.0.1` on, GitHub Actions
@@ -200,6 +200,16 @@ icon still looked soft.
   render; a panel whose logical icon size is not 22 gets the nearest step and
   may still resample slightly. The tray still needs a StatusNotifier host, and
   Wayland/GNOME remain untested for this surface.
+- **Review:** presentation-only rendering change; no authentication,
+  persisted-data or incompatible-contract change, so no independent review is
+  required (same reasoning as v1.26.1).
+- **Publication gates:** met for `v1.26.2`. CI on `main` (run `48181346904`),
+  CI on the tag (run `48182709856`) and `Release` (run `48182709882`) all
+  succeeded; the annotated tag `v1.26.2` (object `54af4d1a…`) publishes public
+  Release id `474453380` (not draft, not prerelease) with the 17 unchanged
+  assets including `SHA256SUMS`. The downloaded amd64 tarball matched its
+  `SHA256SUMS` line and reports `RouteLatch v1.26.2` on commit `8794893`.
+  Binary-only patch: no D60 post-install/migration command is needed.
 
 ## High-resolution tray icon (v1.26.1, 2026-12-08)
 
