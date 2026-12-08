@@ -107,6 +107,29 @@ func (f *fakeMenuOps) Close() error {
 	return nil
 }
 
+// The tray artwork only depends on the visual state. The title/tooltip change
+// with live counts and open connections, so those updates must not re-render
+// every pixmap.
+func TestDeedlesIconCacheIgnoresTooltipOnlyChanges(t *testing.T) {
+	ops := &deedlesOps{}
+	first := ops.icons(trayui.Tray{Icon: "ready", Title: "RouteLatch", Tooltip: "2 open"})
+	if len(first) == 0 || len(first) != len(trayPixmapSizes) {
+		t.Fatalf("icons = %d, want %d", len(first), len(trayPixmapSizes))
+	}
+	again := ops.icons(trayui.Tray{Icon: "ready", Title: "RouteLatch", Tooltip: "3 open"})
+	if &first[0] != &again[0] {
+		t.Fatal("a tooltip-only change re-rendered the icon")
+	}
+	changed := ops.icons(trayui.Tray{Icon: "ready", Mode: "all-proxy", Tooltip: "3 open"})
+	if &first[0] == &changed[0] {
+		t.Fatal("a routing-mode change reused the old pixmaps")
+	}
+	alert := ops.icons(trayui.Tray{Icon: "ready", Mode: "all-proxy", PoolAlert: true})
+	if &changed[0] == &alert[0] {
+		t.Fatal("a pool-alert change reused the old pixmaps")
+	}
+}
+
 func removeFakeChild(list []*fakeMenuNode, node *fakeMenuNode) []*fakeMenuNode {
 	for i, n := range list {
 		if n == node {

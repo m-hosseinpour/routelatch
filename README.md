@@ -783,9 +783,9 @@ shows the exact manual command when none is installed.
 
 #### Status icon
 
-The 22px tray icon carries four independent signals — the mode-coloured body
-and three badges — so a healthy engine, an active overlay and a broken pool are
-not confused:
+The tray icon carries four independent signals — the mode-coloured body and
+three badges — so a healthy engine, an active overlay and a broken pool are not
+confused:
 
 | Layer | Meaning |
 | --- | --- |
@@ -793,6 +793,11 @@ not confused:
 | Top-left badge | Amber `!` while the pool has no usable exit or no exit with proven connectivity. It is separate from the engine artwork because the engine itself may be healthy. |
 | Top-right badge | Desktop proxy: filled for applied, a hollow ring for off, orange `!` for a conflict or a failed read, and no badge when the state is unknown or the desktop is unsupported. A thin dark halo behind the badge keeps every state legible on every body colour, including all-direct grey. |
 | Bottom-right badge | TUN coverage: filled green for on, orange `!` for an error, a blue mark while starting/stopping, a hollow ring for off, and no badge when the engine does not report TUN. |
+
+The StatusNotifierItem carries the same artwork at 22, 44 and 88 pixels, so a
+HiDPI or scaled panel picks a native render instead of upscaling the logical
+22px bitmap. The host chooses the smallest pixmap that covers its scaled panel
+size and downsamples it.
 
 The tooltip repeats the same facts as fixed words, for example
 `Targeted · 3 usable · 2 healthy · 2 open · TUN off · desktop on · env off`; it never

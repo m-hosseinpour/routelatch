@@ -164,6 +164,44 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
+## High-resolution tray icon (v1.26.1, 2026-12-08)
+
+Patch release `v1.26.1` from `v1.26.0` (D71): the StatusNotifierItem carried one
+22×22 pixmap, so a panel with a non-integer or HiDPI scale upscaled it and the
+tray icon looked soft. A 1.25× Plasma panel was the reported case; its DBus
+`IconPixmap` contained only `(22, 22)`.
+
+- **Scope:** the same application artwork (`packaging/routelatch.svg`) is now
+  rendered natively at 22, 44 and 88 px and all three pixmaps are sent,
+  smallest first. The host picks the smallest pixmap that covers its scaled
+  panel size and downsamples it. Badges are drawn as scaled geometry with
+  anti-aliased edges instead of hand-tuned pixels; the logical 22px layout,
+  colours, badge positions, tooltip/menu text and routing behaviour are
+  unchanged. Rendered pixmaps are cached, so title/tooltip changes (live counts
+  and open connections) do not re-render the artwork.
+- **What changed for users:** a HiDPI or scaled panel shows a sharp tray icon
+  instead of an enlarged 22px bitmap. A host that reads only the first pixmap
+  gets the unchanged 22px render.
+- **Artifact impact:** only the Go binary changes; no dependency, config/state
+  schema, persisted data or the 17-asset layout changed. The desktop-entry SVG
+  is unchanged.
+- **Checks run (working tree, 2026-12-08):** `gofmt -l internal cmd` clean;
+  overlay `go build ./...` and `go vet ./...` green; full overlay suite
+  `go test -count=1 -p 1 -timeout=15m ./...` green (30 packages ok; acceptance
+  138.1 s); `-race` on `internal/app` (121.4 s) and `internal/trayui` (8.7 s)
+  green. `TestTrayStatusPixmapsCoverHighDPI` checks ascending 22/44/88 renders,
+  the body/corner and scaled badge geometry, and that the largest render has
+  anti-aliased edges; `TestDeedlesIconCacheIgnoresTooltipOnlyChanges` checks the
+  render cache. Live check on the 1.25× Plasma/X11 panel: the v1.26.0 tray
+  served one `(22, 22)` pixmap; the temporary overlay-pinned `v1.26.1-dev`
+  build (same live data dir) served `(22, 22)`, `(44, 44)` and `(88, 88)`, and
+  an 8× crop showed the smoother route and body corner with the same badges.
+  TUN coverage was turned back on after the restart.
+- **Limits:** older hosts that only read the first `IconPixmap` entry keep the
+  22px render; the tray still needs a StatusNotifier host, and Wayland/GNOME
+  remain untested for this surface. The live check used a temporary build; the
+  permanent fix ships in the release.
+
 ## Zero healthy exits: alert, guardian and confirmation (v1.26.0, 2026-12-08)
 
 Minor release `v1.26.0` from `v1.25.1` (R27, D70): a pool can have usable exits

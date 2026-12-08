@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"os"
 	"time"
 
@@ -54,20 +55,42 @@ type menuOps interface {
 type deedlesOps struct {
 	item *tray.Item
 	menu *tray.Menu
+	// iconKey/icon memoise the rendered pixmaps. The tooltip carries live
+	// counts and open connections, so SetTray runs far more often than the
+	// artwork changes; re-rendering every resolution each time is wasted work.
+	iconKey string
+	icon    []image.Image
 }
 
 func newDeedlesOps(t trayui.Tray) (menuOps, error) {
+	ops := &deedlesOps{}
 	item, err := tray.New(
 		tray.ItemID("routelatch"),
 		tray.ItemTitle(t.Title),
-		tray.ItemIconPixmap(trayStatusIcon(t)),
+		tray.ItemIconPixmap(ops.icons(t)...),
 		tray.ItemToolTip("", nil, t.Title, t.Tooltip),
 		tray.ItemIsMenu(true),
 	)
 	if err != nil {
 		return nil, err
 	}
-	return &deedlesOps{item: item, menu: item.Menu()}, nil
+	ops.item = item
+	ops.menu = item.Menu()
+	return ops, nil
+}
+
+// icons returns the pixmaps for the visual state and reuses the previous render
+// when only the title or tooltip changed.
+func (o *deedlesOps) icons(t trayui.Tray) []image.Image {
+	key := t.Icon + "\x00" + t.Mode + "\x00" + t.Desktop + "\x00" + t.Tun
+	if t.PoolAlert {
+		key += "\x00alert"
+	}
+	if key == o.iconKey && o.icon != nil {
+		return o.icon
+	}
+	o.iconKey, o.icon = key, trayStatusPixmaps(t)
+	return o.icon
 }
 
 func (o *deedlesOps) Add(parent menuNode, p menuItemProps) (menuNode, error) {
@@ -124,7 +147,7 @@ func (o *deedlesOps) SetTray(t trayui.Tray) error {
 	return o.item.SetProps(
 		tray.ItemTitle(t.Title),
 		tray.ItemToolTip("", nil, t.Title, t.Tooltip),
-		tray.ItemIconPixmap(trayStatusIcon(t)),
+		tray.ItemIconPixmap(o.icons(t)...),
 	)
 }
 

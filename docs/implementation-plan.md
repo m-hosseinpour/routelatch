@@ -307,6 +307,33 @@ remote؛ CI run `48089029340` هر ۶ job سبز (Test step ۴m۱۵s). checkها
 ندارد؛ این batch فقط CI/تست/مستندات است و ریلیز ندارد. جزئیات در بخش
 «پایدارسازی دوبارهٔ CI».
 
+**آیکن tray با رزولوشن بالا (D71؛ ۲۰۲۶-۱۲-۰۸، درخواست کاربر؛ پیاده/تست).**
+پنل این workstation با `QT_SCREEN_SCALE_FACTORS=1.25` کار می‌کند و tray فقط یک
+pixmap ۲۲px می‌گرفت، پس host آن را بزرگ می‌کرد و آیکن تار دیده می‌شد. حالا
+`trayStatusPixmaps` همان هندسهٔ `packaging/routelatch.svg` را در ۲۲/۴۴/۸۸ به‌صورت
+برداری و مستقل رندر می‌کند (supersample ۸× برای ۲۲px و ۴× برای بزرگ‌ترها) و
+adapter deedles هر سه را در `IconPixmap` (کوچک‌ترین اول) می‌فرستد؛ host
+کوچک‌ترین pixmapی را که اندازهٔ مقیاس‌شده را می‌پوشاند برمی‌دارد. بج‌ها هم به‌جای
+پیکسل‌های دستی با دایره/حلقهٔ antialiased در همهٔ اندازه‌ها رندر می‌شوند؛ اندازهٔ
+منطقی ۲۲px، رنگ‌ها/جای بج‌ها، tooltip/menu و سیاست مسیریابی تغییری نکردند.
+`deedlesOps` رندر pixmap را برای تغییرهای فقط title/tooltip (شمار open در status)
+کش می‌کند تا poll دوساعته رندر تکراری نسازد. فایل‌ها:
+`internal/app/tray.go`، `internal/app/tray_menu.go`، `internal/app/tray_test.go`،
+`internal/app/tray_backend_test.go`، `README.md` و
+`docs/{requirements,contracts,implementation-plan,release-readiness}.md`.
+check: `gofmt -l internal cmd` تمیز؛ overlay `go build ./...` و `go vet ./...`
+سبز؛ `go test -count=1 ./internal/app` سبز شامل
+`TestTrayStatusPixmapsCoverHighDPI` و `TestDeedlesIconCacheIgnoresTooltipOnlyChanges`;
+suite کامل overlay با `-count=1 -p 1 -timeout=15m ./...` سبز (۳۰ پکیج ok؛
+acceptance ۱۳۸٫۱s)؛ `-race` روی `internal/app` (۱۲۱٫۴s) و `internal/trayui`
+(۸٫۷s) سبز؛ رندر تصویری ۲۲/۴۴/۸۸ و مقایسهٔ ۸× بررسی شد. **بررسی زنده
+(۲۰۲۶-۱۲-۰۸):** پنل Plasma/X11 با `QT_SCREEN_SCALE_FACTORS=1.25`؛
+`IconPixmap` نمونهٔ v1.26.0 فقط `(22, 22)` بود. بیلد موقت overlay-pinned
+(`v1.26.1-dev`) پس از stop کردن unit موقت KDE با همان data-dir زنده اجرا شد؛
+DBus سه ورودی `(22,22)`، `(44,44)`، `(88,88)` را تأیید کرد و کراپ ۸× از tray
+مسیر/گوشهٔ نرم‌تر و همان بج‌ها را نشان داد (TUN پس از بررسی دوباره `on` شد).
+**قدم بعد:** commit/انتشار patch و بازگرداندن محیط زنده.
+
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
 از مسیر TCP موجود pool با forwarder متعلق به engine و exception صریح DNS-egress،

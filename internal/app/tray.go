@@ -493,16 +493,41 @@ func firstErr(a, b error) error {
 	return b
 }
 
-// traySize is the fixed 22px StatusNotifier pixmap. The artwork is the 128px
-// application icon (packaging/routelatch.svg) rendered at 8x and downsampled,
-// so its rounded body and route keep smooth edges at tray size.
+// traySize is the logical 22px panel size. StatusNotifierItem delivers the
+// artwork at trayPixmapSizes, so a HiDPI or larger panel picks a native render
+// instead of upscaling the 22px bitmap (user decision 2026-12-08). The artwork
+// itself is the 128px application icon (packaging/routelatch.svg); every
+// resolution is rendered from that geometry on a supersampled grid.
 const (
 	traySize        = 22
 	traySupersample = 8
-	trayIconScale   = float64(traySize) / 128.0
+	// A larger canvas already has more device pixels per icon unit, so 4x
+	// supersampling keeps the edges smooth with less work.
+	trayLargeSupersample = 4
 )
 
-// trayStatusIcon draws the application icon in the tray without changing its
+// trayPixmapSizes are the resolutions sent in the IconPixmap array, smallest
+// first. 22/44/88 cover 1x, 2x and 4x; the host picks the smallest pixmap that
+// covers its scaled panel size and downsamples it.
+var trayPixmapSizes = [...]int{22, 44, 88}
+
+// trayStatusIcon renders the logical 22px icon for tests and callers that do
+// not need the HiDPI variants.
+func trayStatusIcon(t trayui.Tray) image.Image {
+	return trayStatusIconAt(t, traySize)
+}
+
+// trayStatusPixmaps renders every resolution the StatusNotifier host may
+// choose from. Sending one 22px bitmap forced scaled panels to blur it.
+func trayStatusPixmaps(t trayui.Tray) []image.Image {
+	pixmaps := make([]image.Image, 0, len(trayPixmapSizes))
+	for _, size := range trayPixmapSizes {
+		pixmaps = append(pixmaps, trayStatusIconAt(t, size))
+	}
+	return pixmaps
+}
+
+// trayStatusIconAt draws the application icon at size px without changing its
 // shape: the same rounded body and two-stop route as
 // packaging/routelatch.svg, with the body colour carrying the engine lifecycle
 // and the routing mode. The route is not moved for the badges, so a desktop
@@ -512,101 +537,138 @@ const (
 // desktop proxy; the top-left badge is the persistent pool alert. The badge
 // positions and shapes are fixed so they cannot be confused with each other
 // (docs/contracts.md §10.2, D29, D48, D50).
-func trayStatusIcon(t trayui.Tray) image.Image {
-	type iconStyle struct {
-		fill color.RGBA
-	}
-	styles := map[string]iconStyle{
-		"ready":       {color.RGBA{R: 0x2f, G: 0x81, B: 0xf7, A: 0xff}},
-		"starting":    {color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}},
-		"loading":     {color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}},
-		"stopped":     {color.RGBA{R: 0xd2, G: 0x99, B: 0x22, A: 0xff}},
-		"restarting":  {color.RGBA{R: 0x39, G: 0xc5, B: 0xcf, A: 0xff}},
-		"unavailable": {color.RGBA{R: 0xf8, G: 0x51, B: 0x49, A: 0xff}},
-	}
-	state := t.Icon
-	style, ok := styles[state]
-	if !ok {
-		style = styles["loading"]
-	}
-	if state == "ready" {
-		style = iconStyle{fill: routingModeFill(t.Mode)}
-	}
-	img := drawTrayAppIcon(style.fill)
+func trayStatusIconAt(t trayui.Tray, size int) *image.RGBA {
+	canvas := newTrayCanvas(size)
+	canvas.appIcon(trayBodyFill(t))
 	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	drawPoolAlertBadge(img, t.PoolAlert, white)
-	drawDesktopBadge(img, t.Desktop, white)
-	drawTunBadge(img, t.Tun, white)
-	return img
+	canvas.poolAlertBadge(t.PoolAlert, white)
+	canvas.desktopBadge(t.Desktop, white)
+	canvas.tunBadge(t.Tun, white)
+	return canvas.finish()
 }
 
-// drawTrayAppIcon paints packaging/routelatch.svg at traySize. Coordinates are
-// the SVG's 128-unit space scaled by trayIconScale; rendering happens on a
-// traySupersample grid and is box-filtered down, which keeps the route's arc
-// and round caps crisp without hand-tuned pixels.
-func drawTrayAppIcon(fill color.RGBA) *image.RGBA {
-	big := image.NewRGBA(image.Rect(0, 0, traySize*traySupersample, traySize*traySupersample))
-	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	trayFill(big, func(x, y float64) bool {
-		return trayRoundedRect(x, y, 0, 0, traySize, traySize, 28*trayIconScale)
-	}, fill)
-
-	px := func(v float64) float64 { return v * trayIconScale }
-	half := 6 * trayIconScale
-	// M32 94h20 a12 12 0 0 0 12-12 V70 a12 12 0 0 1 12-12 h20,
-	// stroke-width 12 with round caps/joins, plus the two r=11 stops.
-	trayFill(big, func(x, y float64) bool {
-		return traySegmentDistance(x, y, px(32), px(94), px(52), px(94)) <= half
-	}, white)
-	trayFill(big, func(x, y float64) bool {
-		return trayArcDistance(x, y, px(52), px(82), 12*trayIconScale, 0, math.Pi/2) <= half
-	}, white)
-	trayFill(big, func(x, y float64) bool {
-		return traySegmentDistance(x, y, px(64), px(82), px(64), px(70)) <= half
-	}, white)
-	trayFill(big, func(x, y float64) bool {
-		return trayArcDistance(x, y, px(76), px(70), 12*trayIconScale, math.Pi, 1.5*math.Pi) <= half
-	}, white)
-	trayFill(big, func(x, y float64) bool {
-		return traySegmentDistance(x, y, px(76), px(58), px(96), px(58)) <= half
-	}, white)
-	trayFill(big, func(x, y float64) bool {
-		return math.Hypot(x-px(32), y-px(94)) <= 11*trayIconScale
-	}, white)
-	trayFill(big, func(x, y float64) bool {
-		return math.Hypot(x-px(96), y-px(58)) <= 11*trayIconScale
-	}, white)
-	return trayDownsample(big)
+// trayBodyFill maps the engine lifecycle and routing mode to the body colour.
+func trayBodyFill(t trayui.Tray) color.RGBA {
+	switch t.Icon {
+	case "ready":
+		return routingModeFill(t.Mode)
+	case "stopped":
+		return color.RGBA{R: 0xd2, G: 0x99, B: 0x22, A: 0xff}
+	case "restarting":
+		return color.RGBA{R: 0x39, G: 0xc5, B: 0xcf, A: 0xff}
+	case "unavailable":
+		return color.RGBA{R: 0xf8, G: 0x51, B: 0x49, A: 0xff}
+	default: // starting, loading and unknown states keep the grey artwork.
+		return color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}
+	}
 }
 
-// trayFill paints one shape on the supersampled canvas. The predicate receives
-// the centre of each subpixel in final-icon coordinates.
-func trayFill(img *image.RGBA, inside func(x, y float64) bool, fill color.RGBA) {
-	bounds := img.Bounds()
+// trayCanvas is one icon render. Shapes are evaluated on a supersampled grid
+// and box-filtered down, so every resolution gets smooth vector edges and
+// badges are anti-aliased instead of pixel-stepped.
+type trayCanvas struct {
+	img  *image.RGBA
+	size int
+	ss   int
+}
+
+func newTrayCanvas(size int) trayCanvas {
+	ss := traySupersample
+	if size > traySize {
+		ss = trayLargeSupersample
+	}
+	return trayCanvas{img: image.NewRGBA(image.Rect(0, 0, size*ss, size*ss)), size: size, ss: ss}
+}
+
+// paint fills one shape. The predicate receives the centre of each subpixel in
+// final-icon coordinates.
+func (c trayCanvas) paint(inside func(x, y float64) bool, fill color.RGBA) {
+	bounds := c.img.Bounds()
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			if inside((float64(x)+0.5)/traySupersample, (float64(y)+0.5)/traySupersample) {
-				img.SetRGBA(x, y, fill)
+			if inside((float64(x)+0.5)/float64(c.ss), (float64(y)+0.5)/float64(c.ss)) {
+				c.img.SetRGBA(x, y, fill)
 			}
 		}
 	}
 }
 
-// trayDownsample box-filters the supersampled canvas with premultiplied alpha
-// so transparent corners and anti-aliased edges composite correctly.
-func trayDownsample(big *image.RGBA) *image.RGBA {
-	out := image.NewRGBA(image.Rect(0, 0, traySize, traySize))
-	samples := traySupersample * traySupersample
-	for y := 0; y < traySize; y++ {
-		for x := 0; x < traySize; x++ {
+// u scales the fixed 22px badge layout to this canvas.
+func (c trayCanvas) u(v float64) float64 { return v * float64(c.size) / traySize }
+
+func (c trayCanvas) circle(cx, cy, r float64, fill color.RGBA) {
+	c.paint(func(x, y float64) bool {
+		return math.Hypot(x-c.u(cx), y-c.u(cy)) <= c.u(r)
+	}, fill)
+}
+
+func (c trayCanvas) ring(cx, cy, r, width float64, fill color.RGBA) {
+	mid, half := c.u(r-width/2), c.u(width/2)
+	c.paint(func(x, y float64) bool {
+		return math.Abs(math.Hypot(x-c.u(cx), y-c.u(cy))-mid) <= half
+	}, fill)
+}
+
+// rect paints a block in the 22px badge layout, so the small state marks stay
+// crisp at every resolution while the badge circles are anti-aliased.
+func (c trayCanvas) rect(x0, y0, x1, y1 float64, fill color.RGBA) {
+	c.paint(func(x, y float64) bool {
+		return x >= c.u(x0) && x <= c.u(x1) && y >= c.u(y0) && y <= c.u(y1)
+	}, fill)
+}
+
+// appIcon paints packaging/routelatch.svg. Coordinates are the SVG's 128-unit
+// space scaled to this canvas, which keeps the route's arc and round caps
+// crisp without hand-tuned pixels.
+func (c trayCanvas) appIcon(fill color.RGBA) {
+	s := float64(c.size) / 128.0
+	white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	c.paint(func(x, y float64) bool {
+		return trayRoundedRect(x, y, 0, 0, float64(c.size), float64(c.size), 28*s)
+	}, fill)
+
+	px := func(v float64) float64 { return v * s }
+	half := 6 * s
+	// M32 94h20 a12 12 0 0 0 12-12 V70 a12 12 0 0 1 12-12 h20,
+	// stroke-width 12 with round caps/joins, plus the two r=11 stops.
+	c.paint(func(x, y float64) bool {
+		return traySegmentDistance(x, y, px(32), px(94), px(52), px(94)) <= half
+	}, white)
+	c.paint(func(x, y float64) bool {
+		return trayArcDistance(x, y, px(52), px(82), 12*s, 0, math.Pi/2) <= half
+	}, white)
+	c.paint(func(x, y float64) bool {
+		return traySegmentDistance(x, y, px(64), px(82), px(64), px(70)) <= half
+	}, white)
+	c.paint(func(x, y float64) bool {
+		return trayArcDistance(x, y, px(76), px(70), 12*s, math.Pi, 1.5*math.Pi) <= half
+	}, white)
+	c.paint(func(x, y float64) bool {
+		return traySegmentDistance(x, y, px(76), px(58), px(96), px(58)) <= half
+	}, white)
+	c.paint(func(x, y float64) bool {
+		return math.Hypot(x-px(32), y-px(94)) <= 11*s
+	}, white)
+	c.paint(func(x, y float64) bool {
+		return math.Hypot(x-px(96), y-px(58)) <= 11*s
+	}, white)
+}
+
+// finish box-filters the supersampled canvas with premultiplied alpha so
+// transparent corners and anti-aliased edges composite correctly.
+func (c trayCanvas) finish() *image.RGBA {
+	out := image.NewRGBA(image.Rect(0, 0, c.size, c.size))
+	samples := c.ss * c.ss
+	for y := 0; y < c.size; y++ {
+		for x := 0; x < c.size; x++ {
 			var r, g, b, a int
-			for sy := 0; sy < traySupersample; sy++ {
-				for sx := 0; sx < traySupersample; sx++ {
-					c := big.RGBAAt(x*traySupersample+sx, y*traySupersample+sy)
-					r += int(c.R) * int(c.A)
-					g += int(c.G) * int(c.A)
-					b += int(c.B) * int(c.A)
-					a += int(c.A)
+			for sy := 0; sy < c.ss; sy++ {
+				for sx := 0; sx < c.ss; sx++ {
+					px := c.img.RGBAAt(x*c.ss+sx, y*c.ss+sy)
+					r += int(px.R) * int(px.A)
+					g += int(px.G) * int(px.A)
+					b += int(px.B) * int(px.A)
+					a += int(px.A)
 				}
 			}
 			if a == 0 {
@@ -678,125 +740,62 @@ func routingModeFill(mode string) color.RGBA {
 // badge stays legible on every body colour, including all-direct grey where the
 // hollow ring would otherwise disappear. No token (unsupported/unknown) leaves
 // the icon unchanged, so absence is distinguishable from off (D50).
-func drawDesktopBadge(img *image.RGBA, desktop string, white color.RGBA) {
-	const cx, cy, r = 17, 5, 4
-	inside := func(x, y, radius int) bool {
-		dx, dy := x-cx, y-cy
-		return dx*dx+dy*dy <= radius*radius
-	}
-	fillCircle := func(radius int, fill color.RGBA) {
-		for y := cy - radius; y <= cy+radius; y++ {
-			for x := cx - radius; x <= cx+radius; x++ {
-				if inside(x, y, radius) {
-					img.Set(x, y, fill)
-				}
-			}
-		}
-	}
+func (c trayCanvas) desktopBadge(desktop string, white color.RGBA) {
+	const cx, cy, r = 17.5, 5.5, 4.0
 	switch desktop {
 	case "on", "conflict", "off":
-		fillCircle(r+1, color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff})
+		c.circle(cx, cy, r+1, color.RGBA{R: 0x1f, G: 0x23, B: 0x28, A: 0xff})
 	default:
 		return
 	}
 	switch desktop {
 	case "on":
-		fillCircle(r, color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff})
+		c.circle(cx, cy, r, color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff})
 	case "conflict":
-		fillCircle(r, color.RGBA{R: 0xdb, G: 0x6d, B: 0x28, A: 0xff})
-		for _, y := range []int{cy - 2, cy - 1, cy + 1} {
-			img.Set(cx, y, white)
-		}
+		c.circle(cx, cy, r, color.RGBA{R: 0xdb, G: 0x6d, B: 0x28, A: 0xff})
+		c.exclamation(cx, cy, white)
 	case "off":
-		ring := color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}
-		for y := cy - r; y <= cy+r; y++ {
-			for x := cx - r; x <= cx+r; x++ {
-				dx, dy := x-cx, y-cy
-				if d := dx*dx + dy*dy; d <= r*r && d >= (r-1)*(r-1) {
-					img.Set(x, y, ring)
-				}
-			}
-		}
+		c.ring(cx, cy, r, 1, color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff})
 	}
+}
+
+// exclamation paints the shared "!" mark: a two-unit bar and a one-unit dot
+// with the same gap as the original 22px pixel art.
+func (c trayCanvas) exclamation(cx, cy float64, white color.RGBA) {
+	c.rect(cx-0.5, cy-2.5, cx+0.5, cy-0.5, white)
+	c.rect(cx-0.5, cy+0.5, cx+0.5, cy+1.5, white)
 }
 
 // drawPoolAlertBadge paints a fixed top-left amber badge while the pool has no
 // usable exit. It is separate in position and colour from the engine fill and
 // the bottom-right TUN badge: the engine may be healthy while only the pool
 // path has no exit, so the engine artwork must not be replaced.
-func drawPoolAlertBadge(img *image.RGBA, active bool, white color.RGBA) {
+func (c trayCanvas) poolAlertBadge(active bool, white color.RGBA) {
 	if !active {
 		return
 	}
-	const cx, cy, r = 5, 5, 4
-	fill := color.RGBA{R: 0xc8, G: 0x8a, B: 0x04, A: 0xff}
-	for y := cy - r; y <= cy+r; y++ {
-		for x := cx - r; x <= cx+r; x++ {
-			dx, dy := x-cx, y-cy
-			if dx*dx+dy*dy <= r*r {
-				img.Set(x, y, fill)
-			}
-		}
-	}
+	const cx, cy, r = 5.5, 5.5, 4.0
+	c.circle(cx, cy, r, color.RGBA{R: 0xc8, G: 0x8a, B: 0x04, A: 0xff})
 	// A white exclamation mark keeps the badge distinct from the TUN marks.
-	img.Set(cx, cy-2, white)
-	img.Set(cx, cy-1, white)
-	img.Set(cx, cy+1, white)
+	c.exclamation(cx, cy, white)
 }
 
 // drawTunBadge paints the fixed bottom-right coverage badge. "off" is a hollow
 // ring so an explicitly disabled layer stays visible but quiet; no token (an
 // engine that does not report TUN) leaves the engine artwork unchanged.
-func drawTunBadge(img *image.RGBA, tun string, white color.RGBA) {
-	const cx, cy, r = 17, 17, 4
-	inside := func(x, y, radius int) bool {
-		dx, dy := x-cx, y-cy
-		return dx*dx+dy*dy <= radius*radius
-	}
+func (c trayCanvas) tunBadge(tun string, white color.RGBA) {
+	const cx, cy, r = 17.5, 17.5, 4.0
 	switch tun {
 	case "on":
-		fill := color.RGBA{R: 0x2e, G: 0xa0, B: 0x43, A: 0xff}
-		for y := cy - r; y <= cy+r; y++ {
-			for x := cx - r; x <= cx+r; x++ {
-				if inside(x, y, r) {
-					img.Set(x, y, fill)
-				}
-			}
-		}
+		c.circle(cx, cy, r, color.RGBA{R: 0x2e, G: 0xa0, B: 0x43, A: 0xff})
 	case "error":
-		fill := color.RGBA{R: 0xdb, G: 0x6d, B: 0x28, A: 0xff}
-		for y := cy - r; y <= cy+r; y++ {
-			for x := cx - r; x <= cx+r; x++ {
-				if inside(x, y, r) {
-					img.Set(x, y, fill)
-				}
-			}
-		}
-		for _, y := range []int{cy - 2, cy - 1, cy + 1} {
-			img.Set(cx, y, white)
-		}
+		c.circle(cx, cy, r, color.RGBA{R: 0xdb, G: 0x6d, B: 0x28, A: 0xff})
+		c.exclamation(cx, cy, white)
 	case "pending":
-		fill := color.RGBA{R: 0x58, G: 0xa6, B: 0xff, A: 0xff}
-		for y := cy - r; y <= cy+r; y++ {
-			for x := cx - r; x <= cx+r; x++ {
-				if inside(x, y, r) {
-					img.Set(x, y, fill)
-				}
-			}
-		}
-		img.Set(cx-1, cy, white)
-		img.Set(cx, cy, white)
-		img.Set(cx+1, cy, white)
+		c.circle(cx, cy, r, color.RGBA{R: 0x58, G: 0xa6, B: 0xff, A: 0xff})
+		c.rect(cx-1.5, cy-0.5, cx+1.5, cy+0.5, white)
 	case "off":
-		ring := color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff}
-		for y := cy - r; y <= cy+r; y++ {
-			for x := cx - r; x <= cx+r; x++ {
-				dx, dy := x-cx, y-cy
-				if d := dx*dx + dy*dy; d <= r*r && d >= (r-1)*(r-1) {
-					img.Set(x, y, ring)
-				}
-			}
-		}
+		c.ring(cx, cy, r, 1, color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff})
 	}
 }
 

@@ -169,6 +169,66 @@ func TestTrayStatusIconDistinguishesStates(t *testing.T) {
 	}
 }
 
+// The StatusNotifierItem must offer native renders for scaled panels instead of
+// one 22px bitmap that the host upscales.
+func TestTrayStatusPixmapsCoverHighDPI(t *testing.T) {
+	if len(trayPixmapSizes) < 2 {
+		t.Fatalf("pixmap sizes = %v, want at least the 1x and 2x renders", trayPixmapSizes)
+	}
+	for i := 1; i < len(trayPixmapSizes); i++ {
+		if trayPixmapSizes[i] <= trayPixmapSizes[i-1] {
+			t.Fatalf("pixmap sizes %v are not ascending", trayPixmapSizes)
+		}
+	}
+	pixmaps := trayStatusPixmaps(trayui.Tray{Icon: "ready", Desktop: "on", Tun: "on"})
+	if len(pixmaps) != len(trayPixmapSizes) {
+		t.Fatalf("pixmaps = %d, want %d", len(pixmaps), len(trayPixmapSizes))
+	}
+	for i, size := range trayPixmapSizes {
+		img, ok := pixmaps[i].(*image.RGBA)
+		if !ok {
+			t.Fatalf("pixmap %d is %T", i, pixmaps[i])
+		}
+		if b := img.Bounds(); b.Dx() != size || b.Dy() != size {
+			t.Fatalf("pixmap %d bounds = %v, want %dx%d", i, b, size, size)
+		}
+		// The body, the rounded corner and the badge geometry survive every
+		// resolution.
+		if _, _, _, a := img.At(size/8, size/2).RGBA(); a != 0xffff {
+			t.Fatalf("pixmap %d body alpha = %d", size, a)
+		}
+		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+			t.Fatalf("pixmap %d corner alpha = %d", size, a)
+		}
+		desktop := scalePoint(size, 17.5, 5.5)
+		if got := color.RGBAModel.Convert(img.At(desktop.X, desktop.Y)).(color.RGBA); got != (color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff}) {
+			t.Fatalf("pixmap %d desktop badge = %v", size, got)
+		}
+	}
+	// The largest render is a real vector render: its rounded corner still has
+	// anti-aliased pixels, so it is not a nearest-neighbour enlargement.
+	large := pixmaps[len(pixmaps)-1].(*image.RGBA)
+	partial := 0
+	for y := 0; y < large.Bounds().Dy()/4; y++ {
+		for x := 0; x < large.Bounds().Dx()/4; x++ {
+			if _, _, _, a := large.At(x, y).RGBA(); a != 0 && a != 0xffff {
+				partial++
+			}
+		}
+	}
+	if partial == 0 {
+		t.Fatal("the largest pixmap has no anti-aliased edge")
+	}
+}
+
+// scalePoint maps a point in the fixed 22px layout to a pixmap pixel.
+func scalePoint(size int, x, y float64) image.Point {
+	return image.Point{
+		X: int(x * float64(size) / traySize),
+		Y: int(y * float64(size) / traySize),
+	}
+}
+
 // The tray uses the application icon's artwork unchanged: the same rounded
 // body (transparent corners, anti-aliased edge) and the same two-stop route as
 // packaging/routelatch.svg. Only the body colour varies with the state.
@@ -291,23 +351,24 @@ func TestTrayStatusIconDesktopBadge(t *testing.T) {
 	}
 
 	// The fixed badge positions stay independent: top-right desktop, bottom-
-	// right TUN.
-	on := trayStatusIcon(trayui.Tray{Icon: "ready", Desktop: "on"}).(*image.RGBA)
-	if got := color.RGBAModel.Convert(on.At(17, 5)).(color.RGBA); got != (color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff}) {
+	// right TUN. The 1px ring is sampled on the 4x render, where its width is
+	// four pixels and the solid geometry is not blended by the 22px downsample.
+	on := trayStatusIconAt(trayui.Tray{Icon: "ready", Desktop: "on"}, 88)
+	if got := color.RGBAModel.Convert(on.At(70, 22)).(color.RGBA); got != (color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff}) {
 		t.Fatalf("desktop on badge center = %v", got)
 	}
-	off := trayStatusIcon(trayui.Tray{Icon: "ready", Desktop: "off"}).(*image.RGBA)
-	ring := color.RGBAModel.Convert(off.At(17, 1)).(color.RGBA)
+	off := trayStatusIconAt(trayui.Tray{Icon: "ready", Desktop: "off"}, 88)
+	ring := color.RGBAModel.Convert(off.At(70, 8)).(color.RGBA)
 	if ring != (color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff}) {
 		t.Fatalf("desktop off ring = %v", ring)
 	}
 
 	// MINOR 5: on the all-direct grey body the hollow ring needs the dark halo
 	// behind it, and the ring must keep a real contrast against that halo.
-	directOff := trayStatusIcon(trayui.Tray{Icon: "ready", Mode: "all-direct", Desktop: "off"}).(*image.RGBA)
-	body := color.RGBAModel.Convert(directOff.At(1, 11)).(color.RGBA)
-	halo := color.RGBAModel.Convert(directOff.At(17, 0)).(color.RGBA)
-	directRing := color.RGBAModel.Convert(directOff.At(17, 1)).(color.RGBA)
+	directOff := trayStatusIconAt(trayui.Tray{Icon: "ready", Mode: "all-direct", Desktop: "off"}, 88)
+	body := color.RGBAModel.Convert(directOff.At(4, 44)).(color.RGBA)
+	halo := color.RGBAModel.Convert(directOff.At(70, 4)).(color.RGBA)
+	directRing := color.RGBAModel.Convert(directOff.At(70, 8)).(color.RGBA)
 	if halo == body || halo == directRing {
 		t.Fatalf("all-direct off badge has no contrasting halo: body=%v halo=%v ring=%v", body, halo, directRing)
 	}
