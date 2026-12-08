@@ -307,3 +307,156 @@ func TestPoolAlertNothingProbeableUsesNoRetryText(t *testing.T) {
 		t.Fatalf("tooltip = %q", tooltip)
 	}
 }
+
+const (
+	poolNoHealthyBody        = "No healthy exit: checking the pool every 60s."
+	poolNoHealthyNothingBody = "No healthy exit: add or import an exit, or configure a probe target."
+	poolNoHealthyRow         = "No healthy exit — checking the pool every 60s"
+)
+
+// TestPoolAlertNoHealthyReasonAndCounts covers D70/A+D: the light alert has a
+// different fixed reason, the header shows usable and healthy separately, and a
+// reason change inside one episode neither repeats the alert nor claims a
+// recovery.
+func TestPoolAlertNoHealthyReasonAndCounts(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture()
+	fx.status["pool"] = map[string]any{
+		"total": 3, "usable": 3, "healthy": 0, "cooling": 0, "active_exit": "x-a",
+		"usable_count": 3, "healthy_count": 0,
+		"alert": map[string]any{
+			"active": true, "reason": string(contract.PoolAlertNoHealthy),
+			"since": "2026-12-08T01:00:00Z", "retrying": true,
+			"next_retry_at": "2026-12-08T01:01:00Z",
+		},
+	}
+	s := newSetup(t, fx, nil)
+
+	notes := s.notifier.all()
+	if len(notes) != 1 || notes[0] != (Notification{Title: "RouteLatch", Body: poolNoHealthyBody, Persistent: true}) {
+		t.Fatalf("no-healthy alert notification = %+v", notes)
+	}
+	view := s.ctl.View()
+	row, ok := findNode(view.Root, "pool.alert")
+	if !ok || row.Label != poolNoHealthyRow {
+		t.Fatalf("pool alert row = %+v, found=%v", row, ok)
+	}
+	status, _ := findNode(view.Root, "status")
+	if status.Label != "Targeted · no healthy exit · 3 usable · retrying" {
+		t.Fatalf("status label = %q", status.Label)
+	}
+	if !strings.Contains(trayFor(view).Tooltip, "no healthy exit · 3 usable") {
+		t.Fatalf("tooltip = %q", trayFor(view).Tooltip)
+	}
+
+	// The same episode moving from no-usable to no-healthy is not a new alert.
+	fx2 := newFixture()
+	fx2.status["pool"] = poolStatusData(true)
+	s2 := newSetup(t, fx2, nil)
+	s2.caller.setStatusField("pool", map[string]any{
+		"total": 3, "usable": 3, "healthy": 0, "cooling": 0,
+		"alert": map[string]any{
+			"active": true, "reason": string(contract.PoolAlertNoHealthy),
+			"since": "2026-11-30T12:00:00Z", "retrying": true,
+		},
+	})
+	if err := s2.ctl.RefreshStatus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s2.notifier.all(); len(got) != 1 {
+		t.Fatalf("reason change repeated the alert: %+v", got)
+	}
+
+	// Recovery is one ordinary notification and the normal header carries both
+	// counts again.
+	s.caller.setStatusField("pool", map[string]any{
+		"total": 3, "usable": 3, "healthy": 1, "cooling": 0,
+		"alert": map[string]any{"active": false, "retrying": false},
+	})
+	if err := s.ctl.RefreshStatus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	notes = s.notifier.all()
+	if len(notes) != 2 || notes[1] != (Notification{Title: "RouteLatch", Body: poolRecoveredBody}) {
+		t.Fatalf("recovery notifications = %+v", notes)
+	}
+	view = s.ctl.View()
+	status, _ = findNode(view.Root, "status")
+	if status.Label != "Targeted · 3 usable · 1 healthy · 3 open" {
+		t.Fatalf("recovered status label = %q", status.Label)
+	}
+	if _, ok := findNode(view.Root, "pool.alert"); ok {
+		t.Fatal("recovery kept the pool alert row")
+	}
+}
+
+// TestPoolAlertAndAllProxyConfirmationD21 keeps the new D70 alert and
+// confirmation surfaces destination-free: neither a live proposal, a rule
+// operand nor a status warning may reach the notification, Last action, tooltip,
+// status row, pool alert row or Mode submenu.
+func TestPoolAlertAndAllProxyConfirmationD21(t *testing.T) {
+	const canary = "rl-a21-canary.example"
+	fx := newFixture()
+	fx.status["pool"] = map[string]any{
+		"total": 1, "usable": 1, "healthy": 0, "cooling": 0, "active_exit": "x-a",
+		"usable_count": 1, "healthy_count": 0,
+		"alert": map[string]any{
+			"active": true, "reason": string(contract.PoolAlertNoHealthy),
+			"since": "2026-12-08T01:00:00Z", "retrying": false,
+		},
+	}
+	fx.status["warnings"] = []string{"probe target http://" + canary + "/share?token=secret"}
+	fx.proposals[0].Destination.Host = canary
+	fx.proposals[0].Suffix = canary
+	fx.rules[0].Host = canary
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionModeAllProxy, Target{}); err != nil {
+		t.Fatalf("arm the all-proxy confirmation: %v", err)
+	}
+	view := s.ctl.View()
+	texts := []string{view.LastAction, trayFor(view).Tooltip}
+	for _, key := range []string{"status", "pool.alert", "mode"} {
+		node, ok := findNode(view.Root, key)
+		if !ok {
+			t.Fatalf("menu node %q missing", key)
+		}
+		walk(node, func(n Node) { texts = append(texts, n.Label) })
+	}
+	for _, note := range s.notifier.all() {
+		texts = append(texts, note.Title, note.Body)
+	}
+	for _, text := range texts {
+		lower := strings.ToLower(text)
+		for _, forbidden := range []string{"rl-a21-canary", "http://", "https://", "token=", "secret", "share?"} {
+			if strings.Contains(lower, forbidden) {
+				t.Fatalf("D70 alert/confirmation leaked %q: %q", forbidden, text)
+			}
+		}
+	}
+	if _, ok := findNode(view.Root, "mode.all-proxy.confirm"); !ok {
+		t.Fatal("the confirmation path was not armed for the D21 check")
+	}
+}
+
+// TestPoolAlertNoHealthyNothingProbeable keeps the no-retry promise honest for
+// D70 as well.
+func TestPoolAlertNoHealthyNothingProbeable(t *testing.T) {
+	fx := newFixture()
+	fx.status["pool"] = map[string]any{
+		"total": 1, "usable": 1, "healthy": 0, "cooling": 0,
+		"alert": map[string]any{
+			"active": true, "reason": string(contract.PoolAlertNoHealthy),
+			"since": "2026-12-08T01:00:00Z", "retrying": false,
+		},
+	}
+	s := newSetup(t, fx, nil)
+	notes := s.notifier.all()
+	if len(notes) != 1 || notes[0].Body != poolNoHealthyNothingBody || !notes[0].Persistent {
+		t.Fatalf("no-healthy no-retry notification = %+v", notes)
+	}
+	status, _ := findNode(s.ctl.View().Root, "status")
+	if status.Label != "Targeted · no healthy exit · 1 usable · nothing to check" {
+		t.Fatalf("status label = %q", status.Label)
+	}
+}

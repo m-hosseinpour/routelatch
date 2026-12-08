@@ -225,7 +225,7 @@ func TestRunnerInitialLoadingMenuThenRefreshAll(t *testing.T) {
 		label, ok := backend.label("status")
 		return ok && label != "Loading…"
 	})
-	if label, _ := backend.label("status"); label != "Targeted · 140 usable · 3 open" {
+	if label, _ := backend.label("status"); label != "Targeted · 140 usable · 100 healthy · 3 open" {
 		t.Fatalf("refreshed status = %q", label)
 	}
 }
@@ -321,7 +321,7 @@ func TestRunnerRestartingReadyAndCadence(t *testing.T) {
 
 	h.ctlSetup.life.events <- LifecycleEvent{Kind: LifecycleReady}
 	h.waitLabelFor(t, "status", func(label string) bool {
-		return label == "Targeted · 140 usable · 3 open"
+		return label == "Targeted · 140 usable · 100 healthy · 3 open"
 	})
 	waitFor(t, "normal cadence", func() bool { return h.tickers.activeInterval() == 2*time.Second })
 
@@ -446,7 +446,7 @@ func TestRunnerUnavailableAndRecovery(t *testing.T) {
 
 	h.ctlSetup.caller.setTransport(false)
 	h.tick(2 * time.Second)
-	h.waitLabel(t, "status", "Targeted · 140 usable · 3 open")
+	h.waitLabel(t, "status", "Targeted · 140 usable · 100 healthy · 3 open")
 	h.waitClickable(t, "mode.all-direct", true)
 	if err := h.runner.Click("mode.all-direct"); err != nil {
 		t.Fatalf("click after recovery: %v", err)
@@ -479,7 +479,7 @@ func TestRunnerBackendErrorIsVisibleAndRecovers(t *testing.T) {
 		builds, _, _ := h.backend.counts()
 		return h.runner.LastError() == nil && builds > buildsAtFailure
 	})
-	if label, _ := h.backend.label("status"); label != "Targeted · 140 usable · 4 open" {
+	if label, _ := h.backend.label("status"); label != "Targeted · 140 usable · 100 healthy · 4 open" {
 		t.Fatalf("recovered status = %q", label)
 	}
 	if err := h.runner.Click("mode.all-direct"); err != nil {

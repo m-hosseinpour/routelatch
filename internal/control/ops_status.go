@@ -24,11 +24,14 @@ type listenersData struct {
 
 type poolAlertData struct {
 	Active bool `json:"active"`
-	// Since is the RFC3339 instant the usable count first reached zero in this
-	// alert episode. It is omitted while the alert is inactive.
+	// Reason is the fixed alert condition: no_usable_exit (D48) or
+	// no_healthy_exit (D70). It is omitted while the alert is inactive.
+	Reason contract.PoolAlertReason `json:"reason,omitempty"`
+	// Since is the RFC3339 instant the alert episode began (zero usable or zero
+	// healthy, whichever came first). It is omitted while the alert is inactive.
 	Since string `json:"since,omitempty"`
-	// Retrying reports that the zero-usable pool still has at least one honest
-	// probe, so a recovery attempt is scheduled or in progress.
+	// Retrying reports that the pool still has at least one honest probe, so a
+	// recovery attempt is scheduled or in progress.
 	Retrying bool `json:"retrying"`
 	// NextRetryAt is the next scheduled recovery attempt. It is omitted when no
 	// retry is scheduled, for example when the pool has no probeable record.
@@ -39,13 +42,18 @@ type poolStatusData struct {
 	Total   int `json:"total"`
 	Usable  int `json:"usable"`
 	Healthy int `json:"healthy"`
-	Cooling int `json:"cooling"`
+	// UsableCount and HealthyCount are additive aliases with explicit count
+	// names (D70). They always equal usable/healthy; the older keys are kept so
+	// no consumer breaks.
+	UsableCount  int `json:"usable_count"`
+	HealthyCount int `json:"healthy_count"`
+	Cooling      int `json:"cooling"`
 	// ActiveExit is the exit the pool path uses now: the manual pin when
 	// selected_exit is set, otherwise the automatic selector's current exit.
 	// It is empty before the first automatic choice (docs/contracts.md §2.5).
 	ActiveExit contract.ExitID `json:"active_exit"`
-	// Alert is the zero-usable guardian state. It is active only in
-	// targeted/all-proxy while no exit is usable (docs/contracts.md §2.4).
+	// Alert is the pool availability state. It is active in targeted/all-proxy
+	// while no exit is usable or none is healthy (docs/contracts.md §2.4, D70).
 	Alert poolAlertData `json:"alert"`
 }
 
@@ -115,8 +123,8 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	if activeExit == "" && s.reranker != nil {
 		activeExit = s.reranker.Current()
 	}
-	alertActive, alertSince, alertNext, alertRetrying := s.guardianStatus(snap.State.Mode, counts.Usable)
-	alert := poolAlertData{Active: alertActive, Retrying: alertRetrying}
+	alertActive, alertReason, alertSince, alertNext, alertRetrying := s.guardianStatus(snap.State.Mode, counts.Usable, counts.Healthy)
+	alert := poolAlertData{Active: alertActive, Reason: alertReason, Retrying: alertRetrying}
 	if alertActive {
 		alert.Since = alertSince.UTC().Format(time.RFC3339)
 		if !alertNext.IsZero() {
@@ -131,7 +139,8 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		ResumeRequiresRestart: &resumeRequiresRestart,
 		Listeners:             listenersData{HTTP: s.httpAddr, SOCKS: s.socksAddr},
 		Pool: poolStatusData{
-			Total: counts.Total, Usable: counts.Usable, Healthy: counts.Healthy, Cooling: counts.Cooling,
+			Total: counts.Total, Usable: counts.Usable, Healthy: counts.Healthy,
+			UsableCount: counts.Usable, HealthyCount: counts.Healthy, Cooling: counts.Cooling,
 			ActiveExit: activeExit, Alert: alert,
 		},
 		Diagnostics: diagnosticsData{Enabled: snap.Config.Diagnostics.Enabled},
@@ -199,6 +208,10 @@ func statusWarnings(snap contract.Snapshot, now time.Time, listenersOpen, stoppe
 	}
 	if counts.Usable == 0 && (snap.State.Mode == contract.ModeTargeted || snap.State.Mode == contract.ModeProxyAll) {
 		warnings = append(warnings, "pool has no usable exit; approved destinations fail with pool_unavailable; run 'pool refresh' or 'pool add <link>'")
+	}
+	if counts.Usable > 0 && counts.Healthy == 0 &&
+		(snap.State.Mode == contract.ModeTargeted || snap.State.Mode == contract.ModeProxyAll) {
+		warnings = append(warnings, "pool has usable exits but none has proven connectivity; approved destinations may fail until a probe target proves an exit")
 	}
 	if snap.State.SelectedExit != "" && !poolHas(p, snap.State.SelectedExit) {
 		warnings = append(warnings, "the manually selected exit no longer exists; run 'pool select auto'")

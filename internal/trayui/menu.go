@@ -87,7 +87,8 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	if c.poolAlertVisibleLocked() {
 		// Persistent attention until recovery: fixed text, no destination. A
 		// pool with nothing probeable must not claim a retry is coming.
-		root = append(root, disabledItem("pool.alert", poolAlertRowLabel(c.snap.Status.Pool.Alert.Retrying)))
+		root = append(root, disabledItem("pool.alert", poolAlertRowLabel(
+			c.snap.Status.Pool.Alert.Reason, c.snap.Status.Pool.Alert.Retrying)))
 	}
 
 	for i, j := range c.jobs {
@@ -135,16 +136,30 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 }
 
 // poolAlertRowLabel and poolAlertStatusLabel are the fixed menu/tooltip text.
-// Retrying selects between a recoverable pool and one with nothing probeable;
-// neither variant carries a destination (D21).
-func poolAlertRowLabel(retrying bool) string {
+// Retrying selects between a recoverable pool and one with nothing probeable,
+// and the reason separates a zero-usable pool from a usable pool with no
+// proven exit. Neither variant carries a destination (D21, D70).
+func poolAlertRowLabel(reason contract.PoolAlertReason, retrying bool) string {
+	if reason == contract.PoolAlertNoHealthy {
+		if retrying {
+			return "No healthy exit — checking the pool every 60s"
+		}
+		return "No healthy exit — add or import an exit, or configure a probe target"
+	}
 	if retrying {
 		return "No usable exit — checking the pool every 60s"
 	}
 	return "No usable exit — add or import an exit, or configure a probe target"
 }
 
-func poolAlertStatusLabel(mode string, retrying bool) string {
+func poolAlertStatusLabel(mode string, reason contract.PoolAlertReason, retrying bool, usable int) string {
+	if reason == contract.PoolAlertNoHealthy {
+		label := fmt.Sprintf("%s · no healthy exit · %d usable", mode, usable)
+		if retrying {
+			return label + " · retrying"
+		}
+		return label + " · nothing to check"
+	}
 	if retrying {
 		return mode + " · no usable exit · retrying"
 	}
@@ -174,14 +189,18 @@ func statusLabel(s Snapshot, engine EngineState) string {
 		switch s.Status.Mode {
 		case contract.ModeTargeted:
 			if s.Status.Pool.Alert.Active {
-				return poolAlertStatusLabel("Targeted", s.Status.Pool.Alert.Retrying)
+				return poolAlertStatusLabel("Targeted", s.Status.Pool.Alert.Reason,
+					s.Status.Pool.Alert.Retrying, s.Status.Pool.Usable)
 			}
-			return fmt.Sprintf("Targeted · %d usable · %d open", s.Status.Pool.Usable, s.Status.ConnectionsOpen)
+			return fmt.Sprintf("Targeted · %d usable · %d healthy · %d open",
+				s.Status.Pool.Usable, s.Status.Pool.Healthy, s.Status.ConnectionsOpen)
 		case contract.ModeProxyAll:
 			if s.Status.Pool.Alert.Active {
-				return poolAlertStatusLabel("All proxy", s.Status.Pool.Alert.Retrying)
+				return poolAlertStatusLabel("All proxy", s.Status.Pool.Alert.Reason,
+					s.Status.Pool.Alert.Retrying, s.Status.Pool.Usable)
 			}
-			return fmt.Sprintf("All proxy · %d usable · %d open", s.Status.Pool.Usable, s.Status.ConnectionsOpen)
+			return fmt.Sprintf("All proxy · %d usable · %d healthy · %d open",
+				s.Status.Pool.Usable, s.Status.Pool.Healthy, s.Status.ConnectionsOpen)
 		case contract.ModeDirectAll:
 			return fmt.Sprintf("All direct · %d open", s.Status.ConnectionsOpen)
 		default:
@@ -198,6 +217,17 @@ func (c *Controller) modeMenuLocked(engine EngineState) Node {
 		c.modeNode("mode.all-proxy", "All proxy", ActionModeAllProxy, contract.ModeProxyAll),
 		c.modeNode("mode.all-direct", "All direct", ActionModeAllDirect, contract.ModeDirectAll),
 		c.stoppedModeNode(),
+	}
+	if c.pendingAllProxyConfirm && c.allProxyConfirmNeededLocked() {
+		// D70 confirmation: the first All proxy click only arms this row. The
+		// Confirm row sends the same OpMode request; Cancel leaves everything
+		// unchanged. This is not a permanent block and never falls back direct.
+		children = append(children,
+			disabledItem("mode.all-proxy.confirm.reason",
+				"No exit has proven connectivity; routing is unchanged"),
+			c.actionItem("mode.all-proxy.confirm", "Confirm All proxy anyway", ActionModeAllProxyConfirm, Target{}),
+			c.actionItem("mode.all-proxy.cancel", "Cancel switch", ActionModeAllProxyCancel, Target{}),
+		)
 	}
 	if warning := c.desktopCutWarningLocked(); warning != "" {
 		children = append(children, disabledItem("mode.desktop-warning", warning))

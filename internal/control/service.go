@@ -240,7 +240,7 @@ type Service struct {
 	// leaves it nil and uses the real ticker.
 	probeTicks <-chan time.Time
 
-	// guardianMu guards the memory-only zero-usable alert. It is never
+	// guardianMu guards the memory-only pool-availability alert. It is never
 	// persisted and never changes policy (docs/contracts.md §2.4).
 	guardianMu sync.Mutex
 	guardian   guardianAlert
@@ -726,7 +726,9 @@ func (s *Service) startProbeLoop() {
 		defer close(done)
 		// One guardian step before the first tick: a process that starts with
 		// zero usable exits must alert and attempt recovery at t0, not 30s later.
-		s.guardianStep(ctx)
+		// A healthy-only episode only arms its alert here; its first bounded
+		// sweep waits for the regular tick so startup does not rewrite state.
+		s.guardianStepStartup(ctx)
 		ticks := s.probeTicks
 		if ticks == nil {
 			ticker := time.NewTicker(30 * time.Second)
@@ -740,11 +742,12 @@ func (s *Service) startProbeLoop() {
 			case <-ticks:
 				// The guardian runs first: a zero-usable pool must get its
 				// bounded recovery attempt before rotation can occupy the loop.
-				// A long rotation batch must not starve the 60s retry, so normal
-				// rotation is skipped while the guardian alert is active; the
-				// guardian owns probing in that state.
+				// A long rotation batch must not starve a scheduled retry, so
+				// rotation is skipped only while the guardian is retrying or the
+				// pool has no usable exit; a targetless no-healthy alert keeps
+				// the normal 10-minute rotation.
 				step := s.guardianStep(ctx)
-				if step.Alert {
+				if step.Alert && (step.Usable == 0 || step.Retrying) {
 					continue
 				}
 				now := s.now()

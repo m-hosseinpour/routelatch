@@ -50,7 +50,7 @@ type MenuItem struct {
 // that colors the icon body while the engine is ready, and Desktop is the
 // desktop-proxy token for its own badge (D50). Desktop is "" when the desktop
 // state has never been read or the desktop is unsupported. PoolAlert is the
-// persistent zero-usable attention flag; a backend should show it as its own
+// persistent pool-availability attention flag; a backend should show it as its own
 // badge and keep the engine artwork (the engine itself is healthy). Tooltip is
 // sanitized and bounded.
 type Tray struct {

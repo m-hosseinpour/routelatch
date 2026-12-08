@@ -77,6 +77,7 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"targeted sends only approved destinations through the pool and everything else direct; all-proxy sends everything except the documented local-network exception through the pool; all-direct is an explicit no-pool choice and keeps the listener available.",
+			"Switching to all-proxy while no exit has proven connectivity prints a fixed notice on stderr. On an interactive terminal the command first asks a cancelable yes/no question; answering No sends no request and leaves the mode unchanged. With --json or a non-interactive stdin the notice is printed and the switch continues.",
 			"Unique prefixes are accepted: t (targeted), all-p (all-proxy), all-d (all-direct), s (stopped). An ambiguous prefix is a usage error (exit 2) that lists the candidates.",
 			"stopped closes the listeners and live connections; leaving stopped mode requires a restart. A mode change closes conflicting live and pending connections, including idle pooled and hijacked CONNECT channels.",
 		},

@@ -669,3 +669,90 @@ func TestFingerprintIgnoresLoadTimestamp(t *testing.T) {
 		t.Fatal("a newer LoadedAt alone changed the menu fingerprint")
 	}
 }
+
+// TestAllProxySwitchConfirmsWhenNoHealthyExit covers D70/C in the tray: the
+// first click only arms a cancelable confirmation, Confirm sends the existing
+// OpMode request, and Cancel sends nothing.
+func TestAllProxySwitchConfirmsWhenNoHealthyExit(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture()
+	fx.status["pool"] = map[string]any{
+		"total": 3, "usable": 3, "healthy": 0, "cooling": 0,
+		"alert": map[string]any{"active": true, "reason": string(contract.PoolAlertNoHealthy), "retrying": true},
+	}
+	s := newSetup(t, fx, nil)
+
+	if res, err := s.ctl.Trigger(ctx, ActionModeAllProxy, Target{}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("first click = %+v/%v, want a notice", res, err)
+	}
+	if n := s.caller.countOp(control.OpMode); n != 0 {
+		t.Fatalf("first click sent %d mode requests", n)
+	}
+	view := s.ctl.View()
+	if _, ok := findNode(view.Root, "mode.all-proxy.confirm"); !ok {
+		t.Fatal("confirm row missing after the first click")
+	}
+	if _, ok := findNode(view.Root, "mode.all-proxy.cancel"); !ok {
+		t.Fatal("cancel row missing after the first click")
+	}
+
+	if res, err := s.ctl.Trigger(ctx, ActionModeAllProxyCancel, Target{}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("cancel = %+v/%v", res, err)
+	}
+	if n := s.caller.countOp(control.OpMode); n != 0 {
+		t.Fatalf("cancel sent %d mode requests", n)
+	}
+	if _, ok := findNode(s.ctl.View().Root, "mode.all-proxy.confirm"); ok {
+		t.Fatal("cancel kept the confirm row")
+	}
+
+	if _, err := s.ctl.Trigger(ctx, ActionModeAllProxy, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.ctl.Trigger(ctx, ActionModeAllProxyConfirm, Target{}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("confirm = %+v/%v", res, err)
+	}
+	if n := s.caller.countOp(control.OpMode); n != 1 {
+		t.Fatalf("confirm sent %d mode requests, want 1", n)
+	}
+}
+
+// TestAllProxySwitchIsDirectWhenAnExitIsHealthy keeps the confirmation limited
+// to the zero-healthy condition.
+func TestAllProxySwitchIsDirectWhenAnExitIsHealthy(t *testing.T) {
+	s := newSetup(t, newFixture(), nil)
+	if res, err := s.ctl.Trigger(context.Background(), ActionModeAllProxy, Target{}); err != nil || res.Status != ResultCompleted {
+		t.Fatalf("click = %+v/%v", res, err)
+	}
+	if n := s.caller.countOp(control.OpMode); n != 1 {
+		t.Fatalf("healthy pool sent %d mode requests, want 1", n)
+	}
+	if _, ok := findNode(s.ctl.View().Root, "mode.all-proxy.confirm"); ok {
+		t.Fatal("healthy pool rendered a confirmation row")
+	}
+}
+
+// TestAllProxyConfirmationIsCancelledByAnotherAction keeps the D70 prompt
+// one-shot: choosing another mode action clears it instead of leaving a
+// permanent confirmation state.
+func TestAllProxyConfirmationIsCancelledByAnotherAction(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture()
+	fx.status["pool"] = map[string]any{
+		"total": 3, "usable": 3, "healthy": 0, "cooling": 0,
+		"alert": map[string]any{"active": true, "reason": string(contract.PoolAlertNoHealthy), "retrying": true},
+	}
+	s := newSetup(t, fx, nil)
+	if _, err := s.ctl.Trigger(ctx, ActionModeAllProxy, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findNode(s.ctl.View().Root, "mode.all-proxy.confirm"); !ok {
+		t.Fatal("confirm row missing before the cancelling action")
+	}
+	if _, err := s.ctl.Trigger(ctx, ActionModeTargeted, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findNode(s.ctl.View().Root, "mode.all-proxy.confirm"); ok {
+		t.Fatal("another action kept the stale confirmation row")
+	}
+}

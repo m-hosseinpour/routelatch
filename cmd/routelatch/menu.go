@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/huh"
 
+	"routelatch/internal/contract"
 	"routelatch/internal/control"
 )
 
@@ -417,9 +418,17 @@ func menuStatusLine(data map[string]any) string {
 		parts = append(parts, "listeners closed")
 	}
 	if p, ok := data["pool"].(map[string]any); ok {
-		parts = append(parts, fmt.Sprintf("pool %v/%v usable", p["usable"], p["total"]))
+		summary := fmt.Sprintf("pool %v/%v usable", p["usable"], p["total"])
+		if healthy, ok := p["healthy"]; ok {
+			summary += fmt.Sprintf(" · %v healthy", healthy)
+		}
+		parts = append(parts, summary)
 		if alert, ok := p["alert"].(map[string]any); ok && alert["active"] == true {
-			parts = append(parts, "no usable exit")
+			if alert["reason"] == string(contract.PoolAlertNoHealthy) {
+				parts = append(parts, "no healthy exit")
+			} else {
+				parts = append(parts, "no usable exit")
+			}
 		}
 	}
 	if cn, ok := data["connections"].(map[string]any); ok {
@@ -1026,9 +1035,29 @@ func (c *cli) selectPrompt(ctx context.Context, title string, options []huh.Opti
 }
 
 func (c *cli) confirm(ctx context.Context, title string) bool {
+	if c.confirmFn != nil {
+		return c.confirmFn(ctx, title)
+	}
 	yes := false
 	err := huh.NewForm(huh.NewGroup(
 		huh.NewConfirm().Title(menuLabel(title)).Affirmative("Yes").Negative("No").Value(&yes),
 	)).RunWithContext(ctx)
 	return err == nil && yes
+}
+
+// canPrompt reports whether an interactive yes/no question is safe. JSON output
+// and a non-terminal stdin are deliberately non-interactive: the caller still
+// prints the fixed notice and proceeds, so no script waits on a prompt.
+func (c *cli) canPrompt() bool {
+	if c.jsonOut {
+		return false
+	}
+	if c.confirmFn != nil {
+		return true
+	}
+	if c.interactive != nil {
+		return c.interactive()
+	}
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }

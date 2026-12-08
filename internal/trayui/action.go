@@ -13,6 +13,11 @@ const (
 	ActionNone Action = iota
 	ActionModeTargeted
 	ActionModeAllProxy
+	// ActionModeAllProxyConfirm is the explicit second step D70 requires only
+	// when the pool has no exit with proven connectivity. It sends the same
+	// OpMode request as ActionModeAllProxy; it is not a new management op.
+	ActionModeAllProxyConfirm
+	ActionModeAllProxyCancel
 	ActionModeAllDirect
 	ActionStopListening
 	ActionRestartEngine
@@ -60,6 +65,8 @@ var allActions = []Action{
 	ActionNone,
 	ActionModeTargeted,
 	ActionModeAllProxy,
+	ActionModeAllProxyConfirm,
+	ActionModeAllProxyCancel,
 	ActionModeAllDirect,
 	ActionStopListening,
 	ActionRestartEngine,
@@ -110,6 +117,10 @@ func (a Action) String() string {
 		return "mode.targeted"
 	case ActionModeAllProxy:
 		return "mode.all-proxy"
+	case ActionModeAllProxyConfirm:
+		return "mode.all-proxy.confirm"
+	case ActionModeAllProxyCancel:
+		return "mode.all-proxy.cancel"
 	case ActionModeAllDirect:
 		return "mode.all-direct"
 	case ActionStopListening:
@@ -229,7 +240,7 @@ const (
 
 func kindOf(a Action) actionKind {
 	switch a {
-	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening,
+	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllDirect, ActionStopListening,
 		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
 		ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan,
@@ -246,7 +257,7 @@ func kindOf(a Action) actionKind {
 		return kindTerminal
 	case ActionQuit, ActionQuitKeepDesktop:
 		return kindLifecycle
-	case ActionShowLogPath:
+	case ActionShowLogPath, ActionModeAllProxyCancel:
 		return kindLocal
 	default:
 		return kindNone
@@ -259,7 +270,7 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 	switch a {
 	case ActionModeTargeted:
 		return control.Request{Op: control.OpMode, Mode: string(contract.ModeTargeted)}, true
-	case ActionModeAllProxy:
+	case ActionModeAllProxy, ActionModeAllProxyConfirm:
 		return control.Request{Op: control.OpMode, Mode: string(contract.ModeProxyAll)}, true
 	case ActionModeAllDirect:
 		return control.Request{Op: control.OpMode, Mode: string(contract.ModeDirectAll)}, true
@@ -355,7 +366,7 @@ func actionDomain(a Action) jobDomain {
 	switch a {
 	case ActionRestartEngine, ActionQuitRestoreDesktop:
 		return domainEngine
-	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect, ActionStopListening:
+	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllDirect, ActionStopListening:
 		return domainMode
 	case ActionTunEnable, ActionTunDisable:
 		return domainCoverage

@@ -124,11 +124,12 @@ RouteLatch never silently falls back to direct for approved traffic.
   path adds up to four egress probes whenever a non-healthy exit exists. When no
   exit is usable, the app keeps sweeping the probeable pool and retries at most
   once every 60 seconds instead of leaving the pool dead.
-- A durable tray alert while `targeted` or `all-proxy` has no usable exit: an
-  amber icon badge, a root menu row, and one persistent desktop notification,
-  followed by a single recovery notification when an exit is available again.
-  The alert never changes mode, rules, listeners or live connections, and
-  `all-direct`/`stopped` never raise it.
+- A durable tray alert while `targeted` or `all-proxy` has no usable exit, or
+  usable exits but none with proven connectivity: an amber icon badge, a root
+  menu row, and one persistent desktop notification, followed by a single
+  recovery notification when an exit is available again. The alert never
+  changes mode, rules, listeners or live connections, and `all-direct`/`stopped`
+  never raise it.
 - Share-link, link-file, subscription-URL and v2rayN import. Records that fail
   validation stay quarantined with a reason and are never dialed.
 - Diagnostics that write **proposals** only; adding or removing a route needs
@@ -718,9 +719,9 @@ routing/pool policy of its own. The menu is in English in this release.
 
 | Menu | What it does |
 | --- | --- |
-| Status line | Mode, usable exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. With no usable exit in `targeted`/`all-proxy` it shows `… · no usable exit · retrying`, or `… · nothing to check` when the pool has nothing probeable. |
-| Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s` (or `No usable exit — add or import an exit, or configure a probe target` when nothing is probeable), plus one desktop notification that stays until dismissed. When an exit is usable again, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
-| Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. |
+| Status line | Mode, usable exits, healthy exits and open connections; `Stopped`, `Restarting` and `Engine unavailable; retrying…` are explicit states. With no usable exit in `targeted`/`all-proxy` it shows `… · no usable exit · retrying`, or `… · nothing to check` when the pool has nothing probeable. With usable exits but no proven exit it shows `… · no healthy exit · N usable · retrying` (or `… · nothing to check`). |
+| Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s` (or `No usable exit — add or import an exit, or configure a probe target` when nothing is probeable). When the pool is usable but no exit has proven connectivity it uses the lighter `No healthy exit — …` text instead. One desktop notification stays until dismissed and a reason change inside the same episode does not repeat it. When an exit becomes healthy, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
+| Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. Switching to all-proxy while no exit has proven connectivity first shows a cancelable Confirm/Cancel pair; routing is unchanged until Confirm. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | Coverage | Coverage state, helper/interface status and fixed warnings, plus one `System-wide coverage (TUN)` checkbox: unchecked enables coverage, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
@@ -736,12 +737,16 @@ routing/pool policy of its own. The menu is in English in this release.
 | Last action | Short, sanitized result of the most recent action or job. |
 | Quit | Plain quit when the desktop proxy is not applied (or is cleared). If it is applied, quit becomes the explicit restore-and-quit or keep-and-quit choice. Quit never restores the desktop proxy silently. |
 
-Every action runs on the single click that selects it (D33). There is no
-`Confirm: …` / `Cancel` step and no pending-action expiry, because the
-StatusNotifier host closes the menu on the first click and a second step would
-force the user to reopen and navigate the menu again. The explicit click is
-the user's decision; the menu uses clear labels for consequences and reports
-the result in a notification and `Last action`. A plain Quit is not offered
+Every action runs on the single click that selects it (D33). The only exception
+is the D70 switch to all-proxy while `healthy` is zero: that first click arms a
+cancelable `Confirm All proxy anyway` / `Cancel switch` pair in the Mode
+submenu, Confirm sends the same request, and Cancel (or any other action)
+clears it. Every other action has no `Confirm: …` / `Cancel` step and no
+pending-action expiry, because the StatusNotifier host closes the menu on the
+first click and a second step would force the user to reopen and navigate the
+menu again. The explicit click is the user's decision; the menu uses clear
+labels for consequences and reports the result in a notification and `Last
+action`. A plain Quit is not offered
 while the desktop proxy is applied (and not cleared) or unknown: the menu
 shows the explicit restore-and-quit and keep-and-quit choices instead, and
 reads `desktop.status` fresh before a plain-quit click. A running job does not
@@ -777,12 +782,12 @@ not confused:
 | Layer | Meaning |
 | --- | --- |
 | Body colour | Routing mode while the engine is ready: blue `targeted`, purple `all-proxy`, grey `all-direct`. The inner mark is the lifecycle: grey `starting`/`loading`, amber `stopped`, cyan `restarting`, red `unavailable`. The transient colours are deliberately distinct from the ready-mode colours. |
-| Top-left badge | Amber `!` while the pool has no usable exit. It is separate from the engine artwork because the engine itself is healthy. |
+| Top-left badge | Amber `!` while the pool has no usable exit or no exit with proven connectivity. It is separate from the engine artwork because the engine itself may be healthy. |
 | Top-right badge | Desktop proxy: filled for applied, a hollow ring for off, orange `!` for a conflict or a failed read, and no badge when the state is unknown or the desktop is unsupported. A thin dark halo behind the badge keeps every state legible on every body colour, including all-direct grey. |
 | Bottom-right badge | TUN coverage: filled green for on, orange `!` for an error, a blue mark while starting/stopping, a hollow ring for off, and no badge when the engine does not report TUN. |
 
 The tooltip repeats the same facts as fixed words, for example
-`Targeted · 3 usable · 2 open · TUN off · desktop on · env off`; it never
+`Targeted · 3 usable · 2 healthy · 2 open · TUN off · desktop on · env off`; it never
 contains a destination hostname or a file path. The desktop-proxy read is
 refreshed every 20 seconds, separately from the 2-second status poll and the
 15-second list poll, so a manual or third-party change appears in the icon and
@@ -827,14 +832,27 @@ When `targeted` or `all-proxy` loses every usable exit, the app records the
 moment, immediately starts a sweep over the whole probeable pool, and then
 retries at most once every 60 seconds (cooling exits first, a rotating start, a
 30-second attempt, and a per-probe timeout of at most 5 seconds; a configured
-probe target makes recovery egress-first). It stops as
-soon as one exit is usable again and refreshes the automatic choice through the
-existing hysteresis. It never changes the mode, rules, policy version, listeners
-or running engine, never closes live connections, and never runs in `all-direct`
-or `stopped`. The status reports this as additive `pool.active_exit` and
-`pool.alert` fields. The durable notification asks the desktop to keep it until
-dismissed; ordinary job results use a separate slot and cannot replace it.
-Choosing `stopped` or `all-direct` clears the alert without a recovery message.
+probe target makes recovery egress-first). It stops as soon as one exit is
+usable again and refreshes the automatic choice through the existing hysteresis.
+The same guardian also runs when exits are usable but none has proven
+connectivity: the light alert appears immediately (the first sweep waits for the
+regular tick after startup), it keeps trying until an exit is healthy or the
+bounded attempt ends, and it never changes the selection on that transition.
+Without a configured probe target that proof is impossible, so the alert stays
+honest with no promised retry and normal rotation keeps its slower cadence. It
+never changes the mode, rules, policy version, listeners, running engine or live
+connections, and never runs in `all-direct` or `stopped`. The status reports
+this as additive `pool.active_exit`, `pool.alert` (with `reason`) and
+`pool.usable_count`/`pool.healthy_count`. The durable notification asks the
+desktop to keep it until dismissed; ordinary job results use a separate slot and
+cannot replace it. Choosing `stopped` or `all-direct` clears the alert without a
+recovery message.
+
+Switching to `all-proxy` while `healthy` is zero is a deliberate extra step. The
+CLI prints a fixed notice and asks on an interactive terminal (a `No` sends no
+request; JSON or a non-interactive stdin only prints the notice and continues).
+The tray's first click opens a cancelable Confirm/Cancel row instead of changing
+the mode. Neither path blocks the choice permanently or falls back to direct.
 
 ### Terminal menu (`routelatch menu`)
 

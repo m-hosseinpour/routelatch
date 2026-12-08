@@ -97,7 +97,7 @@ type View struct {
 	Mode     contract.Mode
 	Desktop  DesktopView
 	ProxyEnv EnvProxyView
-	// PoolAlert is the persistent zero-usable attention flag for the tray
+	// PoolAlert is the persistent pool-availability attention flag for the tray
 	// icon. It is already gated on a ready engine and an alerting mode.
 	PoolAlert bool
 	// Job is the first (oldest) running job, kept for callers that only need
@@ -128,6 +128,11 @@ type Controller struct {
 	// single failed read cannot fake a recovery or repeat an alert.
 	alertKnown  bool
 	alertActive bool
+
+	// pendingAllProxyConfirm is the D70 two-step switch. The first All proxy
+	// click with no healthy exit only arms this flag; a Confirm click sends the
+	// unchanged OpMode request and Cancel (or any other action) clears it.
+	pendingAllProxyConfirm bool
 
 	cachedRoot Node
 	cachedFP   string
@@ -271,11 +276,26 @@ func (c *Controller) engineLocked() EngineState {
 	return c.snap.Engine
 }
 
-// alertingMode reports whether a mode can have a usable-exit alert. All-direct
+// alertingMode reports whether a mode can have a pool-availability alert. All-direct
 // and stopped never alert (the service reports alert.active=false there); the
 // tray repeats that gate so a malformed status cannot claim one.
 func alertingMode(mode contract.Mode) bool {
 	return mode == contract.ModeTargeted || mode == contract.ModeProxyAll
+}
+
+// allProxyConfirmNeededLocked reports the D70 confirmation condition: a real
+// switch to all-proxy while the loaded pool has no exit with proven
+// connectivity. It is a notice, not a block: the unchanged OpMode request is
+// still one explicit Confirm click away. An already all-proxy status is
+// idempotent and never prompts.
+func (c *Controller) allProxyConfirmNeededLocked() bool {
+	if c.snap.Status.Mode == "" || c.snap.Status.Mode == contract.ModeProxyAll {
+		return false
+	}
+	if c.snap.Engine != EngineReady && c.snap.Engine != EngineStopped {
+		return false
+	}
+	return c.snap.Status.Pool.Healthy == 0
 }
 
 // poolAlertVisibleLocked is the single gate for the persistent tray attention:
@@ -310,7 +330,10 @@ func (c *Controller) reconcilePoolAlertLocked(engine EngineState) []Notification
 	switch {
 	case current && (!known || !previous):
 		return []Notification{{
-			Title: "RouteLatch", Body: poolAlertNotificationBody(c.snap.Status.Pool.Alert.Retrying), Persistent: true,
+			Title: "RouteLatch",
+			Body: poolAlertNotificationBody(c.snap.Status.Pool.Alert.Reason,
+				c.snap.Status.Pool.Alert.Retrying),
+			Persistent: true,
 		}}
 	case !current && previous:
 		return []Notification{{
@@ -325,7 +348,13 @@ func (c *Controller) reconcilePoolAlertLocked(engine EngineState) []Notification
 // distinguishes a pool that can recover from one with nothing probeable, so the
 // text never promises a retry that will not happen. Neither variant carries a
 // destination (D21).
-func poolAlertNotificationBody(retrying bool) string {
+func poolAlertNotificationBody(reason contract.PoolAlertReason, retrying bool) string {
+	if reason == contract.PoolAlertNoHealthy {
+		if retrying {
+			return "No healthy exit: checking the pool every 60s."
+		}
+		return "No healthy exit: add or import an exit, or configure a probe target."
+	}
 	if retrying {
 		return "No usable exit: retrying every 60s."
 	}
@@ -358,6 +387,12 @@ func (c *Controller) Trigger(ctx context.Context, action Action, target Target) 
 		c.notify(notes)
 		return Result{}, ErrBlocked
 	}
+	// A pending all-proxy confirmation is a one-shot UI state. Any other
+	// action cancels it, so it can never become a permanent block.
+	if action != ActionModeAllProxy && action != ActionModeAllProxyConfirm &&
+		action != ActionModeAllProxyCancel {
+		c.pendingAllProxyConfirm = false
+	}
 	if err := c.allowedLocked(action, target); err != nil {
 		message := "Action unavailable: " + errorKindLabel(err)
 		if action == ActionQuit && errors.Is(err, ErrBlocked) && c.desktopAppliedOrUnknownLocked() {
@@ -374,6 +409,31 @@ func (c *Controller) Trigger(ctx context.Context, action Action, target Target) 
 		c.mu.Unlock()
 		c.notify(notes)
 		return Result{}, err
+	}
+	switch action {
+	case ActionModeAllProxyCancel:
+		c.pendingAllProxyConfirm = false
+		message := "All proxy switch cancelled; mode unchanged"
+		c.lastAction = message
+		c.mu.Unlock()
+		c.notify(notes)
+		return Result{Status: ResultCompleted, Message: message}, nil
+	case ActionModeAllProxy:
+		if c.allProxyConfirmNeededLocked() && !c.pendingAllProxyConfirm {
+			c.pendingAllProxyConfirm = true
+			message := "No exit has proven connectivity; confirm All proxy or cancel"
+			c.lastAction = message
+			notes = append(notes, Notification{
+				Title: "RouteLatch",
+				Body:  "No exit has proven connectivity. Confirm the All proxy switch or cancel; routing is unchanged.",
+			})
+			c.mu.Unlock()
+			c.notify(notes)
+			return Result{Status: ResultCompleted, Message: message}, nil
+		}
+		c.pendingAllProxyConfirm = false
+	case ActionModeAllProxyConfirm:
+		c.pendingAllProxyConfirm = false
 	}
 	c.mu.Unlock()
 	c.notify(notes)
@@ -511,7 +571,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 	engine := c.engineLocked()
 
 	switch action {
-	case ActionTerminalMenu, ActionShowLogPath:
+	case ActionTerminalMenu, ActionShowLogPath, ActionModeAllProxyCancel:
 		if engine == EngineLoading {
 			return ErrUnavailable
 		}
@@ -584,7 +644,8 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if !stoppedActionAllowed(action) {
 			return ErrBlocked
 		}
-		if (action == ActionModeTargeted || action == ActionModeAllProxy || action == ActionModeAllDirect) && c.resumeBlockedLocked() {
+		if (action == ActionModeTargeted || action == ActionModeAllProxy ||
+			action == ActionModeAllProxyConfirm || action == ActionModeAllDirect) && c.resumeBlockedLocked() {
 			return ErrBlocked
 		}
 	}
@@ -637,7 +698,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 
 func stoppedActionAllowed(action Action) bool {
 	switch action {
-	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllDirect,
+	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllProxyCancel, ActionModeAllDirect,
 		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable,
 		ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
 		return true
@@ -1064,6 +1125,14 @@ func (c *Controller) runSync(ctx context.Context, action Action, target Target) 
 		if action == ActionShowLogPath {
 			return c.showLogPath()
 		}
+		if action == ActionModeAllProxyCancel {
+			c.mu.Lock()
+			c.pendingAllProxyConfirm = false
+			message := "All proxy switch cancelled; mode unchanged"
+			c.lastAction = message
+			c.mu.Unlock()
+			return Result{Status: ResultCompleted, Message: message}, nil
+		}
 		return Result{}, ErrBlocked
 	case kindLifecycle:
 		return c.runLifecycle(action)
@@ -1192,8 +1261,10 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 	case ActionModeTargeted:
 		message = "Mode: targeted"
-	case ActionModeAllProxy:
+	case ActionModeAllProxy, ActionModeAllProxyConfirm:
 		message = "Mode: all proxy"
+	case ActionModeAllProxyCancel:
+		message = "All proxy switch cancelled; mode unchanged"
 	case ActionModeAllDirect:
 		message = "Mode: all direct"
 	case ActionStopListening:
@@ -1637,48 +1708,50 @@ func poolGroupOf(row PoolRow) Section {
 // ---------- fingerprint ----------
 
 type fingerprintPayload struct {
-	Engine     EngineState
-	Detail     string
-	Status     Status
-	Rules      []Rule
-	Bypass     []Rule
-	Pool       PoolView
-	Proposals  []Proposal
-	Desktop    DesktopView
-	Autostart  AutostartView
-	Env        EnvView
-	ProxyEnv   EnvProxyView
-	Config     ConfigView
-	Paths      Paths
-	Doctor     []Check
-	Jobs       []Job
-	LastAction string
-	Restarting bool
-	IsLoaded   bool
-	ListsKnown bool
+	Engine                 EngineState
+	Detail                 string
+	Status                 Status
+	Rules                  []Rule
+	Bypass                 []Rule
+	Pool                   PoolView
+	Proposals              []Proposal
+	Desktop                DesktopView
+	Autostart              AutostartView
+	Env                    EnvView
+	ProxyEnv               EnvProxyView
+	Config                 ConfigView
+	Paths                  Paths
+	Doctor                 []Check
+	Jobs                   []Job
+	LastAction             string
+	Restarting             bool
+	IsLoaded               bool
+	ListsKnown             bool
+	PendingAllProxyConfirm bool
 }
 
 func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 	payload := fingerprintPayload{
-		Engine:     engine,
-		Detail:     c.snap.EngineDetail,
-		Status:     c.snap.Status,
-		Rules:      c.snap.Rules,
-		Bypass:     c.snap.Bypass,
-		Pool:       c.snap.Pool,
-		Proposals:  c.snap.Proposals,
-		Desktop:    c.snap.Desktop,
-		Autostart:  c.snap.Autostart,
-		Env:        c.snap.Env,
-		ProxyEnv:   c.snap.ProxyEnv,
-		Config:     c.snap.Config,
-		Paths:      c.snap.Paths,
-		Doctor:     c.snap.Doctor,
-		Jobs:       copyJobs(c.jobs),
-		LastAction: c.lastAction,
-		Restarting: c.restarting,
-		IsLoaded:   c.snap.Engine != EngineLoading,
-		ListsKnown: c.snap.ListsKnown,
+		Engine:                 engine,
+		Detail:                 c.snap.EngineDetail,
+		Status:                 c.snap.Status,
+		Rules:                  c.snap.Rules,
+		Bypass:                 c.snap.Bypass,
+		Pool:                   c.snap.Pool,
+		Proposals:              c.snap.Proposals,
+		Desktop:                c.snap.Desktop,
+		Autostart:              c.snap.Autostart,
+		Env:                    c.snap.Env,
+		ProxyEnv:               c.snap.ProxyEnv,
+		Config:                 c.snap.Config,
+		Paths:                  c.snap.Paths,
+		Doctor:                 c.snap.Doctor,
+		Jobs:                   copyJobs(c.jobs),
+		LastAction:             c.lastAction,
+		Restarting:             c.restarting,
+		IsLoaded:               c.snap.Engine != EngineLoading,
+		ListsKnown:             c.snap.ListsKnown,
+		PendingAllProxyConfirm: c.pendingAllProxyConfirm,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

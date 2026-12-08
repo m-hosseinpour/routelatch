@@ -10,6 +10,19 @@ import (
 // policy generations and independent of the engine tag used for it.
 type ExitID string
 
+// PoolAlertReason is the fixed, destination-free reason a pool availability
+// alert is active (D70). It is additive status data, not a routing decision.
+type PoolAlertReason string
+
+const (
+	// PoolAlertNoUsable is the original D48 condition: no record can be
+	// selected at all.
+	PoolAlertNoUsable PoolAlertReason = "no_usable_exit"
+	// PoolAlertNoHealthy is the lighter D70 condition: records are selectable
+	// but none has fresh proof that traffic passed through it.
+	PoolAlertNoHealthy PoolAlertReason = "no_healthy_exit"
+)
+
 // Protocol is the pool protocol of a record.
 type Protocol string
 

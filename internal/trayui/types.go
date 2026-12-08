@@ -133,15 +133,33 @@ type PoolStatus struct {
 	Alert      PoolAlert
 }
 
-// PoolAlert is the zero-usable guardian state. Active is true only in targeted
-// or all-proxy while no exit is usable; the service never sets it in
-// all-direct or stopped. Since and NextRetryAt are parsed timestamps, so a
-// malformed value becomes the zero time instead of free text.
+// PoolAlert is the pool-availability guardian state. Active is true in
+// targeted or all-proxy while no exit is usable (D48) or none is healthy
+// (D70); the service never sets it in all-direct or stopped. Since and
+// NextRetryAt are parsed timestamps, so a malformed value becomes the zero time
+// instead of free text.
 type PoolAlert struct {
 	Active      bool
+	Reason      contract.PoolAlertReason
 	Since       time.Time
 	Retrying    bool
 	NextRetryAt time.Time
+}
+
+// alertReasonFromStatus fills the reason for an older payload that has
+// alert.active but no reason key. Such a service only alerted on zero usable.
+func alertReasonFromStatus(active bool, reason contract.PoolAlertReason, usable int) contract.PoolAlertReason {
+	if !active {
+		return ""
+	}
+	switch reason {
+	case contract.PoolAlertNoUsable, contract.PoolAlertNoHealthy:
+		return reason
+	}
+	if usable == 0 {
+		return contract.PoolAlertNoUsable
+	}
+	return contract.PoolAlertNoHealthy
 }
 
 // PoolCounts mirrors the documented status/list counters.
@@ -351,6 +369,7 @@ func statusFromData(d control.StatusData) Status {
 			ActiveExit: contract.ExitID(SanitizeLabel(string(d.Pool.ActiveExit))),
 			Alert: PoolAlert{
 				Active:      d.Pool.Alert.Active,
+				Reason:      alertReasonFromStatus(d.Pool.Alert.Active, d.Pool.Alert.Reason, d.Pool.Usable),
 				Since:       alertInstant(d.Pool.Alert.Since),
 				Retrying:    d.Pool.Alert.Retrying,
 				NextRetryAt: alertInstant(d.Pool.Alert.NextRetryAt),

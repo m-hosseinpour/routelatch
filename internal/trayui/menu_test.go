@@ -32,7 +32,7 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 	if got := rootKeys(view.Root); !reflect.DeepEqual(got, wantKeys) {
 		t.Fatalf("root keys = %v, want %v", got, wantKeys)
 	}
-	if status, _ := findNode(view.Root, "status"); status.Label != "Targeted · 140 usable · 3 open" || status.Enabled {
+	if status, _ := findNode(view.Root, "status"); status.Label != "Targeted · 140 usable · 100 healthy · 3 open" || status.Enabled {
 		t.Fatalf("status = %+v", status)
 	}
 	mode, _ := findNode(view.Root, "mode.targeted")

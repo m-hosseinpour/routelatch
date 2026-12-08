@@ -273,6 +273,7 @@ R15 (سطح کنترل tray) یک capability پس از v1 است که در بخ�
 | A17 | R16، پوشش TUN: helper/setup، dual-stack، TCP→router/pool، sniffing، DNS مستقیم/UDP غیرDNS طبق `udp_mode` (محدودیت‌ها در `on-block`)، fail-closed، persistence، tray/icon، D21؛ check نهایی در R16-A/H و `contracts.md §۱۰.۸` |
 | A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷ پیشنهاد design/contract گرفت و همچنان design-only/pending تصمیم است |
 | A19 | R25 (D49–D53): env سه‌حالتی/فایل‌های managed/اتمیک و تراکنشی/revert روی stop/restore point `0600` و رد symlink؛ آیکن سه‌لایه + halo و بازخوانی ۲۰s؛ radio/checkbox و `rules.set-kind` (D13)؛ آلیاس‌ها؛ desktop entry در tarball/`.deb`/RPM و user-level؛ D21. checkها و محدودیت‌های واقعی در بخش R25 ثبت شده‌اند |
+| A21 | R27 (D70): هشدار/نگهبان بر پایهٔ exit اثبات‌شده: ماتریس `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped؛ یک notification در هر episode و recovery یک‌باره بدون flapping؛ sweep سالم‌محور bounded با cadence ۶۰s و همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion/direct fallback؛ تأیید/لغو all-proxy در CLI/tray؛ status additive `usable_count`/`healthy_count`/`alert.reason` و tray/tooltip؛ D21 و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance). محدودیت: تأیید واقعی host tray و مسیر تعاملی CLI روی TTY اجرا نشد؛ acceptance فقط مسیر غیرتعاملی/`--json` را می‌سنجد |
 | A14 | **مجوز/ممیزی/بسته (R3+R8):** Apache-2.0، ممیزی ۶۸ ماژول، بستهٔ release با checksum و source offer؛ طبق تصمیم کاربر بررسی رسمی نام لازم نیست، ایمیل committer قابل‌انتشار است، و push مجاز است — ./release-readiness.md |
 
 DNS-through-pool (D30/R16-I-1) عمداً معیار A جدا ندارد؛ تحقیق آن انجام شده ولی
@@ -366,7 +367,7 @@ Release run `47381561219` موفق و Release عمومی id `469462944` منتش
 دانلودشده خط `SHA256SUMS` را پاس کرد و `RouteLatch v1.21.2` روی commit
 `28f8e94` را گزارش داد؛ بخش D60 لازم نبود. قدم بعد: R43 (پس از تصمیم/مجوز).
 
-**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 در ۲۰۲۶-۱۲-۰۶ با R43-1b تکمیل شد (نمونهٔ اول باطل شد؛ یک exit SS AEAD و یک VMess عبور کردند)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-3 در ۲۰۲۶-۱۲-۰۷ با همین batch انجام و با `v1.24.0` منتشر شد؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 انجام شد (verdict تعویق TPROXY/cgroup و تعویق/رد Windows/macOS/Android)؛ R43-4 در ۲۰۲۶-۱۲-۰۷ با D69 (passive-only) انجام شد و با `v1.25.0` منتشر شد؛ R43-8 در ۲۰۲۶-۱۲-۰۷ انجام شد (verdict: پیش‌فرض‌ها برای بارهای آزمون‌شده ثابت)؛ R43-5 در ۲۰۲۶-۱۲-۰۷ به‌صورت runtime ایزوله انجام شد (hysteria2/QUIC روی UDP/443، IPv6 و payload ۱۴۵۲، و Vision `-udp443` روی TCP/443 با مقصد UDP/443)؛ نمونهٔ provider/exit واقعی همچنان unproven است. R16-I-1 و R27 همچنان pending/نیازمند تصمیم‌اند).**
+**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 در ۲۰۲۶-۱۲-۰۶ با R43-1b تکمیل شد (نمونهٔ اول باطل شد؛ یک exit SS AEAD و یک VMess عبور کردند)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-3 در ۲۰۲۶-۱۲-۰۷ با همین batch انجام و با `v1.24.0` منتشر شد؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 انجام شد (verdict تعویق TPROXY/cgroup و تعویق/رد Windows/macOS/Android)؛ R43-4 در ۲۰۲۶-۱۲-۰۷ با D69 (passive-only) انجام شد و با `v1.25.0` منتشر شد؛ R43-8 در ۲۰۲۶-۱۲-۰۷ انجام شد (verdict: پیش‌فرض‌ها برای بارهای آزمون‌شده ثابت)؛ R43-5 در ۲۰۲۶-۱۲-۰۷ به‌صورت runtime ایزوله انجام شد (hysteria2/QUIC روی UDP/443، IPv6 و payload ۱۴۵۲، و Vision `-udp443` روی TCP/443 با مقصد UDP/443)؛ نمونهٔ provider/exit واقعی همچنان unproven است. R16-I-1 همچنان pending است و R27 (D70) پیاده/تست شده و بازبینی/انتشار می‌خواهد).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.2` (HEAD
 `28f8e94`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
 exit واقعی در R16-J-5 صفر از ده (`0/10`) و محدودیت‌های مستند. هدف، بیشترین
@@ -1136,7 +1137,7 @@ router/SOCKS را صدا می‌زند و قاعدهٔ TUN تغییر نکرده
 `5bcc76315a2b0ece13251e591d2207cd7c8f644f`)؛ Release `47218053588` موفق با
 ۱۷ asset و بدنهٔ دارای D60. یک CI روی `66d6a9e` فقط به‌دلیل race تست
 quit-callback در trayui شکست خورد و با ثبت callback قبل از trigger رفع شد.
-قدم بعد: R16-I-1 (DNS) و R27 (نیازمند تصمیم)؛ کار باز دیگری از R41 نمانده
+قدم بعد: R16-I-1 (DNS)؛ R27 (D70) پیاده/تست شده و بازبینی/انتشار می‌خواهد؛ کار باز دیگری از R41 نمانده
 است.
 
 **آزمون همهٔ exitها و شمارش اختیاری (R40/D63، ۲۰۲۶-۱۲-۰۳؛ درخواست کاربر؛ پیاده/تست، بازبینی مستقل دو دور و verdict نهایی `Ready`؛ منتشرشده با `v1.19.0`).**
@@ -1367,7 +1368,7 @@ PASS با subtest جدید `on-block/direct-peer-reflexive` (reply از
 تست واقعاً رگرسیون را می‌گیرد. `go test ./internal/frontend ./internal/control
 ./internal/egress` سبز. **بازبینی مستقل دو دور (verdict نهایی `Ready`) انجام و
 batch با `v1.13.1` منتشر شد** (جزئیات انتشار در R30). قدم بعدی: بررسی صدا در
-جلسهٔ واقعی کاربر؛ R27 (هشدار/نگهبان بر پایهٔ exit اثبات‌شده) و R16-I-1 (DNS،
+جلسهٔ واقعی کاربر؛ R27 (D70؛ پیاده/تست‌شده، منتظر بازبینی/انتشار) و R16-I-1 (DNS،
 design-only) همچنان تصمیم‌محور و باز هستند.
 
 **مدیریت healthy و بازبینی egress (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ R29/D57؛ پیاده‌سازی/تست انجام، بازبینی مستقل در انتظار).** هیچ سقف healthy وجود ندارد؛ با target، sweep خودکار egress-only است، healthyهای قدیمی‌تر از ۱۵ دقیقه بازبینی می‌شوند، مسیر سریع ۳۰s حداکثر ۴ egress probe اضافه می‌کند و دو شکست غیرقابل‌انتساب healthy را به unknown (نه cooling) می‌برد. بدون target همان transport می‌ماند. پاسخ auto select: healthy-first از همان رکوردهای usable. جزئیات، checkها و محدودیت‌ها در R29.
@@ -1407,7 +1408,7 @@ nit داد که رفع شد؛ دور دوم بدون یافتهٔ مسدودکن
 `46656588193` (attempt 2؛ یک flake در
 `TestSessionBusHandshakeHonoursDeadline/tray_probe` دیده شد، rerun بدون تغییر
 کد سبز شد)؛ `Release` `46656588253`؛ Release عمومی id `464824946` با ۱۷ دارایی،
-بدون draft/prerelease. **قدم بعد:** ندارد؛ R16-I-1 و R27 همچنان تصمیم‌محور و باز.
+بدون draft/prerelease. **قدم بعد:** ندارد؛ R16-I-1 باز است و R27 (D70) پیاده/تست شده و بازبینی/انتشار می‌خواهد.
 
 **آیکن tray (۲۰۲۶-۱۲-۰۱، درخواست کاربر؛ نهایی با `v1.10.2`؛ `v1.10.1` تاریخی).**
 `v1.10.1` بدنهٔ دایره+نقطه را به مربع گردگوشه با مسیر دو-ایستگاهی فشرده تغییر
@@ -1877,10 +1878,11 @@ id `464114791` با ۱۷ دارایی.
   اجرای قبلی همان تست سبز بودند، پس به‌عنوان flake زمان‌بندی‌محور زیر بار ثبت شد،
   نه رگرسیون این batch.
 
-### R27 — هشدار و نگهبان بر پایهٔ exit «اثبات‌شده» (ثبت ۲۰۲۶-۱۲-۰۱؛ شروع‌نشده؛ نیازمند تصمیم کاربر)
+### R27 — هشدار و نگهبان بر پایهٔ exit «اثبات‌شده» (ثبت ۲۰۲۶-۱۲-۰۱؛ تصمیم کاربر ۲۰۲۶-۱۲-۰۷؛ پیاده/تست‌شده ۲۰۲۶-۱۲-۰۸)
 
-**وضعیت: فقط ثبت برنامه؛ هیچ کد یا تغییر رفتاری انجام نشده و شروع آن تصمیم/مجوز
-جدای کاربر می‌خواهد. این بخش D48 را بازنگری نمی‌کند و جایگزین آن نیست.**
+**وضعیت: D70 با هر چهار بخش A–D پیاده شد؛ بازبینی مستقل و انتشار هنوز انجام
+نشده است. متن گزینه‌ها و شکاف زیر سابقهٔ تصمیم را نگه می‌دارد؛ D48 حذف/جایگزین
+نشده و رفتار `usable==0` آن با یک trigger سالم‌محور additive گسترش یافته است.**
 
 - **شاهد (۲۰۲۶-۱۲-۰۱، همین ماشین):** `status` در بازهٔ بررسی
   `pool: 176 total, 146–149 usable, 0–1 healthy, 8–11 cooling` داد. در همان بازه
@@ -1920,6 +1922,32 @@ id `464114791` با ۱۷ دارایی.
   `docs/contracts.md`، `docs/requirements.md`، همین پلن.
 - **وابستگی/مجوز:** تصمیم کاربر روی ترکیب A–D، سپس implementation + بازبینی
   مستقل. اگر فقط D انتخاب شود patch است؛ A/B/C رفتار را عوض می‌کنند و minor.
+
+- **پیاده‌سازی (۲۰۲۶-۱۲-۰۸):** `internal/contract.PoolAlertReason` با
+  `no_usable_exit`/`no_healthy_exit`؛ `internal/control/guardian.go` یک episode
+  حافظه‌ای مشترک با `zeroUsable` برای حفظ rerank فقط روی recovery از usable=0،
+  sweep سالم‌محور تا healthy>0، startup بدون بازنویسی state برای healthy-only،
+  بدون target: هشدار صادقانه با `retrying=false` و ادامهٔ rotation عادی به‌جای
+  sweep ۶۰ثانیه‌ای، و همان بودجه/cadence/semaphore؛ rerank D48 اگر یک تست/تشخیص
+  دستی بین تیک‌ها usable را برگرداند ولی healthy صفر بماند، یک‌بار داخل همان
+  episode اجرا می‌شود و هشدار را عوض نمی‌کند؛ post-attempt targetless هم
+  `retrying` را دوباره false نگه می‌دارد؛ `ops_status.go` reason و
+  `usable_count`/`healthy_count` additive و warning ثابت؛ `internal/trayui` یک
+  `PoolAlert.Reason`، متن/ردیف هدر جدا، و تأیید دو مرحله‌ای فقط برای all-proxy با
+  healthy=0؛ `cmd/routelatch` notice/confirm تعاملی cancelable (JSON/غیرتعاملی:
+  notice و ادامه) و help همان قاعده را می‌گوید. هیچ mode/rule/selection/PolicyVersion/
+  direct fallback در guardian یا تأیید تغییر نمی‌کند و متن‌ها مقصد ندارند (D21).
+- **checkهای اجراشده:** `gofmt -l` روی فایل‌های تغییریافته خالی؛ `git diff
+  --check` تمیز؛ overlay `go build ./...`/`go vet ./...`؛ `go test -count=1`
+  روی `internal/control`/`internal/trayui`/`cmd/routelatch`/`internal/pool`/
+  `internal/probes` و `internal/acceptance` (A13 recovery و A21 D70/D21)؛ full
+  overlay `go test -count=1 ./...` (acceptance سبز)؛ `-race` روی بسته‌های
+  تغییریافته.
+- **آزمون‌نشده/محدودیت:** تأیید واقعی tray روی Plasma/KDE و رفتار host با منوی
+  در حال refresh آزمون‌نشده؛ CLI فقط روی stdin تعاملی می‌پرسد، پس `--json` و
+  scriptها فقط notice می‌گیرند و ادامه می‌دهند؛ light alert با pool بدون target
+  ممکن است تا traffic واقعی یا target سالم نشود (همان صداقت D36/D57)؛ هیچ
+  سلول real-exit/provider یا TUN در این task اجرا نشد.
 
 ### R28 — پاسخ‌گویی منوی tray در طول job (D56؛ انجام و منتشرشده با `v1.12.0`، ۲۰۲۶-۱۲-۰۱)
 
@@ -2069,7 +2097,7 @@ draft/prerelease). **بازنگری ۲۰۲۶-۱۲-۰۲:** D56 با R36 به «ی
   `docs/release-readiness.md` و فهرست ریلیزها در `docs/README.md` ثبت شد
   (commit مستنداتی بعدی، بدون تگ تازه).
 - **قدم بعد:** ندارد؛ run IDها/فهرست ریلیز در همین سند، `docs/README.md` و
-  `docs/release-readiness.md` ثبت شدند. R27 (تصمیم‌محور) و R16-I-1 (DNS،
+  `docs/release-readiness.md` ثبت شدند. R27 (D70؛ پیاده/تست‌شده) و R16-I-1 (DNS،
   design-only) همچنان باز هستند.
 
 ### R30 — full-cone مسیر direct UDP برای STUN/ICE (۲۰۲۶-۱۲-۰۲؛ درخواست کاربر: صدای جیتسی زیر TUN)
@@ -4648,7 +4676,7 @@ UDP شادوساکس/VMess و رفع رگرسیون relay پاسخ UDP در pool
 UDP روی XHTTP برای VLESS/Trojan بدون flow) و `v1.25.0` (minor؛ نمایش passive
 `udp_capability` هر exit و failover opt-in) منتشر شدند؛ `v1.25.0` آخرین ریلیز عمومی
 است؛ تنها کار باز بعدی R16-I-1 (DNS،
-design-only) و R27 (نیازمند تصمیم) است.
+design-only) است و R27 (D70) پیاده/تست شده و بازبینی/انتشار می‌خواهد.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
 کارهای باز v1 و محدودیت‌های محیط/مجوز در بخش «تفکیک محدودیت‌ها» فهرست شده‌اند؛
@@ -4908,26 +4936,26 @@ NTP)؛ مسیر TUN تا exit واقعی unproven است؛ J-5 ۰/۱۰ معتب�
    pin نشده؛ R13-A باید pure-Go بودن، static build، منو/نوتیفیکیشن، رفتار KDE و
    نبود watcher در GNOME/SSH را اثبات کند. اگر گزینهٔ قابل اتکا پیدا نشد، تغییر
    به cgo/باینری جدا یا تعویق tray تصمیم کاربر است؛ fallback بی‌صدا مجاز نیست.
-3. **R27 — آستانهٔ هشدار/نگهبان بر پایهٔ exit اثبات‌شده (ثبت ۲۰۲۶-۱۲-۰۱؛ نیازمند
-   تصمیم):** آیا هشدار در `healthy == 0` هم فعال شود (A)، sweep نگهبان در همان
-   حالت trigger شود (B)، هنگام سوئیچ به all-proxy بدون exit اثبات‌شده notice داده
-   شود (C)، و `usable`/`healthy` در status/tray جدا نمایش داده شود (D)؟ شاهد و
-   قیدها در بخش R27.
+3. **R27 — آستانهٔ هشدار/نگهبان بر پایهٔ exit اثبات‌شده (ثبت ۲۰۲۶-۱۲-۰۱؛ کاربر
+   A–D را در ۲۰۲۶-۱۲-۰۷ انتخاب کرد؛ پیاده/تست ۲۰۲۶-۱۲-۰۸):** هشدار سبک
+   `healthy==0` (A)، sweep bounded همان نگهبان (B)، تأیید/لغو all-proxy در
+   CLI/tray (C) و نمایش additive `usable`/`healthy`/reason (D) انجام شدند. بازبینی
+   مستقل و انتشار باقی است؛ شاهد/قیدها/checkها در بخش R27.
 4. **مورد دیگری در این بررسی یافت نشد.** این ادعا فقط تا همین بررسی اعتبار دارد.
 
 ### نقطهٔ شروع جلسهٔ بعد
 
-**قدم طراحی تعیین‌شده (۲۰۲۶-۱۲-۰۱): R27 — هشدار/نگهبان بر پایهٔ exit «اثبات‌شده».**
-شاهد (pool با `usable > 0` و `healthy == 0`، پنجرهٔ all-proxy و قطعی `stopped`) و
-گزینه‌های A–D در بخش R27 همین سند ثبت شده‌اند؛ شروع آن تصمیم کاربر روی ترکیب
-گزینه‌ها می‌خواهد. R29 (D57؛ مدیریت healthy و بازبینی egress) در همین تاریخ پس از
+**قدم بعد: R27 پیاده/تست شد (D70؛ A–D) و اکنون بازبینی مستقل و انتشار batch را
+می‌خواهد؛ R16-I-1 (DNS) همچنان design-only/نیازمند تصمیم است.** شاهد اولیه (pool
+با `usable > 0` و `healthy == 0`، پنجرهٔ all-proxy و قطعی `stopped`) و گزینه‌های
+A–D در بخش R27 همین سند ثبت شده‌اند. R29 (D57؛ مدیریت healthy و بازبینی egress) در همین تاریخ پس از
 دو دور بازبینی و verdict نهایی `Ready` با `v1.13.0` منتشر شد؛ R28 (پاسخ‌گویی tray
 در طول job؛ D56) پیش‌تر با `v1.12.0` و R26 (آلیاس‌های CLI) با `v1.10.0` منتشر
 شده بود. وضعیت انتشار همه در بخش‌های R29/R28/R26 و «کار جاری» آمده است.
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
 بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
 گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست و یافته‌های بازبینی مستقل آن رفع شده
-است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. R39 (بازنگری D56؛ انتخاب exit در طول probe jobها) در همان روز پیاده/تست و با `v1.18.1` (patch) منتشر شد. R40 (D63؛ آزمون همهٔ exitهای usable و `--limit`) هم در ۲۰۲۶-۱۲-۰۳ پس از دو دور رفع یافتهٔ بازبینی با verdict نهایی `Ready` و با `v1.19.0` (minor) منتشر شد. R41 (D64؛ فهرست مستقیم `bypass`) در ۲۰۲۶-۱۲-۰۳ پس از شش دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.20.0` (minor) منتشر شد. R42 (بازنگری D34؛ دامنهٔ registrable برای پذیرش suffix پیشنهاد) در ۲۰۲۶-۱۲-۰۴ پس از سه دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.21.0` (minor) منتشر شد. کار باز تصمیم‌محور همچنان R16-I-1 (DNS) و R27 است.
+است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. R39 (بازنگری D56؛ انتخاب exit در طول probe jobها) در همان روز پیاده/تست و با `v1.18.1` (patch) منتشر شد. R40 (D63؛ آزمون همهٔ exitهای usable و `--limit`) هم در ۲۰۲۶-۱۲-۰۳ پس از دو دور رفع یافتهٔ بازبینی با verdict نهایی `Ready` و با `v1.19.0` (minor) منتشر شد. R41 (D64؛ فهرست مستقیم `bypass`) در ۲۰۲۶-۱۲-۰۳ پس از شش دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.20.0` (minor) منتشر شد. R42 (بازنگری D34؛ دامنهٔ registrable برای پذیرش suffix پیشنهاد) در ۲۰۲۶-۱۲-۰۴ پس از سه دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.21.0` (minor) منتشر شد. کار باز طراحی R16-I-1 (DNS) است؛ R27 (D70) پیاده/تست شده و بازبینی/انتشار می‌خواهد.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
@@ -4957,7 +4985,7 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    شادوساکس/VMess و رفع رگرسیون relay پاسخ pool) با `v1.23.0` (minor)، R43-3
    (UDP روی XHTTP برای VLESS/Trojan بدون flow) با `v1.24.0` (minor) و R43-4
    (passive `udp_capability` و failover opt-in؛ D69) با `v1.25.0` (minor) منتشر شد.
-   تنها کار باز طراحی R16-I-1 و R27 (نیازمند تصمیم) است.**
+   تنها کار باز طراحی R16-I-1 است؛ R27 (D70) پیاده/تست شده و بازبینی مستقل/انتشار می‌خواهد.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object

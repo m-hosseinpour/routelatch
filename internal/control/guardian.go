@@ -46,11 +46,18 @@ func (s *Service) healthUrgentTimeout() time.Duration {
 	return timeout
 }
 
-// guardianAlert is the memory-only zero-usable state. It is never persisted,
-// never changes policy and never closes a connection (docs/contracts.md §2.4,
-// §6.4). A zero Since means no alert.
+// guardianAlert is the memory-only pool-availability state. It is never
+// persisted, never changes policy and never closes a connection
+// (docs/contracts.md §2.4, §6.4). A zero Since means no alert.
+//
+// D48 was zero-usable only. D70 keeps one episode while either condition is
+// true: usable == 0 (strong alert) or healthy == 0 (light alert). reason is
+// derived from the counts on every read; zeroUsable remembers that the episode
+// ever passed through the zero-usable condition, so only that recovery keeps
+// the original D48 rerank behavior.
 type guardianAlert struct {
 	since       time.Time
+	zeroUsable  bool
 	retrying    bool
 	lastAttempt time.Time
 	nextRetry   time.Time
@@ -61,6 +68,18 @@ type guardianAlert struct {
 }
 
 func (a guardianAlert) active() bool { return !a.since.IsZero() }
+
+// guardianReason reports the fixed reason for the current counts. A zero
+// usable pool keeps the stronger D48 reason even when healthy is also zero.
+func guardianReason(usable, healthy int) contract.PoolAlertReason {
+	if usable == 0 {
+		return contract.PoolAlertNoUsable
+	}
+	if healthy == 0 {
+		return contract.PoolAlertNoHealthy
+	}
+	return ""
+}
 
 // guardianMode reports the only modes where the pool can carry traffic. The
 // guardian must not probe, re-select or alert in all-direct or stopped
@@ -86,17 +105,18 @@ func (s *Service) clearGuardianAlert() {
 }
 
 // guardianStatus is the read-only view for status. It reports an alert only in
-// targeted/all-proxy while no exit is usable; a stale in-memory alert after a
-// mode change is never presented (docs/contracts.md §2.4).
-func (s *Service) guardianStatus(mode contract.Mode, usable int) (active bool, since, nextRetry time.Time, retrying bool) {
-	if !guardianMode(mode) || usable != 0 {
-		return false, time.Time{}, time.Time{}, false
+// targeted/all-proxy while no exit is usable or none is healthy; a stale
+// in-memory alert after a mode change is never presented (docs/contracts.md
+// §2.4, D70).
+func (s *Service) guardianStatus(mode contract.Mode, usable, healthy int) (active bool, reason contract.PoolAlertReason, since, nextRetry time.Time, retrying bool) {
+	if !guardianMode(mode) || guardianReason(usable, healthy) == "" {
+		return false, "", time.Time{}, time.Time{}, false
 	}
 	a := s.guardianState()
 	if !a.active() {
-		return false, time.Time{}, time.Time{}, false
+		return false, "", time.Time{}, time.Time{}, false
 	}
-	return true, a.since, a.nextRetry, a.retrying
+	return true, guardianReason(usable, healthy), a.since, a.nextRetry, a.retrying
 }
 
 // guardianStepResult is returned for the probe loop's log line and for tests;
@@ -104,26 +124,44 @@ func (s *Service) guardianStatus(mode contract.Mode, usable int) (active bool, s
 type guardianStepResult struct {
 	Mode      contract.Mode
 	Usable    int
+	Healthy   int
+	Reason    contract.PoolAlertReason
 	Alert     bool
+	Retrying  bool
 	Attempted bool
 	Probed    int
 	Reranked  bool
 }
 
-// guardianStep is the zero-usable guardian. It runs once per probe tick in the
-// existing loop goroutine: no new goroutine is created and every probe still
-// goes through the prober's health semaphore.
+// guardianStep is the pool-availability guardian. It runs once per probe tick
+// in the existing loop goroutine: no new goroutine is created and every probe
+// still goes through the prober's health semaphore.
 //
-//   - usable == 0: keep an in-memory empty-since and at most once per 60s run a
-//     bounded recovery batch over every probeable pool record, cooling first.
-//     It stops between chunks once a record is usable. A pool with nothing
-//     probeable keeps the alert without probing.
-//   - usable > 0: clear the alert and refresh the automatic selection only on
-//     a recovery transition, when there is no automatic exit yet (bootstrap),
-//     or when the automatic exit is no longer usable. A stable periodic tick
-//     leaves the selection untouched. Neither step changes mode, rules, policy
-//     version, listeners, engine lifecycle or live connections.
+//   - usable == 0 or healthy == 0: keep one in-memory episode and at most once
+//     per 60s run a bounded recovery batch over every probeable pool record,
+//     cooling first. A zero-usable attempt stops between chunks once a record is
+//     usable (the original D48 gate); a no-healthy attempt continues until a
+//     record is healthy. A pool with nothing probeable keeps the alert without
+//     probing. D70 adds the healthy==0 trigger without a new probe budget.
+//   - healthy > 0: clear the alert and refresh the automatic selection only on
+//     a recovery transition from zero usable, when there is no automatic exit
+//     yet (bootstrap), or when the automatic exit is no longer usable. A
+//     no-healthy recovery never changes the selection. Neither step changes
+//     mode, rules, policy version, listeners, engine lifecycle or live
+//     connections.
 func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
+	return s.guardianStepAt(ctx, false)
+}
+
+// guardianStepStartup keeps the original D48 immediate attempt for a
+// zero-usable pool but only arms the D70 no-healthy alert. The first regular
+// tick starts that sweep, so a normal restart does not rewrite committed health
+// state before it has served a status request.
+func (s *Service) guardianStepStartup(ctx context.Context) guardianStepResult {
+	return s.guardianStepAt(ctx, true)
+}
+
+func (s *Service) guardianStepAt(ctx context.Context, startup bool) guardianStepResult {
 	snap := s.Snapshot()
 	res := guardianStepResult{Mode: snap.State.Mode}
 	if ctx.Err() != nil {
@@ -135,19 +173,34 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	}
 	now := s.now().UTC()
 	p := pool.Build(snap.State, now)
-	res.Usable = p.Counts().Usable
+	counts := p.Counts()
+	res.Usable, res.Healthy = counts.Usable, counts.Healthy
+	res.Reason = guardianReason(res.Usable, res.Healthy)
 	a := s.guardianState()
-	if res.Usable > 0 {
-		recovered := a.active()
+	if res.Reason == "" {
+		recoveredZeroUsable := a.active() && a.zeroUsable
 		s.clearGuardianAlert()
-		if s.guardianSelectionNeedsRefresh(recovered, snap, p) {
+		if s.guardianSelectionNeedsRefresh(recoveredZeroUsable, snap, p) {
 			res.Reranked = s.guardianRerank(now)
 		}
 		return res
 	}
 
 	if !a.active() {
-		a.since = now
+		a = guardianAlert{since: now}
+	}
+	if res.Usable == 0 {
+		a.zeroUsable = true
+	}
+	if a.active() && a.zeroUsable && res.Usable > 0 {
+		// D48's selection refresh can become due between ticks: a manual pool
+		// test/diagnose may restore usability while healthy stays zero, so no
+		// recovery transition will be observed inside an attempt. Run the one
+		// documented refresh now without ending or changing the alert episode.
+		if s.guardianRerank(now) {
+			res.Reranked = true
+			a.zeroUsable = false
+		}
 	}
 	batch := s.guardianRecoveryBatch(p, snap)
 	if len(batch) == 0 || s.prober == nil {
@@ -160,10 +213,36 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 		res.Alert = true
 		return res
 	}
+	if res.Usable > 0 && !s.guardianHasEgressTarget() {
+		// Without a configured target a transport probe can only clear a
+		// cooldown; it can never produce the egress proof that ends a
+		// no-healthy episode. Keep the honest alert, promise no retry, and let
+		// normal rotation keep its 10-minute cadence instead of replacing it
+		// with a 60-second whole-pool sweep.
+		a.retrying = false
+		a.nextRetry = time.Time{}
+		a.offset = 0
+		s.setGuardianAlert(a)
+		res.Alert = true
+		return res
+	}
+	if startup && res.Usable > 0 {
+		// Keep startup read-only for a no-healthy pool: the alert is visible
+		// immediately and the first bounded attempt is due at the next regular
+		// tick, within the documented 60s cadence. A zero-usable pool still
+		// attempts at t0.
+		a.retrying = true
+		a.nextRetry = now
+		s.setGuardianAlert(a)
+		res.Alert = true
+		res.Retrying = true
+		return res
+	}
 	if !a.lastAttempt.IsZero() && now.Before(a.nextRetry) {
 		a.retrying = true
 		s.setGuardianAlert(a)
 		res.Alert = true
+		res.Retrying = true
 		return res
 	}
 
@@ -175,10 +254,13 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	a.lastAttempt = now
 	a.nextRetry = now.Add(guardianRetryInterval)
 	s.setGuardianAlert(a)
+	startedZeroUsable := res.Usable == 0
 	res.Attempted = true
 	total := len(batch)
 	batch = guardianRotate(batch, a.offset)
-	res.Probed = s.guardianRecover(ctx, snap, batch)
+	// D48 stops at the first usable record. A healthy-only episode must keep
+	// probing until the stronger proof exists (or the bounded budget ends).
+	res.Probed = s.guardianRecover(ctx, snap, batch, res.Usable > 0)
 	if total > 0 {
 		a.offset = (a.offset + res.Probed) % total
 	}
@@ -192,16 +274,40 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	}
 	afterNow := s.now().UTC()
 	afterPool := pool.Build(after.State, afterNow)
-	res.Usable = afterPool.Counts().Usable
-	if res.Usable > 0 {
-		s.clearGuardianAlert()
+	afterCounts := afterPool.Counts()
+	res.Usable, res.Healthy = afterCounts.Usable, afterCounts.Healthy
+	res.Reason = guardianReason(res.Usable, res.Healthy)
+	// The original D48 recovery rerank still happens when this attempt took the
+	// pool from zero usable to selectable. A light healthy-only episode does not
+	// rerank, and a later tick with usable already stable must not rerank again.
+	if startedZeroUsable && res.Usable > 0 {
 		res.Reranked = s.guardianRerank(afterNow)
-		s.guardianLog(levelInfo, "guardian.recovered", "usable=%d probed=%d", res.Usable, res.Probed)
+		if res.Reranked {
+			a.zeroUsable = false
+		}
+	}
+	if res.Reason == "" {
+		s.clearGuardianAlert()
+		if !res.Reranked && a.zeroUsable {
+			res.Reranked = s.guardianRerank(afterNow)
+		}
+		s.guardianLog(levelInfo, "guardian.recovered", "usable=%d healthy=%d probed=%d", res.Usable, res.Healthy, res.Probed)
 		return res
 	}
 
+	if res.Usable == 0 {
+		a.zeroUsable = true
+	}
 	a.lastAttempt = afterNow
-	if len(s.guardianRecoveryBatch(afterPool, after)) > 0 && s.prober != nil {
+	if res.Usable > 0 && !s.guardianHasEgressTarget() {
+		// A targetless transport success restored usability but still cannot
+		// create the egress proof this episode waits for. Mirror the
+		// pre-attempt boundary: keep the honest alert, promise no 60-second
+		// sweep, and let normal rotation keep its cadence.
+		a.retrying = false
+		a.nextRetry = time.Time{}
+		a.offset = 0
+	} else if len(s.guardianRecoveryBatch(afterPool, after)) > 0 && s.prober != nil {
 		a.retrying = true
 		if !a.nextRetry.After(afterNow) {
 			// The attempt overran its own cadence; allow the next tick to retry.
@@ -213,14 +319,21 @@ func (s *Service) guardianStep(ctx context.Context) guardianStepResult {
 	}
 	s.setGuardianAlert(a)
 	res.Alert = true
-	s.guardianLog(levelWarning, "guardian.empty", "usable=0 probed=%d retrying=%t", res.Probed, a.retrying)
+	res.Retrying = a.retrying
+	if res.Usable == 0 {
+		s.guardianLog(levelWarning, "guardian.empty", "usable=0 healthy=0 probed=%d retrying=%t", res.Probed, a.retrying)
+	} else {
+		s.guardianLog(levelWarning, "guardian.no_healthy", "usable=%d healthy=0 probed=%d retrying=%t", res.Usable, res.Probed, a.retrying)
+	}
 	return res
 }
 
-// guardianRecover runs the recovery batch in small chunks and stops as soon as
-// a chunk makes any record usable. The per-probe timeout and the whole-attempt
-// budget are both bounded so the shared loop stays responsive.
-func (s *Service) guardianRecover(ctx context.Context, snap contract.Snapshot, batch []contract.ProbeRequest) int {
+// guardianRecover runs the recovery batch in small chunks. A zero-usable
+// episode stops as soon as a chunk makes any record usable; a healthy-only
+// episode keeps going until a chunk makes a record healthy. The per-probe
+// timeout and the whole-attempt budget are both bounded so the shared loop
+// stays responsive.
+func (s *Service) guardianRecover(ctx context.Context, snap contract.Snapshot, batch []contract.ProbeRequest, stopAtHealthy bool) int {
 	timeout := time.Duration(snap.Config.Probes.TimeoutMS) * time.Millisecond
 	if timeout <= 0 || timeout > guardianProbeTimeoutCap {
 		timeout = guardianProbeTimeoutCap
@@ -245,7 +358,11 @@ func (s *Service) guardianRecover(ctx context.Context, snap contract.Snapshot, b
 			// another chunk cannot make progress.
 			break
 		}
-		if s.guardianUsable() > 0 {
+		if stopAtHealthy {
+			if s.guardianHealthy() > 0 {
+				break
+			}
+		} else if s.guardianUsable() > 0 {
 			break
 		}
 	}
@@ -255,6 +372,11 @@ func (s *Service) guardianRecover(ctx context.Context, snap contract.Snapshot, b
 func (s *Service) guardianUsable() int {
 	snap := s.Snapshot()
 	return pool.Build(snap.State, s.now().UTC()).Counts().Usable
+}
+
+func (s *Service) guardianHealthy() int {
+	snap := s.Snapshot()
+	return pool.Build(snap.State, s.now().UTC()).Counts().Healthy
 }
 
 // guardianRerank refreshes the existing automatic selection. It honours the
@@ -280,7 +402,10 @@ func (s *Service) guardianRerank(now time.Time) bool {
 // the D16 hysteresis and replace the active exit without new evidence
 // (docs/contracts.md §2.4, §6.4). The manual pin is never a refresh target:
 // Rerank reports it unchanged, and active_exit already follows the pin.
-func (s *Service) guardianSelectionNeedsRefresh(recovered bool, snap contract.Snapshot, p *pool.Pool) bool {
+// recoveredZeroUsable is true only for a D48 zero-usable recovery; a D70
+// healthy-only episode never selects on its own.
+func (s *Service) guardianSelectionNeedsRefresh(recoveredZeroUsable bool, snap contract.Snapshot, p *pool.Pool) bool {
+	recovered := recoveredZeroUsable
 	if recovered {
 		return true
 	}
@@ -293,6 +418,21 @@ func (s *Service) guardianSelectionNeedsRefresh(recovered bool, snap contract.Sn
 	}
 	current := reranker.Current()
 	return current == "" || !p.Usable(current)
+}
+
+// guardianHasEgressTarget reports whether the running prober has at least one
+// configured egress target. Only such a probe can create the healthy proof a
+// no-healthy episode is waiting for.
+func (s *Service) guardianHasEgressTarget() bool {
+	if s.prober == nil {
+		return false
+	}
+	for _, raw := range s.prober.Targets() {
+		if _, ok := probes.ParseTarget(raw); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) guardianLog(level logLevel, event, format string, args ...any) {

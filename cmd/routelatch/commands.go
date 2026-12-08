@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -64,7 +65,41 @@ func (c *cli) mode(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.localFailure("mode", err)
 	}
+	// D70: switching to all-proxy with no exit that has proven connectivity is
+	// a real outage risk. Read the live counters first; a failed read never
+	// blocks the command. The prompt is cancelable and changes no routing.
+	if value == string(contract.ModeProxyAll) {
+		if st, ok := c.modeStatus(ctx); ok && st.Mode != contract.ModeProxyAll && st.Pool.Healthy == 0 {
+			fmt.Fprintf(c.stderr,
+				"warning: no exit has proven connectivity yet (usable %d, healthy 0); all-proxy will use usable exits without proof\n",
+				st.Pool.Usable)
+			if c.canPrompt() && !c.confirm(ctx,
+				"No exit has proven connectivity. Switch to All proxy anyway? All proxy will use usable exits without proof.") {
+				fmt.Fprintln(c.stdout, "mode: cancelled; routing mode unchanged")
+				return 0
+			}
+		}
+	}
 	return c.call(ctx, control.Request{Op: control.OpMode, Mode: value})
+}
+
+// modeStatus reads the live status counters for a pre-switch notice. A
+// transport or payload failure returns ok=false and is never treated as
+// "healthy is zero" on its own.
+func (c *cli) modeStatus(ctx context.Context) (control.StatusData, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpStatus})
+	if err != nil || !env.OK || env.Data == nil {
+		return control.StatusData{}, false
+	}
+	raw, err := json.Marshal(env.Data)
+	if err != nil {
+		return control.StatusData{}, false
+	}
+	var st control.StatusData
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return control.StatusData{}, false
+	}
+	return st, true
 }
 
 func (c *cli) rules(ctx context.Context, args []string) int {

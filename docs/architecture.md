@@ -309,7 +309,9 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   بستهٔ pure-Go و testable (`internal/trayui`) از binding D-Bus جدا می‌شود؛
   GUI آینده می‌تواند از همان management contract استفاده کند، نه از داخلی‌های tray.
   actionهای طولانی asynchronous‌اند و handler D-Bus را بلوکه نمی‌کنند؛ هر action
-  با یک کلیک صریح روی آیتم منو اجرا می‌شود (بدون تأیید دو مرحله‌ای؛ D33).
+  با یک کلیک صریح روی آیتم منو اجرا می‌شود (بدون تأیید دو مرحله‌ای؛ D33؛ تنها
+  استثنا D70: تغییر واقعی به `all-proxy` با `healthy == 0` یک Confirm/Cancel
+  قابل‌لغو دارد).
   در طول jobها فقط دامنهٔ منبع همان job غیرفعال است (استثنا: انتخاب exit در طول
   probe jobها، چون probe هدف صریح دارد و انتخاب فقط selection/policy را در یک
   commit اتمیک عوض می‌کند) و jobهای دامنه‌های مستقل

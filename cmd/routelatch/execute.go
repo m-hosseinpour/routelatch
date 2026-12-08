@@ -28,6 +28,10 @@ type cli struct {
 	stdout     io.Writer
 	stderr     io.Writer
 	paths      store.Paths
+	// confirmFn and interactive are test seams for the D70 prompt. Production
+	// leaves them nil and uses huh on a real terminal.
+	confirmFn   func(context.Context, string) bool
+	interactive func() bool
 }
 
 func main() {
@@ -1047,6 +1051,17 @@ func (c *cli) printStatus(d map[string]any) {
 	}
 	if p, ok := d["pool"].(map[string]any); ok {
 		fmt.Fprintf(c.stdout, "pool: %v total, %v usable, %v healthy, %v cooling\n", p["total"], p["usable"], p["healthy"], p["cooling"])
+		if alert, ok := p["alert"].(map[string]any); ok && alert["active"] == true {
+			reason := "no usable exit"
+			if alert["reason"] == string(contract.PoolAlertNoHealthy) {
+				reason = "no healthy exit"
+			}
+			retry := "retrying"
+			if alert["retrying"] != true {
+				retry = "nothing to check"
+			}
+			fmt.Fprintf(c.stdout, "pool alert: %s (%s)\n", reason, retry)
+		}
 	}
 	if cn, ok := d["connections"].(map[string]any); ok {
 		fmt.Fprintf(c.stdout, "connections: %v open, %v dialing\n", cn["open"], cn["dialing"])
