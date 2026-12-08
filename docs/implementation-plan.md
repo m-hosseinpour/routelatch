@@ -295,16 +295,17 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
-**پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده، در انتظار push و مشاهدهٔ CI).**
+**پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده؛ CI سبز).**
 در ۲۳۱ اجرای workflow «CI»، ۳۵ اجرا ناموفق بود و ۳۴ مورد در step «Test» (شامل
 commitهای فقط‌مستندات) شکست خورد. علت‌ها: تست UDP sweep پیش از ثبت handle
 sweep می‌کرد، fixture تست D-Bus با AUTH خوانده‌نشده `ECONNRESET` می‌داد، و
 `go test ./...` چند باینری پکیج را هم‌زمان اجرا می‌کرد. رفع: صبر روی
 `handleCount`، drain سوکت با حفظ assertion `DeadlineExceeded`، و
-`go test -count=1 -p 1 -timeout=15m ./...` در CI. checkها: full `-p 1` سبز
-(۳m۵۸s)، UDP ۱۰٬۰۰۰ اجرا زیر بار، D-Bus ۲۰۰۰ iteration. **قدم بعد:** push
-و سبزشدن CI روی commit جدید؛ این batch فقط CI/تست/مستندات است و ریلیز ندارد.
-جزئیات در بخش «پایدارسازی دوبارهٔ CI».
+`go test -count=1 -p 1 -timeout=15m ./...` در CI. commit `5ff581d` روی هر دو
+remote؛ CI run `48089029340` هر ۶ job سبز (Test step ۴m۱۵s). checkها: full
+`-p 1` سبز (۳m۵۸s)، UDP ۱۰٬۰۰۰ اجرا زیر بار، D-Bus ۲۰۰۰ iteration. **قدم بعد:**
+ندارد؛ این batch فقط CI/تست/مستندات است و ریلیز ندارد. جزئیات در بخش
+«پایدارسازی دوبارهٔ CI».
 
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
@@ -2887,8 +2888,9 @@ workflow «CI» با API عمومی/مجاز GitHub بررسی شد: ۳۵ اجر
 `TestSessionBusHandshakeHonoursDeadline` **۲۰۰۰ iteration** در یک process سبز؛
 `go test -count=5 -p 1 ./internal/app ./internal/frontend ./internal/trayui`
 سبز؛ full `go test -count=1 -p 1 -timeout=15m ./...` سبز (acceptance ۱۳۰٫۷۰۵s،
-engine ۵۴٫۷۱۳s، app ۲۰٫۵۱۷s). **قدم بعد:** push و مشاهدهٔ CI روی commit جدید؛
-چون batch فقط CI/تست/مستندات است، طبق `AGENTS.md` تگ/ریلیز ندارد.
+engine ۵۴٫۷۱۳s، app ۲۰٫۵۱۷s). **تحویل:** commit `5ff581d` روی هر دو remote؛
+CI run `48089029340` هر ۶ job را سبز کرد (Test step ۴m۱۵s). batch فقط
+CI/تست/مستندات است، پس طبق `AGENTS.md` تگ/ریلیز ندارد. **قدم بعد:** ندارد.
 
 ### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I = design/contract pending؛ R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 design proposal written 2026-12-07 and pending user decisions; not implemented; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
 
