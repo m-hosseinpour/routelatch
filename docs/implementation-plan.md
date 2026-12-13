@@ -369,6 +369,33 @@ draft/prerelease؛ tarball amd64 دانلودشده خط `SHA256SUMS` را پا�
 desktop entry دوباره راه‌اندازی و TUN on بازگردانده شد؛ نصب `v1.26.2` رندر
 دقیق را دائمی می‌کند.
 
+**اندازهٔ اپتیکی و رفع هالهٔ آیکن tray (D72؛ ۲۰۲۶-۱۲-۱۳؛ درخواست کاربر).**
+کاربر پس از `v1.26.2` باز هم آیکن را نرم دید. بررسی زنده نشان داد مقصر دیگر
+host نیست: کراپ ۱:۱ آیکن روی پنل Plasma/X11 (۲۸px فیزیکی برای پنل ۲۲px در
+۱٫۲۵x) با رندر ۲۸px کد **پیکسل‌به‌پیکسل** یکسان بود (RMSE ≈ ۰٫۱۵)، پس هر دو
+تلاش قبلی درست بودند ولی کافی نبودند. دو علت باقی‌مانده پیدا و رفع شد:
+(۱) **باگ premultiplied:** `finish()` میانگین پوشش را دوباره بر alpha تقسیم
+می‌کرد و رنگ غیر-premultiplied را در `image.RGBA` می‌نوشت؛ deedles هنگام تبدیل
+به ARGB32 یک‌بار دیگر تقسیم می‌کرد و دور لبهٔ antialiased هالهٔ صورتی/سبز
+می‌ساخت. حالا مقادیر premultiplied ذخیره می‌شوند.
+(۲) **نرمی هندسه در اندازهٔ کوچک:** مسیر `12/128` در ۲۸px فقط ۲٫۶px و حلقهٔ بج
+۱٫۳px است. طبق D72 در ۲۲/۲۸/۳۳px نسخهٔ optical رندر می‌شود (مسیر `15/128`،
+گره `12.5/128`، حلقه/میلهٔ بج ۱٫۵ برابر واحد ۲۲px) و ۳۹px+ همان هندسهٔ دقیق
+`packaging/routelatch.svg` می‌ماند. فایل‌ها: `internal/app/tray.go`،
+`internal/app/tray_test.go`، `README.md` و
+`docs/{requirements,contracts,architecture,implementation-plan,release-readiness}.md`.
+check: `gofmt -l internal/app` تمیز؛ overlay `go build ./...` و `go vet ./...`
+سبز؛ `go test -count=1 ./internal/app` و `./internal/trayui` سبز (شامل
+`TestTrayStatusIconOpticalSize` و `TestTrayStatusIconStoresPremultipliedAlpha`)؛
+suite کامل overlay با `-count=1 -p 1 -timeout=15m ./...` سبز (۳۰ پکیج ok؛
+acceptance ۱۳۵٫۳s). **بررسی زنده (۲۰۲۶-۱۲-۱۳):** بیلد موقت overlay پس از stop
+کردن unit autostart با همان data-dir زنده اجرا شد؛ D-Bus هر ۸ اندازه را داد و
+کراپ ۱:۱ پنل با رندر ۲۸px حالت واقعی (ready/targeted، desktop off، TUN off)
+دقیقاً یکسان بود (RMSE ≈ ۰٫۱۰، max diff ≈ ۱٫۵/۲۵۵)؛ مسیر بولد هستهٔ سفید دارد و
+هالهٔ رنگی لبه دیده نمی‌شود. سپس unit موقت متوقف، app نصب‌شده از همان desktop
+entry راه‌اندازی و `tun on` بازگردانده شد (`rl-tun0` up، desired yes).
+**قدم بعد:** انتشار patch (D72) پس از gates.
+
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
 از مسیر TCP موجود pool با forwarder متعلق به engine و exception صریح DNS-egress،

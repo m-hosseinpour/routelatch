@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"deedles.dev/tray"
+
 	"routelatch/internal/trayui"
 )
 
@@ -256,6 +258,114 @@ func TestTrayStatusIconUsesAppIcon(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Small physical renders use the optical variant: the SVG's 12/128 route is
+// only 2.1-3.1px at 22-33px, so it would otherwise blur into antialiasing
+// (D72). From 39px up the SVG geometry has enough pixels and stays unchanged.
+func TestTrayStatusIconOpticalSize(t *testing.T) {
+	render := func(size int, bold bool) *image.RGBA {
+		c := newTrayCanvas(size)
+		c.bold = bold
+		c.appIcon(trayBodyFill(trayui.Tray{Icon: "ready"}))
+		white := color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+		c.poolAlertBadge(false, white)
+		c.desktopBadge("off", white)
+		c.tunBadge("on", white)
+		return c.finish()
+	}
+	state := trayui.Tray{Icon: "ready", Desktop: "off", Tun: "on"}
+	for _, size := range []int{22, 28, 33} {
+		got := trayStatusIconAt(state, size)
+		if string(got.Pix) != string(render(size, true).Pix) {
+			t.Fatalf("%dpx render does not use the optical variant", size)
+		}
+		if string(got.Pix) == string(render(size, false).Pix) {
+			t.Fatalf("%dpx render still uses the unreadable SVG geometry", size)
+		}
+	}
+	for _, size := range []int{39, 44, 88} {
+		if string(trayStatusIconAt(state, size).Pix) != string(render(size, false).Pix) {
+			t.Fatalf("%dpx render changed the SVG geometry", size)
+		}
+	}
+	// The optical route has more solid white at every covered size, so it
+	// survives the 1:1 panel draw instead of turning into a light-blue smear.
+	solid := func(img *image.RGBA) int {
+		n := 0
+		for i := 0; i < len(img.Pix); i += 4 {
+			if img.Pix[i] == 0xff && img.Pix[i+1] == 0xff && img.Pix[i+2] == 0xff && img.Pix[i+3] == 0xff {
+				n++
+			}
+		}
+		return n
+	}
+	for _, size := range []int{22, 28, 33} {
+		if bold, thin := solid(render(size, true)), solid(render(size, false)); bold <= thin {
+			t.Fatalf("%dpx optical route has %d solid pixels, SVG geometry %d", size, bold, thin)
+		}
+	}
+}
+
+// image.RGBA stores alpha-premultiplied values. Writing straight colour there
+// makes every consumer un-premultiply twice, which showed up as a coloured
+// halo around the rounded body on a 1.25x panel.
+func TestTrayStatusIconStoresPremultipliedAlpha(t *testing.T) {
+	for _, size := range trayPixmapSizes {
+		img := trayStatusIconAt(trayui.Tray{Icon: "ready", Desktop: "off", Tun: "on"}, size)
+		partial := 0
+		for i := 0; i < len(img.Pix); i += 4 {
+			r, g, b, a := img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]
+			if r > a || g > a || b > a {
+				t.Fatalf("%dpx pixel %d is not premultiplied: %d,%d,%d,%d", size, i/4, r, g, b, a)
+			}
+			if a != 0 && a != 0xff {
+				partial++
+			}
+		}
+		if partial == 0 {
+			t.Fatalf("%dpx icon has no anti-aliased edge", size)
+		}
+	}
+}
+
+// The host receives straight ARGB32. Un-premultiplying an edge pixel must
+// recover the body fill; the old code made deedles divide by alpha twice, so a
+// blue edge reached the panel as a pink/green tint.
+func TestTrayStatusIconWireColour(t *testing.T) {
+	pixmap := tray.ToPixmap(trayStatusIconAt(trayui.Tray{Icon: "ready"}, 28))
+	body := routingModeFill("targeted")
+	// This render has no badges and the route sits on the opaque body, so every
+	// partial-alpha pixel is part of the body silhouette and must un-premultiply
+	// to that body fill.
+	partial := 0
+	for y := 0; y < pixmap.Height; y++ {
+		for x := 0; x < pixmap.Width; x++ {
+			c := uint32(pixmap.At(x, y).(tray.ARGB32))
+			// Below this the 8-bit premultiplied store quantises the colour,
+			// but the pixel's low alpha keeps the error invisible when the
+			// host composites it; moderate coverage is what must stay exact.
+			if a := c >> 24; a < 96 || a == 0xff {
+				continue
+			}
+			r, g, b := int((c>>16)&0xff), int((c>>8)&0xff), int(c&0xff)
+			if absDiff(r, int(body.R)) > 4 || absDiff(g, int(body.G)) > 4 || absDiff(b, int(body.B)) > 4 {
+				t.Fatalf("edge pixel (%d,%d) wire colour = %d,%d,%d, want %d,%d,%d",
+					x, y, r, g, b, body.R, body.G, body.B)
+			}
+			partial++
+		}
+	}
+	if partial == 0 {
+		t.Fatal("wire icon has no partial-alpha edge")
+	}
+}
+
+func absDiff(a, b int) int {
+	if a > b {
+		return a - b
+	}
+	return b - a
 }
 
 func TestTrayStatusIconPoolAlertBadgeKeepsEngineArt(t *testing.T) {

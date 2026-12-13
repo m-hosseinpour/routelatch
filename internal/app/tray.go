@@ -504,6 +504,20 @@ const (
 	// A larger canvas already has more device pixels per icon unit, so 4x
 	// supersampling keeps the edges smooth with less work.
 	trayLargeSupersample = 4
+	// Up to this physical size the artwork uses an optical variant with a
+	// bolder route and badge marks. At 22-33px the SVG's 12/128 route stroke
+	// is only 2.1-3.1px wide, so antialiasing leaves it without a solid core
+	// and the panel icon looks washed out; above it the same geometry has
+	// enough pixels and keeps the SVG's exact shape.
+	trayOpticalMaxSize = 33
+	// Optical route geometry in the SVG's 128-unit space.
+	trayStrokeWidth = 12.0
+	trayStopRadius  = 11.0
+	trayBoldStroke  = 15.0
+	trayBoldStop    = 12.5
+	// Badge bar half-width in 22px units (the ring uses twice this).
+	trayMarkHalf     = 0.5
+	trayBoldMarkHalf = 0.75
 )
 
 // trayPixmapSizes are the resolutions sent in the IconPixmap array, smallest
@@ -531,16 +545,18 @@ func trayStatusPixmaps(t trayui.Tray) []image.Image {
 	return pixmaps
 }
 
-// trayStatusIconAt draws the application icon at size px without changing its
-// shape: the same rounded body and two-stop route as
-// packaging/routelatch.svg, with the body colour carrying the engine lifecycle
-// and the routing mode. The route is not moved for the badges, so a desktop
+// trayStatusIconAt draws the application icon at size px: the same rounded
+// body and two-stop route as packaging/routelatch.svg, with the body colour
+// carrying the engine lifecycle and the routing mode. Sizes up to
+// trayOpticalMaxSize thicken the route and badge marks (D72); larger sizes keep
+// the SVG's exact geometry. The route is not moved for the badges, so a desktop
 // badge covers its upper stop (user decision 2026-12-01). The three
 // independent badge layers are unchanged
 // (D50): the bottom-right badge is the TUN layer; the top-right badge is the
-// desktop proxy; the top-left badge is the persistent pool alert. The badge
-// positions and shapes are fixed so they cannot be confused with each other
-// (docs/contracts.md §10.2, D29, D48, D50).
+// desktop proxy; the top-left badge is the persistent pool alert. Their
+// positions are fixed so they cannot be confused with each other, and only the
+// thin marks get the small-size optical thickness
+// (docs/contracts.md §10.2, D29, D48, D50, D72).
 func trayStatusIconAt(t trayui.Tray, size int) *image.RGBA {
 	canvas := newTrayCanvas(size)
 	canvas.appIcon(trayBodyFill(t))
@@ -574,6 +590,8 @@ type trayCanvas struct {
 	img  *image.RGBA
 	size int
 	ss   int
+	// bold selects the optical variant for small physical sizes.
+	bold bool
 }
 
 func newTrayCanvas(size int) trayCanvas {
@@ -581,7 +599,12 @@ func newTrayCanvas(size int) trayCanvas {
 	if size > traySize {
 		ss = trayLargeSupersample
 	}
-	return trayCanvas{img: image.NewRGBA(image.Rect(0, 0, size*ss, size*ss)), size: size, ss: ss}
+	return trayCanvas{
+		img:  image.NewRGBA(image.Rect(0, 0, size*ss, size*ss)),
+		size: size,
+		ss:   ss,
+		bold: size <= trayOpticalMaxSize,
+	}
 }
 
 // paint fills one shape. The predicate receives the centre of each subpixel in
@@ -632,9 +655,14 @@ func (c trayCanvas) appIcon(fill color.RGBA) {
 	}, fill)
 
 	px := func(v float64) float64 { return v * s }
-	half := 6 * s
+	stroke, stop := trayStrokeWidth, trayStopRadius
+	if c.bold {
+		stroke, stop = trayBoldStroke, trayBoldStop
+	}
+	half := stroke / 2 * s
 	// M32 94h20 a12 12 0 0 0 12-12 V70 a12 12 0 0 1 12-12 h20,
-	// stroke-width 12 with round caps/joins, plus the two r=11 stops.
+	// stroke-width 12 with round caps/joins, plus the two r=11 stops. The
+	// optical variant thickens the same path for small physical sizes.
 	c.paint(func(x, y float64) bool {
 		return traySegmentDistance(x, y, px(32), px(94), px(52), px(94)) <= half
 	}, white)
@@ -651,10 +679,10 @@ func (c trayCanvas) appIcon(fill color.RGBA) {
 		return traySegmentDistance(x, y, px(76), px(58), px(96), px(58)) <= half
 	}, white)
 	c.paint(func(x, y float64) bool {
-		return math.Hypot(x-px(32), y-px(94)) <= 11*s
+		return math.Hypot(x-px(32), y-px(94)) <= stop*s
 	}, white)
 	c.paint(func(x, y float64) bool {
-		return math.Hypot(x-px(96), y-px(58)) <= 11*s
+		return math.Hypot(x-px(96), y-px(58)) <= stop*s
 	}, white)
 }
 
@@ -678,10 +706,13 @@ func (c trayCanvas) finish() *image.RGBA {
 			if a == 0 {
 				continue
 			}
+			// image.RGBA stores premultiplied values: the box filter of the
+			// coverage-weighted samples already is that average, so dividing
+			// by the coverage again would leave the edge colours un-premultiplied.
 			out.SetRGBA(x, y, color.RGBA{
-				R: uint8(r / a),
-				G: uint8(g / a),
-				B: uint8(b / a),
+				R: uint8(r / samples / 255),
+				G: uint8(g / samples / 255),
+				B: uint8(b / samples / 255),
 				A: uint8(a / samples),
 			})
 		}
@@ -759,15 +790,25 @@ func (c trayCanvas) desktopBadge(desktop string, white color.RGBA) {
 		c.circle(cx, cy, r, color.RGBA{R: 0xdb, G: 0x6d, B: 0x28, A: 0xff})
 		c.exclamation(cx, cy, white)
 	case "off":
-		c.ring(cx, cy, r, 1, color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff})
+		c.ring(cx, cy, r, 2*c.markHalf(), color.RGBA{R: 0x8b, G: 0x94, B: 0x9e, A: 0xff})
 	}
+}
+
+// markHalf is the half width of a badge bar; small renders widen it so the
+// mark keeps a solid core instead of dissolving into antialiasing.
+func (c trayCanvas) markHalf() float64 {
+	if c.bold {
+		return trayBoldMarkHalf
+	}
+	return trayMarkHalf
 }
 
 // exclamation paints the shared "!" mark: a two-unit bar and a one-unit dot
 // with the same gap as the original 22px pixel art.
 func (c trayCanvas) exclamation(cx, cy float64, white color.RGBA) {
-	c.rect(cx-0.5, cy-2.5, cx+0.5, cy-0.5, white)
-	c.rect(cx-0.5, cy+0.5, cx+0.5, cy+1.5, white)
+	w := c.markHalf()
+	c.rect(cx-w, cy-2.5, cx+w, cy-0.5, white)
+	c.rect(cx-w, cy+0.5, cx+w, cy+1.5, white)
 }
 
 // drawPoolAlertBadge paints a fixed top-left amber badge while the pool has no
@@ -797,9 +838,9 @@ func (c trayCanvas) tunBadge(tun string, white color.RGBA) {
 		c.exclamation(cx, cy, white)
 	case "pending":
 		c.circle(cx, cy, r, color.RGBA{R: 0x58, G: 0xa6, B: 0xff, A: 0xff})
-		c.rect(cx-1.5, cy-0.5, cx+1.5, cy+0.5, white)
+		c.rect(cx-1.5, cy-c.markHalf(), cx+1.5, cy+c.markHalf(), white)
 	case "off":
-		c.ring(cx, cy, r, 1, color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff})
+		c.ring(cx, cy, r, 2*c.markHalf(), color.RGBA{R: 0xf0, G: 0xf6, B: 0xfc, A: 0xff})
 	}
 }
 

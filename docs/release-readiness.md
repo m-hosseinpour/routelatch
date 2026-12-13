@@ -164,6 +164,44 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
+## Crisp tray icon at small physical sizes (v1.26.3, 2026-12-13)
+
+Patch release `v1.26.3` from `v1.26.2` (D72): v1.26.2 already made the panel
+draw a native 28px render for the logical 22px icon at 1.25×, and a fresh 1:1
+crop proved the host no longer rescales it, but the icon still looked soft.
+
+- **Diagnosis:** two causes remained. (1) `trayCanvas.finish()` wrote
+  straight-alpha colours into `image.RGBA`; deedles' ARGB32 conversion divides
+  by alpha once more, so every antialiased edge reached Plasma with the wrong
+  colour (a pink/green halo around the rounded body). (2) At 22–33px the SVG
+  route stroke (`12/128`) is only 2.1–3.1px and the badge ring 1–1.4px, so
+  antialiasing left no solid core.
+- **Scope:** renders are now stored alpha-premultiplied. Physical sizes 22, 28
+  and 33px use an optical variant (route `15/128`, stops `12.5/128`, badge
+  ring/bar 1.5× the 22px unit); 39px and above keep the exact SVG geometry.
+  Logical size, colours, badge positions, tooltip, menu, routing behaviour and
+  `packaging/routelatch.svg` are unchanged; rendered sets are still cached.
+- **Artifact impact:** only the Go binary changes; no dependency, config/state
+  schema, persisted data or the 17-asset layout changed.
+- **Checks run (working tree, 2026-12-13):** `gofmt -l internal/app` clean;
+  overlay `go build ./...` and `go vet ./...` green; full overlay suite
+  `go test -count=1 -p 1 -timeout=15m ./...` green (30 packages ok;
+  acceptance 135.3 s); `-race` on `internal/app` (122.6 s) and
+  `internal/trayui` (8.8 s) green; new `TestTrayStatusIconOpticalSize` and
+  `TestTrayStatusIconStoresPremultipliedAlpha`. Live check: a temporary
+  overlay build on the live data dir served all eight `IconPixmap` sizes; the
+  1:1 panel crop matched the native 28px render of the live state
+  (ready/targeted, desktop off, TUN off) with RMSE 0.10 and max channel error
+  1.5/255, with no coloured edge halo. The temporary unit was stopped, the
+  installed app started again from its desktop entry and `tun on` restored.
+- **Limits:** only one Plasma 6.6.7/X11 host at 1.25× was checked; other
+  scales and hosts rely on the same exact-size rule. A host that reads only
+  the first `IconPixmap` entry now gets the optical 22px render, which is the
+  intended small-size artwork. Wayland/GNOME remain untested for this surface.
+- **Review:** presentation-only rendering change; no authentication,
+  persisted-data or incompatible-contract change.
+- **Publication gates:** filled after CI, the tag and the Release end to end.
+
 ## Exact-size tray renders on scaled panels (v1.26.2, 2026-12-09)
 
 Patch release `v1.26.2` from `v1.26.1` (D71 follow-up): v1.26.1 delivered 22,
