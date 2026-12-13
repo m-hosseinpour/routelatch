@@ -72,7 +72,11 @@ the current public release, is a minor release that warns and runs a bounded
 guardian sweep while targeted/all-proxy has usable exits but no proven healthy
 exit, asks for a cancelable all-proxy confirmation, and shows usable and healthy
 counts separately (R27, D70); its evidence is in "Zero healthy exits: alert,
-guardian and confirmation (v1.26.0, 2026-12-08)" below.
+guardian and confirmation (v1.26.0, 2026-12-08)" below. **v1.26.1** renders the
+tray icon natively at 22/44/88px, **v1.26.2** adds the exact device sizes for
+scaled panels, and **v1.26.3**, the current public release, fixes the remaining
+small-size softness and alpha fringe (D72); their evidence is in the tray-icon
+sections below.
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,
@@ -199,8 +203,21 @@ crop proved the host no longer rescales it, but the icon still looked soft.
   the first `IconPixmap` entry now gets the optical 22px render, which is the
   intended small-size artwork. Wayland/GNOME remain untested for this surface.
 - **Review:** presentation-only rendering change; no authentication,
-  persisted-data or incompatible-contract change.
-- **Publication gates:** filled after CI, the tag and the Release end to end.
+  persisted-data or incompatible-contract change. An independent read-only
+  review returned **Ready**; its comment and test-strength suggestions were
+  applied.
+- **Publication gates:** met for `v1.26.3`. CI on `main` (run `49160844604`),
+  CI on the tag (run `49161471473`) and `Release` (run `49161471465`) all
+  succeeded; the annotated tag `v1.26.3` (object `6b221c8f…`) publishes public
+  Release id `480796456` (not draft, not prerelease) with the 17 unchanged
+  assets including `SHA256SUMS`. The publish job verified all 17 uploaded
+  assets against the built name, size and sha256 digest, and CI confirmed that
+  the built binary reports `RouteLatch v1.26.3`. The published `SHA256SUMS`
+  downloaded locally and its amd64 line is `e6da329a…`; a fresh local download
+  of the 42 MB tarball timed out against the asset CDN (network limit on
+  2026-12-13), so the workflow's post-upload digest check stands in for a local
+  `sha256sum -c`. Binary-only patch: no D60 post-install/migration command is
+  needed.
 
 ## Exact-size tray renders on scaled panels (v1.26.2, 2026-12-09)
 

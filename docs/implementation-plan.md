@@ -394,7 +394,14 @@ acceptance ۱۳۵٫۳s). **بررسی زنده (۲۰۲۶-۱۲-۱۳):** بیلد 
 دقیقاً یکسان بود (RMSE ≈ ۰٫۱۰، max diff ≈ ۱٫۵/۲۵۵)؛ مسیر بولد هستهٔ سفید دارد و
 هالهٔ رنگی لبه دیده نمی‌شود. سپس unit موقت متوقف، app نصب‌شده از همان desktop
 entry راه‌اندازی و `tun on` بازگردانده شد (`rl-tun0` up، desired yes).
-**قدم بعد:** انتشار patch (D72) پس از gates.
+**انتشار (۲۰۲۶-۱۲-۱۳):** tag annotated `v1.26.3` (object `6b221c8f…`) روی
+commit `c0c3c2e`؛ CI main run `49160844604`، CI تگ `49161471473` و Release
+`49161471465` سبز؛ Release عمومی id `480796456` با ۱۷ دارایی و بدون
+draft/prerelease؛ publish job همهٔ ۱۷ دارایی آپلودشده را بر حسب name/size/sha256
+با build تطبیق داد و binary نسخهٔ `RouteLatch v1.26.3` را گزارش کرد؛
+`SHA256SUMS` منتشرشده خط amd64 `e6da329a…` دارد (دانلود محلی tarball به‌دلیل
+محدودیت شبکه time out شد). D60 لازم نبود. **قدم بعد:** نصب `v1.26.3` توسط کاربر
+(بستهٔ نصب‌شده هنوز ۱٫۲۶٫۲ است).
 
 **DNS-through-pool design (R16-I-1؛ ۲۰۲۶-۱۲-۰۷؛ design-only؛ pending تصمیم).**
 پیشنهاد design/contract در `docs/r16-i-1-dns-through-pool.md` نوشته شد: توصیهٔ DoH
