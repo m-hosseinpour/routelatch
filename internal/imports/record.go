@@ -77,6 +77,10 @@ func insecureIgnored(n node) bool {
 // while still keeping the settings needed for its dedupe key. audit may be nil;
 // when present it receives the visible "allowInsecure ignored" notice.
 func buildRecord(n node, rej *rejection, srcID contract.SourceID, order int, now time.Time, audit *Audit) contract.Record {
+	// The pinned core's uTLS table is lowercase and whitespace is never part of
+	// a profile name. Normalize once so the stored record, its dedupe key and
+	// the generated outbound all use the same value.
+	n.fp = strings.ToLower(strings.TrimSpace(n.fp))
 	if n.protocol == contract.ProtocolVMess {
 		if security, ok := contract.CanonicalVMessSecurity(n.vmessSecurity); ok {
 			n.vmessSecurity = security
@@ -331,6 +335,17 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 	if n.fp != "" && (len(n.fp) > 64 || !fingerprintToken(n.fp)) {
 		return contract.RecordInvalid, ReasonInvalidFingerprint
 	}
+	// TLS and REALITY share the pinned core's uTLS table. The two presets that
+	// turn uTLS off are unsupported rather than a silent Go-TLS downgrade, and
+	// any other unknown name is a record defect.
+	if n.fp != "" && (n.security == contract.SecurityTLS || n.security == contract.SecurityReality) {
+		switch classifyFingerprint(n.fp) {
+		case fingerprintUnsupported:
+			return contract.RecordUnsupported, ReasonUnsupportedFingerprint
+		case fingerprintInvalid:
+			return contract.RecordInvalid, ReasonInvalidFingerprint
+		}
+	}
 	if len(n.publicKey) > 256 || len(n.shortID) > 64 {
 		return contract.RecordInvalid, ReasonValueTooLong
 	}
@@ -362,9 +377,6 @@ func validateNode(n node, rej *rejection) (contract.RecordStatus, string) {
 		}
 		if n.spiderX != "" && !strings.HasPrefix(n.spiderX, "/") {
 			return contract.RecordInvalid, ReasonInvalidPath
-		}
-		if n.fp != "" && !validRealityFingerprint(n.fp) {
-			return contract.RecordInvalid, ReasonInvalidFingerprint
 		}
 	}
 	if n.path != "" && !safePathField(n.path) {
@@ -421,19 +433,32 @@ func validRealityShortID(s string) bool {
 	return err == nil
 }
 
-// validRealityFingerprint uses the pinned core's own uTLS table, so import and
-// dial agree on the accepted names. REALITY additionally refuses the two
-// non-uTLS presets; an empty value lets the core apply its Chrome default.
-func validRealityFingerprint(s string) bool {
+// fingerprintClass is the import-side result of looking a name up in the pinned
+// core's own uTLS table.
+type fingerprintClass int
+
+const (
+	fingerprintOK fingerprintClass = iota
+	fingerprintUnsupported
+	fingerprintInvalid
+)
+
+// classifyFingerprint uses the pinned core's uTLS table, so import and dial
+// agree on the accepted names. Empty is the core's Chrome default. The two
+// non-uTLS presets are unsupported, never a silent Go-TLS downgrade; anything
+// else outside the table is a record defect.
+func classifyFingerprint(s string) fingerprintClass {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" {
-		return true
-	}
 	switch s {
+	case "":
+		return fingerprintOK
 	case "unsafe", "hellogolang":
-		return false
+		return fingerprintUnsupported
 	}
-	return xraytls.GetFingerprint(s) != nil
+	if xraytls.GetFingerprint(s) == nil {
+		return fingerprintInvalid
+	}
+	return fingerprintOK
 }
 
 func validUUID(s string) bool {

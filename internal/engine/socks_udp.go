@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"routelatch/internal/contract"
@@ -67,11 +68,11 @@ func (r *socksUDPAssociateRefusal) capability() bool {
 // control socket is tracked before the handshake so Stop can close a silent
 // exit instead of waiting for the pool dial bound, exactly like the CONNECT
 // adapter.
-func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination) (UDPFlow, error) {
+func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, failover bool) (UDPFlow, error) {
 	rec := spec.record
 	return e.dialSocksUDPFlow(ctx, spec, target,
 		net.JoinHostPort(rec.Server, strconv.Itoa(int(rec.Port))),
-		rec.Credentials.UserID, rec.Credentials.Password, false)
+		rec.Credentials.UserID, rec.Credentials.Password, false, failover)
 }
 
 // openSidecarUDPFlow reuses the same UDP ASSOCIATE client for the loopback
@@ -80,11 +81,11 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 // absence or refusal is not proof that the hysteria2 exit cannot carry UDP:
 // both map to blocked_capability without a capability-cache entry, and a
 // restarted sidecar is usable again immediately.
-func (e *Engine) openSidecarUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, handoff contract.SidecarHandoff) (UDPFlow, error) {
-	return e.dialSocksUDPFlow(ctx, spec, target, handoff.Address, handoff.Username, handoff.Password, true)
+func (e *Engine) openSidecarUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, handoff contract.SidecarHandoff, failover bool) (UDPFlow, error) {
+	return e.dialSocksUDPFlow(ctx, spec, target, handoff.Address, handoff.Username, handoff.Password, true, failover)
 }
 
-func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, address, user, password string, sidecar bool) (UDPFlow, error) {
+func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, address, user, password string, sidecar, failover bool) (UDPFlow, error) {
 	dialCtx := ctx
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -114,12 +115,13 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 	}
 
 	flow := &socksUDPFlow{
-		engine:  e,
-		ctx:     ctx,
-		exit:    spec.exit.ID,
-		target:  target,
-		control: conn,
-		cap:     udpPooledPayloadCap(target),
+		engine:   e,
+		ctx:      ctx,
+		exit:     spec.exit.ID,
+		target:   target,
+		control:  conn,
+		cap:      udpPooledPayloadCap(target),
+		failover: failover,
 	}
 	if !e.track(flow) {
 		_ = flow.Close()
@@ -379,6 +381,11 @@ type socksUDPFlow struct {
 	target  contract.Destination
 	control net.Conn
 	cap     int
+	// failover records whether this flow opted into the short avoid list and
+	// gotDown the first reply, which distinguishes the first-reply timeout from
+	// an idle close after a reply.
+	failover bool
+	gotDown  atomic.Bool
 
 	mu        sync.Mutex
 	closed    bool
@@ -482,13 +489,13 @@ func (f *socksUDPFlow) Send(datagram []byte, deadline time.Time) error {
 			return f.deadlineFailure()
 		}
 		if err := udp.SetWriteDeadline(deadline); err != nil {
-			return f.failed(err)
+			return f.notedSendFailure(f.failed(err))
 		}
 	} else {
 		_ = udp.SetWriteDeadline(time.Time{})
 	}
 	if _, err := udp.WriteToUDP(frame, relay); err != nil {
-		return f.failed(err)
+		return f.notedSendFailure(f.failed(err))
 	}
 	return nil
 }
@@ -555,10 +562,12 @@ func (f *socksUDPFlow) Recv(buf []byte, deadline time.Time) (int, error) {
 		}
 		// A relayed reply is passive positive evidence that this exit carries
 		// UDP for the port; it never feeds TCP health, ranking or selection
-		// (D21, D69).
+		// (D21, D69). It also clears any short avoid hint for this exit+port.
+		f.gotDown.Store(true)
 		f.capableOnce.Do(func() {
 			f.engine.udpCapabilityCache().markCapable(f.exit, f.target.Port)
 		})
+		f.engine.udpRecentFailureCache().clear(f.exit, f.target.Port)
 		return copy(buf, payload), nil
 	}
 }
@@ -601,6 +610,15 @@ func (f *socksUDPFlow) failed(cause error) error {
 	classified := f.classify(cause)
 	_ = f.Close()
 	return classified
+}
+
+// notedSendFailure records a write-side failure for the short exit+port
+// cooldown when this flow opted in. A send deadline is a local bound and is
+// filtered by the engine; the capability cache stays untouched (no proof was
+// observed).
+func (f *socksUDPFlow) notedSendFailure(err error) error {
+	f.engine.noteUDPFlowFailure(f.exit, f.target.Port, err, true, f.failover)
+	return err
 }
 
 func (f *socksUDPFlow) classify(cause error) error {

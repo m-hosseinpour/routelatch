@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -385,5 +386,33 @@ func TestSidecarExecutableFromEnvironment(t *testing.T) {
 	}
 	if svc.sidecar == nil {
 		t.Fatal("a configured sidecar executable did not produce a runtime")
+	}
+}
+
+// TestSidecarExecutablePrecedence pins the documented order: explicit
+// ROUTELATCH_SINGBOX_EXEC, then the managed install pointer, then the packaged
+// sibling (tested here only through the explicit/alias seams).
+func TestSidecarExecutablePrecedence(t *testing.T) {
+	clearSidecarEnv(t)
+	stateDir := t.TempDir()
+	managed := filepath.Join(stateDir, externalEnginesDirName, sidecarBinaryName, "current", sidecarBinaryName)
+	if err := os.MkdirAll(filepath.Dir(managed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(managed, []byte("managed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	explicitEnv := filepath.Join(t.TempDir(), "sing-box-env")
+	t.Setenv(sidecarExecutableEnv, explicitEnv)
+	if got := resolveSidecarExecutable("", stateDir); got != explicitEnv {
+		t.Fatalf("explicit env = %q, want %q over the managed pointer", got, explicitEnv)
+	}
+	t.Setenv(sidecarExecutableEnv, "")
+	if got := resolveSidecarExecutable("", stateDir); got != managed {
+		t.Fatalf("managed pointer = %q, want %q", got, managed)
+	}
+	explicitArg := filepath.Join(t.TempDir(), "sing-box-arg")
+	if got := resolveSidecarExecutable(explicitArg, stateDir); got != explicitArg {
+		t.Fatalf("explicit argument = %q, want %q", got, explicitArg)
 	}
 }

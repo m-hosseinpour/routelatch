@@ -9,6 +9,15 @@ import (
 // the binder stores Node.Action and Node.Target and passes them back verbatim.
 type Action int
 
+// Fixed operands for the update and MAC actions. They are compared, never
+// parsed from a label.
+const (
+	updateEngineXray    = "xray"
+	updateEngineSingBox = "sing-box"
+	macModeStable       = "stable"
+	macModeRandom       = "random"
+)
+
 const (
 	ActionNone Action = iota
 	ActionModeTargeted
@@ -51,6 +60,13 @@ const (
 	ActionBackup
 	ActionDoctor
 	ActionAutostartToggle
+	ActionConfigSet
+	ActionUpdateCheck
+	ActionUpdateInstall
+	ActionMACStatus
+	ActionMACApply
+	ActionMACRevert
+	ActionMACReset
 	ActionTerminalMenu
 	ActionShowLogPath
 	ActionQuit
@@ -100,6 +116,13 @@ var allActions = []Action{
 	ActionBackup,
 	ActionDoctor,
 	ActionAutostartToggle,
+	ActionConfigSet,
+	ActionUpdateCheck,
+	ActionUpdateInstall,
+	ActionMACStatus,
+	ActionMACApply,
+	ActionMACRevert,
+	ActionMACReset,
 	ActionTerminalMenu,
 	ActionShowLogPath,
 	ActionQuit,
@@ -187,6 +210,20 @@ func (a Action) String() string {
 		return "doctor"
 	case ActionAutostartToggle:
 		return "autostart.toggle"
+	case ActionConfigSet:
+		return "config.set"
+	case ActionUpdateCheck:
+		return "update.check"
+	case ActionUpdateInstall:
+		return "update.install"
+	case ActionMACStatus:
+		return "mac.status"
+	case ActionMACApply:
+		return "mac.apply"
+	case ActionMACRevert:
+		return "mac.revert"
+	case ActionMACReset:
+		return "mac.reset"
 	case ActionTerminalMenu:
 		return "terminal"
 	case ActionShowLogPath:
@@ -211,6 +248,12 @@ type Target struct {
 	ProposalID   contract.ProposalID
 	RuleID       contract.RuleID
 	ExitID       contract.ExitID
+	// ConfigKey/ConfigValue are the exact `config set` pair behind a Settings
+	// checkbox. UpdateEngine and MACMode carry the update/mac operation operand.
+	ConfigKey    string
+	ConfigValue  string
+	UpdateEngine string
+	MACMode      string
 }
 
 // Section identifies one pool group in the menu. It is not pagination state:
@@ -245,7 +288,8 @@ func kindOf(a Action) actionKind {
 		ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
-		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
+		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionEnvRefresh, ActionEnvSet,
+		ActionConfigSet, ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
 		return kindRequest
 	case ActionRestartEngine:
 		return kindRestartJob
@@ -334,6 +378,20 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpBackup}, true
 	case ActionDoctor:
 		return control.Request{Op: control.OpDoctor}, true
+	case ActionConfigSet:
+		return control.Request{Op: control.OpConfigSet, Key: t.ConfigKey, Value: t.ConfigValue}, true
+	case ActionUpdateCheck:
+		return control.Request{Op: control.OpUpdateCheck}, true
+	case ActionUpdateInstall:
+		return control.Request{Op: control.OpUpdateInstall, ID: t.UpdateEngine}, true
+	case ActionMACStatus:
+		return control.Request{Op: control.OpMACStatus}, true
+	case ActionMACApply:
+		return control.Request{Op: control.OpMACApply, MACMode: t.MACMode}, true
+	case ActionMACRevert:
+		return control.Request{Op: control.OpMACRevert}, true
+	case ActionMACReset:
+		return control.Request{Op: control.OpMACReset, Force: true}, true
 	default:
 		return control.Request{}, false
 	}
@@ -358,6 +416,8 @@ const (
 	domainData
 	domainDiagnostics
 	domainSettings
+	domainUpdate
+	domainMAC
 )
 
 // actionDomain classifies one action by the state it mutates. Read-only and
@@ -388,28 +448,38 @@ func actionDomain(a Action) jobDomain {
 		return domainData
 	case ActionDoctor:
 		return domainDiagnostics
-	case ActionAutostartToggle:
+	case ActionAutostartToggle, ActionConfigSet:
 		return domainSettings
+	case ActionUpdateCheck, ActionUpdateInstall:
+		return domainUpdate
+	case ActionMACApply, ActionMACRevert, ActionMACReset:
+		return domainMAC
 	default:
 		return domainNone
 	}
 }
 
-// exclusiveJob reports whether a job owns the engine or the host-wide
-// coverage while it runs. Restart and quit-with-restore own the process, and a
-// TUN transition owns host coverage and holds the service mutation lock; those
-// operations must not let another mutation interleave. A plain pool/backup job
-// owns only its own domain.
+// exclusiveJob reports whether a job owns the engine, the host-wide coverage or
+// the link reactivation while it runs. Restart and quit-with-restore own the
+// process, a TUN transition owns host coverage and holds the service mutation
+// lock, and MAC apply/revert reactivate the link; those operations must not let
+// another mutation interleave. A plain pool/backup job owns only its own domain.
 func exclusiveJob(a Action) bool {
 	d := actionDomain(a)
-	return d == domainEngine || d == domainCoverage
+	return d == domainEngine || d == domainCoverage || d == domainMAC
 }
 
 // processJob reports whether a job owns the engine/process for its whole run.
 // Such a job cannot start while any other job runs: a restart or a quit would
-// invalidate the work in flight. A coverage transition is exclusive while it
-// runs but may start beside unrelated non-exclusive jobs.
+// invalidate the work in flight, and MAC apply/revert reactivates the link, so
+// a probe, update or TUN transition must not interleave with it. A coverage
+// transition is exclusive while it runs but may start beside unrelated
+// non-exclusive jobs.
 func processJob(a Action) bool {
+	switch a {
+	case ActionMACApply, ActionMACRevert:
+		return true
+	}
 	return actionDomain(a) == domainEngine
 }
 
@@ -461,6 +531,16 @@ func jobName(a Action) (string, bool) {
 		return "doctor", true
 	case ActionAutostartToggle:
 		return "autostart", true
+	case ActionUpdateCheck:
+		return "update check", true
+	case ActionUpdateInstall:
+		return "update install", true
+	case ActionMACApply:
+		return "mac apply", true
+	case ActionMACRevert:
+		return "mac revert", true
+	case ActionMACReset:
+		return "mac reset", true
 	default:
 		return "", false
 	}

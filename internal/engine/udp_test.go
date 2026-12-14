@@ -66,6 +66,13 @@ func udpFlowRequest(exit contract.ExitID, target contract.Destination, version c
 	return UDPFlowRequest{Exit: exit, Target: contract.DialTarget{Destination: target}, PolicyVersion: version}
 }
 
+// udpFailoverRequest opts one flow into the short recent-failure avoid path.
+func udpFailoverRequest(exit contract.ExitID, target contract.Destination, version contract.PolicyVersion) UDPFlowRequest {
+	req := udpFlowRequest(exit, target, version)
+	req.UDPFailover = true
+	return req
+}
+
 func asCoreFlow(t *testing.T, flow UDPFlow) *coreUDPFlow {
 	t.Helper()
 	core, ok := flow.(*coreUDPFlow)
@@ -89,6 +96,7 @@ func asUDPError(t *testing.T, err error) *UDPFlowError {
 type fakeUDPConn struct {
 	mu       sync.Mutex
 	writes   [][]byte
+	reads    [][]byte
 	writeErr error
 	readErr  error
 	closed   atomic.Bool
@@ -111,13 +119,22 @@ func (c *fakeUDPConn) Write(p []byte) (int, error) {
 }
 
 func (c *fakeUDPConn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	if len(c.reads) > 0 {
+		data := c.reads[0]
+		c.reads = c.reads[1:]
+		c.mu.Unlock()
+		return copy(p, data), nil
+	}
+	readErr := c.readErr
+	c.mu.Unlock()
 	select {
 	case <-c.closing:
 		return 0, net.ErrClosed
 	default:
 	}
-	if c.readErr != nil {
-		return 0, c.readErr
+	if readErr != nil {
+		return 0, readErr
 	}
 	<-c.closing
 	return 0, net.ErrClosed
@@ -705,6 +722,294 @@ func TestUDPFlowTrackedTransportFailureIsUnreachable(t *testing.T) {
 	}
 	if e.udpCapabilityCache().entryCount() != 0 {
 		t.Fatalf("a transport failure created a capability entry")
+	}
+}
+
+func TestUDPFlowRecentFailureCoolsDownOnlyWhenOptedIn(t *testing.T) {
+	target := domainTarget("canary-cooldown.example", 9000)
+	openWith := func(conn net.Conn, tracker *errorTracker) udpSessionOpener {
+		return func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+			return fakeSession(conn, tracker), nil
+		}
+	}
+
+	// Default (opt-out): the same exit-attributable failure records nothing.
+	offConn := newFakeUDPConn()
+	offConn.writeErr = io.ErrClosedPipe
+	offTracker := &errorTracker{}
+	offTracker.SubmitError(errors.New("failed to dial the exit"))
+	e, exit := udpTestEngine(t, contract.ProtocolVLESS, contract.TransportTLS, "", openWith(offConn, offTracker))
+	offFlow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open default flow: %v", err)
+	}
+	flowErr := asUDPError(t, offFlow.Send([]byte("datagram"), time.Time{}))
+	if flowErr.Failure.Kind != contract.ExitUnreachable {
+		t.Fatalf("default send kind = %q, want exit_unreachable", flowErr.Failure.Kind)
+	}
+	if e.udpRecentFailureCache().entryCount() != 0 {
+		t.Fatalf("the default path recorded an avoid entry")
+	}
+	_ = offFlow.Close()
+
+	// Opt-in: the same failure records the short hint.
+	onConn := newFakeUDPConn()
+	onConn.writeErr = io.ErrClosedPipe
+	onTracker := &errorTracker{}
+	onTracker.SubmitError(errors.New("failed to dial the exit"))
+	e.udpOpen = openWith(onConn, onTracker)
+	onFlow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open opted-in flow: %v", err)
+	}
+	flowErr = asUDPError(t, onFlow.Send([]byte("datagram"), time.Time{}))
+	if flowErr.Failure.Kind != contract.ExitUnreachable || flowErr.Capability || flowErr.Counter != "" {
+		t.Fatalf("opted-in failure = %+v, want plain exit_unreachable", flowErr)
+	}
+	if !e.udpRecentFailureCache().recent(exit, target.Port) {
+		t.Fatalf("an opted-in already-sent failure recorded no short avoid entry")
+	}
+	_ = onFlow.Close()
+
+	if e.udpCapabilityCache().entryCount() != 0 {
+		t.Fatalf("the short avoid created a capability entry")
+	}
+	if got := e.UDPCapability(exit); got != contract.UDPCapabilityUnknown {
+		t.Fatalf("capability display = %q, want unknown for a non-definitive failure", got)
+	}
+	if got := e.UDPCounters().Snapshot()[contract.UDPCounterBlockedCapability]; got != 0 {
+		t.Fatalf("blocked_capability = %d, want 0", got)
+	}
+
+	// A new opted-in flow is refused before dialing or sending, and the refusal
+	// is retryable by the pre-send failover without claiming incapability.
+	called := atomic.Bool{}
+	e.udpOpen = func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		called.Store(true)
+		return nil, errors.New("must not be called")
+	}
+	_, err = e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+	flowErr = asUDPError(t, err)
+	if called.Load() {
+		t.Fatalf("a cooling exit+port was dialed again")
+	}
+	if !flowErr.Avoid || flowErr.Capability {
+		t.Fatalf("avoid error = %+v, want Avoid without Capability", flowErr)
+	}
+	if flowErr.Counter != "" {
+		t.Fatalf("avoid error counter = %q, want none", flowErr.Counter)
+	}
+	if flowErr.Failure.Kind != contract.Timeout || flowErr.Failure.Path != contract.PathPool {
+		t.Fatalf("avoid kind/path = %q/%q", flowErr.Failure.Kind, flowErr.Failure.Path)
+	}
+	// A different port on the same exit is not affected.
+	if e.udpRecentFailureCache().recent(exit, target.Port+1) {
+		t.Fatalf("the avoid key ignored the destination port")
+	}
+	if strings.Contains(strings.ToLower(flowErr.Error()), "canary") {
+		t.Fatalf("avoid error leaked the destination: %q", flowErr.Error())
+	}
+
+	// A default flow ignores the hint and dials.
+	e.udpOpen = openWith(newFakeUDPConn(), &errorTracker{})
+	defaultFlow, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("default flow was refused by an opted-in hint: %v", err)
+	}
+	_ = defaultFlow.Close()
+
+	// The hint is short and expires on its own.
+	e.udpRecentFailureCache().setClock(func() time.Time {
+		return time.Now().Add(udpRecentFailureTTL + time.Second)
+	})
+	if e.udpRecentFailureCache().recent(exit, target.Port) {
+		t.Fatalf("avoid entry survived its TTL")
+	}
+	e.udpOpen = openWith(newFakeUDPConn(), &errorTracker{})
+	afterExpiry, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open after expiry: %v", err)
+	}
+	_ = afterExpiry.Close()
+}
+
+func TestUDPFlowAvoidOnlyForExitAttributableFailures(t *testing.T) {
+	target := domainTarget("canary-classify.example", 9000)
+	openWith := func(conn net.Conn, tracker *errorTracker) udpSessionOpener {
+		return func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+			return fakeSession(conn, tracker), nil
+		}
+	}
+
+	t.Run("ambiguous destination unconfirmed", func(t *testing.T) {
+		conn := newFakeUDPConn()
+		conn.writeErr = io.ErrClosedPipe
+		e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", openWith(conn, &errorTracker{}))
+		flow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+		flowErr := asUDPError(t, flow.Send([]byte("datagram"), time.Time{}))
+		if flowErr.Failure.Kind != contract.DestinationUnconfirmed {
+			t.Fatalf("send kind = %q, want destination_unconfirmed", flowErr.Failure.Kind)
+		}
+		if e.udpRecentFailureCache().entryCount() != 0 {
+			t.Fatalf("an ambiguous send failure recorded an avoid entry")
+		}
+	})
+
+	t.Run("read eof", func(t *testing.T) {
+		conn := newFakeUDPConn()
+		conn.readErr = io.EOF
+		e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", openWith(conn, &errorTracker{}))
+		flow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+		if err := flow.Send([]byte("datagram"), time.Time{}); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		_, err = flow.Recv(make([]byte, contract.UDPPayloadIPv4), time.Time{})
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("recv = %v, want EOF", err)
+		}
+		if e.udpRecentFailureCache().entryCount() != 0 {
+			t.Fatalf("a read EOF recorded an avoid entry")
+		}
+	})
+
+	t.Run("local send deadline", func(t *testing.T) {
+		e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", openWith(newFakeUDPConn(), &errorTracker{}))
+		flow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+		flowErr := asUDPError(t, flow.Send([]byte("datagram"), time.Now().Add(-time.Second)))
+		if flowErr.Failure.Kind != contract.Timeout {
+			t.Fatalf("send kind = %q, want timeout", flowErr.Failure.Kind)
+		}
+		if e.udpRecentFailureCache().entryCount() != 0 {
+			t.Fatalf("a local write deadline recorded an avoid entry")
+		}
+	})
+
+	t.Run("idle read after a reply", func(t *testing.T) {
+		conn := newFakeUDPConn()
+		conn.reads = [][]byte{[]byte("reply")}
+		e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", openWith(conn, &errorTracker{}))
+		flow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+		if err := flow.Send([]byte("datagram"), time.Time{}); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		buf := make([]byte, contract.UDPPayloadIPv4)
+		if _, err := flow.Recv(buf, time.Time{}); err != nil {
+			t.Fatalf("first reply: %v", err)
+		}
+		flowErr := asUDPError(t, func() error {
+			_, err := flow.Recv(buf, time.Now().Add(5*time.Millisecond))
+			return err
+		}())
+		if flowErr.Failure.Kind != contract.Timeout {
+			t.Fatalf("idle read kind = %q, want timeout", flowErr.Failure.Kind)
+		}
+		if e.udpRecentFailureCache().entryCount() != 0 {
+			t.Fatalf("the idle close after a reply recorded an avoid entry")
+		}
+	})
+
+	t.Run("idle read without a reply", func(t *testing.T) {
+		e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", openWith(newFakeUDPConn(), &errorTracker{}))
+		flow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		defer flow.Close()
+		if err := flow.Send([]byte("datagram"), time.Time{}); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		flowErr := asUDPError(t, func() error {
+			_, err := flow.Recv(make([]byte, contract.UDPPayloadIPv4), time.Now().Add(5*time.Millisecond))
+			return err
+		}())
+		if flowErr.Failure.Kind != contract.Timeout {
+			t.Fatalf("first-reply timeout kind = %q, want timeout", flowErr.Failure.Kind)
+		}
+		// The frontend's idle reaper is the only production Recv deadline, so an
+		// unanswered destination must not cool the exit down.
+		if e.udpRecentFailureCache().entryCount() != 0 {
+			t.Fatalf("an idle/no-reply read timeout recorded an avoid entry")
+		}
+	})
+}
+
+func TestUDPRecentFailureClearedByPositiveEvidence(t *testing.T) {
+	target := domainTarget("canary-evidence.example", 9000)
+	conn := newFakeUDPConn()
+	conn.reads = [][]byte{[]byte("reply")}
+	e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn, &errorTracker{}), nil
+	})
+	e.udpRecentFailureCache().mark(exit, target.Port)
+
+	// The hint applies to an opted-in flow until positive evidence arrives.
+	if _, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1)); !udpAvoidError(err) {
+		t.Fatalf("live avoid hint did not refuse the opted-in flow: %v", err)
+	}
+
+	// A different flow that receives a reply is positive evidence for the same
+	// exit+port and must clear the avoid hint, even without opting in.
+	probe, err := e.OpenUDPFlow(context.Background(), udpFlowRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open probe flow: %v", err)
+	}
+	if err := probe.Send([]byte("datagram"), time.Time{}); err != nil {
+		t.Fatalf("probe send: %v", err)
+	}
+	if _, err := probe.Recv(make([]byte, contract.UDPPayloadIPv4), time.Time{}); err != nil {
+		t.Fatalf("probe reply: %v", err)
+	}
+	_ = probe.Close()
+	if e.udpRecentFailureCache().recent(exit, target.Port) {
+		t.Fatalf("positive evidence did not clear the avoid hint")
+	}
+	allowed, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("opted-in flow after positive evidence: %v", err)
+	}
+	_ = allowed.Close()
+}
+
+// udpAvoidError reports the soft avoid refusal alone.
+func udpAvoidError(err error) bool {
+	var flowErr *UDPFlowError
+	return errors.As(err, &flowErr) && flowErr.Avoid
+}
+
+func TestUDPFlowPayloadRefusalDoesNotCoolDown(t *testing.T) {
+	conn := newFakeUDPConn()
+	target := domainTarget("canary-payload.example", 9000)
+	e, exit := udpTestEngine(t, contract.ProtocolTrojan, contract.TransportRaw, "", func(context.Context, *exitSpec, contract.Destination) (*udpSession, error) {
+		return fakeSession(conn, &errorTracker{}), nil
+	})
+	flow, err := e.OpenUDPFlow(context.Background(), udpFailoverRequest(exit, target, 1))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer flow.Close()
+
+	flowErr := asUDPError(t, flow.Send(make([]byte, contract.UDPPayloadIPv6+1), time.Time{}))
+	if flowErr.Counter != contract.UDPCounterBlockedPayload {
+		t.Fatalf("payload refusal = %+v", flowErr)
+	}
+	if e.udpRecentFailureCache().entryCount() != 0 {
+		t.Fatalf("a payload limit recorded an avoid entry")
 	}
 }
 

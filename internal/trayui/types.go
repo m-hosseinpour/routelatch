@@ -64,6 +64,9 @@ type Snapshot struct {
 	Config       ConfigView
 	Paths        Paths
 	Doctor       []Check
+	// MAC is the last on-demand `mac.status` preview. It is empty until the
+	// user asks, because reading it may need nmcli; the menu never polls it.
+	MAC MACView
 	// ListsKnown is false after a status/list failure or before the first list
 	// read. The menu then says the lists are refreshing instead of presenting
 	// an empty list as current (§7.3).
@@ -76,6 +79,10 @@ type Snapshot struct {
 
 // Status is the menu subset of `status`.
 type Status struct {
+	// Known is false before the first successful status read and while the
+	// management socket is unavailable. Counters and additive objects are then
+	// unknown, not zero.
+	Known         bool
 	Ready         bool
 	ListenersOpen bool
 	Mode          contract.Mode
@@ -93,8 +100,54 @@ type Status struct {
 	// Tun is the additive status.tun object. Known=false means the engine did
 	// not send it (an older payload) and must be treated as unknown, not off
 	// (docs/contracts.md §10.2).
-	Tun      TunView
+	Tun TunView
+	// Engine is the additive status.engine object: the mode this process
+	// actually runs and, for an unavailable external mode, the fixed reason.
+	Engine EngineView
+	// Update is the additive status.update object. It is local-only except for
+	// the last explicit/automatic check result. Known=false means the running
+	// service did not report the object at all.
+	Update   UpdateView
 	Warnings []string
+}
+
+// EngineView is the display-ready copy of status.engine. Every string is
+// bounded and sanitized because it still crosses the untrusted status
+// boundary.
+type EngineView struct {
+	Known     bool
+	Mode      string
+	Available bool
+	Healthy   bool
+	Version   string
+	Failure   string
+	Reason    string
+}
+
+// UpdateEngine is one engine row of status.update.
+type UpdateEngine struct {
+	Engine               string
+	Current              string
+	Latest               string
+	UpdateAvailable      bool
+	Kind                 string
+	Installed            bool
+	InstalledVersion     string
+	InstalledPath        string
+	Error                string
+	ConfirmationRequired bool
+	Reason               string
+}
+
+// UpdateView is the menu subset of status.update. It never performs network
+// I/O; Checking is the service's in-flight check state.
+type UpdateView struct {
+	Known       bool
+	Enabled     bool
+	AutoInstall bool
+	Checking    bool
+	CheckedAt   string
+	Engines     []UpdateEngine
 }
 
 // TunView is the display-ready copy of status.tun. It never carries a
@@ -227,6 +280,11 @@ type Proposal struct {
 	// Suffix is the registrable domain the service would approve for that
 	// action. It is a display hint; an empty value still offers the action.
 	Suffix string
+	// DestinationRedacted marks a proposal whose destination became a pool exit
+	// endpoint. Its address is hidden, Accept is withheld for a route proposal,
+	// and only Recheck and Reject remain available for it; an unroute suggestion
+	// keeps Accept because accepting it only removes a rule (D65).
+	DestinationRedacted bool
 }
 
 // DesktopView is the desktop-proxy state. Known=false with Err=true means the
@@ -300,12 +358,33 @@ type EnvProxyFile struct {
 	Drifted bool
 }
 
-// ConfigView is the three-field configuration summary the contract allows.
+// MACView is the display-ready, on-demand MAC preview. It keeps only the
+// profile labels and addresses the user asked to see; nothing is persisted.
+type MACView struct {
+	Known             bool
+	Profile           string
+	Device            string
+	ClonedMAC         string
+	LiveMAC           string
+	PermanentMAC      string
+	ProfileRandomizes bool
+	SystemRandomizes  bool
+	CanModify         bool
+}
+
+// ConfigView is the three-field configuration summary the contract allows,
+// plus the independent settings switches added by D73-D76.
 type ConfigView struct {
 	Known       bool
 	HTTPListen  string
 	SOCKSListen string
 	LogLevel    string
+
+	UpdatesCheck       bool
+	UpdatesAutoInstall bool
+	TLSFragment        bool
+	UDPFailover        bool
+	EngineExternal     bool
 }
 
 // Paths are the config/data locations shown in Settings and used for the log
@@ -355,7 +434,20 @@ func statusFromData(d control.StatusData) Status {
 		tun.Warnings = tunWarningsFromStatus(d.Warnings)
 		tun.WarningsKnown = true
 	}
+	engine := EngineView{}
+	if mode := SanitizeLabel(d.Engine.Mode); mode != "" {
+		engine = EngineView{
+			Known:     true,
+			Mode:      mode,
+			Available: d.Engine.Available,
+			Healthy:   d.Engine.Healthy,
+			Version:   SanitizeLabel(d.Engine.Version),
+			Failure:   SanitizeLabel(d.Engine.Failure),
+			Reason:    SanitizeLabel(d.Engine.Reason),
+		}
+	}
 	return Status{
+		Known:                 true,
 		Ready:                 d.Ready,
 		ListenersOpen:         d.ListenersOpen,
 		Mode:                  d.Mode,
@@ -379,8 +471,38 @@ func statusFromData(d control.StatusData) Status {
 		DiagnosticsEnabled: d.Diagnostics.Enabled,
 		UDPMode:            d.UDPMode,
 		Tun:                tun,
+		Engine:             engine,
+		Update:             updateFromData(d.Update),
 		Warnings:           warnings,
 	}
+}
+
+// updateFromData copies status.update. The engine list is the only reliable
+// "object present" signal; older payloads omit the key entirely.
+func updateFromData(d control.UpdateStatusData) UpdateView {
+	out := UpdateView{
+		Enabled:     d.Enabled,
+		AutoInstall: d.AutoInstall,
+		Checking:    d.Checking,
+		CheckedAt:   SanitizeLabel(d.CheckedAt),
+	}
+	for _, e := range d.Engines {
+		out.Engines = append(out.Engines, UpdateEngine{
+			Engine:               SanitizeLabel(string(e.Engine)),
+			Current:              SanitizeLabel(e.Current),
+			Latest:               SanitizeLabel(e.Latest),
+			UpdateAvailable:      e.UpdateAvailable,
+			Kind:                 SanitizeLabel(e.Kind),
+			Installed:            e.Installed,
+			InstalledVersion:     SanitizeLabel(e.InstalledVersion),
+			InstalledPath:        SanitizeHeader(e.InstalledPath),
+			Error:                SanitizeLabel(e.Error),
+			ConfirmationRequired: e.ConfirmationRequired,
+			Reason:               SanitizeLabel(e.Reason),
+		})
+	}
+	out.Known = len(out.Engines) > 0 || d.Enabled || d.AutoInstall || d.Checking || out.CheckedAt != ""
+	return out
 }
 
 // alertInstant parses one documented RFC3339 instant. An absent or malformed
@@ -531,16 +653,20 @@ func proposalsFromData(d control.ProposalsData) []Proposal {
 	out := make([]Proposal, 0, len(d.Proposals))
 	for _, p := range d.Proposals {
 		dest := destinationText(p.Destination)
+		if p.DestinationRedacted {
+			dest = control.PoolExitDestinationLabel
+		}
 		out = append(out, Proposal{
-			ID:          p.ID,
-			Kind:        p.Kind,
-			RuleID:      p.RuleID,
-			Destination: SanitizeHeader(dest),
-			Status:      p.Status,
-			ExpiresAt:   p.ExpiresAt,
-			Note:        SanitizeLabel(p.Note),
-			SuffixOK:    p.Kind == contract.ProposalRoute && p.Destination.Kind == contract.DestDomain,
-			Suffix:      SanitizeHeader(p.Suffix),
+			ID:                  p.ID,
+			Kind:                p.Kind,
+			RuleID:              p.RuleID,
+			Destination:         SanitizeHeader(dest),
+			Status:              p.Status,
+			ExpiresAt:           p.ExpiresAt,
+			Note:                SanitizeLabel(p.Note),
+			SuffixOK:            !p.DestinationRedacted && p.Kind == contract.ProposalRoute && p.Destination.Kind == contract.DestDomain,
+			Suffix:              SanitizeHeader(p.Suffix),
+			DestinationRedacted: p.DestinationRedacted,
 		})
 	}
 	return out
@@ -642,10 +768,15 @@ func proxyEnvFromData(d control.EnvStateData) EnvProxyView {
 
 func configFromData(d control.ConfigData) ConfigView {
 	return ConfigView{
-		Known:       true,
-		HTTPListen:  SanitizeLabel(d.Values.HTTPListen),
-		SOCKSListen: SanitizeLabel(d.Values.SOCKSListen),
-		LogLevel:    SanitizeLabel(d.Values.LogLevel),
+		Known:              true,
+		HTTPListen:         SanitizeLabel(d.Values.HTTPListen),
+		SOCKSListen:        SanitizeLabel(d.Values.SOCKSListen),
+		LogLevel:           SanitizeLabel(d.Values.LogLevel),
+		UpdatesCheck:       d.Values.Updates.CheckEnabled(),
+		UpdatesAutoInstall: d.Values.Updates.AutoInstall,
+		TLSFragment:        d.Values.TLSFragment,
+		UDPFailover:        d.Values.UDPFailover,
+		EngineExternal:     d.Values.EngineExternal,
 	}
 }
 

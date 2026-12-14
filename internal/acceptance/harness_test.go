@@ -105,6 +105,9 @@ func writeConfig(t *testing.T, dir string, cfg serviceConfig) string {
 		"probes": map[string]any{
 			"targets": []string{}, "timeout_ms": 20000, "cooldown_base": 60, "cooldown_max": 900,
 		},
+		// The offline suite must never reach GitHub. An explicit off preference
+		// also keeps a background check from starting between real-binary runs.
+		"updates": map[string]any{"check": false, "auto_install": false},
 	}
 	if cfg.Diagnostics != nil {
 		doc["diagnostics"] = cfg.Diagnostics
@@ -124,6 +127,32 @@ func writeConfig(t *testing.T, dir string, cfg serviceConfig) string {
 		t.Fatalf("write config: %v", err)
 	}
 	return path
+}
+
+// TestHarnessConfigDisablesUpdateChecks keeps the offline acceptance suite from
+// contacting GitHub: every real-binary harness config must opt out explicitly.
+func TestHarnessConfigDisablesUpdateChecks(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, serviceConfig{HTTPListen: "127.0.0.1:1", SOCKSListen: "127.0.0.1:2"})
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Updates struct {
+			Check       *bool `json:"check"`
+			AutoInstall bool  `json:"auto_install"`
+		} `json:"updates"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Updates.Check == nil || *doc.Updates.Check {
+		t.Fatalf("harness config leaves update checks enabled: %s", raw)
+	}
+	if doc.Updates.AutoInstall {
+		t.Fatalf("harness config enables automatic installs: %s", raw)
+	}
 }
 
 // startService starts `routelatch run --headless` in its own process and waits

@@ -1053,7 +1053,9 @@ func (fl *udpFlow) sniff() (contract.Destination, [][]byte, bool, bool) {
 
 // admit decides the policy destination, opens exactly one route and registers
 // the flow. The only second-exit attempt is the opt-in pre-send failover on an
-// explicit capability refusal; after a datagram is sent there is no failover.
+// explicit capability refusal or the short avoid hint; after a datagram is sent
+// there is no failover. An avoid hint with no alternative reopens the same exit
+// before any send, so a single-exit pool keeps UDP without replaying bytes.
 func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIPOnly bool) bool {
 	if fl.ctx.Err() != nil {
 		// A mode switch, a sweep or Stop canceled the flow while it was being
@@ -1150,34 +1152,64 @@ func (fl *udpFlow) admit(policyDst contract.Destination, pending [][]byte, echIP
 		selected, selErr := fl.f.opts.UDPSelector.SelectUDPExit(fl.ctx, poolReq)
 		err = selErr
 		if selErr == nil {
+			failover := fl.f.udpFailoverEnabled()
 			engineFlow, err = fl.f.opts.UDPEngine.OpenUDPFlow(fl.ctx, engineUDPFlowRequest{
 				Exit: selected, Target: contract.DialTarget{Destination: fl.head},
-				PolicyVersion: dec.PolicyVersion,
+				PolicyVersion: dec.PolicyVersion, UDPFailover: failover,
 			})
 			if err == nil {
 				exit, route = selected, udpRoutePool
-			} else if fl.f.udpFailoverEnabled() && udpCapabilityRefusal(err) {
+			} else if failover && udpCapabilityRefusal(err) {
 				// The first datagram has not been sent: admit opens the route
 				// before run() sends pending. Retry at most one other exit only
-				// for an explicit capability refusal (D69). The read-only
-				// preview never changes TCP selection, the pin or health, and a
-				// manual pin returns the same exit so no retry happens.
+				// for an explicit capability refusal or the short avoid hint
+				// (D69). The read-only preview never changes TCP selection, the
+				// pin or health, and a manual pin returns the same exit so no
+				// retry happens.
+				avoid := udpAvoidRefusal(err)
+				retried, retryCarried, softCarried := false, false, false
 				if retryExit, ok := fl.f.udpFailoverExit(fl.ctx, poolReq, selected); ok {
-					fl.f.count(contract.UDPCounterFailoverAttempts, 1)
-					fl.f.warn(contract.UDPWarningFailoverUsed)
+					retried = true
 					retryFlow, retryErr := fl.f.opts.UDPEngine.OpenUDPFlow(fl.ctx, engineUDPFlowRequest{
 						Exit: retryExit, Target: contract.DialTarget{Destination: fl.head},
-						PolicyVersion: dec.PolicyVersion,
+						PolicyVersion: dec.PolicyVersion, UDPFailover: true,
 					})
 					if retryErr == nil {
 						engineFlow, exit, route, err = retryFlow, retryExit, udpRoutePool, nil
-						fl.f.count(contract.UDPCounterFailoverSuccess, 1)
+						retryCarried = true
 					} else {
-						// The retry's refusal is the final pool failure; the
-						// caller's on-block/on-fallback policy decides next.
+						// The retry's refusal is the final pool failure unless the
+						// soft reopen below rescues the original exit; the caller's
+						// on-block/on-fallback policy decides next.
 						err = retryErr
-						fl.f.count(contract.UDPCounterFailoverRefused, 1)
 					}
+				}
+				if route != udpRoutePool && avoid {
+					// The avoid hint is soft: when it is the only candidate (or
+					// every candidate is cooling down), allow the preferred exit
+					// rather than losing UDP for the window. No datagram was sent
+					// or replayed, and this is still the pool path, never direct.
+					softFlow, softErr := fl.f.opts.UDPEngine.OpenUDPFlow(fl.ctx, engineUDPFlowRequest{
+						Exit: selected, Target: contract.DialTarget{Destination: fl.head},
+						PolicyVersion: dec.PolicyVersion,
+					})
+					if softErr == nil {
+						engineFlow, exit, route, err = softFlow, selected, udpRoutePool, nil
+						softCarried = true
+					} else {
+						err = softErr
+					}
+				}
+				// Telemetry describes an actual failover: a different exit must
+				// carry the flow. A soft reopen of the preferred exit after a
+				// refused retry is not a failover and must stay uncounted.
+				if retryCarried {
+					fl.f.count(contract.UDPCounterFailoverAttempts, 1)
+					fl.f.count(contract.UDPCounterFailoverSuccess, 1)
+					fl.f.warn(contract.UDPWarningFailoverUsed)
+				} else if retried && !softCarried {
+					fl.f.count(contract.UDPCounterFailoverAttempts, 1)
+					fl.f.count(contract.UDPCounterFailoverRefused, 1)
 				}
 			}
 		}

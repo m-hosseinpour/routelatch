@@ -104,6 +104,12 @@ type StatusData struct {
 	// the applied TUN route. It is additive and older payloads lack the key
 	// (docs/contracts.md §11.2).
 	UDPMode contract.UDPMode `json:"udp_mode"`
+	// Engine is the additive engine-mode view (`engine.external`). Older
+	// payloads lack the key; this process always emits the object.
+	Engine engineStatusData `json:"engine"`
+	// Update is the additive release-check view. Older payloads lack the key;
+	// this process always emits the object and never performs network I/O here.
+	Update UpdateStatusData `json:"update"`
 	// UDPCounters merges the owner-scoped counters. A nil value is JSON null:
 	// the owner is unavailable, and a fabricated zero would claim it counted
 	// nothing (docs/contracts.md §11.2).
@@ -112,11 +118,15 @@ type StatusData struct {
 }
 
 func (s *Service) status(ctx context.Context) (StatusData, error) {
+	// A version probe can run an engine binary. Resolve it before taking opMu
+	// so a status poll never holds command mutations across a subprocess; the
+	// version cache makes the usual poll a memory read.
+	update := s.updateStatusData(ctx)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	snap := s.Snapshot()
 	now := s.now().UTC()
-	p := pool.Build(snap.State, now)
+	p := s.poolView(snap.State, now)
 	counts := p.Counts()
 	resumeRequiresRestart := s.stopped && s.stoppedByThisProcess
 	activeExit := snap.State.SelectedExit
@@ -145,6 +155,8 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		},
 		Diagnostics: diagnosticsData{Enabled: snap.Config.Diagnostics.Enabled},
 		UDPMode:     effectiveUDPMode(snap.Config.UDPMode),
+		Engine:      s.engineStatus(),
+		Update:      update,
 	}
 	if s.diag != nil {
 		st := s.diag.Stats()
@@ -178,7 +190,7 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	tun := s.tunStatus(ctx, snap)
 	out.Tun = &tun
 	out.UDPCounters = s.udpCountersStatus(&tun)
-	out.Warnings = statusWarnings(snap, now, s.listenersOpen, s.stopped, resumeRequiresRestart, warmTransports)
+	out.Warnings = statusWarnings(snap, now, s.listenersOpen, s.stopped, resumeRequiresRestart, warmTransports, s.externalExitsUnavailable())
 	if s.egressFailureRecent(now) {
 		out.Warnings = append(out.Warnings, egressFailureWarning)
 	}
@@ -187,9 +199,9 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	return out, nil
 }
 
-func statusWarnings(snap contract.Snapshot, now time.Time, listenersOpen, stopped, resumeRequiresRestart bool, engineTransports int) []string {
+func statusWarnings(snap contract.Snapshot, now time.Time, listenersOpen, stopped, resumeRequiresRestart bool, engineTransports int, externalUnavailable bool) []string {
 	var warnings []string
-	p := pool.Build(snap.State, now)
+	p := pool.Build(snap.State, now, pool.WithExternalUnavailable(externalUnavailable))
 	counts := p.Counts()
 	insecure := 0
 	for _, rec := range p.Records() {
@@ -198,6 +210,11 @@ func statusWarnings(snap contract.Snapshot, now time.Time, listenersOpen, stoppe
 		if rec.Status == contract.RecordUnsupported &&
 			(rec.StatusReason == contract.ReasonInsecureTLSRemoved || rec.InsecureTLS) {
 			insecure++
+		}
+	}
+	if externalUnavailable {
+		if n := externalUnavailableRecords(snap.State); n > 0 {
+			warnings = append(warnings, fmt.Sprintf("%d Xray-native exit(s) are temporarily unavailable because the external Xray engine is not running; they stay loaded and are retried after restart (no re-import needed)", n))
 		}
 	}
 	if counts.Unsupported > 0 {
@@ -351,7 +368,7 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 		}
 	}
 
-	p := pool.Build(snap.State, s.now().UTC())
+	p := s.poolView(snap.State, s.now().UTC())
 	counts := p.Counts()
 	switch {
 	case counts.Total == 0:
@@ -368,6 +385,35 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 		}
 		add("quarantined_records", "warn", fmt.Sprintf("%d unsupported and %d invalid records are kept for reporting and never dialed", counts.Unsupported, counts.Invalid), fix)
 	}
+	// The external engine condition is reported from the same gate and the same
+	// executable resolution the service uses, so doctor never promises a mode
+	// the next start would refuse.
+	if !snap.Config.EngineExternal {
+		add("engine", "ok", "embedded Xray core; engine.external is off", "")
+	} else {
+		gate := externalGate(snap.Config, s.stateDir())
+		switch {
+		case !gate.OK():
+			add("engine", "warn",
+				"engine.external is on but cannot start: "+gate.Reason+
+					"; Xray-native exits stay loaded and are retried after the next engine start (no re-import needed)",
+				gate.Fix)
+		case s.externalStarted && s.externalFailure == externalFailureGate:
+			add("engine", "warn", "engine.external is unavailable until restart after the earlier unmet requirement: "+s.externalReason,
+				"restart RouteLatch after fixing the requirement")
+		case s.externalStarted && s.externalFailure == externalFailureRuntime:
+			add("engine", "warn", "engine.external runtime failed: "+s.externalReason,
+				"check the configured Xray executable and its log, then restart RouteLatch")
+		case s.externalStarted && s.externalRequired && s.external != nil && !s.external.Healthy():
+			add("engine", "warn", externalUnhealthyReason+
+				"; Xray-native exits stay loaded and are retried after restart (no re-import needed)",
+				"check the external Xray process, then restart RouteLatch")
+		default:
+			add("engine", "ok", fmt.Sprintf("engine.external is on: external Xray %s at %s (TCP only; TUN off and udp_mode=off are required)", gate.Version, gate.Executable), "")
+		}
+	}
+	updateCheck := s.updateDoctorCheck(ctx)
+	add(updateCheck.Name, updateCheck.Status, updateCheck.Detail, updateCheck.Fix)
 	if snap.State.SchemaVersion != contract.SchemaVersionCurrent {
 		add("schema_version", "error", fmt.Sprintf("state schema %d, expected %d", snap.State.SchemaVersion, contract.SchemaVersionCurrent), "restore a compatible backup")
 	} else {
@@ -431,24 +477,24 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 	switch {
 	case snap.State.Mode == contract.ModeStopped:
 		// A stopped service suppresses normal TUN warnings, so doctor must
-		// inspect the actual state instead of always claiming coverage is off.
+		// inspect the actual state instead of always claiming TUN is off.
 		switch tun.State {
 		case contract.TunOff:
-			add("tun", "ok", "service is stopped; TUN coverage is off (the saved preference is kept)", "")
+			add("tun", "ok", "service is stopped; TUN is off (the saved preference is kept)", "")
 		case contract.TunOn:
-			add("tun", "warn", "service is stopped but TUN coverage is still on", "run 'routelatch tun off'; if the engine is unavailable, run 'sudo routelatch tun uninstall' or stop routelatch-tun.socket then routelatch-tun.service")
+			add("tun", "warn", "service is stopped but TUN is still on", "run 'routelatch tun off'; if the engine is unavailable, run 'sudo routelatch tun uninstall' or stop routelatch-tun.socket then routelatch-tun.service")
 		default:
-			add("tun", "warn", "service is stopped and TUN coverage could not be verified off: state="+string(tun.State), "stop routelatch-tun.socket then routelatch-tun.service if coverage is still active, or run 'sudo routelatch tun uninstall'")
+			add("tun", "warn", "service is stopped and TUN could not be verified off: state="+string(tun.State), "stop routelatch-tun.socket then routelatch-tun.service if TUN is still active, or run 'sudo routelatch tun uninstall'")
 		}
 	case tun.State == contract.TunOn:
-		detail := "coverage is on: DNS stays direct and non-DNS UDP is blocked"
+		detail := "TUN is on: DNS stays direct and non-DNS UDP is blocked"
 		fix := ""
 		if snap.State.Mode == contract.ModeDirectAll {
 			detail += "; all-direct mode still blocks UDP but gains nothing from the pool"
 		}
 		if !tun.Desired {
-			detail += "; coverage is on although it is not requested"
-			fix = "run 'routelatch tun off' to close the unwanted coverage"
+			detail += "; TUN is on although it is not requested"
+			fix = "run 'routelatch tun off' to close the unwanted TUN layer"
 		} else if tunStale {
 			detail += "; the running service targets a different SOCKS listener"
 			fix = "disable and re-enable TUN after the listener change"
@@ -469,19 +515,19 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 		case contract.TunReasonServiceUnavailable:
 			fix = "start the TUN service or reinstall it with 'routelatch tun setup'"
 		case contract.TunReasonPlatformUnsupported:
-			fix = "TUN needs Linux 5.7 or newer with a physical default route; keep coverage off on this system"
+			fix = "TUN needs Linux 5.7 or newer with a physical default route; keep TUN off on this system"
 		case contract.TunReasonConflict:
-			fix = "disable and re-enable TUN after the listener change; if coverage is stuck, run 'sudo routelatch tun uninstall' or stop routelatch-tun.socket then routelatch-tun.service"
+			fix = "disable and re-enable TUN after the listener change; if TUN is stuck, run 'sudo routelatch tun uninstall' or stop routelatch-tun.socket then routelatch-tun.service"
 		case contract.TunReasonSidecarLoopRisk:
 			fix = "remove the hysteria2 exit or update the pinned sidecar so it can bind route.default_interface"
 		}
-		add("tun", "warn", "TUN coverage is requested but not active: "+string(tun.LastError), fix)
+		add("tun", "warn", "TUN is requested but not active: "+string(tun.LastError), fix)
 	case tun.LastError == contract.TunReasonConflict:
 		// The helper did not confirm a clean off at startup. This is not a
-		// healthy default: crash-left coverage may still capture traffic.
-		add("tun", "warn", "TUN coverage could not be verified off; the helper did not confirm a clean stop", "run 'routelatch tun off' or 'sudo routelatch tun uninstall'; stopping routelatch-tun.socket then routelatch-tun.service is the engine-independent path; the engine keeps its own dials outside coverage meanwhile")
+		// healthy default: crash-left TUN may still capture traffic.
+		add("tun", "warn", "TUN could not be verified off; the helper did not confirm a clean stop", "run 'routelatch tun off' or 'sudo routelatch tun uninstall'; stopping routelatch-tun.socket then routelatch-tun.service is the engine-independent path; the engine keeps its own dials outside TUN meanwhile")
 	default:
-		add("tun", "ok", "TUN coverage is off; the proxy listeners work normally", "")
+		add("tun", "ok", "TUN is off; the proxy listeners work normally", "")
 	}
 
 	var conflicts []string
@@ -604,6 +650,9 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 	if key == "udp_mode" {
 		return s.setUDPMode(ctx, value)
 	}
+	if key == "engine.external" {
+		return s.setEngineExternal(ctx, value)
+	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.pubMu.Lock()
@@ -615,6 +664,7 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 		return ConfigData{}, err
 	}
 	s.snap.Store(&snap)
+	s.versions.clear()
 	s.logger.SetLevel(snap.Config.LogLevel)
 	notice := ""
 	switch key {
@@ -622,6 +672,10 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 		notice = key + " is stored but the running engine/prober keeps its startup value until a restart"
 	case "udp_failover":
 		notice = "udp_failover applies to new UDP flow admission; open flows are unchanged"
+	case "privacy.tls_fragment":
+		notice = "privacy.tls_fragment applies at the next engine start; the running engine keeps its current stream shaping"
+	case "updates.check", "updates.auto_install":
+		notice = key + " applies to the next automatic update check"
 	}
 	if s.diag != nil {
 		if snap.Config.Diagnostics.Enabled {
@@ -733,8 +787,26 @@ func applyConfigValue(cfg *contract.Config, key, value string) error {
 			return usage("udp_failover must be on or off")
 		}
 		cfg.UDPFailover = enabled
+	case "updates.check":
+		enabled, ok := parseUDPFailover(value)
+		if !ok {
+			return usage("updates.check must be on or off")
+		}
+		cfg.Updates.Check = &enabled
+	case "updates.auto_install":
+		enabled, ok := parseUDPFailover(value)
+		if !ok {
+			return usage("updates.auto_install must be on or off")
+		}
+		cfg.Updates.AutoInstall = enabled
+	case "privacy.tls_fragment":
+		enabled, ok := parseUDPFailover(value)
+		if !ok {
+			return usage("privacy.tls_fragment must be on or off")
+		}
+		cfg.TLSFragment = enabled
 	default:
-		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, diagnostics.* or probes.*")
+		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
 	}
 	cfg.SchemaVersion = contract.SchemaVersionCurrent
 	return nil

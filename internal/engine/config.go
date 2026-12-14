@@ -58,13 +58,34 @@ type coreOutbound struct {
 }
 
 type streamSettings struct {
-	Network  string           `json:"network"`
-	Security string           `json:"security,omitempty"`
-	TLS      *tlsSettings     `json:"tlsSettings,omitempty"`
-	Reality  *realitySettings `json:"realitySettings,omitempty"`
-	WS       *wsSettings      `json:"wsSettings,omitempty"`
-	GRPC     *grpcSettings    `json:"grpcSettings,omitempty"`
-	XHTTP    map[string]any   `json:"xhttpSettings,omitempty"`
+	Network   string             `json:"network"`
+	Security  string             `json:"security,omitempty"`
+	TLS       *tlsSettings       `json:"tlsSettings,omitempty"`
+	Reality   *realitySettings   `json:"realitySettings,omitempty"`
+	WS        *wsSettings        `json:"wsSettings,omitempty"`
+	GRPC      *grpcSettings      `json:"grpcSettings,omitempty"`
+	XHTTP     map[string]any     `json:"xhttpSettings,omitempty"`
+	FinalMask *finalMaskSettings `json:"finalmask,omitempty"`
+}
+
+// finalMaskSettings mirrors the pinned core's streamSettings.finalmask. RouteLatch
+// emits only the TCP hello split: no UDP mask and no QUIC parameters.
+type finalMaskSettings struct {
+	TCP []fragmentMask `json:"tcp"`
+}
+
+type fragmentMask struct {
+	Type     string               `json:"type"`
+	Settings fragmentMaskSettings `json:"settings"`
+}
+
+// fragmentMaskSettings uses the core's range strings ("8-16"); the core parses
+// the plain "from-to" form it documents for Int32Range.
+type fragmentMaskSettings struct {
+	Packets  string   `json:"packets"`
+	Lengths  []string `json:"lengths"`
+	Delays   []string `json:"delays"`
+	MaxSplit string   `json:"maxSplit"`
 }
 
 type realitySettings struct {
@@ -432,15 +453,22 @@ func validateRecord(rec contract.Record) error {
 		if rec.SpiderX != "" && !strings.HasPrefix(rec.SpiderX, "/") {
 			return invalidRecord("REALITY spiderX must be an absolute path")
 		}
-		if rec.Fingerprint != "" && !validRealityFingerprint(rec.Fingerprint) {
-			return invalidRecord("REALITY fingerprint is not accepted by the pinned core")
-		}
 	default:
 		return &contract.Failure{
 			Kind:    contract.Unsupported,
 			Path:    contract.PathLocal,
 			Op:      "engine.record",
 			Message: "exit security is outside v1",
+		}
+	}
+
+	// Import accepts a fingerprint for every profile, and the pinned core dials
+	// it through uTLS. Validate it here for both TLS and REALITY so a typo is a
+	// record defect instead of a core build error; the two presets that turn
+	// uTLS off are refused as unsupported, not silently downgraded to Go TLS.
+	if rec.Security == contract.SecurityTLS || rec.Security == contract.SecurityReality {
+		if err := validateFingerprint(rec.Fingerprint); err != nil {
+			return err
 		}
 	}
 
@@ -538,10 +566,22 @@ func validateHysteria2Record(rec contract.Record) error {
 	return nil
 }
 
+// outboundOptions carries the engine options that shape generated outbounds.
+// Both Start and CheckRecordWithOptions pass it through buildOutboundWith, so
+// the per-record document and the combined Start document cannot diverge.
+type outboundOptions struct {
+	fragmentTLSHello bool
+}
+
 // buildOutbound returns the core outbound for a core-backed record, or nil for
 // a record dialed without a core handler (SOCKS5 by our adapter, hysteria2 by
 // the separate sidecar). Such a record has no engine tag on the pinned core.
 func buildOutbound(rec contract.Record) (*coreOutbound, error) {
+	return buildOutboundWith(rec, outboundOptions{})
+}
+
+// buildOutboundWith is buildOutbound with explicit stream shaping.
+func buildOutboundWith(rec contract.Record, opts outboundOptions) (*coreOutbound, error) {
 	if rec.Protocol == contract.ProtocolSOCKS5 || rec.Protocol == contract.ProtocolHysteria2 {
 		return nil, nil
 	}
@@ -566,13 +606,18 @@ func buildOutbound(rec contract.Record) (*coreOutbound, error) {
 		ss.XHTTP = block
 	}
 
+	// The pinned core's uTLS table is lowercase and a profile name never carries
+	// surrounding whitespace. Normalize before emitting so a mixed-case import
+	// cannot pass validation and then be rejected by the REALITY dialer, which
+	// looks the name up without folding case.
+	fingerprint := strings.ToLower(strings.TrimSpace(rec.Fingerprint))
 	switch rec.Security {
 	case contract.SecurityTLS:
 		ss.Security = "tls"
 		ss.TLS = &tlsSettings{
 			ServerName:           rec.SNI,
 			ALPN:                 rec.ALPN,
-			Fingerprint:          rec.Fingerprint,
+			Fingerprint:          fingerprint,
 			PinnedPeerCertSHA256: rec.PinnedPeerCertSHA256,
 			VerifyPeerCertByName: rec.VerifyPeerCertByName,
 		}
@@ -580,7 +625,7 @@ func buildOutbound(rec contract.Record) (*coreOutbound, error) {
 		ss.Security = "reality"
 		ss.Reality = &realitySettings{
 			ServerName:  rec.SNI,
-			Fingerprint: rec.Fingerprint,
+			Fingerprint: fingerprint,
 			PublicKey:   rec.PublicKey,
 			ShortID:     rec.ShortID,
 			SpiderX:     rec.SpiderX,
@@ -646,7 +691,45 @@ func buildOutbound(rec contract.Record) (*coreOutbound, error) {
 			Message: "exit protocol is outside v1",
 		}
 	}
+	if opts.fragmentTLSHello && tlsFragmentEligible(rec) {
+		ob.Stream.FinalMask = tlsHelloFragment()
+	}
 	return ob, nil
+}
+
+// tlsFragmentEligible reports whether a TLS-hello split can shape this exit's
+// stream. It is limited to TCP-carried TLS/REALITY outbounds: plaintext raw and
+// Shadowsocks records carry no TLS stream. XHTTP is eligible unless its ALPN is
+// exactly ["h3"], because only that exact single value selects H3/QUIC; a
+// multi-entry list such as ["h3","h2"] negotiates H2 over TCP.
+func tlsFragmentEligible(rec contract.Record) bool {
+	if rec.Security != contract.SecurityTLS && rec.Security != contract.SecurityReality {
+		return false
+	}
+	switch rec.Transport {
+	case contract.TransportRaw, contract.TransportTLS,
+		contract.TransportWS, contract.TransportGRPC:
+		return true
+	case contract.TransportXHTTP:
+		return !(len(rec.ALPN) == 1 && rec.ALPN[0] == "h3")
+	default:
+		return false
+	}
+}
+
+// tlsHelloFragment returns the opt-in ClientHello split. It changes the shape
+// of the first TCP writes only: it does not encrypt, hide the SNI, add padding,
+// or protect QUIC/UDP, and it enables neither mux nor TCP Fast Open.
+func tlsHelloFragment() *finalMaskSettings {
+	return &finalMaskSettings{TCP: []fragmentMask{{
+		Type: "fragment",
+		Settings: fragmentMaskSettings{
+			Packets:  "tlshello",
+			Lengths:  []string{"8-16", "16-32"},
+			Delays:   []string{"1-2"},
+			MaxSplit: "3-6",
+		},
+	}}}
 }
 
 // xhttpBlock returns the allow-listed xhttpSettings block for a record. Both
@@ -806,19 +889,26 @@ func validRealityShortID(value string) bool {
 	return err == nil
 }
 
-// validRealityFingerprint uses the pinned core's own uTLS table; REALITY
-// refuses the two non-uTLS presets. An empty value lets the core use its
-// Chrome default.
-func validRealityFingerprint(value string) bool {
+// unsupportedFingerprintReason is the stable message for a fingerprint that
+// turns uTLS off. The record is refused rather than dialed with plain Go TLS.
+const unsupportedFingerprintReason = "fingerprint selects plain Go TLS without uTLS and is not supported"
+
+// validateFingerprint uses the pinned core's own uTLS table, so the engine and
+// the core agree on accepted names. Empty keeps the core's Chrome default. The
+// two non-uTLS presets are unsupported; anything else outside the table is a
+// record defect. The message never echoes the value, so it stays redacted.
+func validateFingerprint(value string) error {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
-		return true
-	}
 	switch value {
+	case "":
+		return nil
 	case "unsafe", "hellogolang":
-		return false
+		return unsupportedRecord(unsupportedFingerprintReason)
 	}
-	return xraytls.GetFingerprint(value) != nil
+	if xraytls.GetFingerprint(value) == nil {
+		return invalidRecord("fingerprint is not accepted by the pinned core")
+	}
+	return nil
 }
 
 // validUserID uses the pinned core's own parser, so accepted forms (dashed

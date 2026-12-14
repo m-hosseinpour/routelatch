@@ -28,7 +28,8 @@ func TestActionRequestTable(t *testing.T) {
 	id := contract.ProposalID("p-1")
 	rule := contract.RuleID("r-1")
 	exit := contract.ExitID("x-1")
-	target := Target{ProposalID: id, RuleID: rule, ExitID: exit, ProxyEnvMode: contract.ProxyEnvOn, RuleKind: contract.RuleDomainSuffix}
+	target := Target{ProposalID: id, RuleID: rule, ExitID: exit, ProxyEnvMode: contract.ProxyEnvOn, RuleKind: contract.RuleDomainSuffix,
+		ConfigKey: "updates.check", ConfigValue: "off", UpdateEngine: updateEngineXray, MACMode: macModeStable}
 
 	cases := []struct {
 		action Action
@@ -66,6 +67,13 @@ func TestActionRequestTable(t *testing.T) {
 		{ActionEnvSet, control.Request{Op: control.OpEnvSet, Mode: string(contract.ProxyEnvOn)}},
 		{ActionBackup, control.Request{Op: control.OpBackup}},
 		{ActionDoctor, control.Request{Op: control.OpDoctor}},
+		{ActionConfigSet, control.Request{Op: control.OpConfigSet, Key: "updates.check", Value: "off"}},
+		{ActionUpdateCheck, control.Request{Op: control.OpUpdateCheck}},
+		{ActionUpdateInstall, control.Request{Op: control.OpUpdateInstall, ID: "xray"}},
+		{ActionMACStatus, control.Request{Op: control.OpMACStatus}},
+		{ActionMACApply, control.Request{Op: control.OpMACApply, MACMode: "stable"}},
+		{ActionMACRevert, control.Request{Op: control.OpMACRevert}},
+		{ActionMACReset, control.Request{Op: control.OpMACReset, Force: true}},
 	}
 	seen := map[Action]bool{}
 	for _, tc := range cases {
@@ -126,6 +134,11 @@ func TestActionClassificationAndJobs(t *testing.T) {
 		ActionBackup:             "backup",
 		ActionDoctor:             "doctor",
 		ActionAutostartToggle:    "autostart",
+		ActionUpdateCheck:        "update check",
+		ActionUpdateInstall:      "update install",
+		ActionMACApply:           "mac apply",
+		ActionMACRevert:          "mac revert",
+		ActionMACReset:           "mac reset",
 	}
 	for _, action := range allActions {
 		name, ok := jobName(action)

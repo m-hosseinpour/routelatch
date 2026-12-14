@@ -670,6 +670,34 @@ func (c *Controller) applyConfig(v ConfigView, paths Paths) {
 	c.snap.Paths = paths
 }
 
+// applyConfigSet stores the returned values immediately and words the result.
+// TLS fragmentation and the external engine only change the next engine start,
+// so the Settings menu keeps a Restart engine action until that start is
+// confirmed.
+func (c *Controller) applyConfigSet(data control.ConfigData, key, value string) string {
+	cfg := configFromData(data)
+	c.mu.Lock()
+	c.snap.Config = cfg
+	if key == "privacy.tls_fragment" || key == "engine.external" {
+		c.restartPending = true
+	}
+	c.mu.Unlock()
+	switch key {
+	case "updates.check":
+		return "Update checks: " + value
+	case "updates.auto_install":
+		return "Automatic installs: " + value
+	case "privacy.tls_fragment":
+		return "TLS fragmentation: " + value + "; restart the engine to apply"
+	case "udp_failover":
+		return "UDP failover: " + value
+	case "engine.external":
+		return "External Xray engine: " + value + "; restart the engine to apply"
+	default:
+		return "Setting updated: " + key
+	}
+}
+
 // refreshAfterJob runs after a successful mutation so lists reflect it
 // immediately without blocking the D-Bus handler (the job already runs in a
 // background goroutine).

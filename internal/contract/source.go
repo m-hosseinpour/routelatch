@@ -67,6 +67,13 @@ const (
 // (docs/contracts.md §5.3–5.4).
 const ReasonMissingObfsPassword = "missing_obfs_password"
 
+// ReasonExternalUnavailable is the transient reason for an Xray-native record
+// while the separate Xray engine is not serving it. The engine reports it for a
+// failed gate or process; the pool view applies it without rewriting persisted
+// state, and the record is retried after the engine recovers. It is never a
+// record verdict that requires a re-import.
+const ReasonExternalUnavailable = "external_unavailable"
+
 // RecordID is stable while the record's connection settings are unchanged.
 type RecordID string
 

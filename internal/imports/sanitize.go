@@ -14,47 +14,48 @@ import (
 // Stable, redacted per-record reasons. They contain no payload values and are
 // safe for status, JSON errors and logs.
 const (
-	ReasonInvalidJSON          = "invalid_json"
-	ReasonInvalidServer        = "invalid_server"
-	ReasonInvalidPort          = "invalid_port"
-	ReasonInvalidCredential    = "missing_or_invalid_credential"
-	ReasonInvalidALPN          = "invalid_alpn"
-	ReasonInvalidFingerprint   = "invalid_fingerprint"
-	ReasonInvalidFlow          = "invalid_flow"
-	ReasonInvalidPath          = "invalid_path"
-	ReasonInvalidHostHeader    = "invalid_host_header"
-	ReasonInvalidPin           = "invalid_pinned_peer_cert_sha256"
-	ReasonInvalidVerifyName    = "invalid_verify_peer_cert_by_name"
-	ReasonUnsupportedProtocol  = contract.ReasonProtocolUnsupported
-	ReasonUnsupportedTransport = "transport_unsupported"
-	ReasonUnsupportedSecurity  = "security_unsupported"
-	ReasonInvalidRealityKey    = "invalid_reality_public_key"
-	ReasonInvalidRealityShort  = "invalid_reality_short_id"
-	ReasonRealityALPN          = "reality_alpn_unsupported"
-	ReasonHTTPExitUnverified   = contract.ReasonHTTPExitNotVerified
-	ReasonUnknownExtraKey      = "xhttp_extra_key_rejected"
-	ReasonInvalidExtra         = "xhttp_extra_invalid"
-	ReasonRootScopeKey         = "root_scope_key_rejected"
-	ReasonScriptField          = "script_field_rejected"
-	ReasonLocalFilePath        = "local_file_path_rejected"
-	ReasonOutboundDependency   = "outbound_dependency_rejected"
-	ReasonRecordOversized      = "record_oversized"
-	ReasonRecordTooDeep        = "record_too_deep"
-	ReasonKeyTooLong           = "key_too_long"
-	ReasonValueTooLong         = "value_too_long"
-	ReasonDuplicateHeader      = "duplicate_or_invalid_header"
-	ReasonNoCredential         = "missing_credential"
-	ReasonInvalidObfs          = "invalid_obfs"
-	ReasonMissingObfsPassword  = contract.ReasonMissingObfsPassword
-	ReasonECHUnsupported       = "ech_unsupported"
-	ReasonSingBoxField         = "singbox_field_rejected"
-	ReasonVMessAlterID         = contract.ReasonVMessAlterIDUnsupported
-	ReasonVMessSecurity        = contract.ReasonVMessSecurityUnsupported
-	ReasonVMessHeader          = "vmess_header_unsupported"
-	ReasonShadowsocksMethod    = contract.ReasonShadowsocksMethodUnsupported
-	ReasonShadowsocksPlugin    = contract.ReasonShadowsocksPluginUnsupported
-	ReasonShadowsocksKey       = contract.ReasonShadowsocksKeyInvalid
-	ReasonShadowsocksSetting   = "shadowsocks_setting_unsupported"
+	ReasonInvalidJSON            = "invalid_json"
+	ReasonInvalidServer          = "invalid_server"
+	ReasonInvalidPort            = "invalid_port"
+	ReasonInvalidCredential      = "missing_or_invalid_credential"
+	ReasonInvalidALPN            = "invalid_alpn"
+	ReasonInvalidFingerprint     = "invalid_fingerprint"
+	ReasonUnsupportedFingerprint = "unsupported_fingerprint"
+	ReasonInvalidFlow            = "invalid_flow"
+	ReasonInvalidPath            = "invalid_path"
+	ReasonInvalidHostHeader      = "invalid_host_header"
+	ReasonInvalidPin             = "invalid_pinned_peer_cert_sha256"
+	ReasonInvalidVerifyName      = "invalid_verify_peer_cert_by_name"
+	ReasonUnsupportedProtocol    = contract.ReasonProtocolUnsupported
+	ReasonUnsupportedTransport   = "transport_unsupported"
+	ReasonUnsupportedSecurity    = "security_unsupported"
+	ReasonInvalidRealityKey      = "invalid_reality_public_key"
+	ReasonInvalidRealityShort    = "invalid_reality_short_id"
+	ReasonRealityALPN            = "reality_alpn_unsupported"
+	ReasonHTTPExitUnverified     = contract.ReasonHTTPExitNotVerified
+	ReasonUnknownExtraKey        = "xhttp_extra_key_rejected"
+	ReasonInvalidExtra           = "xhttp_extra_invalid"
+	ReasonRootScopeKey           = "root_scope_key_rejected"
+	ReasonScriptField            = "script_field_rejected"
+	ReasonLocalFilePath          = "local_file_path_rejected"
+	ReasonOutboundDependency     = "outbound_dependency_rejected"
+	ReasonRecordOversized        = "record_oversized"
+	ReasonRecordTooDeep          = "record_too_deep"
+	ReasonKeyTooLong             = "key_too_long"
+	ReasonValueTooLong           = "value_too_long"
+	ReasonDuplicateHeader        = "duplicate_or_invalid_header"
+	ReasonNoCredential           = "missing_credential"
+	ReasonInvalidObfs            = "invalid_obfs"
+	ReasonMissingObfsPassword    = contract.ReasonMissingObfsPassword
+	ReasonECHUnsupported         = "ech_unsupported"
+	ReasonSingBoxField           = "singbox_field_rejected"
+	ReasonVMessAlterID           = contract.ReasonVMessAlterIDUnsupported
+	ReasonVMessSecurity          = contract.ReasonVMessSecurityUnsupported
+	ReasonVMessHeader            = "vmess_header_unsupported"
+	ReasonShadowsocksMethod      = contract.ReasonShadowsocksMethodUnsupported
+	ReasonShadowsocksPlugin      = contract.ReasonShadowsocksPluginUnsupported
+	ReasonShadowsocksKey         = contract.ReasonShadowsocksKeyInvalid
+	ReasonShadowsocksSetting     = "shadowsocks_setting_unsupported"
 )
 
 const (
@@ -442,6 +443,8 @@ func reasonText(reason string) string {
 		return "REALITY does not accept an explicit alpn; remove the alpn parameter"
 	case ReasonInvalidFingerprint:
 		return "fingerprint is not a uTLS value accepted by the pinned core"
+	case ReasonUnsupportedFingerprint:
+		return "fingerprint disables uTLS and is not supported; choose a real uTLS profile"
 	case ReasonHTTPExitUnverified:
 		return "HTTP CONNECT exits are not verified in this build; use VLESS, Trojan or SOCKS5"
 	case ReasonECHUnsupported:

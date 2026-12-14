@@ -27,7 +27,7 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 	}
 	wantKeys := []string{
 		"status", "mode", "coverage", "udp", "proposals", "rules", "bypass", "pool", "desktop", "envproxy", "diagnostics",
-		"data", "settings", "advanced", "last_action", "quit",
+		"data", "updates", "privacy", "settings", "advanced", "last_action", "quit",
 	}
 	if got := rootKeys(view.Root); !reflect.DeepEqual(got, wantKeys) {
 		t.Fatalf("root keys = %v, want %v", got, wantKeys)
@@ -42,7 +42,7 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 	if stop, _ := findNode(view.Root, "mode.stop"); stop.Label != "Stop listening" {
 		t.Fatalf("stop = %+v", stop)
 	}
-	if summary, _ := findNode(view.Root, "coverage.summary"); summary.Label != "Coverage: off · desired off" {
+	if summary, _ := findNode(view.Root, "coverage.summary"); summary.Label != "TUN: off · desired off" {
 		t.Fatalf("coverage summary = %q", summary.Label)
 	}
 	if helper, _ := findNode(view.Root, "coverage.helper"); helper.Label != "Helper: installed" {
@@ -50,6 +50,12 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 	}
 	if coverage, _ := findNode(view.Root, "coverage.toggle"); !coverage.Enabled || coverage.Checked || coverage.Check != CheckCheckbox {
 		t.Fatalf("coverage toggle = %+v", coverage)
+	}
+	if coverage, _ := findNode(view.Root, "coverage"); coverage.Label != "TUN" {
+		t.Fatalf("coverage submenu = %q, want the TUN label", coverage.Label)
+	}
+	if pool, _ := findNode(view.Root, "pool"); pool.Label != "Pool · 100 healthy" {
+		t.Fatalf("pool root row = %q, want the healthy count", pool.Label)
 	}
 	if n, _ := findNode(view.Root, "proposals"); n.Label != "Proposals (3)" {
 		t.Fatalf("proposals = %q", n.Label)
@@ -409,6 +415,9 @@ func TestProposalsClearAllNeedsKnownLists(t *testing.T) {
 	if n, ok := findNode(view.Root, "proposals.clear"); !ok || n.Enabled {
 		t.Fatalf("clear = %+v, want it disabled while lists are unknown", n)
 	}
+	if n, _ := findNode(view.Root, "pool"); n.Label != "Pool" {
+		t.Fatalf("pool root row = %q, want no count while the list is unknown", n.Label)
+	}
 }
 
 func TestUnrouteRecheckIsDisabled(t *testing.T) {
@@ -483,6 +492,9 @@ func TestEmptyListsRenderDisabledHints(t *testing.T) {
 	}
 	if n, _ := findNode(view.Root, "pool.summary"); !strings.Contains(n.Label, "No exits") {
 		t.Fatalf("pool summary = %q", n.Label)
+	}
+	if n, _ := findNode(view.Root, "pool"); n.Label != "Pool · 0 healthy" {
+		t.Fatalf("pool root row = %q, want a known empty count", n.Label)
 	}
 	if n, _ := findNode(view.Root, "pool.group.pool.healthy"); n.Label != "Healthy (0)" {
 		t.Fatalf("healthy group = %q", n.Label)

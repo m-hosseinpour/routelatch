@@ -48,7 +48,7 @@ func (e *Engine) dialSOCKS5(ctx context.Context, spec *exitSpec, dst contract.De
 	rec := spec.record
 	return e.dialSocksEndpoint(ctx, spec, dst,
 		net.JoinHostPort(rec.Server, strconv.Itoa(int(rec.Port))),
-		rec.Credentials.UserID, rec.Credentials.Password)
+		rec.Credentials.UserID, rec.Credentials.Password, contract.ProofConfirmed)
 }
 
 // dialSidecar hands the request to one explicit exit inside the separate
@@ -56,14 +56,30 @@ func (e *Engine) dialSOCKS5(ctx context.Context, spec *exitSpec, dst contract.De
 // endpoint and credentials are the runtime's, not the record's, and a domain
 // destination still goes out as ATYP 0x03 so the exit resolves it.
 func (e *Engine) dialSidecar(ctx context.Context, spec *exitSpec, dst contract.Destination, handoff contract.SidecarHandoff) (DialResult, error) {
-	return e.dialSocksEndpoint(ctx, spec, dst, handoff.Address, handoff.Username, handoff.Password)
+	return e.dialSocksEndpoint(ctx, spec, dst, handoff.Address, handoff.Username, handoff.Password, contract.ProofConfirmed)
+}
+
+// dialExternal hands the request to one explicit exit inside the separate
+// Xray process through its authenticated loopback SOCKS5 inbound. The handoff
+// credentials are the runtime's, never the record's, and a domain destination
+// still goes out as ATYP 0x03 so the exit resolves it.
+//
+// The proof class is ProofAccepted: the SOCKS5 reply is only our local hop to
+// the separate process, not the exit's confirmation that it reached the
+// destination. The process's own protocol reply is not observable to us, so
+// claiming ProofConfirmed would overstate what was proven. No warm-transport
+// entry is recorded either: the external process owns those transports and
+// there is no in-process transport to report.
+func (e *Engine) dialExternal(ctx context.Context, spec *exitSpec, dst contract.Destination, handoff contract.SidecarHandoff) (DialResult, error) {
+	return e.dialSocksEndpoint(ctx, spec, dst, handoff.Address, handoff.Username, handoff.Password, contract.ProofAccepted)
 }
 
 // dialSocksEndpoint owns the common SOCKS5 handshake for a route-latch adapter
-// exit and a sidecar handoff. Both return ProofConfirmed because we parse the
-// reply ourselves: that is the exit reporting success, not independent proof
-// the destination was reached (docs/contracts.md §2.1–2.3).
-func (e *Engine) dialSocksEndpoint(ctx context.Context, spec *exitSpec, dst contract.Destination, address, user, password string) (DialResult, error) {
+// exit and a sidecar handoff. The caller supplies the proof class: a SOCKS5
+// exit and the sing-box sidecar return ProofConfirmed because we parse the
+// reply ourselves, while the external Xray process returns ProofAccepted
+// because its reply only proves the local hop (docs/contracts.md §2.1–2.3).
+func (e *Engine) dialSocksEndpoint(ctx context.Context, spec *exitSpec, dst contract.Destination, address, user, password string, proof contract.ProofClass) (DialResult, error) {
 	dialCtx := ctx
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -156,7 +172,7 @@ func (e *Engine) dialSocksEndpoint(ctx context.Context, spec *exitSpec, dst cont
 		Conn:       ac,
 		Exit:       spec.exit.ID,
 		Tag:        spec.exit.Tag,
-		Proof:      contract.ProofConfirmed,
+		Proof:      proof,
 		AcceptedAt: accepted,
 	}, nil
 }

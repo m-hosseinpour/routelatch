@@ -403,6 +403,7 @@ var DefaultProbeTargets = []string{
 
 // DefaultConfig is the documented v1 configuration.
 func DefaultConfig() contract.Config {
+	checkUpdates := true
 	return contract.Config{
 		SchemaVersion: contract.SchemaVersionCurrent,
 		HTTPListen:    "127.0.0.1:8317",
@@ -418,6 +419,7 @@ func DefaultConfig() contract.Config {
 			CooldownMax:  int(contract.ProbeCooldownMax / time.Second),
 		},
 		UDPMode: contract.DefaultUDPMode,
+		Updates: contract.UpdatesConfig{Check: &checkUpdates},
 	}
 }
 
@@ -455,6 +457,9 @@ func withConfigDefaults(cfg contract.Config) contract.Config {
 	}
 	if cfg.UDPMode == "" {
 		cfg.UDPMode = def.UDPMode
+	}
+	if cfg.Updates.Check == nil {
+		cfg.Updates.Check = def.Updates.Check
 	}
 	return cfg
 }

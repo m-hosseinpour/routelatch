@@ -190,8 +190,8 @@ func TestMissingTagAndEmptyPoolNeverTouchTheNetwork(t *testing.T) {
 		}
 	}
 
-	if !e.RemoveExit("x-1") {
-		t.Fatalf("RemoveExit reported a missing exit")
+	if known, err := e.RemoveExit("x-1"); !known || err != nil {
+		t.Fatalf("RemoveExit = %v, %v, want a known exit without error", known, err)
 	}
 	_, err := e.Dial(ctx, dialRequest("x-1", ipDestination(dst.port()), 1))
 	if kind := failureKind(t, err); kind != contract.PoolUnavailable {
@@ -700,8 +700,8 @@ func TestRemoveThenReAddExitReusesTheHandler(t *testing.T) {
 	rec := vlessRecord("x-1", "127.0.0.1", spy.port(), uuid, nil)
 	e := startEngine(t, 1, rec)
 
-	if !e.RemoveExit("x-1") {
-		t.Fatalf("remove exit returned false")
+	if known, err := e.RemoveExit("x-1"); !known || err != nil {
+		t.Fatalf("RemoveExit = %v, %v, want a known exit without error", known, err)
 	}
 	if _, err := e.Dial(context.Background(), dialRequest("x-1", ipDestination(9999), 1)); failureKind(t, err) != contract.PoolUnavailable {
 		t.Fatalf("dial after remove: kind = %q, want pool_unavailable", failureKind(t, err))
@@ -806,8 +806,8 @@ func TestRetiredTagKeepsItsIdentity(t *testing.T) {
 	rec := vlessRecord("x-1", "127.0.0.1", spy.port(), uuid, nil)
 	e := startEngine(t, 1, rec)
 
-	if !e.RemoveExit("x-1") {
-		t.Fatalf("remove exit returned false")
+	if known, err := e.RemoveExit("x-1"); !known || err != nil {
+		t.Fatalf("RemoveExit = %v, %v, want a known exit without error", known, err)
 	}
 	// A failed re-add of the original identity must not consume the
 	// reservation: the handler is still the old record's.

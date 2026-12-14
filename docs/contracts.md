@@ -544,6 +544,41 @@ exit اولیه) را می‌بندد، چون `SetExit` با هر تلاش به
   عوض شده، هر dial معلق با نسخهٔ قدیمی (مگر `keep` همان مسیر را تأیید کند)، و همهٔ
   اتصال‌های exit حذف/unsupportedشده.
 
+### ۲.۸ موتور خارجی Xray (D73؛ opt-in)
+
+`engine.external` یک حالت opt-in است و هستهٔ embedded پیش‌فرض می‌ماند. در این حالت
+RouteLatch سیاست مسیر، انتخاب exit، probe، listener و registry را نگه می‌دارد و
+فقط outboundهای Xray-native را به **یک** process جداگانهٔ Xray می‌سپارد: برای هر
+exit یک inbound SOCKS loopback با username/password و یک rule صریح
+inbound→outbound tag ساخته می‌شود و خروجی نهایی blackhole است. app در این حالت هیچ
+مقصدی را با هستهٔ embedded یا direct dial نمی‌کند.
+
+فعال‌سازی در `config set engine.external on` و در start با همان گیت بررسی می‌شود:
+TUN خاموش، `udp_mode=off`، و باینری مطلق از `ROUTELATCH_XRAY_EXEC` (اولویت) یا
+`<state>/engines/xray/current/xray`؛ هیچ جست‌وجویی در `PATH` نیست. نسخهٔ خارجی
+باید با شکل تقویمی `YY.MM.BUILD` گزارش شود و از هستهٔ embedded قدیمی‌تر نباشد؛
+نسخهٔ semantic یا نامقایسه رد می‌شود، نه حدس. تا وقتی این حالت پیکربندی یا فعال
+است `tun.enable` و هر `udp_mode` غیر `off` رد می‌شوند (پیام روشن، بدون تغییر
+state/route). هر درخواست UDP در این حالت typed refuse است، نه direct و نه
+downgrade.
+
+proof dial همان `ProofAccepted` است: موفقیت hop محلی app→process فقط پذیرش
+handoff را نشان می‌دهد، نه برقراری مقصد یا سلامت exit. خطای start/Sync، نبود
+handoff یا مرگ process، exitهای Xray-native را با دلیل گذرای
+`external_unavailable` کنار می‌گذارد؛ همان رکوردها بارگذاری‌شده می‌مانند، در
+`pool list`/`status`/`doctor` موقتاً unavailable دیده می‌شوند و پس از restart
+بدون import دوباره سرو می‌شوند. این verdict فقط view است و state را بازنویسی
+نمی‌کند؛ `pool add/refresh/restore` هم فقط add/remove همان exitهای متأثر را رد
+می‌کند و بقیهٔ تغییر را commit می‌کند. هیچ fallback به هستهٔ embedded یا direct
+وجود ندارد. `status.engine` (شکل در §۷.۱) mode واقعی، available/healthy، نسخه و
+failure=`gate|runtime` و reason را نشان می‌دهد.
+
+تغییر کلید در start بعدی اثر می‌کند (restart خودکار engine انجام نمی‌شود)؛ پس از
+رفع گیت، همان رکوردها بدون import دوباره منتشر می‌شوند. کانفیگی که
+`engine_external=true` دارد پیش از downgrade به باینری قدیمی باید خاموش شود؛
+build قدیمی کلید را نادیده می‌گیرد و embedded اجرا می‌کند، ولی این رفتار را نباید
+به‌عنوان rollback امن حساب کرد.
+
 ## ۳. تاکسونومی خطا
 
 ### ۳.۱ kindها
@@ -687,21 +722,28 @@ probe استفاده شد.
 `route` یک `Rule` با `Origin=user` می‌سازد و پذیرش یک پیشنهاد `unroute` همان قانون
 نام‌برده‌شده را پس از تأیید صریح حذف می‌کند؛ هیچ‌کدام بدون تصمیم کاربر رخ نمی‌دهد.
 
-**آدرس exitهای pool پیشنهاد نمی‌شوند (D65).** اگر `Destination` دقیقاً با `server`
-یکی از رکوردهای pool برابر باشد — دامنه case-insensitive، IP پس از unmapping، بدون
-resolve و مستقل از پورت — eligibility آن را با `pool_endpoint` رد می‌کند. مسیر
-خودکار هیچ probe یا کاندیدی نمی‌سازد و `diagnose` دستی نتیجهٔ probe را برمی‌گرداند
-ولی `eligible=false`، `reason=pool_endpoint` و بدون `proposal_id` است. فقط
-`server` مقایسه می‌شود: `SNI`/`Host`/`VerifyPeerCertByName` ممکن است دامنهٔ استتار
-یا مشترک باشند و مقصد واقعی را پنهان نکنند. `proposals.accept` روی پیشنهادِ
-stale‌ای که مقصدش بعداً pool endpoint شده با `policy_denied` رد می‌شود. همین refusal
-برای پذیرش `domain_suffix` نیز اعمال می‌شود اگر operand مشتق‌شده (eTLD+1) یکی از
-`server`های pool را پوشش دهد؛ پذیرش exact همان پیشنهاد باز می‌ماند. reject/clear
-همچنان مجاز است و خطاهای usage/وضعیت پیش از این گارد حفظ می‌شوند: فقط پیشنهاد
-pending مشمول refusal است و پیشنهاد expired/accepted/rejected همچنان خطای وضعیت
-خودش را می‌دهد. `proposals recheck` برای یک پیشنهاد stale همچنان probe دستی است،
-ولی مسیر پذیرش آن بسته می‌ماند. این گارد routing، health، retention و D21 را تغییر
-نمی‌دهد.
+**آدرس exitهای pool پیشنهاد نمی‌شوند (D65/D77).** اگر `Destination` دقیقاً با
+`server` یکی از رکوردهای pool برابر باشد — دامنه case-insensitive، IP پس از
+unmapping، بدون resolve و مستقل از پورت — eligibility آن را با `pool_endpoint` رد
+می‌کند. مسیر خودکار هیچ probe یا کاندیدی نمی‌سازد و `diagnose` دستی نتیجهٔ probe را
+برمی‌گرداند ولی `eligible=false`، `reason=pool_endpoint` و بدون `proposal_id`
+است. فقط `server` مقایسه می‌شود: `SNI`/`Host`/`VerifyPeerCertByName` ممکن است
+دامنهٔ استتار یا مشترک باشند و مقصد واقعی را پنهان نکنند. `proposals.accept` روی
+پیشنهادِ stale‌ای که مقصدش بعداً pool endpoint شده با `policy_denied` رد می‌شود.
+همین refusal برای پذیرش `domain_suffix` نیز اعمال می‌شود اگر operand مشتق‌شده
+(eTLD+1) یکی از `server`های pool را پوشش دهد؛ پذیرش exact همان پیشنهاد باز
+می‌ماند.
+
+نمای چنین پیشنهاد stale‌ای redacted است (D77): در `proposals list`/`recheck` و
+خطاها، `destination` با همان kind اصلی و برچسب ثابت `pool exit (address hidden)`
+جایگزین می‌شود، آدرس/پورت و suffix مشتق‌شده هرگز emit نمی‌شوند و فیلد additive
+`destination_redacted=true` ست می‌شود. Accept و accept-as-suffix برای آن بسته‌اند؛
+reject/clear باز می‌مانند و `proposals recheck` طبق D65 مجاز است ولی
+`eligible=false`، `reason=pool_endpoint` و بدون evidence برمی‌گردد. یک پیشنهاد
+`unroute` چون پذیرشش فقط قانون را حذف می‌کند قابل‌پذیرش می‌ماند. خطاهای
+usage/وضعیت پیش از این گارد حفظ می‌شوند: فقط پیشنهاد pending مشمول refusal است و
+پیشنهاد expired/accepted/rejected همچنان خطای وضعیت خودش را می‌دهد. این محدودیت
+view است و routing، health، retention و D21 را تغییر نمی‌دهد.
 
 **trigger روشن‌بودن TLS، شاهد نیست (D61).** یک تونل direct برای هاست‌نامهٔ پورت ۴۴۳
 که ۳ بایت اول streamش (حتی اگر بین چند write تقسیم شده باشد) یک TLS record باشد و تا
@@ -731,6 +773,8 @@ record را نگه می‌دارد. تشخیص دستی `diagnose` هم با ه�
 | app lock/owner | `<InstanceDir>/app.lock` و `<InstanceDir>/app.owner` (D26) | `0600` |
 | log | `$XDG_STATE_HOME/routelatch/log/routelatch.log` | پوشه `0700`، فایل `0600` (append-only) |
 | restore point محیط | `<StateDir>/proxy-env-restore.json` (در اولین apply نوشته می‌شود، حتی بدون مقدار قبلی، چون نشانهٔ «ما تنظیم کردیم» هم هست) | `0600`؛ هرگز در state/log/status بازنشر نمی‌شود |
+| موتورهای نصب‌شده و pointerها | `<StateDir>/engines/<xray\|sing-box>/<version>/` با `current`/`previous` (همان ریشه‌ای که موتور خارجی از آن می‌خواند) | فقط زیر state کاربر؛ پوشه `0755`، باینری `0755`، بدون مسیر سیستم |
+| journal تصادفی‌سازی MAC | `<StateDir>/mac/macrand/journal.json` | پوشه `0700`، فایل `0600`، مالک همان uid |
 
 > **وضعیت:** R12 فعلی بسته به محیط سه چیدمان دارد: با `XDG_RUNTIME_DIR`، lock در
 > `$XDG_RUNTIME_DIR/routelatch/state.lock` و socket در همان پوشه؛ بدون آن، lock در
@@ -768,6 +812,10 @@ record را نگه می‌دارد. تشخیص دستی `diagnose` هم با ه�
   "log_level": "info",
   "tun_enabled": false,
   "udp_mode": "on-block",
+  "udp_failover": false,
+  "engine_external": false,
+  "updates": { "check": true, "auto_install": false },
+  "privacy_tls_fragment": false,
   "diagnostics": { "enabled": true, "queue_limit": 32, "max_concurrent": 1, "retention_days": 30 },
   "probes": {
     "targets": ["tls://cloudflare.com:443", "tls://www.gstatic.com:443"],
@@ -781,6 +829,32 @@ record را نگه می‌دارد. تشخیص دستی `diagnose` هم با ه�
 
 `udp_mode` یک فیلد additive با پیش‌فرض `on-block` است (`off|on-block|on-fallback`)
 و مسیر UDP را تعیین می‌کند، نه سیاست مقصد؛ جزئیات در §۱۱.۲.
+
+`engine_external` (D73) یک فیلد additive با پیش‌فرض `false` است و فقط حالت
+opt-in موتور خارجی را نگه می‌دارد؛ گیت کامل، proof و رفتار fail-closed در §۲.۸
+است. `config set engine.external on` فقط وقتی می‌پذیرد که همان گیت (TUN off،
+`udp_mode=off`، باینری مطلق و نسخهٔ قابل‌مقایسه/غیرقدیمی) برقرار باشد؛ `off`
+همیشه مجاز است. مقدار `on` در start بعدی اثر می‌کند، نه درجا.
+
+`updates` (D74) یک شیء additive است: `check` یک `*bool` است که `nil`/غایب یعنی
+پیش‌فرض **روشن** (حداکثر یک بررسی خودکار در ۲۴ ساعت، با ETag) و `auto_install`
+یک bool با پیش‌فرض **خاموش** است. `config set updates.check on|off` و
+`config set updates.auto_install on|off` همین دو مقدار را می‌نویسند؛ نصب خودکار
+هرگز engine را restart نمی‌کند و فقط با سیاست fail-closed D74 اجرا می‌شود. این
+شیء هیچ state یا تاریخچهٔ بررسی را persist نمی‌کند؛ cache فقط در حافظهٔ process
+است و restart با «not checked» شروع می‌شود. جزئیات `update status|check|install`
+و شکل `status.update` در §۷.۱ است.
+
+`privacy_tls_fragment` (D76) یک فیلد additive با پیش‌فرض `false` و `omitempty`
+است. `on` فقط در تولید config بعدی، برای exitهای TCP-carried TLS/REALITY واجد
+شرایط، split `tlshello` را اضافه می‌کند (جزئیات در §۵.۴)؛ در start بعدی اثر
+می‌کند و flow زنده را تغییر نمی‌دهد.
+
+هیچ‌کدام از این کلیدها `schema_version` را بالا نمی‌برند (همچنان ۲)؛ config
+قدیمی بدون کلید به پیش‌فرض‌های بالا decode می‌شود و نوشتن بعدی آن‌ها را ظاهر
+می‌کند. `engine.external` و `privacy_tls_fragment` فقط با `on|off` و
+`updates.check`/`updates.auto_install` هم فقط با `on|off` پذیرفته می‌شوند؛ مقدار
+دیگر `usage`/`2` است و چیزی را تغییر نمی‌دهد.
 
 `schema_version` config همان شمارهٔ schema state است، ولی config مهاجرت ساختاری
 جدا ندارد: فایل قدیمی با نسخهٔ `1` پذیرفته می‌شود و فقط در نخستین نوشتن config
@@ -1386,8 +1460,10 @@ pin‌شده در `security: "reality"` می‌پذیرد. `pbk`/`publicKey` ب�
 padding و دقیقاً ۳۲ بایت باشد (`invalid_reality_public_key`)؛ `sid`/`shortId` باید
 حداکثر ۱۶ کاراکتر hex و می‌تواند خالی باشد (`invalid_reality_short_id`)؛ `spx` اگر
 بیاید باید با `/` شروع شود و پیش‌فرض مؤثر هسته `/` است؛ `fp`/`fingerprint` باید از
-جدول uTLS همان هسته باشد و `unsafe`/`hellogolang` رد می‌شوند
-(`invalid_fingerprint`). ترکیب REALITY با transport `ws` یا alias `tls`، pin/name،
+جدول uTLS همان هسته باشد: مقدار خالی یعنی Chrome default، `unsafe`/`hellogolang`
+با `unsupported_fingerprint` و نام ناشناخته با `invalid_fingerprint` رد می‌شوند.
+همین قاعده برای security `tls` هم اعمال می‌شود و هیچ fallback به plain Go TLS
+وجود ندارد. ترکیب REALITY با transport `ws` یا alias `tls`، pin/name،
 ALPN صریح و `allowInsecure` پذیرفته نمی‌شود (`transport_unsupported`/`invalid_pin`/
 `reality_alpn_unsupported`/`insecure_tls_removed`). engine فقط
 `streamSettings.realitySettings` را از فیلدهای typed می‌سازد و هیچ fallback به
@@ -1397,6 +1473,18 @@ plaintext یا `tlsSettings` ندارد؛ مسیر build/dial در `internal/eng
 refresh دوباره آن را با قواعد بالا اعتبارسنجی می‌کند. REALITY روی `gRPC`/`XHTTP`
 فقط در سطح بارگذاری config هستهٔ pin‌شده تأیید شده است؛ سلول runtime موجود فقط
 `raw` را پوشش می‌دهد.
+
+**fingerprint و fragment (D76).** اعتبارسنجی import و dial از همان جدول uTLS هستهٔ
+pin‌شده استفاده می‌کند؛ نام پیش از emit به lowercase/trim نرمال می‌شود و REALITY هم
+همان قاعده را دارد. `unsafe`/`hellogolang` «unsupported» هستند، نه یک fallback به
+plain Go TLS. `privacy_tls_fragment=on` (پیش‌فرض off) فقط در تولید config به
+`streamSettings.finalmask` با split `tlshello` تبدیل می‌شود و فقط exitهای
+TCP-carried TLS/REALITY واجد شرایط را می‌گیرد: `raw`/`tls`، `ws`، `grpc`، و XHTTP
+مگر ALPN دقیقاً `["h3"]` باشد (فهرست چندعضوی مثل `["h3","h2"]` روی TCP/H2 است و
+واجد شرایط می‌ماند). این گزینه فقط شکل اولین نوشتن‌های TCP را عوض می‌کند؛ SNI را
+پنهان/رمز نمی‌کند، padding نمی‌سازد، QUIC/UDP را پوشش نمی‌دهد و mux یا TCP Fast
+Open را روشن نمی‌کند. DNS معمولی همان leak مستند D15 است و IPv6 از قبل زیر TUN
+پوشش دارد؛ MAC هم در سطح TUN پنهان نمی‌شود.
 
 **Shadowsocks (تصمیم ۲۰۲۶-۱۲-۰۲، D58):** شکل‌های `ss://` SIP002 با userinfo
 base64 (standard/URL-safe، با/بدون padding)، SS2022 با userinfo سادهٔ
@@ -1820,6 +1908,12 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
   "connections": { "open": 3, "dialing": 1, "proofs": { "confirmed": 0, "accepted": 2 } },
   "diagnostics": { "enabled": true, "queued": 0 },
   "udp_mode": "on-block",
+  "engine": { "mode": "embedded", "available": true, "healthy": true, "version": "26.11.9" },
+  "update": { "enabled": true, "auto_install": false, "checking": false, "checked_at": "",
+              "engines": [{ "engine": "xray", "current": "26.11.9", "latest": "",
+                            "update_available": false, "kind": "none", "installed": false,
+                            "path": "", "error": "", "confirmation_required": false,
+                            "reason": "not checked yet" }] },
   "tun": { "desired": false, "state": "off", "interface": "", "dns": "direct",
            "udp": "blocked", "ipv6": false, "helper": "missing" },
   "warnings": ["1 record is unsupported: insecure_tls_removed (replace the link or use pinnedPeerCertSha256)"] }
@@ -1847,7 +1941,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `service install\|uninstall\|status` | `unit, enabled, active, linger, managed, conflict?` | 0، 1، 2، 6، 7، 8، 9، 10، 12 | «سرویس (وضعیت/نصب/حذف)» |
 | `version` (`-v`/`--version`) | `version, commit, build_date` | 0 | — |
 | `help [command [subcommand]]` | — (صفحهٔ help روی stderr؛ `--json` آن را عوض نمی‌کند) | 0، 2 (هدف ناشناخته) | — |
-| `status` (آلیاس `st`) | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,usable_count,healthy_count,cooling,active_exit,alert{active,reason?,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
+| `status` (آلیاس `st`) | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, engine{mode,available,healthy,version?,failure?,reason?}, update{enabled,auto_install,checking,checked_at,engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]}, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,usable_count,healthy_count,cooling,active_exit,alert{active,reason?,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
 | `mode <mode>` (prefix یکتا مجاز) | `mode, policy_version, closed{count,pending}, kept` | 0، 2، 3، 6، 7 | «تغییر حالت» |
 | `tun status` | `{tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings, udp_counters}`؛ counters بیرون از `tun` | 0، 1، 3 | «TUN coverage» |
 | `tun on` | همان `tun` | 0، 1، 3، 6، 7 | «TUN coverage» |
@@ -1855,6 +1949,13 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `tun setup\|uninstall` | `unit, socket_unit, config, binary, tmpfiles, changed, managed, removed?, allowed_uid?` | 0، 1، 2، 6، 7، 9 | — |
 | `udp status` | `udp_mode, tun_state, udp_desired, udp_state, udp_applied_route, udp_last{route,since,switches}, engine_down{since,until?,route,count}, udp_counters{...}, warnings`؛ پنج فیلد route-view فقط وقتی `tun_state=on` می‌آیند | 0، 2، 3 | «UDP status» |
 | `udp mode <on-block\|on-fallback\|off>` (prefix یکتا مجاز) | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
+| `update status` | `enabled, auto_install, checking, checked_at, engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]`؛ بدون شبکه، فقط cache حافظه | 0، 3 | «Updates» |
+| `update check` | همان شیء `update.status` پس از یک بررسی صریح دو موتور؛ single-flight | 0، 1، 3، 6، 7، 8 | «Updates» |
+| `update install <xray\|sing-box>` | `engine, current?, version?, path?, previous_version?, installed, notice?`؛ نصب تأییدشده و بدون restart خودکار؛ برای engine نصب‌نشده هم انجام می‌شود (برای xray نسخهٔ قدیمی‌تر از هستهٔ embedded رد می‌شود) | 0، 1، 2، 3، 6، 7، 8، 9 | «Updates» |
+| `mac status` | `target{uuid,name,type,device,kind}, profile_cloned_mac, profile_randomizes, system_randomizes, live_mac, permanent_mac, modify_permission, own_modify_permission, can_modify`؛ فقط‌خواندنی | 0، 3، 7 | — |
+| `mac apply <stable\|random> [--yes]` | `status?, changed, already_applied?, rolled_back?, recovered?, live_verified?`؛ روی ترمینال تعاملی تأیید می‌خواهد و در غیرتعاملی `--yes` لازم است | 0، 1، 2، 3، 7، 8، 10 | — |
+| `mac revert [--yes]` | همان شکل `mac apply` | 0، 1، 2، 3، 7، 8، 10 | — |
+| `mac reset --force [--yes]` | `present, unsafe?, unsafe_reason?, uuid?, name?, phase?, previous_value?, applied_value?`؛ فقط journal را دور می‌ریزد | 0، 1، 2، 3، 7، 10 | — |
 | `rules list` | `rules[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست مقصدها» |
 | `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
 | `rules set-kind <id> <exact\|suffix>` | `rule{...}, normalized, closed` | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
@@ -1886,6 +1987,74 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `desktop entry install\|status\|remove` | `path, present, managed, exec` | 0، 1، 2، 6 | — |
 | `backup` / `restore <ref>` | `ref{path,schema_version,created_at}` / `mode,policy_version,closed,notice?`؛ restore آنلاین NO_PROXY/desktop را از state بازیابی‌شده تازه می‌کند و restore آفلاین notice می‌دهد | 0، 3، 6، 8، 10 | «پشتیبان» |
 | `menu` | — | 0، 2، 3 | خودش |
+
+**`status.engine` و `status.update` (D73/D74؛ additive).** `status.engine` همیشه
+یک شیء است و mode **واقعی همین process** را می‌گوید، نه خواست ذخیره‌شده را:
+`mode=embedded|external`، `available`، `healthy`، و در صورت وجود `version`،
+`failure=gate|runtime` و `reason`. در embedded، available/healthy همیشه true و
+version نسخهٔ هستهٔ همراه است. در external، available فقط وقتی است که runtime
+خارجی ساخته شده و gate رد نشده؛ healthy علاوه بر آن، اگر exit Xray-native لازم
+باشد healthy بودن runtime را هم می‌خواهد. reason هرگز مقصد/آدرس credential ندارد. `status.update` هیچ I/O شبکه
+انجام نمی‌دهد و فقط نسخه‌های محلی و آخرین بررسی حافظه را می‌دهد: `enabled`
+(همان `updates.check`)، `auto_install`، `checking`، `checked_at` (RFC3339 یا
+خالی) و `engines[]` با `current`، `latest`، `update_available`،
+`kind=none|patch|minor|major`، `installed`، `path`، `installed_version`،
+`installed_path`، `error`، `confirmation_required` و `reason`.
+`installed_version`/`installed_path` نصب مدیریت‌شده زیر `<state>/engines` را جدا
+از `current`/`path` گزارش می‌کنند. `current`/`path` همان باینری‌ای است که engine
+واقعاً اجرا می‌کند؛ وقتی `ROUTELATCH_XRAY_EXEC` یا env معادل sidecar فعال است،
+override برنده می‌ماند و `installed_*` نصب مدیریت‌شده‌ای را نشان می‌دهد که ممکن
+است تا حذف override یا restart سرویس استفاده نشود. نسخهٔ فعلی از همان مسیری می‌آید که engine
+اجرا می‌کند: Xray embedded از `engine.CoreVersion()`، Xray خارجی از
+`ROUTELATCH_XRAY_EXEC` مطلق یا `<state>/engines/xray/current/xray`، و sing-box
+از باینری sidecar؛ هیچ جست‌وجوی `PATH` وجود ندارد. engine اختیاری غایب (مثلاً
+sing-box بدون رکورد hysteria2) خطا نیست و `reason=optional engine not installed`
+می‌گیرد؛ اگر همان engine لازم باشد (hysteria2 یا `engine.external`) `error`
+می‌شود. پس از یک نصب تأییدشده، `installed_version`/`installed_path` نصب
+مدیریت‌شده را نشان می‌دهند و `reason` می‌گوید restart لازم است؛ engine خودکار
+restart نمی‌شود و تا restart (یا حذف override) باینری در حال اجرا عوض نمی‌شود.
+
+**`update status|check|install` (D74).** `update status` فقط cache حافظه را
+می‌خواند و هیچ درخواستی نمی‌فرستد. `update check` یک بررسی صریح برای هر دو
+engine است، با single-flight (بررسی هم‌زمان `state_locked`/`6`) و همان ETag؛
+بررسی خودکار حداکثر یک‌بار در ۲۴ ساعت شروع می‌شود، ولی بررسی صریح این فاصله را
+تحمیل نمی‌کند. منبع `latest` فقط GitHub `/releases/latest` برای
+`XTLS/Xray-core` و `SagerNet/sing-box` است؛ asset دقیق platform/engine انتخاب
+می‌شود و `digest` و اندازهٔ ثبت‌شدهٔ همان asset مبنا هستند. بودجهٔ سمت سرور
+۹۰s برای check و ۱۵m برای install است؛ کلاینت به‌ترتیب ۹۵s و ۱۵m+۳۰s صبر
+می‌کند تا یک commit موفق به timeout کاذب تبدیل نشود. `update install
+<xray|sing-box>` سرویس زنده، ریشهٔ نصب نوشتنی و check موفق می‌خواهد. نصب وقتی
+باینری بیرونی هنوز نصب نشده هم کار می‌کند: برای xray مبنا نسخهٔ embedded است و
+آخرین stable باید دست‌کم هم‌سن یا جدیدتر از آن باشد (نسخهٔ قدیمی‌تر با
+`policy_denied` رد می‌شود چون گیت موتور خارجی آن را نمی‌پذیرد)؛ برای sing-box
+مبنا نسخهٔ فعلی/`0.0.0` است. سپس
+archive را زیر `<state>/engines/<engine>/<version>/` باز می‌کند، member
+موردانتظار و smoke `version` را تطبیق می‌دهد و با pointerهای `current`/`previous`
+به‌صورت اتمیک commit می‌کند. هر خطای شبکه/digest/اندازه/استخراج/smoke
+fail-closed است و باینری قبلی دست‌نخورده می‌ماند. پاسخ `installed=true` با
+`notice` صریح restart می‌دهد و هیچ auto-restartی رخ نمی‌دهد. نصب خودکار فقط با
+`updates.auto_install=on`، ریشهٔ نوشتنی و سیاست D74 (sing-box فقط patch همان
+minor؛ Xray با پرش سال/major نیازمند تأیید) اجرا می‌شود.
+
+**`mac status|apply|revert|reset` (D75).** این سطح فقط پروفایل فعال Wi-Fi/Ethernet
+که default route را حمل می‌کند هدف می‌گیرد و فقط `cloned-mac-address` همان
+پروفایل را عوض می‌کند: `stable` روی Wi-Fi `stable-ssid` و روی Ethernet `stable`،
+یا `random`. `mac status` فقط‌خواندنی است و حتی وقتی TUN روشن است کار می‌کند.
+`mac apply|revert` با TUN در `on`/`starting`/`stopping` با
+`unsupported`/`7` و دلیل `mac_requires_tun_off` رد می‌شوند، چون reactivate شدن
+link پوشش TUN را می‌شکند؛ `mac reset --force` عمداً از این گارد مستثنی است چون
+NetworkManager را صدا نمی‌زند و فقط journal را دور می‌ریزد. هر عمل تغییردهنده
+روی ترمینال تعاملی تأیید می‌خواهد و در غیرتعاملی بدون `--yes` `usage`/`2` است.
+مقدار قبلی دقیق (شامل unset) پیش از نوشتن در journal خصوصی
+`<state>/mac/macrand/journal.json` ثبت می‌شود، یک قفل انحصاری عملیات را سریال
+می‌کند و شکست پس از نوشتن با restore همان مقدار و reactivate جبران می‌شود؛
+`live_verified` فقط وقتی true است که آدرس زنده واقعاً دیده شده باشد. نوشتن به
+`settings.modify=yes` نیاز دارد و هیچ prompt یا escalation خودکاری انجام نمی‌شود.
+دامنه فقط لایهٔ ۲ است: IP، DNS، hostname، association/احراز هویت شبکه،
+global defaults، scan randomization و پروفایل‌های نامرتبط دست‌نخورده می‌مانند و
+هیچ ادعای ناشناس‌بودن نیست. نبود seam در این process `unsupported`/`7` با
+دلیل `mac_unavailable` است؛ journal خراب/ناامن `state_corrupt`/`10` و
+timeout `8` است. هیچ‌کدام مقصد/credential چاپ نمی‌کنند.
 
 **تأیید تغییر به all-proxy با healthy صفر (D70).** وقتی mode واقعاً به
 `all-proxy` عوض می‌شود و `status.pool.healthy == 0` است، CLI و tray یک notice ثابت
@@ -2146,6 +2315,7 @@ RouteLatch
   No usable exit — add/import or probe target     disabled (D48 reason, retrying=false)
   No healthy exit — checking the pool every 60s   disabled (D70 reason, retrying)
   No healthy exit — add/import or probe target    disabled (D70 reason, retrying=false)
+  Update available · <engine,…>                  disabled (after a completed check)
   Mode ▸
     Targeted | All proxy | All direct            radio (D51)
     Stop listening                               radio, checked when stopped
@@ -2153,14 +2323,14 @@ RouteLatch
     Confirm All proxy anyway                     action (same OpMode request; D70)
     Cancel switch                                action (clears the confirmation; D70)
     Desktop proxy warning: <reason>              disabled (applied, not cleared, or unknown)
-  Coverage ▸
-    Coverage: <state> · desired <on|off>         disabled
+  TUN ▸
+    TUN: <state> · desired <on|off>              disabled
     Interface: <local interface>                 disabled
     Helper: <installed|missing|incompatible>     disabled
     Error: <stable reason>                       disabled
     Warnings (N) ▸
       <dns/udp/conflict/all-direct/desktop overlap>  disabled
-    System-wide coverage (TUN)                   checkbox (D51)
+    TUN mode (system-wide)                       checkbox (D51)
     Unavailable: <fixed reason>                  disabled (only when blocked)
   UDP ▸
     UDP: <mode>[ · route <direct|proxied|blocked>]  disabled; route word only while TUN is confirmed on
@@ -2225,8 +2395,30 @@ RouteLatch
   Data ▸
     Back up state now                            job
     Restore backup… (CLI)                        disabled hint
+  Updates ▸
+    <engine> · <status>                          disabled, one row per engine
+    Check for updates now                        job
+    Install <engine> update                      action (offered only with a completed check's update; D33)
+    Restart engine to apply                      action
+  Privacy ▸
+    Show MAC status                              action
+    Randomize MAC (stable per network)           action (disabled while TUN is on/transitional)
+    Randomize MAC (random each connect)          action (same TUN gate)
+    Restore previous MAC                         action (same TUN gate)
+    Forget MAC change record                     action (not TUN-gated)
+    MAC: <profile> · <device> · <live>           disabled (preview, when known)
+    MAC change unavailable: <reason>             disabled (only when gated)
   Settings ▸
     Start at login: On/Off                       checkbox
+    Check for updates                            checkbox
+    Install updates automatically                checkbox
+    TLS fragmentation (stealth)                  checkbox
+    UDP failover                                 checkbox
+    External Xray engine                         checkbox (disabled with a reason when gated)
+    Engine: <mode> · <availability> · <version>  disabled
+    Engine reason: <safe reason>                 disabled
+    Applies at the next engine start             disabled (only when a restart is pending)
+    Restart engine to apply                      action (only when a restart is pending)
     <config summary>                             disabled
     <data paths>                                 disabled
   Advanced ▸
@@ -2239,6 +2431,33 @@ RouteLatch
     Restore desktop proxy and quit
     Quit and keep desktop proxy
 ```
+
+**ردیف‌های Updates/Privacy/Settings (۲۰۲۶-۱۲-۱۴؛ پیاده‌شده).** درخت بالا همان
+ردیف‌های واقعی tray است. Settings پنج checkbox مستقل دارد — `Check for updates`،
+`Install updates automatically`، `TLS fragmentation (stealth)`، `UDP failover` و
+`External Xray engine` — که هر کدام با یک کلیک `config set <key> on|off` را با
+جفت کلید/مقدار دقیق (نه پارس label) می‌فرستند؛ `TLS fragmentation` و
+`External Xray engine` فقط در start بعدی اثر می‌کنند و ردیف
+`Applies at the next engine start` + `Restart engine to apply` را نشان می‌دهند.
+`UDP failover` فقط همین یک ردیف Settings است و در زیرمنوی `UDP` ردیف تکراری
+ندارد (بازنگری D69 در همین batch)؛ toggle زنده است و هیچ flowای را نمی‌بندد.
+
+زیرمنوی `Updates` هر engine را با یک ردیف وضعیت نشان می‌دهد (`xray · 26.3.27 →
+26.3.28`، `sing-box · up to date`، `sing-box · optional, not installed`،
+`checking…` یا `error: <redacted>`). ردیف ریشهٔ `Update available · <engines>`
+فقط پس از یک بررسی کامل‌شده و فقط برای updateهای پیشنهادی ظاهر می‌شود؛ بررسی
+در جریان یا خطا هرگز ادعای update نمی‌کند. `Check for updates now` یک job است.
+برای هر engine که بررسی کامل‌شده update پیشنهاد داده باشد، یک ردیف تک‌کلیکی
+`Install <engine> update` هست (بدون Confirm/Cancel، D33)؛ نصب برای engine
+نصب‌نشده هم کار می‌کند و منوی ترمینال ردیف‌های ثابت نصب هر دو engine را همیشه
+دارد. `Restart engine to apply` فقط restart صریح است؛ هیچ نصبی خودکار restart
+نمی‌کند. MAC زیر `Privacy` مستقیم است: `Show MAC status`، دو ردیف
+`Randomize MAC (stable per network)` / `(random each connect)`،
+`Restore previous MAC` و `Forget MAC change record`، به‌همراه ردیف preview و
+reason. `apply`/`revert` هنگام TUN `on`/`starting`/`stopping` یا engine
+گذرا disabled می‌شوند؛ `reset` گیت نمی‌شود چون NetworkManager را صدا نمی‌زند.
+همهٔ این ردیف‌ها مثل بقیهٔ tray تک‌کلیکی‌اند (D33)؛ تنها Confirm/Cancel موجود،
+جفت مستند D70 برای تغییر واقعی به all-proxy با `healthy == 0` است.
 
 **آیکن tray (D50).** آیکن با اندازهٔ منطقی ۲۲px از سه لایهٔ مستقل ساخته می‌شود و
 همان هنر در رزولوشن‌های ۲۲/۲۸/۳۳/۳۹/۴۴/۵۵/۶۶/۸۸ به StatusNotifierItem داده
@@ -2272,21 +2491,21 @@ D48) جای خود را حفظ می‌کند. tooltip بعد از هدر status 
 بج ثابت‌اند. هیچ بخش tooltip مقدار فایل، مقصد یا hostname ندارد (D21) و کل
 tooltip با `SanitizeHeader` به ۱۲۰ rune بریده می‌شود.
 
-**Coverage (R16-F).** زیرمنوی Coverage فقط نمای `status.tun` و دو op
+**TUN (R16-F).** زیرمنوی TUN فقط نمای `status.tun` و دو op
 `tun.enable`/`tun.disable` است؛ هیچ state، route، helper یا setup مستقلی در tray
 نیست. state/desired/helper/DNS/UDP/آخرین خطای امن و warningهای TUN نمایش داده
 می‌شوند. به‌جای دو آیتم جدا، یک checkbox با کلید `coverage.toggle` و متن
-`System-wide coverage (TUN)` وجود دارد (D51): unchecked کلیکش `tun.enable` و
+`TUN mode (system-wide)` وجود دارد (D51): unchecked کلیکش `tun.enable` و
 checked کلیکش `tun.disable` را می‌فرستد؛ هر دو با همان کلیک صریح اجرا می‌شوند
 (enable تغییر پوشش کل host و disable کاهش پوشش است؛ D33). کلیدهای قبلی
 `coverage.enable`/`coverage.disable` حذف شده‌اند و دیگر بخشی از قرارداد نیستند.
-Enable فقط با engine Ready، mode غیر stopped، helper `installed` و وقتی coverage در
+Enable فقط با engine Ready، mode غیر stopped، helper `installed` و وقتی TUN در
 on/starting/stopping نیست فعال است و برای retry در off/error/unavailable باز
-می‌ماند؛ Disable در هر mode از جمله stopped فعال است مگر اینکه coverage قطعاً off
+می‌ماند؛ Disable در هر mode از جمله stopped فعال است مگر اینکه TUN قطعاً off
 و desired=false باشد. یک job در دامنهٔ دیگر (pool/backup/doctor/…) toggle را
-غیرفعال نمی‌کند؛ تنها job انحصاری در حال اجرا (restart/quit+restore/coverage
-transition) یا تغییر هم‌زمان coverage آن را می‌بندد (D56). آیتم غیرقابل‌اجرا با ردیف `coverage.reason` و دلیل کوتاه
-disabled می‌شود، نه حذف یا checkbox جعلی.
+غیرفعال نمی‌کند؛ تنها job انحصاری در حال اجرا (restart/quit+restore/TUN
+transition) یا تغییر هم‌زمان TUN آن را می‌بندد (D56). آیتم غیرقابل‌اجرا با ردیف
+`coverage.reason` و دلیل کوتاه disabled می‌شود، نه حذف یا checkbox جعلی.
 `tun setup|uninstall` در tray آیتم ندارند (فقط CLI/`Terminal menu`). labelها
 هیچ مقصد/URL/credential ندارند و interface فقط با شکل نام مجاز نمایش داده
 می‌شود. آیکن، TUN active/error/desired-off را به‌صورت بج پایین-راست جدا از
@@ -2316,9 +2535,10 @@ persist می‌شود. اگر `status.tun` در payload نباشد یا `udp_mod
 غیرصفر باشد ` · 1 flow closed` / ` · N flows closed` (برای N>1) و/یا
 ` · N pending closed` اضافه می‌شود؛ هیچ
 مقصد/دامنه/credentialی در label، نتیجه یا log نمی‌رود (D21).
-**D69 (۲۰۲۶-۱۲-۰۷):** `udp failover on|off` در این batch فقط از CLI/config در
-دسترس است و زیرمنوی `UDP` tray بدون آیتم failover می‌ماند (بی‌صدا ساخته نمی‌شود).
-`udp status` فیلد additive `udp_failover` و شمارنده‌های `failover_attempts`/
+**D69 (بازنگری ۲۰۲۶-۱۲-۱۴):** `udp failover on|off` همان toggle زنده است و در
+tray دقیقاً یک ردیف checkbox با label `UDP failover` در زیرمنوی `Settings` دارد؛
+زیرمنوی `UDP` ردیف failover جدا یا تکراری ندارد و کلیک همان `config set
+udp_failover` را می‌فرستد (D33). `udp status` فیلد additive `udp_failover` و شمارنده‌های `failover_attempts`/
 `failover_success`/`failover_refused` را بدون مقصد نشان می‌دهد؛ `pool list` هم
 فیلد `udp_capability` سه‌حالتی را اضافه می‌کند. هیچ‌کدام destination/port/domain
 یا credential ندارند و toggle زنده هیچ flow‌ای را نمی‌بندد.
@@ -2371,7 +2591,7 @@ Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر 
 «Check all exits» یک job است و تا پایان آن actionهای دامنهٔ pool (به‌جز انتخاب خروجی `pool select`/`auto`)
 و probe مشترک غیرفعال می‌مانند؛ انتخاب فقط selection/policy را در یک commit اتمیک عوض می‌کند و نه
 رکورد، health یا هدف probe را، پس با probe job تعارض ندارد؛
-actionهای بی‌ارتباط مثل mode، rules، Coverage، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/all/first 20» هم یک job است؛
+actionهای بی‌ارتباط مثل mode، rules، TUN، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/all/first 20» هم یک job است؛
 یک job دیگر proposal recheck هم‌زمان با آن اجرا نمی‌شود چون probe engine مشترک است؛
 اگر batch ناقص (`truncated`) برگردد نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
 Stop listening هر job وابسته به probe engine را interrupted می‌کند و نتیجه را کامل اعلام نمی‌کند.
@@ -2465,8 +2685,8 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Mode: targeted/all-proxy/all-direct | `mode` با همان مقدار | نه |
 | Stop listening | `mode=stopped` | نه |
 | UDP mode: off/on-block/on-fallback | `udp.mode` با همان mode | نه |
-| Coverage toggle (unchecked→checked) | `tun.enable` | بله |
-| Coverage toggle (checked→unchecked) | `tun.disable` | بله |
+| TUN toggle (unchecked→checked) | `tun.enable` | بله |
+| TUN toggle (checked→unchecked) | `tun.disable` | بله |
 | Restart engine | pipe `restart-engine` به supervisor | بله (انتظار readiness) |
 | Proposal Accept (route) | `proposals.accept` | نه |
 | Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` روی دامنهٔ registrable (eTLD+1) | نه |
@@ -2490,6 +2710,12 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Desktop Clear without restoring | `desktop.clear` | بله |
 | Env mode: auto/on/off | `env.set` با همان mode | بله |
 | Env Refresh status | `env.status` | نه |
+| Update check | `control.OpUpdateCheck` | بله |
+| Update install xray/sing-box | `control.OpUpdateInstall` با engine | بله |
+| MAC status | `mac.status` | نه |
+| MAC apply stable/random | `mac.apply` با mode | بله (process-exclusive) |
+| MAC revert | `mac.revert` | بله (process-exclusive) |
+| MAC reset | `mac.reset --force` | بله (انحصاری) |
 | Back up now | `backup` | بله |
 | Run doctor | `doctor` | بله |
 | Start at login | `autostart.Manager.Status/Enable/Disable` محلی | بله (محلی) |
@@ -2500,8 +2726,12 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 
 jobهای این جدول در دامنهٔ منبع خودشان اجرا می‌شوند: در هر دامنه حداکثر یک job و
 jobهای دامنه‌های مستقل هم‌زمان؛ probe مشترک یک job در هر زمان؛ restart/quit+restore
-با job list خالی و TUN در کنار jobهای غیرانحصاری اما با بستن mutationهای جدید
-(D56، بخش «jobها و refresh»).
+و MAC apply/revert (process-exclusive) با job list خالی و TUN در کنار jobهای
+غیرانحصاری اما با بستن mutationهای جدید (D56، بخش «jobها و refresh»).
+MAC apply/revert با هیچ job دیگری — از جمله pool test/scan، proposal recheck،
+update install، TUN transition، restart و quit+restore — هم‌زمان شروع نمی‌شوند و
+تا پایانشان همهٔ mutationهای جدید بسته‌اند؛ `MAC reset` در دامنهٔ MAC انحصاری است
+ولی process-exclusive نیست چون process را جابه‌جا نمی‌کند.
 
 `add/import` pool، `rules add`، `bypass add`، `diagnose`، `config set`، `restore
 <path>` و `exec` در tray نیستند و از `Terminal menu…` یا CLI انجام می‌شوند؛
@@ -2538,7 +2768,7 @@ health یا probe target را تغییر نمی‌دهد. probe engine یک من
 pool و proposal هم‌زمان اجرا نمی‌شوند. jobهای انحصاری restart و quit+restore فقط با job list
 خالی شروع می‌شوند و هنگام اجرا همهٔ mutationها را می‌بندند؛ TUN enable/disable نیز هنگام
 اجرا همهٔ mutationهای جدید را می‌بندند اما می‌توانند در کنار jobهای غیرانحصاری شروع شوند.
-mode، rules، UDP، تصمیم‌های proposal، Coverage، Env/Desktop، backup، doctor و autostart در
+mode، rules، UDP، تصمیم‌های proposal، TUN، Env/Desktop، backup، doctor و autostart در
 طول jobهای بی‌ارتباط فعال می‌مانند (D56). probe دستی نسخهٔ سیاست را هنگام dial از سیاست
 جاری می‌گیرد.
 jobهای تعریف‌شده: pool refresh/test/scan، proposal recheck، desktop set/restore/clear،
@@ -3170,13 +3400,13 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 ([`licensing.md`](licensing.md)). هیچ تصمیم T2 بازی نمانده است؛ R-12/R-14 محدودیت
 ادعا و شرط بازگشت آینده‌اند، نه تصمیم ناتمام.
 
-## ۱۰. پوشش TUN (D29؛ قرارداد R16 — مدل داده/opهای R16-B، سرویس R16-C، engine R16-D، CLI R16-E، tray Coverage/آیکن R16-F، setup ممتاز/packaging/docs R16-G پیاده‌شده؛ R16-H انجام شد و A17 در ۲۰۲۶-۱۱-۲۷ با limits پذیرفته شد؛ TUN-active tray روی یک هاست Plasma/X11 تأیید شد؛ Wayland/GNOME و چند limit محیطی باز)
+## ۱۰. پوشش TUN (D29؛ قرارداد R16 — مدل داده/opهای R16-B، سرویس R16-C، engine R16-D، CLI R16-E، tray TUN/آیکن R16-F، setup ممتاز/packaging/docs R16-G پیاده‌شده؛ R16-H انجام شد و A17 در ۲۰۲۶-۱۱-۲۷ با limits پذیرفته شد؛ TUN-active tray روی یک هاست Plasma/X11 تأیید شد؛ Wayland/GNOME و چند limit محیطی باز)
 
 این بخش قرارداد milestone پس از v1 است. R16-B (تایپ‌های `internal/contract/tun.go`،
 فیلدهای config/status، opهای management و seam تزریق‌شدنی)، سرویس جداگانهٔ R16-C
 (`internal/tun` و `__tun-service`)، اتصال engine در R16-D (`start/stop`، ماندگاری،
 adoption و bypass ترافیک خود RouteLatch) و سطح CLI در R16-E (`tun status|on|off`
-و `tun setup|uninstall` privileged) پیاده شده‌اند. tray Coverage (checkbox
+و `tun setup|uninstall` privileged) پیاده شده‌اند. tray TUN (checkbox
 `coverage.toggle`،
 `tun.enable`/`tun.disable` با کلیک صریح (D33) و بج پایین-راست
 active/error/desired-off (D50))
@@ -3310,7 +3540,11 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 
 - `tun.enable` ورودی دلخواه (interface/route/domain) ندارد؛ listener هدف و
   `udp_mode` از config همان instance گرفته می‌شوند و سرویس TUN فقط
-  `127.0.0.1:port` یا `[::1]:port` و enum معتبر UDP را می‌پذیرد. تغییر زندهٔ
+  `127.0.0.1:port` یا `[::1]:port` و enum معتبر UDP را می‌پذیرد. اگر
+  `engine.external` پیکربندی یا همین process در mode خارجی فعال باشد،
+  `tun.enable` با `unsupported`/`7` و پیام روشن رد می‌شود (بدون تغییر state یا
+  route): موتور خارجی TCP-only است و TUN+direct UDP میتوانست UDP تأییدشده را
+  دور pool بفرستد. تغییر زندهٔ
   `udp_mode` با `tun.configure` انجام می‌شود؛ ضمانت آن همان §۱۱.۲ است: swap
   rule زیر mutex اتمیک است، flush flow table کراندار/بهترین‌تلاش است و در
   بازهٔ آن `udp_state=applying` و `tun.udp` همان مسیر شناخته‌شدهٔ فعلی است (نه
@@ -3318,7 +3552,7 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   `mismatch` + `udp_direct_unexpected` (اگر route خام direct است) می‌ماند. `tun off/on` فقط مسیر صریح و کند است، نه جایگزین
   بی‌صدای `configure`. `tun.configure` فقط route/UDP mode را عوض
   می‌کند و هیچ سیاست مقصد/interface/دامنه نمی‌پذیرد.
-- tray (R16-F) فقط همین دو op را از زیرمنوی Coverage با کلیک صریح صدا
+- tray (R16-F) فقط همین دو op را از زیرمنوی TUN با کلیک صریح صدا
   می‌زند (D33)؛ enable با mode stopped/helper ناموجود یا ناسازگار/state فعال یا
   درحال‌گذار disabled است و disable (کاهش پوشش) در هر mode از جمله stopped
   مجاز می‌ماند. tray هیچ setup/uninstall یا route/interface دلخواهی ندارد و
@@ -3734,10 +3968,15 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   (نگاشت خودکار `false`→`on-block` که proxy را روشن کند مجاز نیست). مقدار
   ناشناخته/نامعتبر `on-block` + warning `udp_mode_invalid` می‌شود، نه direct.
 - `Config` فیلد additive `udp_failover` (boolean، پیش‌فرض `false`، `omitempty`) می‌گیرد؛
-  schema_version تغییر نمی‌کند. این گزینه فقط failover کنترل‌شدهٔ پیش از ارسال را
-  روشن می‌کند (بند ۱۱.۴، D69)؛ هیچ probe فعال، ترجیح اولیهٔ exit یا تغییر
-  policy/TUN را مجاز نمی‌کند. toggle زنده است، flow باز را نمی‌بندد و D13 sweep
-  نمی‌خواهد. مقدار فقط `on|off` است؛ CLI prefix یکتا (`on`/`of`) را می‌پذیرد.
+  schema_version تغییر نمی‌کند. این گزینه دو اثر کنترل‌شده دارد: retry **پیش از
+  ارسال** برای رد صریح capability (D69) و فهرست avoid کوتاه **پس از ارسال** فقط
+  برای شکست قابل‌انتساب به exit (D77، بند ۱۱.۴). هیچ probe فعال، ترجیح اولیهٔ exit
+  یا تغییر policy/TUN را مجاز نمی‌کند. toggle زنده است، flow باز را نمی‌بندد و D13
+  sweep نمی‌خواهد. مقدار فقط `on|off` است؛ CLI prefix یکتا (`on`/`of`) را می‌پذیرد.
+- در حالت `engine.external` هر `udp_mode` غیر از `off` رد می‌شود: هم
+  `config set udp_mode`/`udp mode` و هم `tun.enable` پیش از هر تغییر route/relay
+  با `unsupported`/`7` و پیام روشن برمی‌گردند. هر درخواست UDP در این حالت typed
+  refuse است (نه direct، نه on-fallback) و هیچ fallback به هستهٔ embedded ندارد.
 - `state.json` هیچ flow، destination، capability یا تاریخچهٔ UDP نمی‌گیرد
   (D21). کش capability فقط در حافظه است (بند ۱۱.۴). شمارنده‌های بدون مقصد در
   status نگه داشته می‌شوند، نه state.
@@ -4062,6 +4301,18 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   فقط datagramهای نهایتاً drop‌شده یک‌بار شمرده می‌شوند. شمارنده‌ها
   `failover_attempts`/`failover_success`/`failover_refused` (flow) و warning
   `udp_failover_used` هستند؛ هیچ‌کدام مقصد ندارند.
+- **avoid کوتاه پس از ارسال (D77):** فقط وقتی `udp_failover=on` است، یک شکست
+  **قابل‌انتساب به exit** که پس از تلاش ارسال دیده شود در فهرست recent-failure
+  حافظه‌ای برای همان exit+port ثبت می‌شود (TTL ۱۵s، سقف ۲۵۶ entry، بدون
+  persist). مرز دقیق: فقط `ExitUnreachable` مسیر pool **بدون** capability/counter
+  و پس از `Send`؛ EOF، timeout (شامل idle reaper)، خطای local/مالفرم، refusal
+  capability/payload و کلاس ambiguous هیچ entryای نمی‌سازند. یک پاسخ مثبت روی
+  همان exit+port entry را پاک می‌کند. flow بعدی opted-in یک hint `Avoid` می‌گیرد
+  و frontend پیش از ارسال حداکثر یک exit دیگر را مثل D69 امتحان می‌کند؛ هیچ
+  datagramی replay نمی‌شود، هیچ fallback مستقیمی وجود ندارد و اگر تنها یک کاندید
+  باشد همان exit با hint خاموش دوباره باز می‌شود (soft reopen). این فهرست
+  capability نمایشی، health/ranking/cooldown، `state.SelectedExit` و pin دستی را
+  تغییر نمی‌دهد و در restart خالی است.
 - **DNS/53:** در مسیر TUN قبل از engine و در engine هم (وقتی DNS switch خاموش
   است) مستقیم است؛ هرگز pool نمی‌شود.
 - **IPv6:** dual-stack با همان قاعده؛ اگر exit IPv6 UDP نداشته باشد در

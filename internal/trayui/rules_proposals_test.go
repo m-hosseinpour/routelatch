@@ -287,6 +287,104 @@ func TestProposalAcceptSuffixOnlyForHostnameRoutes(t *testing.T) {
 	}
 }
 
+// TestRedactedPoolProposalWithholdsAccept covers a stale pool-endpoint
+// proposal: the tray shows the redacted marker, withholds both accept actions,
+// and keeps Reject and Recheck available (D65). A normal route keeps both
+// accept actions.
+func TestRedactedPoolProposalWithholdsAccept(t *testing.T) {
+	fx := newFixture()
+	fx.proposals = append(fx.proposals,
+		control.ProposalView{
+			ID: "p-redacted-domain", Kind: contract.ProposalRoute,
+			Destination: contract.Destination{Kind: contract.DestDomain, Host: control.PoolExitDestinationLabel},
+			Status:      contract.ProposalPending, DestinationRedacted: true,
+		},
+		control.ProposalView{
+			ID: "p-redacted-ip", Kind: contract.ProposalRoute,
+			Destination: contract.Destination{Kind: contract.DestIP},
+			Status:      contract.ProposalPending, DestinationRedacted: true,
+		},
+	)
+	s := newSetup(t, fx, nil)
+	ctx := context.Background()
+	view := s.ctl.View()
+	for _, id := range []string{"p-redacted-domain", "p-redacted-ip"} {
+		accept, ok := findNode(view.Root, "proposals.pending."+id+".accept")
+		if !ok || accept.Enabled {
+			t.Fatalf("%s accept = %+v, want it disabled", id, accept)
+		}
+		if n, ok := findNode(view.Root, "proposals.pending."+id+".accept-suffix"); ok {
+			t.Fatalf("%s offered suffix acceptance: %+v", id, n)
+		}
+		if reject, ok := findNode(view.Root, "proposals.pending."+id+".reject"); !ok || !reject.Enabled {
+			t.Fatalf("%s reject = %+v, want it enabled", id, reject)
+		}
+		if recheck, ok := findNode(view.Root, "proposals.pending."+id+".recheck"); !ok || !recheck.Enabled {
+			t.Fatalf("%s recheck = %+v, want it enabled", id, recheck)
+		}
+		if _, err := s.ctl.Trigger(ctx, ActionProposalAccept, Target{ProposalID: contract.ProposalID(id)}); !errors.Is(err, ErrBlocked) {
+			t.Fatalf("%s accept trigger = %v, want ErrBlocked", id, err)
+		}
+		if got := s.caller.countOp(control.OpProposalsAccept); got != 0 {
+			t.Fatalf("%s accept reached the socket %d times", id, got)
+		}
+	}
+	if n, _ := findNode(view.Root, "proposals.pending.p-redacted-ip"); !strings.Contains(n.Label, control.PoolExitDestinationLabel) {
+		t.Fatalf("redacted label = %q, want the display marker", n.Label)
+	}
+	if n, ok := findNode(view.Root, "proposals.pending.p-route-1.accept"); !ok || !n.Enabled {
+		t.Fatalf("normal accept = %+v, want it enabled", n)
+	}
+	if n, ok := findNode(view.Root, "proposals.pending.p-route-1.accept-suffix"); !ok || !n.Enabled {
+		t.Fatalf("normal suffix accept = %+v, want it enabled", n)
+	}
+}
+
+// TestRedactedPoolUnrouteKeepsAccept covers the D65 edge case where the stale
+// proposal is an unroute suggestion: its destination is hidden like a route
+// proposal's, but accepting it only removes a rule, so Accept stays enabled and
+// suffix acceptance is still not offered.
+func TestRedactedPoolUnrouteKeepsAccept(t *testing.T) {
+	fx := newFixture()
+	fx.proposals = []control.ProposalView{{
+		ID: "p-redacted-unroute", Kind: contract.ProposalUnroute, RuleID: "r-000",
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: control.PoolExitDestinationLabel},
+		Status:      contract.ProposalPending, DestinationRedacted: true,
+	}}
+	s := newSetup(t, fx, nil)
+	ctx := context.Background()
+	view := s.ctl.View()
+	accept, ok := findNode(view.Root, "proposals.pending.p-redacted-unroute.accept")
+	if !ok || !accept.Enabled {
+		t.Fatalf("redacted unroute accept = %+v, want it enabled", accept)
+	}
+	if n, ok := findNode(view.Root, "proposals.pending.p-redacted-unroute.accept-suffix"); ok {
+		t.Fatalf("redacted unroute offered suffix acceptance: %+v", n)
+	}
+	if reject, ok := findNode(view.Root, "proposals.pending.p-redacted-unroute.reject"); !ok || !reject.Enabled {
+		t.Fatalf("redacted unroute reject = %+v, want it enabled", reject)
+	}
+	if recheck, ok := findNode(view.Root, "proposals.pending.p-redacted-unroute.recheck"); !ok || recheck.Enabled {
+		t.Fatalf("redacted unroute recheck = %+v, want it disabled", recheck)
+	}
+
+	res, err := s.ctl.Trigger(ctx, ActionProposalAccept, Target{ProposalID: "p-redacted-unroute"})
+	if err != nil || res.Status != ResultCompleted {
+		t.Fatalf("redacted unroute accept = %+v, %v", res, err)
+	}
+	if got := s.caller.countOp(control.OpProposalsAccept); got != 1 {
+		t.Fatalf("accept requests = %d, want 1", got)
+	}
+	for _, req := range s.caller.requests() {
+		if req.Op == control.OpProposalsAccept && req.ID != "p-redacted-unroute" {
+			t.Fatalf("accept id = %q, want p-redacted-unroute", req.ID)
+		}
+	}
+	if got := s.ctl.View().LastAction; got != "Unroute accepted; rule removed" {
+		t.Fatalf("last action = %q", got)
+	}
+}
+
 // TestProposalAcceptSuffixWithoutHint keeps the action available when a
 // service response does not carry the additive suffix hint: the base label is
 // shown and the action stays enabled.

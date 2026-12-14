@@ -31,14 +31,15 @@ func (s *Service) initSidecar(opts Options, paths store.Paths) {
 		s.sidecar = opts.Sidecar
 		return
 	}
-	executable := resolveSidecarExecutable(opts.SidecarExecutable)
-	if executable == "" {
-		return
-	}
 	dir := paths.StateDir
 	if dir == "" {
 		dir = opts.Store.Paths().StateDir
 	}
+	executable := resolveSidecarExecutable(opts.SidecarExecutable, dir)
+	if executable == "" {
+		return
+	}
+	s.sidecarPath = executable
 	if strings.TrimSpace(dir) == "" {
 		// No private place for the generated config: fail closed rather than
 		// writing credentials somewhere implied.
@@ -58,9 +59,12 @@ func (s *Service) initSidecar(opts Options, paths store.Paths) {
 }
 
 // resolveSidecarExecutable returns the configured executable without ever
-// searching PATH. Relative values are made absolute, so a bare name resolves
-// against the working directory rather than becoming an implicit PATH lookup.
-func resolveSidecarExecutable(explicit string) string {
+// searching PATH. An explicit path wins: the caller/ROUTELATCH_SINGBOX_EXEC,
+// then its accepted aliases. The managed installer location below the state
+// directory comes next, then the packaged sibling. Relative values are made
+// absolute, so a bare name resolves against the working directory rather than
+// becoming an implicit PATH lookup.
+func resolveSidecarExecutable(explicit, stateDir string) string {
 	for _, candidate := range []string{
 		explicit,
 		os.Getenv(sidecarExecutableEnv),
@@ -78,6 +82,12 @@ func resolveSidecarExecutable(explicit string) string {
 			return ""
 		}
 		return abs
+	}
+	if strings.TrimSpace(stateDir) != "" {
+		managed := filepath.Join(stateDir, externalEnginesDirName, sidecarBinaryName, "current", sidecarBinaryName)
+		if fi, err := os.Stat(managed); err == nil && !fi.IsDir() {
+			return managed
+		}
 	}
 	// Packaged layout: bin/sing-box sits next to bin/routelatch. Only use it
 	// when the file actually exists, so a fresh source checkout fails closed.

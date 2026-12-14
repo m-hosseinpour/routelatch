@@ -59,6 +59,11 @@ type Options struct {
 	// the Direct test seam: when set, the service uses it instead of building a
 	// sing-box runtime from the configured executable path.
 	Sidecar contract.SidecarRuntime
+	// External is an optional injected runtime for `engine.external`. When set,
+	// the service uses it instead of building the process-backed runtime; the
+	// executable gate is still enforced, so a test still needs a resolvable
+	// executable that reports a version.
+	External engine.ExternalRuntime
 	// SidecarExecutable overrides the sing-box executable path. Production
 	// leaves it empty and uses the environment/packaged-location resolver in
 	// sidecar.go. An absent executable makes hysteria2 exits fail closed.
@@ -95,6 +100,13 @@ type Options struct {
 	// egress.DiscoverInterface and egress.KernelSupported.
 	PhysicalInterface func() (string, error)
 	TunBindingCheck   func() error
+	// UpdateChecker and UpdateInstaller are direct test seams for the release
+	// checks and verified installs. UpdateFactory is the production seam that
+	// receives the service's egress dial; nil keeps automatic checks off and
+	// status reports "not checked".
+	UpdateChecker   UpdateChecker
+	UpdateInstaller UpdateInstaller
+	UpdateFactory   UpdateFactory
 	// TunTargetLive reports whether a loopback listener is accepting on an
 	// already-sanitized host:port. It is the live-target check that keeps one
 	// engine from disabling coverage a different instance is serving
@@ -105,6 +117,10 @@ type Options struct {
 	// and Quit keep the engine bypass unless the link is also absent. Nil checks
 	// the pinned interface name (§10.4).
 	TunLinkPresent func() bool
+	// MAC is the optional MAC-randomization seam. Production passes
+	// NewMACController(StateDir); nil reports the feature as unavailable
+	// instead of constructing a real client and touching NetworkManager.
+	MAC MACController
 	// PreserveTunOnShutdown keeps an active TUN service/routes when this
 	// process exits for a supervisor-managed engine restart. Supervisor Quit
 	// writes TunShutdownMarker first, which turns the ordinary disable path
@@ -134,6 +150,47 @@ type Service struct {
 	// sidecar is the runtime for hysteria2 exits. It is nil when no executable
 	// is configured, in which case the engine fails those exits closed.
 	sidecar contract.SidecarRuntime
+	// external is the runtime for Xray-native exits. It is nil in embedded mode
+	// and in external mode whose gate passed but whose runtime setup failed; in
+	// the latter case externalReason explains the refusal.
+	external         engine.ExternalRuntime
+	externalInjected engine.ExternalRuntime
+	externalVersion  string
+	// externalVersionMu guards the version string that status and release
+	// checks read outside opMu.
+	externalVersionMu sync.RWMutex
+	externalReason    string
+	externalFailure   string
+	externalStarted   bool
+	externalRequired  bool
+	engineMode        string
+	// sidecarPath is the resolved sing-box executable, kept for the update
+	// status view even when the runtime is injected or failed to configure.
+	sidecarPath string
+	// updateChecker/updateInstaller are nil when this process has no update
+	// seam (offline helpers and unit tests); automatic checks then stay off and
+	// status reports "not checked".
+	updateChecker   UpdateChecker
+	updateInstaller UpdateInstaller
+	updates         updateState
+	// versions caches engine version probes so a status poll (the tray polls
+	// every 2s) does not exec an engine on every call. Install and configuration
+	// changes invalidate it; a restart starts empty.
+	versions engineVersionCache
+	// bgCtx/bgWG own the automatic release check and its installs. Close
+	// cancels and joins the work so a shutdown never leaves a check or an
+	// install running mid-commit.
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgMu     sync.Mutex
+	bgClosed bool
+	bgWG     sync.WaitGroup
+	// externalTransient marks a start whose external runtime was replaced by
+	// the fail-closed stand-in (gate failure or runtime setup failure). The
+	// engine then excludes every Xray-native exit with external_unavailable,
+	// but that verdict is per-session: it must not be persisted, so the next
+	// engine start retries those exits without a refresh or re-import.
+	externalTransient bool
 	// tun is nil when no runtime is wired; the R16-B operations remain callable
 	// and report unavailable/off rather than claiming activation.
 	tun contract.TunRuntime
@@ -217,6 +274,9 @@ type Service struct {
 	// is unavailable. Nil uses systemproxy.ManagedFilesPresent; tests inject a
 	// hermetic result instead of reading the host's /etc.
 	systemProxyFilesPresent func() bool
+	// mac is nil when this process has no MAC seam; the MAC operations then
+	// report the feature as unavailable instead of panicking.
+	mac MACController
 	// desktopAdapter is a test seam for the desktop proxy adapter. Production
 	// code leaves it nil and gets the platform ExecRunner.
 	desktopAdapter func(platform.HealthChecker) *platform.DesktopAdapter
@@ -301,7 +361,6 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 	reg := conns.New()
 	reg.SetPolicyVersion(snap.State.PolicyVersion)
 	refresher := imports.NewRefresher(opts.Store, fetcher)
-	refresher.BuildCheck = buildCheck
 	s := &Service{
 		store: opts.Store, paths: opts.Paths, now: opts.Now,
 		reg: reg, props: props,
@@ -318,13 +377,24 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		httpListen:            snap.Config.HTTPListen, socksListen: snap.Config.SOCKSListen,
 		stopped:   snap.State.Mode == contract.ModeStopped,
 		trayProbe: opts.TrayProbe, pidfdProbe: opts.PIDFDProbe,
-		proxyEnv:    opts.ProxyEnv,
-		systemProxy: opts.SystemProxy,
+		proxyEnv:         opts.ProxyEnv,
+		systemProxy:      opts.SystemProxy,
+		mac:              opts.MAC,
+		externalInjected: opts.External,
 	}
 	s.snap.Store(&snap)
 	s.policy.Store(policy)
+	s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
 	s.httpAddr = snap.Config.HTTPListen
 	s.socksAddr = snap.Config.SOCKSListen
+	// The preview must validate the exact document this process would start,
+	// including the opt-in TLS fragment, so import and engine agree.
+	refresher.BuildCheck = s.buildCheck
+	// The stored mode is what a start would select; initExternal re-validates
+	// the gate and publishes the runtime once StartNetwork runs.
+	if snap.Config.EngineExternal {
+		s.engineMode = engineModeExternal
+	}
 	paths := opts.Paths
 	if paths.LogDir == "" {
 		paths = opts.Store.Paths()
@@ -341,6 +411,7 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		s.logger.Logf(levelWarning, "log.open", "operational log is unavailable at %s: %s; the service continues", s.logPath, logErr.Error())
 	}
 	s.logger.Logf(levelInfo, "service.init", "mode=%s policy=%d", snap.State.Mode, snap.State.PolicyVersion)
+	s.initUpdates(opts)
 	// Resolve the hysteria2 sidecar here, not at the cmd layer: NewService is
 	// the single owner of runtime wiring. No executable means a nil runtime,
 	// which makes the engine exclude (never silently direct) hysteria2 exits.
@@ -466,15 +537,20 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	bypassReady := false
 	if snap.Config.TunEnabled {
 		if err := s.prepareTunBypass(ctx); err != nil {
-			s.logger.Logf(levelWarning, "tun.bypass_unavailable", "TUN coverage stays off: %s", err.Error())
+			s.logger.Logf(levelWarning, "tun.bypass_unavailable", logTunUnavailable, err.Error())
 		} else {
 			bypassReady = true
 		}
 	}
 	records := dialableRecords(snap.State)
+	// The engine mode is selected once per start: external mode re-checks its
+	// gate here, and a broken gate or failed runtime setup is reported through
+	// status/doctor instead of silently using the embedded core.
+	s.initExternal(snap.Config, records)
 	eng, err := engine.Start(engine.Options{
 		Exits: records, PolicyVersion: snap.State.PolicyVersion, LogLevel: snap.Config.LogLevel,
-		Sidecar: s.sidecar, Bypass: s.bypass,
+		Sidecar: s.sidecar, External: s.external, Bypass: s.bypass,
+		FragmentTLSHello: snap.Config.TLSFragment,
 	})
 	if err != nil {
 		s.clearTunBypass()
@@ -485,20 +561,37 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		for _, ex := range excluded {
 			s.logger.Logf(levelWarning, "engine.excluded", "exit=%s kind=%s detail=%s", ex.ID, ex.Kind, ex.Detail)
 		}
-		// Make pool list/status agree with what the engine actually built: an
-		// excluded record is unsupported, not a usable unknown exit.
-		var markErr error
-		if pubHeld {
-			markErr = s.markEngineExcludedLocked(ctx, excluded)
-		} else {
-			s.pubMu.Lock()
-			markErr = s.markEngineExcludedLocked(ctx, excluded)
-			s.pubMu.Unlock()
+		// A gate/runtime failure is a per-session condition, not a record
+		// verdict: persisting external_unavailable would mark every Xray-native
+		// exit unsupported and force a pool refresh or re-import even after the
+		// cause is fixed. The records stay loaded so the next engine start
+		// retries them; only a genuine per-record exclusion is persisted.
+		persist := persistentExclusions(excluded)
+		if skipped := len(excluded) - len(persist); skipped > 0 {
+			if s.engineMode == engineModeExternal && !s.externalTransient {
+				// The gate passed, so this is a process start/Sync/handoff
+				// failure: report it as a runtime condition, distinct from an
+				// unmet gate, while keeping it transient.
+				s.externalFailure = externalFailureRuntime
+				s.externalReason = externalRuntimeFailureReason()
+			}
+			s.logger.Logf(levelWarning, "engine.excluded.transient",
+				"%d Xray-native exit(s) stay loaded; fix the engine condition and restart; no re-import is needed", skipped)
 		}
-		if markErr != nil {
-			s.logger.Logf(levelWarning, "engine.excluded.persist", "could not record the exclusion: %s", markErr.Error())
-		} else {
-			snap = s.Snapshot()
+		if len(persist) > 0 {
+			var markErr error
+			if pubHeld {
+				markErr = s.markEngineExcludedLocked(ctx, persist)
+			} else {
+				s.pubMu.Lock()
+				markErr = s.markEngineExcludedLocked(ctx, persist)
+				s.pubMu.Unlock()
+			}
+			if markErr != nil {
+				s.logger.Logf(levelWarning, "engine.excluded.persist", "could not record the exclusion: %s", markErr.Error())
+			} else {
+				snap = s.Snapshot()
+			}
 		}
 	}
 	innerPool := pool.NewDialer(
@@ -533,7 +626,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	if bypassReady {
 		if err := s.startTunCoverageLocked(ctx); err != nil {
 			s.tunBypassReason = tunReasonFromError(err)
-			s.logger.Logf(levelWarning, "tun.start_failed", "TUN coverage stays off: %s", err.Error())
+			s.logger.Logf(levelWarning, "tun.start_failed", logTunUnavailable, err.Error())
 			if !s.clearTunBypassIfOff(ctx) {
 				// Coverage may still be active. The bypass was active before the
 				// attempt, so the engine cannot loop; keep it and tell status.
@@ -558,7 +651,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 						Kind:    contract.StateLocked,
 						Path:    contract.PathLocal,
 						Op:      "control.tun_startup",
-						Message: "TUN coverage may still be active and the engine cannot keep its own dials outside it; traffic listeners stay closed to avoid an unbound loop",
+						Message: "TUN may still be active and the engine cannot keep its own dials outside it; traffic listeners stay closed to avoid an unbound loop",
 						Err:     err,
 					}
 				}
@@ -686,6 +779,13 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 	defer s.logger.Close()
 	s.stopProbeLoop()
+	s.bgMu.Lock()
+	s.bgClosed = true
+	if s.bgCancel != nil {
+		s.bgCancel()
+	}
+	s.bgMu.Unlock()
+	s.bgWG.Wait()
 	if s.diag != nil {
 		s.diag.Close(ctx)
 	}
@@ -729,6 +829,9 @@ func (s *Service) startProbeLoop() {
 		// A healthy-only episode only arms its alert here; its first bounded
 		// sweep waits for the regular tick so startup does not rewrite state.
 		s.guardianStepStartup(ctx)
+		// A due release check also starts at t0; the 24h cache makes later ticks
+		// no-ops and the check itself runs off this loop.
+		s.maybeAutoCheck()
 		ticks := s.probeTicks
 		if ticks == nil {
 			ticker := time.NewTicker(30 * time.Second)
@@ -740,6 +843,7 @@ func (s *Service) startProbeLoop() {
 			case <-s.probeStop:
 				return
 			case <-ticks:
+				s.maybeAutoCheck()
 				// The guardian runs first: a zero-usable pool must get its
 				// bounded recovery attempt before rotation can occupy the loop.
 				// A long rotation batch must not starve a scheduled retry, so
@@ -931,6 +1035,20 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.udpModeOp(ctx, req.Mode)
 	case OpUDPFailover:
 		return s.udpFailoverOp(ctx, req.Failover)
+	case OpUpdateStatus:
+		return s.updateStatusOp(ctx)
+	case OpUpdateCheck:
+		return s.updateCheckOp(ctx)
+	case OpUpdateInstall:
+		return s.updateInstallOp(ctx, req.ID)
+	case OpMACStatus:
+		return s.macStatusOp(ctx)
+	case OpMACApply:
+		return s.macApplyOp(ctx, req.MACMode)
+	case OpMACRevert:
+		return s.macRevertOp(ctx)
+	case OpMACReset:
+		return s.macResetOp(req.Force)
 	default:
 		return nil, &contract.Failure{Kind: contract.Unsupported, Path: contract.PathLocal, Op: "control.handle", Message: "unknown management operation"}
 	}

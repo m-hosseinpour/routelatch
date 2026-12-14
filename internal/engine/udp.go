@@ -57,18 +57,27 @@ type UDPFlowRequest struct {
 	Exit          contract.ExitID
 	Target        contract.DialTarget
 	PolicyVersion contract.PolicyVersion
+	// UDPFailover opts this flow into the short recent-failure avoid list
+	// (D69). It defaults to false: without it a failed flow records nothing
+	// and a new flow ignores any recorded hint, so the default behavior is
+	// unchanged. Nothing here retries or replays a datagram.
+	UDPFailover bool
 }
 
 // UDPFlowError is the engine's classified UDP flow failure. Failure carries the
 // contract classification; Counter names the engine-owned counter this refusal
 // belongs to and is empty for an ambiguous failure, which must never create a
 // capability entry. Capability reports that the exit+port is proven unable to
-// carry UDP (cached or just proven). Error() is the Failure's redacted message,
-// never a destination, domain or SNI.
+// carry UDP (cached or just proven). Avoid reports the weaker, short-lived
+// recent-failure cooldown recorded only under the opt-in udp_failover path: it
+// is not capability proof and never changes the capability display, but a new
+// opted-in flow may try one other exit before sending (D69). Error() is the
+// Failure's redacted message, never a destination, domain or SNI.
 type UDPFlowError struct {
 	Failure    *contract.Failure
 	Counter    contract.UDPCounter
 	Capability bool
+	Avoid      bool
 }
 
 // Error implements error. It never formats the wrapped cause, which routinely
@@ -224,12 +233,23 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 			Message:     "policy version is stale; route the destination again",
 		}
 	}
+	// The external Xray engine carries TCP only in this version. Refusing the
+	// flow here is a typed capability answer: it is never a direct datagram and
+	// it never pretends the flow succeeded. It is checked before the protocol
+	// gaps so the reason names the actual owner of the exit.
+	if spec.external {
+		return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
+			"the external Xray engine does not carry UDP in this version")
+	}
 	if reason := udpStaticGap(spec, target.Port); reason != "" {
 		return nil, e.udpCapabilityBlocked(spec.exit.ID, target, reason)
 	}
 	if e.udpCapabilityCache().incapable(spec.exit.ID, target.Port) {
 		return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
 			"the exit is known to refuse UDP for this port")
+	}
+	if req.UDPFailover && e.udpRecentFailureCache().recent(spec.exit.ID, target.Port) {
+		return nil, e.udpRecentFailure(spec.exit.ID, target)
 	}
 
 	// A hysteria2 exit is carried by the sidecar's loopback mixed inbound. The
@@ -246,14 +266,14 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
 				"the sing-box sidecar has no handoff for this exit")
 		}
-		return e.openSidecarUDPFlow(ctx, spec, target, handoff)
+		return e.openSidecarUDPFlow(ctx, spec, target, handoff, req.UDPFailover)
 	}
 
 	// A SOCKS5 exit is dialed and framed by this package, not the pinned core.
 	// The test seam (udpOpen) still takes precedence so unit tests can supply a
 	// core-shaped session without a real exit.
 	if open == nil && spec.record.Protocol == contract.ProtocolSOCKS5 {
-		return e.openSOCKS5UDPFlow(ctx, spec, target)
+		return e.openSOCKS5UDPFlow(ctx, spec, target, req.UDPFailover)
 	}
 	if open == nil {
 		open = func(ctx context.Context, spec *exitSpec, target contract.Destination) (*udpSession, error) {
@@ -266,12 +286,13 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 	}
 
 	flow := &coreUDPFlow{
-		sess:   sess,
-		engine: e,
-		ctx:    ctx,
-		exit:   spec.exit.ID,
-		target: target,
-		cap:    udpPooledPayloadCap(target),
+		sess:     sess,
+		engine:   e,
+		ctx:      ctx,
+		exit:     spec.exit.ID,
+		target:   target,
+		cap:      udpPooledPayloadCap(target),
+		failover: req.UDPFailover,
 	}
 	flow.stopWatch = context.AfterFunc(ctx, func() { _ = flow.Close() })
 	if !e.track(flow) {
@@ -623,6 +644,175 @@ func (e *Engine) UDPCapability(exit contract.ExitID) contract.UDPCapability {
 	return e.udpCapabilityCache().capability(exit)
 }
 
+// ---- recent-failure cooldown ----
+
+const (
+	// udpRecentFailureTTL bounds how long a new flow avoids one exit+port that
+	// just lost an already-sent flow. It is deliberately much shorter than a
+	// capability entry: an ambiguous timeout is flow-level evidence, not proof
+	// that the exit cannot carry UDP, so the exit becomes usable again soon.
+	udpRecentFailureTTL = 15 * time.Second
+	// udpRecentFailureEntries caps the in-memory cooldown map.
+	udpRecentFailureEntries = 256
+)
+
+type udpRecentFailureKey struct {
+	exit contract.ExitID
+	port uint16
+}
+
+// udpRecentFailureCache is the short, in-memory avoid list for exit+port pairs
+// whose already-sent flow failed under the opt-in udp_failover path. It is
+// intentionally separate from udpCapabilityCache: a timeout or ambiguous failure
+// must not become capability evidence, must not change the capability display,
+// and must not touch TCP health, ranking, cooldown or selection (R-32, D69). No
+// datagram is replayed; only a new opted-in flow's pre-send selection consults
+// it.
+type udpRecentFailureCache struct {
+	mu      sync.Mutex
+	now     func() time.Time // test seam; nil means time.Now
+	entries map[udpRecentFailureKey]time.Time
+}
+
+func newUDPRecentFailureCache() *udpRecentFailureCache {
+	return &udpRecentFailureCache{entries: make(map[udpRecentFailureKey]time.Time)}
+}
+
+func (e *Engine) udpRecentFailureCache() *udpRecentFailureCache {
+	e.udpMu.Lock()
+	defer e.udpMu.Unlock()
+	if e.udpFails == nil {
+		e.udpFails = newUDPRecentFailureCache()
+	}
+	return e.udpFails
+}
+
+// clockLocked reads the test seam; the caller holds c.mu so a test clock can
+// never race a cache operation.
+func (c *udpRecentFailureCache) clockLocked() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// setClock installs the test clock under the same lock every cache operation
+// uses.
+func (c *udpRecentFailureCache) setClock(now func() time.Time) {
+	c.mu.Lock()
+	c.now = now
+	c.mu.Unlock()
+}
+
+// recent reports a live cooldown entry and prunes it on expiry.
+func (c *udpRecentFailureCache) recent(exit contract.ExitID, port uint16) bool {
+	key := udpRecentFailureKey{exit: exit, port: port}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.clockLocked()
+	until, ok := c.entries[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(c.entries, key)
+		return false
+	}
+	return true
+}
+
+// mark records one flow-level failure. Expired entries are pruned first, then
+// the earliest-expiring entry is evicted so the map stays bounded.
+func (c *udpRecentFailureCache) mark(exit contract.ExitID, port uint16) {
+	key := udpRecentFailureKey{exit: exit, port: port}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.clockLocked()
+	for k, until := range c.entries {
+		if !now.Before(until) {
+			delete(c.entries, k)
+		}
+	}
+	if _, ok := c.entries[key]; !ok && len(c.entries) >= udpRecentFailureEntries {
+		var oldestKey udpRecentFailureKey
+		var oldest time.Time
+		first := true
+		for k, until := range c.entries {
+			if first || until.Before(oldest) {
+				oldestKey, oldest, first = k, until, false
+			}
+		}
+		if !first {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = now.Add(udpRecentFailureTTL)
+}
+
+// clear removes a live entry. A reply on the same exit+port is positive
+// evidence that the exit did carry UDP, so the weaker avoid hint must not
+// outlive it.
+func (c *udpRecentFailureCache) clear(exit contract.ExitID, port uint16) {
+	c.mu.Lock()
+	delete(c.entries, udpRecentFailureKey{exit: exit, port: port})
+	c.mu.Unlock()
+}
+
+func (c *udpRecentFailureCache) entryCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}
+
+// noteUDPFlowFailure records a genuinely exit-attributable flow failure for the
+// exit+port so a later opted-in flow can prefer another exit. It is inert unless
+// the flow was opened with UDPFailover, and it never feeds the capability cache.
+// The rule is deliberately narrow: only an ExitUnreachable seen while sending,
+// after a datagram was attempted, proves the exit's transport failed. A receive
+// timeout (production Recv only ends on the frontend's idle-reaper deadline), an
+// EOF, a local or malformed-frame error, a capability or payload refusal, and the
+// ambiguous DestinationUnconfirmed class do not prove that the exit is at fault.
+func (e *Engine) noteUDPFlowFailure(exit contract.ExitID, port uint16, err error, send, enabled bool) {
+	if err == nil || !enabled || !send {
+		return
+	}
+	if errors.Is(err, io.EOF) {
+		return
+	}
+	var flowErr *UDPFlowError
+	if !errors.As(err, &flowErr) || flowErr.Failure == nil {
+		return
+	}
+	if flowErr.Capability || flowErr.Counter != "" {
+		return
+	}
+	failure := flowErr.Failure
+	if failure.Path != contract.PathPool || failure.Kind != contract.ExitUnreachable {
+		return
+	}
+	e.udpRecentFailureCache().mark(exit, port)
+}
+
+// udpRecentFailure refuses a new opted-in flow for one exit+port that just lost
+// a flow. Avoid (not Capability) keeps the displayed capability honest and lets
+// the existing opt-in pre-send failover try one other exit without replaying any
+// datagram. The caller may re-open the same exit with the avoid hint disabled
+// when it is the only candidate; nothing here dials direct.
+func (e *Engine) udpRecentFailure(exit contract.ExitID, target contract.Destination) error {
+	return &UDPFlowError{
+		Failure: &contract.Failure{
+			Kind:        contract.Timeout,
+			Path:        contract.PathPool,
+			Op:          "engine.udp",
+			Exit:        exit,
+			Destination: target,
+			Retryable:   true,
+			Message:     "the exit recently failed a UDP flow for this port; it is briefly cooling down",
+		},
+		Avoid: true,
+	}
+}
+
 // ---- core-backed flow ----
 
 // coreUDPFlow wraps the pinned core's UDP-carrying conn. It owns the session
@@ -635,6 +825,9 @@ type coreUDPFlow struct {
 	exit   contract.ExitID
 	target contract.Destination
 	cap    int
+	// failover records whether this flow opted into the short avoid list, so
+	// its own failures are recorded only on that path.
+	failover bool
 
 	closeOnce sync.Once
 	closed    atomic.Bool
@@ -679,6 +872,7 @@ func (f *coreUDPFlow) Send(datagram []byte, deadline time.Time) error {
 		}
 	}
 	_, err := f.run(func() (int, error) { return f.sess.conn.Write(datagram) }, deadline, false)
+	f.engine.noteUDPFlowFailure(f.exit, f.target.Port, err, true, f.failover)
 	return err
 }
 
@@ -697,7 +891,8 @@ func (f *coreUDPFlow) Recv(buf []byte, deadline time.Time) (int, error) {
 			Message:     "the receive buffer is smaller than the UDP payload limit",
 		}}
 	}
-	return f.run(func() (int, error) { return f.sess.conn.Read(buf) }, deadline, true)
+	n, err := f.run(func() (int, error) { return f.sess.conn.Read(buf) }, deadline, true)
+	return n, err
 }
 
 func (f *coreUDPFlow) Close() error {
@@ -780,6 +975,7 @@ func (f *coreUDPFlow) run(op func() (int, error), deadline time.Time, read bool)
 func (f *coreUDPFlow) noteDown() {
 	if f.gotDown.CompareAndSwap(false, true) {
 		f.engine.udpCapabilityCache().markCapable(f.exit, f.target.Port)
+		f.engine.udpRecentFailureCache().clear(f.exit, f.target.Port)
 	}
 }
 

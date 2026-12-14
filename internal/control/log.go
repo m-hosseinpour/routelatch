@@ -19,6 +19,16 @@ const (
 
 type logLevel int
 
+// User-facing TUN log text says "TUN mode"; "coverage" was internal design
+// prose and is not an operator term. The wording test pins these strings.
+const (
+	logTunUnavailable     = "TUN mode stays off: %s"
+	logTunPeer            = "TUN mode belongs to another live listener; it was left running"
+	logTunHealthy         = "existing TUN mode is healthy"
+	logTunCloseFailed     = "TUN mode could not be closed: %s"
+	logTunSidecarLoopRisk = "TUN mode stays off: the sidecar cannot bind to the physical interface"
+)
+
 const (
 	levelDebug logLevel = iota
 	levelInfo

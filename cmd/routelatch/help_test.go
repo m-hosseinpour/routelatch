@@ -52,6 +52,22 @@ func TestExplicitHelpForEveryCommand(t *testing.T) {
 	}
 }
 
+// TestHelpDoesNotSayCoverage keeps operator-facing help on the product term
+// "TUN"; "coverage" was internal design prose.
+func TestHelpDoesNotSayCoverage(t *testing.T) {
+	for _, entry := range helpEntries {
+		texts := append([]string{entry.summary}, entry.notes...)
+		for _, field := range append(append([]helpField(nil), entry.args...), entry.flags...) {
+			texts = append(texts, field.desc)
+		}
+		for _, text := range texts {
+			if strings.Contains(strings.ToLower(text), "coverage") {
+				t.Errorf("%s help still says coverage: %q", entry.path, text)
+			}
+		}
+	}
+}
+
 // TestHelpFlagsDocumentDefaultsAndRequiredForms keeps the two conventions the
 // pages rely on: every flag names a default and every argument marks itself
 // required (<...>) or optional ([...]).

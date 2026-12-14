@@ -84,14 +84,14 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "tun",
-		summary: "system-wide TUN coverage",
+		summary: "system-wide TUN mode",
 		usage: []string{
 			"routelatch [--json] [--data-dir DIR] tun <command>",
 			"sudo routelatch tun setup [--socks HOST:PORT] [--force]",
 			"sudo routelatch tun uninstall",
 		},
 		global: []string{
-			"tun status|on|off         system-wide TUN coverage (needs 'sudo routelatch tun setup')",
+			"tun status|on|off         system-wide TUN mode (needs 'sudo routelatch tun setup')",
 			"tun setup|uninstall       install/remove the privileged TUN helper (CLI only, sudo)",
 		},
 		notes: []string{
@@ -102,7 +102,7 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "tun status",
-		summary: "show system-wide TUN coverage and its safe reason",
+		summary: "show system-wide TUN mode and its safe reason",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] tun status"},
 		notes: []string{
 			"Takes no arguments or flags. Reports the helper state, interface, DNS/UDP details and the last safe reason.",
@@ -110,7 +110,7 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "tun on",
-		summary: "enable system-wide TUN coverage",
+		summary: "enable system-wide TUN mode",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] tun on"},
 		notes: []string{
 			"Takes no arguments or flags. Only valid while mode is not stopped; the installed helper is required.",
@@ -118,7 +118,7 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "tun off",
-		summary: "disable coverage and clear the saved preference",
+		summary: "disable TUN mode and clear the saved preference",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] tun off"},
 		notes: []string{
 			"Takes no arguments or flags.",
@@ -147,6 +147,69 @@ var helpEntries = []helpEntry{
 		},
 	},
 	{
+		path:    "mac",
+		summary: "per-profile Wi-Fi/Ethernet MAC randomization",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] mac <command>"},
+		global: []string{
+			"mac status|apply|revert   per-profile MAC randomization (requires TUN off)",
+			"mac reset --force         discard the pending MAC journal without changing NetworkManager",
+		},
+		notes: []string{
+			"Only the active Wi-Fi or Ethernet profile behind the default route is changed; global NetworkManager defaults, other profiles and system settings are untouched.",
+			"Apply and revert reconnect the link, so they are refused while TUN is on, starting or stopping. Reset only discards the pending journal and never contacts NetworkManager.",
+			"Randomization hides only the link-layer address from observations after the connection activates; it is not anonymity.",
+		},
+	},
+	{
+		path:    "mac status",
+		summary: "show the active profile's stored and live MAC state",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] mac status"},
+		notes: []string{
+			"Takes no arguments or flags and always reports when the service is running. It prints the selected profile and device, the stored cloned-MAC value, the live and permanent addresses, and whether NetworkManager allows promptless modification.",
+		},
+	},
+	{
+		path:    "mac apply",
+		summary: "apply stable or random clone-MAC mode to the active profile",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] mac apply <stable|random> [--yes]"},
+		args: []helpField{
+			{"<stable|random>", "required: stable keeps one generated address per network; random generates one per activation"},
+		},
+		flags: []helpField{
+			{"--yes", "confirm a destructive change on a non-interactive terminal (default: off)"},
+		},
+		notes: []string{
+			"stable uses stable-ssid on Wi-Fi and stable on Ethernet; random generates a new address on every activation.",
+			"The previous cloned-MAC value is journaled before anything is written. On an interactive terminal the command asks a cancelable yes/no question; with --json or a non-interactive stdin it refuses unless --yes is given.",
+			"It is refused while TUN is on, starting or stopping, because reactivating the link would break TUN. Run 'tun off' first.",
+		},
+	},
+	{
+		path:    "mac revert",
+		summary: "restore the journaled cloned-MAC value",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] mac revert [--yes]"},
+		flags: []helpField{
+			{"--yes", "confirm a destructive change on a non-interactive terminal (default: off)"},
+		},
+		notes: []string{
+			"Restores the exact value recorded before the last apply, including an unset value, and reactivates the profile only when it was active at apply time and NetworkManager still reports it active. With no journal it is a no-op.",
+			"On an interactive terminal it asks a cancelable yes/no question; with --json or a non-interactive stdin it refuses unless --yes is given. It is refused while TUN is on, starting or stopping.",
+		},
+	},
+	{
+		path:    "mac reset",
+		summary: "discard the pending MAC journal (explicit force)",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] mac reset --force [--yes]"},
+		flags: []helpField{
+			{"--force", "required: acknowledge that the recorded previous MAC value is abandoned (default: off)"},
+			{"--yes", "confirm the discard on a non-interactive terminal (default: off)"},
+		},
+		notes: []string{
+			"Deletes the pending journal without contacting NetworkManager, so it also works offline and while TUN is on. The previous cloned-MAC value will no longer be restored automatically.",
+			"--force is required even on an interactive terminal. With --json or a non-interactive stdin it also needs --yes.",
+		},
+	},
+	{
 		path:    "udp",
 		summary: "UDP pilot preference and applied TUN UDP route",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] udp <command>"},
@@ -164,7 +227,7 @@ var helpEntries = []helpEntry{
 		summary: "show udp_mode, the applied TUN UDP route and counters",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] udp status"},
 		notes: []string{
-			"Takes no arguments or flags. Without confirmed TUN coverage the route fields are absent and a state line explains why.",
+			"Takes no arguments or flags. Without confirmed TUN mode the route fields are absent and a state line explains why.",
 		},
 	},
 	{
@@ -505,12 +568,47 @@ var helpEntries = []helpEntry{
 		summary: "change one configuration value",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] config set <key> <value...>"},
 		args: []helpField{
-			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, diagnostics.* or probes.*"},
+			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*"},
 			{"<value...>", "required: the value; remaining words are joined with spaces"},
 		},
 		notes: []string{
-			"http_listen and socks_listen must be literal loopback host:port values (defaults 127.0.0.1:8317 and 127.0.0.1:8318). log_level is debug, info, warning, error or none (default info). udp_mode is off, on-block or on-fallback (default on-block).",
+			"http_listen and socks_listen must be literal loopback host:port values (defaults 127.0.0.1:8317 and 127.0.0.1:8318). log_level is debug, info, warning, error or none (default info). udp_mode is off, on-block or on-fallback (default on-block). udp_failover and engine.external are on or off (both default off).",
+			"engine.external runs Xray-native exits in a separate Xray process (TCP only). Enabling it requires an absolute ROUTELATCH_XRAY_EXEC or <state-dir>/engines/xray/current/xray, TUN off and udp_mode=off; otherwise the command is refused with the unmet requirement. It takes effect at the next engine start.",
+			"updates.check controls automatic release checks (on by default, at most once per 24h) and updates.auto_install controls automatic verified patch installs (off by default; the engine is never restarted). privacy.tls_fragment on splits eligible TLS/REALITY TCP ClientHello writes and takes effect at the next engine start.",
 			"diagnostics keys: enabled, queue_limit, max_concurrent, retention_days. probes keys: targets, timeout_ms, cooldown_base, cooldown_max. Some values persist but keep their startup value until a restart; the response says so.",
+		},
+	},
+	{
+		path:    "update",
+		summary: "check, install or show engine releases",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] update <command>"},
+		global:  []string{"update status|check|install <xray|sing-box>"},
+	},
+	{
+		path:    "update status",
+		summary: "show cached engine versions and update availability",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] update status"},
+		notes: []string{
+			"Takes no arguments or flags and never touches the network. It reports the automatic-check and auto-install preferences, the last check time and one row per engine (current, latest, installed path, error, confirmation and reason).",
+		},
+	},
+	{
+		path:    "update check",
+		summary: "check GitHub for the latest stable engine releases",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] update check"},
+		notes: []string{
+			"Performs one explicit release check and prints the same status object. Checks leave directly, never through TUN or an environment proxy, and share a single-flight guard with the automatic check.",
+		},
+	},
+	{
+		path:    "update install",
+		summary: "install the latest verified stable release for one engine",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] update install <xray|sing-box>"},
+		args: []helpField{
+			{"<xray|sing-box>", "required: the engine to install below <state-dir>/engines"},
+		},
+		notes: []string{
+			"Refuses when the install root is not writable. The release asset is verified by size and SHA-256 before it replaces the current pointer. The running engine is never restarted; the command prints the installed version and path plus a restart-required notice.",
 		},
 	},
 	{

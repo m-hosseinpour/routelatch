@@ -331,3 +331,33 @@ func TestBypassBudgetsCoverSurfaceRefresh(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdateBudgetsCoverCheckAndInstall pins the release budgets: the 5s
+// default canceled real downloads and fragile checks. The client outlives the
+// server bound so a completed commit is not reported as a timeout.
+func TestUpdateBudgetsCoverCheckAndInstall(t *testing.T) {
+	cases := []struct {
+		op          string
+		server      time.Duration
+		client      time.Duration
+		description string
+	}{
+		{OpUpdateCheck, 90 * time.Second, 95 * time.Second, "release check"},
+		{OpUpdateInstall, 15 * time.Minute, 15*time.Minute + 30*time.Second, "verified install"},
+	}
+	for _, tc := range cases {
+		req := Request{Op: tc.op}
+		if got := requestTimeout(req); got != tc.server {
+			t.Errorf("server budget for %s = %v, want %v", tc.description, got, tc.server)
+		}
+		if got := requestClientTimeout(req); got != tc.client {
+			t.Errorf("client budget for %s = %v, want %v", tc.description, got, tc.client)
+		}
+		if requestTimeout(req) == 5*time.Second || requestClientTimeout(req) == 5*time.Second {
+			t.Errorf("%s still uses the 5s default", tc.description)
+		}
+	}
+	if requestClientTimeout(Request{Op: OpUpdateInstall}) <= requestTimeout(Request{Op: OpUpdateInstall}) {
+		t.Fatal("the install client budget does not outlive the server budget")
+	}
+}

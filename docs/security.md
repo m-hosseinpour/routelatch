@@ -1,0 +1,397 @@
+# RouteLatch security and privacy
+
+This document states the trust boundaries, the fail-closed rule, the traffic
+RouteLatch does not cover, and the verified status of the current build. Usage
+and installation are in [usage.md](usage.md); the short overview is in the
+[README](../README.md).
+
+## Fail-closed behavior
+
+The fail-closed rule applies in `targeted` and `all-proxy`: if the pool cannot
+serve an approved destination — empty pool, every exit cooling down, or a failed
+dial — the request fails with an error. Pool failure does not turn into a direct
+connection, and no hidden fallback listener exists.
+
+## Security and privacy
+
+- **Public exits are untrusted.** An exit can observe and modify traffic that
+  passes through it and sees destination names and any plaintext HTTP. Do not
+  send sensitive traffic through an exit you do not trust.
+- **No HTTPS interception.** TLS verification stays on, no root CA is installed
+  and no certificate is bypassed. An absolute-form `https://` request is refused
+  as `unsupported` rather than proxied or decrypted.
+- **Any local process can use the listeners.** They are loopback-only and
+  unauthenticated by design. Another process or user on this machine can send
+  traffic through your pool; this is not an access-control boundary.
+- **Management is separate.** State changes go through a Unix stream socket with
+  mode `0600` in a `0700` directory, protected by a same-uid `SO_PEERCRED`
+  check. That protects against other users, not against root or another process
+  running as you.
+- **DNS is unchanged.** Direct destinations use your system resolver. A hostname
+  sent through the pool is resolved at the exit (only the exit server's own name
+  is resolved locally), so the exit and its resolver see that name.
+- **No access log.** Destinations carried through the app are not written to the
+  log, state, config, backups or a proposal history. What is stored is the
+  approved list, pool records (including credentials), health summaries and
+  configuration, in private `0600` files. Proposals live only in the running
+  process's memory and disappear on restart.
+- **Default egress-proof targets.** A new configuration enables
+  `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` so a pool check can
+  prove real egress and mark an exit `healthy`. A probe completes a TLS
+  handshake with the target name and system roots; it sends no HTTP request and
+  no body, and the name is resolved at the exit, not locally. Each scanned or
+  re-verified exit therefore contacts those two endpoints; the same targets feed
+  the 15-minute rechecks and the fast promotion path. This is a documented, visible default,
+  not a hidden third-party destination: `routelatch config set probes.targets ''`
+  clears both (key and value are separate arguments; other `probes.*` keys take
+  their value the same way), and an explicitly empty list stays empty. A change to
+  a `probes.*` key is stored immediately, but the running prober keeps its startup
+  value until the service or app is restarted.
+- **Diagnostics propose, never apply.** Only eligible direct failures create
+  proposals; the failed request is not replayed and no rule changes without your
+  confirmation. An unapproved HTTPS hostname that accepts TCP but stays silent
+  through the TLS handshake for 10 seconds is submitted for the same independent
+  check without touching the running tunnel; when the probe reproduces the
+  silence, a proposal is created, while certificate, TLS-alert, HTTP-status and
+  EOF outcomes stay non-evidence. Diagnosis and proposals exist only in
+  `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject
+  `diagnose`/`recheck` with `policy_denied`. A destination that exactly matches
+  a pool exit's `server` address (hostname or IP, any port) is rejected with
+  `reason: pool_endpoint`; a stale proposal for that destination cannot be
+  accepted, and a suffix acceptance that would cover an exit server is refused
+  while the exact acceptance stays available. Proposal acceptance therefore
+  never targets pool infrastructure.
+
+RouteLatch cannot make you anonymous, and it cannot protect traffic that never
+reaches its listeners or log data produced by your OS, resolver, firewall or
+other software.
+
+## What update checks reveal
+
+An engine check requests
+`https://api.github.com/repos/XTLS/Xray-core/releases/latest` and
+`https://api.github.com/repos/SagerNet/sing-box/releases/latest` directly, with
+the fixed user agent `RouteLatch-update/1`. GitHub therefore sees your source
+address, the request time, and which of the two engine repositories was queried.
+Automatic checks run at most once per 24 hours. An unchanged check reuses an ETag
+but still contacts GitHub. The request carries no approved destinations, pool
+records, credentials, rules or traffic, and it never passes through the pool or
+TUN. An install also downloads the engine/platform asset from GitHub's
+release-asset host, revealing that asset choice and size to the network and
+GitHub.
+
+Automatic checking is on by default and can be disabled with
+`routelatch config set updates.check off`; an explicit `routelatch update check`
+still makes one request. Automatic installation is off by default
+(`updates.auto_install`). Installs write only below the user data directory. The
+asset must match the SHA-256 digest and size recorded on the
+GitHub release, and the installed binary must report the expected version. There
+is no upstream signature or publisher key, so the trust anchor is the GitHub
+account and the TLS connection to it (TOFU), not an independent signature. A
+successful install proves that the bytes match what GitHub served, not that the
+release is trustworthy.
+
+## External engine trust boundary
+
+`engine.external` moves only the Xray-native outbound hop into a separate `xray`
+process that runs as your user. RouteLatch keeps the HTTP/SOCKS listeners,
+routing policy, approved and bypass lists, mode, exit selection, probes and
+fail-closed behavior; it gives the process one authenticated loopback SOCKS
+inbound per exit and an explicit inbound-to-outbound rule. The external process
+receives the exit configuration, including credentials, and can observe the
+traffic it carries, just as the embedded core can. It runs with your account's
+access and is not sandboxed beyond that; treat the binary you install as trusted
+code. Its version must not be older than the embedded core, but that is an age
+check, not a signature or publisher check. A local SOCKS handoff proves only that
+the process accepted the connection, not that the exit or destination worked.
+
+Any start, sync or handoff failure excludes the affected exits as
+`external_unavailable` and does not fall back to the embedded core or to direct.
+UDP is refused in this mode, and TUN or a non-`off` `udp_mode` cannot be enabled
+while it is configured. The executable path comes from `ROUTELATCH_XRAY_EXEC`
+(absolute) or the user data directory; `PATH` is never searched.
+
+## MAC randomization is layer-2 only
+
+MAC randomization changes `cloned-mac-address` on the one active Wi-Fi/Ethernet
+NetworkManager profile that carries the default route. It does not change the IP
+address, DNS, hostname, DHCP options, 802.1X identity or association
+credentials, and it protects nothing above layer 2. It is not anonymity: the new
+address can still be linked to the same network use, and MAC-based access control
+or a captive portal may reject or re-authenticate the connection. The exact
+previous value is saved in a private `0700` journal under the data directory.
+Apply and revert need NetworkManager `settings.modify` permission and never
+prompt for or escalate privileges, and apply is refused while TUN is on. A brief
+reconnect is expected. Global defaults, scan randomization and unrelated profiles
+are untouched. TUN is layer 3 and carries no Ethernet header, so this feature
+does not hide a MAC from anything observing the physical link, and it is not a
+substitute for TUN or traffic encryption.
+
+## What it does not cover
+
+- **No device-wide capture by default.** Only traffic sent to RouteLatch's
+  listeners is affected unless you opt in to TUN coverage. A program reaches
+  those listeners only if it uses the system proxy setting, was started by
+  `routelatch exec`, or started after the managed proxy environment was applied;
+  a program that ignores `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` is not routed,
+  and neither is one that was already running before the environment was
+  written. The opt-in TUN helper (D29/R16) is available since v1.2.0 via
+  `sudo routelatch tun setup`; v1.1.0 and earlier assets do not contain it.
+- **UDP pilot is on by default (`on-block`) and accepted with limits.** `udp_mode`
+  has three values and defaults to `on-block`: `on-block` serves non-DNS UDP through the
+  engine and blocks or drops it when the pool, exit, pin or payload limit cannot
+  carry it; `on-fallback` serves it the same way but falls back to direct with a
+  fixed warning; `off` refuses SOCKS5 `UDP ASSOCIATE` with `0x07` and sends TUN
+  UDP direct. In `on-block`/`on-fallback`, approved destinations follow the same
+  policy as TCP, while local/LAN and DNS port 53 stay direct; `BIND` is always
+  refused. This path uses the SOCKS5 listener plus the optional TUN route, with
+  VLESS (plain/XUDP, and Vision with the `xtls-rprx-vision-udp443` flow), Trojan,
+  Shadowsocks (AEAD/SS2022 methods only, no plugins) and VMess (`alterId = 0`,
+  allowed ciphers only) through the pinned core, SOCKS5 exit nodes through our
+  own UDP ASSOCIATE adapter, and hysteria2 through the local sing-box sidecar's
+  `mixed` inbound. UDP-aware applications can point
+  at the SOCKS5 listener directly (or use `routelatch env socks on` to make
+  `ALL_PROXY` do it); browsers do not use SOCKS5 for QUIC, so **browser QUIC is
+  only covered by TUN**. VLESS and Trojan carry UDP over
+  `raw`, `tls`, `ws` and `grpc` on IPv4 and IPv6 in the loopback matrix. Caps are
+  1472 bytes on IPv4 / 1452 on IPv6 for the pool path, 64 queued datagrams per
+  flow, 1024 TUN flows, 2048 global and 256 per-association engine flows, 512
+  associations per peer, and a 120-second idle timeout; capped or oversized drops
+  are counted (ordinary direct LAN/DNS paths are not capped). Honest limits: a
+  real pool exit may block or rate-limit UDP; the 2026-11-30 10-exit sample
+  carried no UDP (0/10), while the first 2026-12-06 R43-1 sample is invalid as
+  provider evidence because its v1.21.2 build dropped pooled replies (fixed in
+  `v1.23.0`). The second 2026-12-06 sample (R43-1b, `v1.23.0`) carried STUN, NTP
+  and a QUIC H3 handshake through one Shadowsocks AEAD exit and NTP through one
+  VMess exit over the SOCKS5 UDP path; those are the only real-exit UDP claims,
+  and the TUN path, Trojan, VLESS, SS2022,
+  SOCKS5 exits, IPv6 and a deployed hysteria2/QUIC provider remain unproven.
+  A privileged UDP/443 bind is loopback runtime-proven in R43-5; a real exit is
+  unproven. XHTTP is loopback-proven for
+  flow-empty VLESS/Trojan over H2 TLS/REALITY/H3 (R43-3), a Vision flow over
+  XHTTP stays a UDP capability gap, and real-exit XHTTP is unproven. H3 requires
+  ALPN exactly `["h3"]` — a core/config rule, not product validation — so a
+  multi-entry ALPN negotiates H2 and is not H3-proven; H3 uses Go TLS
+  so `fp`/uTLS does not apply there; ECH/ESNI and unknown QUIC
+  versions are matched by IP/CIDR only; per-app/per-UID routing is out of scope;
+  a TUN service restart opens a short fail-open window; and there is no MITM, root
+  CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published
+  v1.8.0 assets include the pilot, its CLI/tray/menu controls and the private-PSL
+  suffix rules.
+- **No system DNS change** and no fake DNS. Plain DNS (port 53) remains outside
+  the tunnel, so resolver queries are still visible to your resolver and network.
+- **TLS fragmentation is not concealment.** It changes only the first TCP writes
+  on eligible TLS/REALITY exits. It hides no SNI, adds no padding, does not cover
+  QUIC/UDP, and can cost latency or be blocked; it is not a fingerprinting
+  guarantee and makes no claim about remote fingerprinting.
+- **No LAN listener and no authentication.** Sharing the proxy across a network
+  is not supported.
+- **No Windows, macOS, Android, 32-bit Linux or GUI** in v1; Linux is the only
+  supported platform. TUN is the only system-wide capture path;
+  TPROXY/nftables/cgroup capture, per-app/per-UID routing, ICMP proxying and
+  non-TCP/UDP protocols are not supported, so "maximum coverage" means proven coverage on
+  the supported Linux paths, not a claim for another platform or capture method.
+  No apt/dnf
+  repository or package signing; the published `.deb` and RPM files are
+  unsigned.
+- **No automatic system-wide "covers everything" mode.** `all-proxy` keeps the
+  documented loopback/private exception; the opt-in TUN coverage layer
+  (D29/R16, v1.2.0+) sits on top of the existing modes rather than adding a
+  fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is proxied in
+  `on-block`/`on-fallback` (direct in `on-fallback` when the engine is down) and
+  direct in `off`; the loopback matrix proves VLESS/Trojan over `raw`, `tls`,
+  `ws`, `grpc` and XHTTP (H2 TLS/REALITY/H3, R43-3), plus SOCKS5 and hysteria2
+  sidecar UDP, but real public exits remain outside that evidence (R16-J-5
+  carried 0/10). The pilot is
+  accepted with these limits and published since v1.5.0, on by default with
+  `udp_mode=off` as the rollback; v1.6.0 adds the CLI/tray/menu controls,
+  v1.7.0 adds suffix rules for private PSL namespaces, and v1.8.0 adds the pool
+  availability guard and durable alerts.
+  DNS-through-pool remains separate design work (D30/R16-I-1) with its own
+  independent switch and will not silently change the routing mode.
+
+## Verified status
+
+The current acceptance suite
+([`internal/acceptance/`](../internal/acceptance/README.md)) drives the shipped
+binary as a real process against loopback-only fixture exits and peers. The
+2026-11-30 run after R16-J-6 was green: `go test -count=1 ./...` (the acceptance
+package took 118.459 s), `gofmt -l internal cmd`, `go build ./...`,
+`go vet ./...`, and
+`go test -count=1 -race ./internal/engine ./internal/frontend ./internal/control
+./internal/tun`, plus the real-sidecar test when `dist/singbox` is present (it
+skips cleanly
+otherwise). NOTE means a gated or impossible check, not a pass; the
+gated tests stay skipped unless a real desktop or authorized user-manager check
+is enabled.
+
+Packaging for v1.4.0 was built and published by the `Release` workflow run
+`46147968895` from the annotated tag `v1.4.0` (object
+`bc2a31965668f79c1a14e90a4813b24a875cec65`) on commit `14e8040`, whose pre-tag
+CI run `46147534900` succeeded. The public release `v1.4.0` (`id 461570166`,
+neither a draft nor a prerelease, published 2026-11-28T13:13:49Z) has
+17 assets: four tarballs, four unsigned `.deb` files, four spec files, four
+binary RPMs and `SHA256SUMS`. The tag-push CI run `46147969068` later failed in
+a test-only process-wide fd-count check; the shipped artifacts, their checksums
+and this release are unchanged, and the test-only fix `2b838da` is not part of
+the released binaries. `scripts/check-package.sh` and
+`scripts/check-artifact.sh` passed in the release pipeline at the revision,
+including the check that the package contains **no systemd unit, autostart
+entry or maintainer script**.
+Only `amd64` was executed; `arm64`/`riscv64`/`ppc64le` were cross-built and are
+runtime-untested.
+
+The optional TUN helper was tested from the built binary only in a disposable
+privileged Docker/systemd container with an isolated network namespace:
+`tun setup` produced the root-owned units/config/tmpfiles entry and binary, the
+socket was `0600` owned by the engine uid, a second setup was a no-op, a
+container restart recreated `/run/routelatch-tun` from tmpfiles, `tun on` built
+the dual-stack link and routes, `tun off` removed them, stopping the socket and
+service without the engine removed coverage, an injected `systemctl enable`
+failure rolled back the new files and disabled the socket, and `tun uninstall`
+removed only the helper files. No host service, route, DNS, firewall or desktop
+setting was changed. The R16-H acceptance at `7ff128c` passed 158/158 TUN
+scenario checks and repeated `scripts/check-package.sh`/`check-artifact.sh`
+(no unit, tmpfiles, helper, autostart or maintainer script in the package);
+A17 is accepted with limits. A real KDE Plasma/X11 run verified the
+helper-missing/off/error tray surface, while the active/starting/conflict/
+incompatible/unknown states were rendered by an unchanged tray against a
+fake status peer. Panel contrast was measured on that real Plasma 6.6.7/X11
+BreezeDark panel (`#202326`): **PASS**, with a minimum core contrast of 4.21:1
+across the helper-missing/off, error/desired-on and fake
+off/error/active/starting/conflict states. A synthetic light-panel composite
+(not a real light-theme run) is a caveat: the white mark is 1.14:1 on `#eff0f1`
+and 1.03:1 on `#fcfcfc`, below 3:1, though the blue body and enclosed mark keep
+the silhouette identifiable. No light-theme rendering, translucency, hover or
+theme recolouring was tested, and no product change was made. TUN-active
+enable/disable from the real tray, the active icon (green `46,160,67`),
+`state=on/desired=true`, the `rl-tun0` dual-stack link with its half routes,
+route/DNS restore and helper uninstall were verified on one Plasma/X11 host
+(product run at `6f51554`, evidence commit `39c6c4f`); the menu actions were
+D-Bus events, not physical pointer or panel clicks, no panel screenshot was
+taken, and no public traffic was sent. Wayland/GNOME, Login/autostart
+auto-enable and `arm64` runtime remain unverified, and this is not end-to-end
+public coverage.
+
+The R16-J-3 TUN UDP path was exercised in a disposable privileged container
+(Ubuntu 26.04, Docker 29.10.1, kernel 7.0.0-44) with the real pinned TUN core,
+engine and a loopback VLESS fixture exit; no host or public traffic was used.
+Approved UDP and approved QUIC SNI reached the pool exit in about 2 ms. An
+engine `SIGKILL` dropped UDP in `on-block` (blackhole route after 643.7 ms,
+three blocked datagrams counted) and switched to direct in `on-fallback`
+(976.0 ms); recovery restored proxied. First non-QUIC datagrams took a 0.722 ms
+median and DNS/53 0.569 ms, and DNS stayed direct with the engine dead.
+Details and limits are in `spike/tun/R16-J-3-UDP-TUN.md`; this is a local
+fixture, not proof of destination delivery or a real-pool result (R-32/J-5).
+
+The R16-J-6 A18 run executed all 20 acceptance rows: the loopback and
+container-gated matrix, all-proxy routing, oversize payloads in both families,
+TUN disable/enable with an active flow, D21 canary coverage, association and
+flow caps, and a bounded many-source flood that released afterward. It found no
+product defect and changed no product code. The real-pool sample remains
+negative (10 exits, 30 synthetic datagrams, 0 carried), so A18 is accepted with
+that documented limit, not as real-exit UDP coverage; details are in
+`spike/tun/R16-J-6-A18-ACCEPTANCE.md` and
+`spike/tun/evidence/r16j6-2026-11-30/`.
+
+`v1.2.1` closes the R-28 status-visibility gap found after v1.2.0. For 60
+seconds after an approved egress dial fails with kind `exit_unreachable`,
+top-level `routelatch status` shows the fixed warning
+`recent approved egress dial failed; traffic remains fail-closed with no direct fallback`;
+the next successful approved pool dial clears it. Health, ranking, cooldown,
+routing and persisted state do not change. `tun status` and the tray TUN menu
+stay TUN-only and do not show this warning. `handshake_rejected` and
+`timeout` are excluded because a destination failure or stall can produce them,
+so a genuine exit-dial timeout is indistinguishable from a destination stall and
+is unrecorded. The warning is process-local (it does not survive a restart).
+The off-link runtime check covered one break shape (`default → dummy0`) on
+`amd64` headless, so no tray icon was observed.
+
+Beyond the default suite, the Linux build was historically exercised on real
+system components and gated loopback checks: the old packaged unit under a real
+`systemd --user` manager (start/stop/restart, port collision, SIGKILL restart),
+corrupt state under an isolated temporary unit, real KDE Plasma desktop-proxy
+set/restore/conflict/crash recovery, a limited public-exit case across four
+exits, WS/gRPC/XHTTP transports over TLS, a gated 30s single-tunnel WS/TLS
+reuse check, a gated hysteria2 traffic check plus a separate
+`RL_ACCEPT_HYSTERIA2_OBFS_TEST` cell (salamander and gecko), a rerun of both
+hysteria2 cells against the `bin/sing-box` sidecar from the published v0.1.2
+linux-amd64 tarball (byte-identical to the pinned official archive), an
+`x86_64` RPM payload install-and-execute check, and automatic start-up after a
+real reboot with state and desktop-proxy settings intact. The old unit
+lifecycle/corrupt-state cells were retired with the packaged unit; the opt-in
+`service install` path is covered by fake-manager unit tests, and a real
+install/uninstall/rollback and linger remain unverified on this host. The
+desktop-proxy test changes a real desktop setting and is opt-in.
+
+Three different kinds of gap are kept separate:
+
+- **Outside v1 by design, not untested:** ECH, mKCP, HTTPUpgrade and
+  general mux are unsupported by the product; the UDP pilot only allows XUDP on
+  its own UDP path. REALITY is supported for VLESS/Trojan outbounds over raw,
+  gRPC and XHTTP (decision 2026-12-02), and Shadowsocks/VMess outbounds are
+  supported through the pinned core (decision 2026-12-02), not gaps. Their
+  deliberate limits: SS accepts only the pinned core's AEAD/SS2022 methods and
+  rejects every plugin; VMess accepts only `alterId = 0` and the `auto`,
+  `aes-128-gcm` or `chacha20-poly1305` ciphers, rejecting `security: none` and
+  unknown ciphers instead of changing them silently. Their UDP path is enabled
+  by the narrow 2026-12-06 D58 amendment (R43-2): Shadowsocks uses a separate
+  per-packet UDP socket and VMess a UDP command on its stream (mux.cool/XUDP
+  for non-53/443, plain UDP for 53/443; no public mux or `xudpConcurrency`).
+  TCP import limits are unchanged; an SS/VMess server with UDP disabled normally
+  yields an ambiguous timeout, so `on-block` drops it as `blocked_pool` without
+  a capability-cache entry and `on-fallback` sends it direct with the fixed
+  warning. Windows and GUI are
+  later milestones that need a new decision; UDP is a post-v1 pilot
+  (D42/D44/R16-J), implemented at the SOCKS/engine, TUN and transport/exit
+  levels and accepted with limits in this source revision (A18/R16-J-6). TUN
+  coverage was moved from "undefined later milestone" to the
+  post-v1 R16 plan (D29) in 2026-11-26; its service, engine connection, CLI,
+  tray surface and privileged setup are implemented in this source revision and
+  shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
+  and remains in the published releases (v1.5.1 id `463090665`, v1.6.0 id
+  `463342326`, v1.7.0 id `463567620`, v1.8.0 id `463882232`).
+  R16-H accepted A17 with the environmental limits listed above; DNS-through-
+  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks real
+  public-exit evidence (J-5: 0/10) and a deployed hysteria2/QUIC run; the
+  isolated loopback hysteria2/QUIC and privileged UDP/443 run is R43-5.
+  Real-exit XHTTP, ECH-only identity and per-app routing remain limits (XHTTP
+  loopback is proven in R43-3). The
+  UDP pilot and its control surface are both in the published v1.8.0 artifacts.
+- **Implemented but not yet exercised:** long hysteria2 sessions.
+- **Deferred by user decision (2026-11-21), or not yet proven by us:**
+  arm64/riscv64/ppc64le runtime execution (deferred; only amd64 is exercised, the
+  others are cross-build only, so near-term product evolution stays on amd64), a
+  real GNOME session (deferred, low priority; the desktop test ran on KDE), a
+  real install plus running service under an RPM (the payload ran in a disposable
+  container without systemd), and real public-exit scale (A04/A06 at scale plus
+  the other items in the remaining evidence group), which is authorized as the
+  next batch on an isolated instance but not executed yet. A01 clean-machine
+  install was accepted on 2026-11-21 from user attestation: they removed the local
+  build and installed the released v0.1.2 `.deb`, which worked. We did not run a
+  clean-environment test ourselves.
+
+### Evidence for engine updates, external mode, TLS and MAC
+
+The engine-update, external-engine, TLS-fragment and MAC features in this source
+revision are documented and source-checked; they are not part of the live evidence
+above.
+
+- **Config/source-verified:** the defaults `updates.check=on`,
+  `updates.auto_install=off`, `engine.external=off` and
+  `privacy.tls_fragment=off`; `config set` validation and refusal messages;
+  external mode's TUN, `udp_mode`, absolute-path and version gates; the generated
+  config adding the ClientHello split only to eligible TCP outbounds; rejection of
+  `unsafe`/`hellogolang` fingerprints; MAC profile selection, journal, revert and
+  failure rollback.
+- **Fixture/unit-test coverage, not a live flow:** the tree has fixture release
+  servers for asset selection, digest/size rejection and the atomic switch; an
+  injected fake runtime for external-engine lifecycle; a fake `nmcli` for MAC; and
+  generated-config tests for fragment eligibility.
+- **Not runtime-tested:** no live external Xray process, no live MAC apply against
+  a real NetworkManager profile, no live public GitHub install was recorded, and
+  the effect of ClientHello fragmentation was not measured on a real path. The
+  update check and install paths are therefore described from source, not
+  demonstrated end to end against a public release in this revision.
+
+The project is a working Linux v1, not a finished multi-platform product.

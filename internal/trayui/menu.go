@@ -90,6 +90,9 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 		root = append(root, disabledItem("pool.alert", poolAlertRowLabel(
 			c.snap.Status.Pool.Alert.Reason, c.snap.Status.Pool.Alert.Retrying)))
 	}
+	if label := c.updateAvailableLabelLocked(); label != "" {
+		root = append(root, disabledItem("update.available", label))
+	}
 
 	for i, j := range c.jobs {
 		label := "Job: " + j.Name + " running"
@@ -114,6 +117,8 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	root = append(root, c.envProxyMenuLocked())
 	root = append(root, c.diagnosticsMenuLocked(engine))
 	root = append(root, c.dataMenuLocked())
+	root = append(root, c.updatesMenuLocked())
+	root = append(root, c.privacyMenuLocked())
 	root = append(root, c.settingsMenuLocked())
 	root = append(root, c.advancedMenuLocked())
 
@@ -282,13 +287,13 @@ func (c *Controller) coverageMenuLocked() Node {
 	warnTitle := "Warnings"
 	switch {
 	case !t.Known:
-		warnChildren = append(warnChildren, disabledItem("coverage.warnings.unknown", "Coverage status unknown"))
+		warnChildren = append(warnChildren, disabledItem("coverage.warnings.unknown", "TUN status unknown"))
 	case !t.WarningsKnown:
 		warnTitle = "Warnings (refreshing)"
-		warnChildren = append(warnChildren, disabledItem("coverage.warnings.refreshing", "Coverage warnings refreshing…"))
+		warnChildren = append(warnChildren, disabledItem("coverage.warnings.refreshing", "TUN warnings refreshing…"))
 	case len(t.Warnings) == 0:
 		warnTitle = "Warnings (0)"
-		warnChildren = append(warnChildren, disabledItem("coverage.warnings.empty", "No coverage warnings"))
+		warnChildren = append(warnChildren, disabledItem("coverage.warnings.empty", "No TUN warnings"))
 	default:
 		warnTitle = fmt.Sprintf("Warnings (%d)", len(t.Warnings))
 		for i, w := range t.Warnings {
@@ -306,25 +311,25 @@ func (c *Controller) coverageMenuLocked() Node {
 	if on {
 		action = ActionTunDisable
 	}
-	toggle := c.actionItem("coverage.toggle", "System-wide coverage (TUN)", action, Target{})
+	toggle := c.actionItem("coverage.toggle", "TUN mode (system-wide)", action, Target{})
 	toggle.Check = CheckCheckbox
 	toggle.Checked = on
 	children = append(children, toggle)
 	if reason := c.tunActionBlockedReasonLocked(action); reason != "" {
 		children = append(children, disabledItem("coverage.reason", "Unavailable: "+reason))
 	}
-	return submenu("coverage", "Coverage", children...)
+	return submenu("coverage", "TUN", children...)
 }
 
 func tunSummaryLabel(t TunView) string {
 	if !t.Known {
-		return "Coverage: unknown · status not reported"
+		return "TUN: unknown · status not reported"
 	}
 	desired := "off"
 	if t.Desired {
 		desired = "on"
 	}
-	label := fmt.Sprintf("Coverage: %s · desired %s", tunStateWord(t.State), desired)
+	label := fmt.Sprintf("TUN: %s · desired %s", tunStateWord(t.State), desired)
 	switch {
 	case t.Desired && t.State != contract.TunOn && t.State != contract.TunStarting && t.State != contract.TunStopping:
 		label += " · not active"
@@ -364,13 +369,13 @@ func tunErrorLabel(reason contract.TunReason) string {
 	case contract.TunReasonPlatformUnsupported:
 		return "Error: platform or kernel unsupported"
 	case contract.TunReasonConflict:
-		return "Error: coverage conflict"
+		return "Error: TUN conflict"
 	case contract.TunReasonServiceUnavailable:
 		return "Error: TUN service unavailable"
 	case contract.TunReasonSidecarLoopRisk:
 		return "Error: sidecar cannot bind outside TUN"
 	default:
-		return "Error: coverage error"
+		return "Error: TUN failure"
 	}
 }
 
@@ -383,7 +388,7 @@ func tunWarningLabel(w contract.TunWarning) string {
 	case contract.TunWarningHelperMissing:
 		return "Helper: missing or not usable"
 	case contract.TunWarningServiceUnavailable:
-		return "Service: coverage is not running"
+		return "Service: TUN is not running"
 	case contract.TunWarningDomainUnavailable:
 		return "Domain: unavailable for some traffic; IP/CIDR rules apply"
 	case contract.TunWarningDesktopProxyOverlap:
@@ -391,9 +396,9 @@ func tunWarningLabel(w contract.TunWarning) string {
 	case contract.TunWarningAllDirect:
 		return "All direct: pool is unused; non-DNS UDP stays blocked"
 	case contract.TunWarningConflict:
-		return "Conflict: coverage could not be applied or verified"
+		return "Conflict: TUN could not be applied or verified"
 	default:
-		return "Warning: coverage warning"
+		return "Warning: TUN warning"
 	}
 }
 
@@ -506,10 +511,10 @@ func (c *Controller) proposalsMenuLocked(engine EngineState) Node {
 func (c *Controller) proposalNode(p Proposal) Node {
 	key := "proposals.pending." + stableKeyPart(string(p.ID))
 	target := Target{ProposalID: p.ID}
-	children := []Node{
-		c.actionItem(key+".accept", "Accept", ActionProposalAccept, target),
-	}
-	if p.SuffixOK {
+	accept := c.actionItem(key+".accept", "Accept", ActionProposalAccept, target)
+	accept.Enabled = accept.Enabled && proposalAcceptAllowed(p.Kind, p.DestinationRedacted)
+	children := []Node{accept}
+	if p.SuffixOK && !p.DestinationRedacted {
 		label := "Accept as domain suffix"
 		if p.Suffix != "" {
 			label += " (" + p.Suffix + ")"
@@ -519,6 +524,13 @@ func (c *Controller) proposalNode(p Proposal) Node {
 	children = append(children, c.actionItem(key+".reject", "Reject", ActionProposalReject, target))
 	children = append(children, c.actionItem(key+".recheck", "Recheck", ActionProposalRecheck, target))
 	return submenu(key, proposalLabel(p), children...)
+}
+
+// proposalAcceptAllowed keeps a redacted destination un-acceptable for a route
+// proposal while still allowing an unroute suggestion, whose acceptance only
+// removes an approved rule (D65).
+func proposalAcceptAllowed(kind contract.ProposalKind, redacted bool) bool {
+	return !redacted || kind == contract.ProposalUnroute
 }
 
 func proposalLabel(p Proposal) string {
@@ -729,7 +741,15 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 		c.actionItem("pool.test.first20", fmt.Sprintf("Test first %d usable", contract.PoolTestQuickExits), ActionPoolTestFirst20, Target{}),
 	)
 	children = append(children, c.actionItem("pool.import.terminal", "Add/import… (Terminal menu)", ActionTerminalMenu, Target{}))
-	return submenu("pool", "Pool", children...)
+	// The root row carries the 2-second status healthy count so pool health is
+	// visible without opening the submenu. Before a successful status read the
+	// count is unknown, so the plain label is used instead of a fake zero; the
+	// 15-second list snapshot is not this source.
+	label := "Pool"
+	if c.snap.Status.Known {
+		label = fmt.Sprintf("Pool · %d healthy", c.snap.Status.Pool.Healthy)
+	}
+	return submenu("pool", label, children...)
 }
 
 func (c *Controller) poolGroupMenu(section Section, label string, count int) Node {
@@ -1036,6 +1056,34 @@ func (c *Controller) settingsMenuLocked() Node {
 		children = append(children, disabledItem("settings.autostart.reason", "Start at login unavailable: "+reason))
 	}
 
+	children = append(children,
+		c.settingsToggle("settings.updates.check", "Check for updates", "updates.check", c.snap.Config.UpdatesCheck),
+		c.settingsToggle("settings.updates.auto_install", "Install updates automatically", "updates.auto_install", c.snap.Config.UpdatesAutoInstall),
+		c.settingsToggle("settings.privacy.tls_fragment", "TLS fragmentation (stealth)", "privacy.tls_fragment", c.snap.Config.TLSFragment),
+		c.settingsToggle("settings.udp.failover", "UDP failover", "udp_failover", c.snap.Config.UDPFailover),
+	)
+	external := c.settingsToggle("settings.engine.external", "External Xray engine", "engine.external", c.snap.Config.EngineExternal)
+	children = append(children, external)
+	if e := c.snap.Status.Engine; e.Known {
+		children = append(children, disabledItem("settings.engine.info", engineInfoLabel(e)))
+		if e.Reason != "" {
+			children = append(children, disabledItem("settings.engine.info.reason", "Engine reason: "+e.Reason))
+		}
+	}
+	if !c.snap.Config.Known {
+		children = append(children, disabledItem("settings.config.unavailable", "Settings unavailable: configuration was not read"))
+	} else if !c.snap.Config.EngineExternal {
+		if reason := c.engineExternalGateReasonLocked(); reason != "" {
+			children = append(children, disabledItem("settings.engine.external.reason", "External Xray engine unavailable: "+reason))
+		}
+	}
+	if c.restartPending {
+		children = append(children,
+			disabledItem("settings.restart.notice", "Applies at the next engine start"),
+			c.actionItem("settings.restart.apply", "Restart engine to apply", ActionRestartEngine, Target{}),
+		)
+	}
+
 	configLabel := "Configuration unavailable"
 	if c.snap.Config.Known {
 		configLabel = fmt.Sprintf("HTTP %s · SOCKS %s · log %s", c.snap.Config.HTTPListen, c.snap.Config.SOCKSListen, c.snap.Config.LogLevel)
@@ -1051,6 +1099,164 @@ func (c *Controller) settingsMenuLocked() Node {
 	return submenu("settings", "Settings", children...)
 }
 
+// engineInfoLabel is the tooltip-safe Settings row for the engine this process
+// actually runs. It makes a failed external gate visible without inventing a
+// confirmation: mode, availability, failure kind and version only.
+func engineInfoLabel(e EngineView) string {
+	label := "Engine: " + firstNonEmpty(e.Mode, "unknown")
+	if e.Available {
+		label += " · available"
+	} else {
+		label += " · unavailable"
+		if e.Failure != "" {
+			label += " (" + e.Failure + ")"
+		}
+	}
+	if e.Version != "" {
+		label += " · " + e.Version
+	}
+	return label
+}
+
+// settingsToggle is one independent Settings checkbox. The target carries the
+// exact config pair, so a click never parses its label. An unchecked external
+// engine row still shows its gate reason as a separate fixed row.
+func (c *Controller) settingsToggle(key, label, configKey string, checked bool) Node {
+	value := "on"
+	if checked {
+		value = "off"
+	}
+	n := c.actionItem(key, label, ActionConfigSet, Target{ConfigKey: configKey, ConfigValue: value})
+	n.Check = CheckCheckbox
+	n.Checked = checked
+	return n
+}
+
+// updateAvailableLabelLocked is the short root indication. It appears only
+// when a completed check found one or more offered updates; an in-flight check
+// or an error never claims an update exists.
+func (c *Controller) updateAvailableLabelLocked() string {
+	u := c.snap.Status.Update
+	if !c.snap.Status.Known || !u.Known || u.Checking {
+		return ""
+	}
+	var names []string
+	for _, row := range u.Engines {
+		if row.UpdateAvailable && row.Error == "" {
+			names = append(names, row.Engine)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return SanitizeLabel("Update available · " + strings.Join(names, ", "))
+}
+
+func (c *Controller) updatesMenuLocked() Node {
+	u := c.snap.Status.Update
+	children := make([]Node, 0, len(u.Engines)+6)
+	if !c.snap.Status.Known || !u.Known {
+		children = append(children, disabledItem("updates.status", "Update status unavailable"))
+	} else {
+		for _, row := range u.Engines {
+			children = append(children, disabledItem("updates.engine."+stableKeyPart(row.Engine), updateEngineLabel(row, u.Checking)))
+		}
+	}
+	children = append(children, c.actionItem("updates.check", "Check for updates now", ActionUpdateCheck, Target{}))
+	if c.snap.Status.Known && u.Known {
+		for _, row := range u.Engines {
+			if !row.UpdateAvailable || row.Error != "" || u.Checking {
+				continue
+			}
+			label := "Install " + row.Engine + " update"
+			if row.Engine != updateEngineXray && row.Engine != updateEngineSingBox {
+				label = "Install engine update"
+			}
+			children = append(children, c.actionItem(
+				"updates.install."+stableKeyPart(row.Engine), label, ActionUpdateInstall,
+				Target{UpdateEngine: row.Engine}))
+		}
+	}
+	children = append(children, c.actionItem("updates.restart", "Restart engine to apply", ActionRestartEngine, Target{}))
+	return submenu("updates", "Updates", children...)
+}
+
+func updateEngineLabel(row UpdateEngine, checking bool) string {
+	name := row.Engine
+	if name == "" {
+		name = "engine"
+	}
+	var label string
+	switch {
+	case row.Error != "":
+		reason := redactUpdateReason(row.Error)
+		if reason == "" {
+			reason = "check failed"
+		}
+		return SanitizeLabel(name + " · error: " + reason)
+	case checking:
+		return SanitizeLabel(name + " · checking…")
+	case !row.Installed && row.Current == "":
+		return SanitizeLabel(name + " · optional, not installed")
+	case row.UpdateAvailable && row.Latest != "" && row.Current != "":
+		label = name + " · " + row.Current + " → " + row.Latest
+	case row.Current != "" && row.Latest != "" && row.Current != row.Latest:
+		// A row that is not flagged as an update must still not claim "up to
+		// date" when the running version differs from the known latest.
+		label = name + " · " + row.Current + " → " + row.Latest
+	case row.Current != "" && row.Latest != "":
+		label = name + " · up to date"
+	case row.Current != "":
+		label = name + " · " + row.Current
+	case row.Latest != "":
+		label = name + " · " + row.Latest + " available"
+	default:
+		label = name + " · status unknown"
+	}
+	if row.InstalledVersion != "" && row.InstalledVersion != row.Current {
+		// The managed install is separate from the binary the engine runs, for
+		// example while ROUTELATCH_XRAY_EXEC overrides it.
+		label += " · installed " + row.InstalledVersion + " (not running)"
+	}
+	return SanitizeLabel(label)
+}
+
+func (c *Controller) privacyMenuLocked() Node {
+	tunReason := c.macActionBlockedReasonLocked()
+	children := []Node{
+		c.actionItem("privacy.mac.status", "Show MAC status", ActionMACStatus, Target{}),
+		c.actionItem("privacy.mac.stable", "Randomize MAC (stable per network)", ActionMACApply, Target{MACMode: macModeStable}),
+		c.actionItem("privacy.mac.random", "Randomize MAC (random each connect)", ActionMACApply, Target{MACMode: macModeRandom}),
+		c.actionItem("privacy.mac.revert", "Restore previous MAC", ActionMACRevert, Target{}),
+		c.actionItem("privacy.mac.reset", "Forget MAC change record", ActionMACReset, Target{}),
+	}
+	if m := c.snap.MAC; m.Known {
+		children = append(children, disabledItem("privacy.mac.preview", macPreviewLabel(m)))
+	}
+	if tunReason != "" {
+		children = append(children, disabledItem("privacy.mac.reason", "MAC change unavailable: "+tunReason))
+	}
+	return submenu("privacy", "Privacy", children...)
+}
+
+func macPreviewLabel(m MACView) string {
+	label := "MAC: " + firstNonEmpty(m.Profile, "profile unknown")
+	if m.Device != "" {
+		label += " · " + m.Device
+	}
+	if m.LiveMAC != "" {
+		label += " · live " + m.LiveMAC
+	}
+	if m.ProfileRandomizes {
+		label += " · randomized"
+	}
+	if !m.CanModify {
+		label += " · read-only permission"
+	}
+	return SanitizeLabel(label)
+}
+
+// advancedMenuLocked renders the process-level actions.
 func (c *Controller) advancedMenuLocked() Node {
 	children := []Node{
 		c.actionItem("advanced.restart", "Restart engine", ActionRestartEngine, Target{}),

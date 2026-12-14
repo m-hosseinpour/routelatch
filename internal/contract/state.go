@@ -42,6 +42,33 @@ type Config struct {
 	// schema_version does not change. It never changes TCP selection, health,
 	// ranking or a manual pin (docs/contracts.md §11.2).
 	UDPFailover bool `json:"udp_failover,omitempty"`
+	// EngineExternal runs Xray-native exits in a separate Xray process instead
+	// of the pinned embedded core. It is additive: an older config without the
+	// key decodes to false and schema_version does not change. The first
+	// version is deliberately gated: TCP only, so it requires TUN off and
+	// udp_mode=off. It is a mode, not a fallback: a record is served by the
+	// separate process or refused, never dialed by the embedded core.
+	EngineExternal bool `json:"engine_external"`
+	// Updates holds the opt-in release-check preference. It is additive: an
+	// older config without the key decodes to the DefaultConfig value (check
+	// on, auto-install off), and schema_version does not change.
+	Updates UpdatesConfig `json:"updates"`
+	// TLSFragment splits eligible TLS/REALITY ClientHello writes. It is opt-in,
+	// additive and omitted while false, so an older config decodes to false and
+	// schema_version does not change. It shapes only TLS/REALITY TCP streams.
+	TLSFragment bool `json:"privacy_tls_fragment,omitempty"`
+}
+
+// UpdatesConfig is the release-check preference. A nil Check means the
+// documented default (automatic checks on); AutoInstall defaults to false.
+type UpdatesConfig struct {
+	Check       *bool `json:"check"`
+	AutoInstall bool  `json:"auto_install"`
+}
+
+// CheckEnabled resolves a nil Check to the default: automatic checks on.
+func (u UpdatesConfig) CheckEnabled() bool {
+	return u.Check == nil || *u.Check
 }
 
 // DiagnosticsConfig is user-controlled automatic diagnosis (D09). Enabled

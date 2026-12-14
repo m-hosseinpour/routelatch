@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"routelatch/internal/contract"
+	"routelatch/internal/control"
 	"routelatch/internal/store"
 )
 
@@ -220,8 +221,8 @@ func TestHumanListsHaveHeaders(t *testing.T) {
 // docs/contracts.md §7.3 so a registry reshuffle is a visible change.
 func TestMenuGroupDocumentedOrder(t *testing.T) {
 	want := []string{
-		menuGroupRuntime, menuGroupPool, menuGroupRules, menuGroupBypass, menuGroupProposals,
-		menuGroupDiagnose, menuGroupData, menuGroupDesktop,
+		menuGroupRuntime, menuGroupUpdates, menuGroupPrivacy, menuGroupPool, menuGroupRules, menuGroupBypass,
+		menuGroupProposals, menuGroupDiagnose, menuGroupSettings, menuGroupData, menuGroupDesktop,
 	}
 	if got := menuGroups(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("menu groups = %v, want %v", got, want)
@@ -268,6 +269,77 @@ func TestProposalKindAndRecheck(t *testing.T) {
 	}
 	if !proposalRecheckAllowed("route") || !proposalRecheckAllowed("") {
 		t.Fatal("recheck refused a route or unknown proposal")
+	}
+}
+
+// TestProposalAcceptRedactionKeepsUnrouteAcceptable covers the D65 accept
+// boundary for manually typed ids and the live list: a redacted route proposal
+// is refused, while a redacted unroute suggestion stays acceptable because
+// accepting it only removes an approved rule. The accept picker's empty message
+// stays the same after acceptance.
+func TestProposalAcceptRedactionKeepsUnrouteAcceptable(t *testing.T) {
+	list := []any{
+		map[string]any{
+			"id": "p-redacted-route", "kind": "route", "status": "pending",
+			"destination":          map[string]any{"kind": "domain", "host": "hidden.example", "port": float64(8443)},
+			"destination_redacted": true,
+		},
+		map[string]any{
+			"id": "p-redacted-unroute", "kind": "unroute", "status": "pending",
+			"destination":          map[string]any{"kind": "domain", "host": "hidden.example", "port": float64(8443)},
+			"destination_redacted": true,
+		},
+		map[string]any{
+			"id": "p-normal", "kind": "route", "status": "pending",
+			"destination": map[string]any{"kind": "domain", "host": "example.com", "port": float64(443)},
+		},
+	}
+
+	options, pending := proposalPickOptions(list, true, false)
+	if pending != 2 || len(options) != 2 {
+		t.Fatalf("accept options = %+v, pending = %d; want the normal route and the redacted unroute", options, pending)
+	}
+	found := map[string]bool{}
+	for _, option := range options {
+		found[option.Value] = true
+		if option.Value == "p-redacted-unroute" && !strings.Contains(option.Key, control.PoolExitDestinationLabel) {
+			t.Fatalf("redacted unroute label = %q, want the display marker", option.Key)
+		}
+	}
+	if found["p-redacted-route"] {
+		t.Fatalf("accept listed a redacted route proposal: %+v", options)
+	}
+	if !found["p-redacted-unroute"] || !found["p-normal"] {
+		t.Fatalf("accept options = %+v, want p-normal and p-redacted-unroute", options)
+	}
+
+	for id, wantRefusal := range map[string]bool{
+		"p-redacted-route":   true,
+		"p-redacted-unroute": false,
+		"p-normal":           false,
+		"p-missing":          false,
+	} {
+		refusal := proposalManualAcceptRefusal(list, id)
+		if (refusal != "") != wantRefusal {
+			t.Fatalf("manual accept refusal for %s = %q, want refused=%t", id, refusal, wantRefusal)
+		}
+	}
+
+	// After the redacted unroute is accepted, the accept picker has nothing
+	// left and its message stays "no pending proposals", not recheck's wording.
+	accepted := []any{map[string]any{
+		"id": "p-redacted-unroute", "kind": "unroute", "status": "accepted",
+		"destination":          map[string]any{"kind": "domain", "host": control.PoolExitDestinationLabel},
+		"destination_redacted": true,
+	}}
+	if remaining, n := proposalPickOptions(accepted, true, false); n != 0 || len(remaining) != 0 {
+		t.Fatalf("accept options after acceptance = %+v, pending = %d", remaining, n)
+	}
+	if got := proposalEmptyMessage(true); got != "no pending proposals" {
+		t.Fatalf("accept empty message = %q", got)
+	}
+	if got := proposalEmptyMessage(false); got != "no pending route proposals to recheck" {
+		t.Fatalf("recheck empty message = %q", got)
 	}
 }
 
@@ -327,20 +399,34 @@ func TestConfigPathLogFallback(t *testing.T) {
 }
 
 // TestHumanDestinationRendering checks the two printers that used to render a
-// Destination as a Go map.
+// Destination as a Go map, including the redacted proposals-list branch.
 func TestHumanDestinationRendering(t *testing.T) {
 	var out bytes.Buffer
 	c := &cli{stdout: &out, stderr: &out}
 	c.human(contract.Envelope{OK: true, Command: "proposals list", Data: map[string]any{
-		"proposals": []any{map[string]any{
-			"id": "p-1", "kind": "route", "status": "pending",
-			"destination": map[string]any{"kind": "domain", "host": "example.com", "port": float64(443)},
-			"expires_at":  "2026-12-02T00:00:00Z",
-		}},
+		"proposals": []any{
+			map[string]any{
+				"id": "p-1", "kind": "route", "status": "pending",
+				"destination": map[string]any{"kind": "domain", "host": "example.com", "port": float64(443)},
+				"expires_at":  "2026-12-02T00:00:00Z",
+			},
+			map[string]any{
+				"id": "p-redacted", "kind": "route", "status": "pending",
+				"destination":          map[string]any{"kind": "domain", "host": "hidden.example", "port": float64(8443)},
+				"destination_redacted": true,
+				"expires_at":           "2026-12-02T00:00:00Z",
+			},
+		},
 	}})
 	text := out.String()
 	if !strings.Contains(text, "example.com:443") || strings.Contains(text, "map[") {
 		t.Fatalf("proposals table = %q", text)
+	}
+	if !strings.Contains(text, control.PoolExitDestinationLabel) {
+		t.Fatalf("redacted proposals row lost the display marker: %q", text)
+	}
+	if strings.Contains(text, "hidden.example") || strings.Contains(text, "8443") {
+		t.Fatalf("redacted proposals row leaked the endpoint: %q", text)
 	}
 
 	out.Reset()
@@ -427,14 +513,14 @@ func TestPickOptionsKeepRawIDsAndSanitizeLabels(t *testing.T) {
 		map[string]any{"id": "p-2", "kind": "route", "status": "accepted", "destination": map[string]any{"kind": "domain", "host": "old.example"}},
 		map[string]any{"id": "p-3", "kind": "unroute", "status": "pending", "destination": map[string]any{"kind": "domain", "host": "remove.example"}},
 	}
-	opts, pending := proposalPickOptions(proposals, true)
+	opts, pending := proposalPickOptions(proposals, true, true)
 	if pending != 2 || len(opts) != 2 || opts[0].Value != "p-1" || opts[1].Value != "p-3" {
 		t.Fatalf("proposal options = %+v, pending = %d", opts, pending)
 	}
 	if !strings.Contains(opts[0].Key, "example.com") {
 		t.Fatalf("proposal label did not render the destination: %q", opts[0].Key)
 	}
-	if recheck, n := proposalPickOptions(proposals, false); n != 1 || len(recheck) != 1 || recheck[0].Value != "p-1" {
+	if recheck, n := proposalPickOptions(proposals, false, true); n != 1 || len(recheck) != 1 || recheck[0].Value != "p-1" {
 		t.Fatalf("recheck must skip unroute proposals: %+v, %d", recheck, n)
 	}
 	if got := proposalAcceptConfirm("unroute", "p-3"); !strings.Contains(got, "removes an approved rule") {
@@ -445,6 +531,48 @@ func TestPickOptionsKeepRawIDsAndSanitizeLabels(t *testing.T) {
 	}
 	if got := proposalAcceptConfirm("", "p-x"); !strings.Contains(got, "adds or removes") {
 		t.Fatalf("unknown-kind confirm = %q", got)
+	}
+
+	// A redacted pool-endpoint proposal is not offered for accept, but reject
+	// and recheck still list it with the redacted label (D65).
+	proposals = append(proposals,
+		map[string]any{
+			"id": "p-redacted-domain", "kind": "route", "status": "pending",
+			"destination":          map[string]any{"kind": "domain", "host": control.PoolExitDestinationLabel},
+			"destination_redacted": true,
+		},
+		map[string]any{
+			"id": "p-redacted-ip", "kind": "route", "status": "pending",
+			"destination":          map[string]any{"kind": "ip"},
+			"destination_redacted": true,
+		},
+	)
+	if accept, n := proposalPickOptions(proposals, true, false); n != 2 || len(accept) != 2 || accept[0].Value != "p-1" || accept[1].Value != "p-3" {
+		t.Fatalf("accept must skip redacted proposals: %+v, %d", accept, n)
+	}
+	for _, allowUnroute := range []bool{true, false} {
+		opts, n := proposalPickOptions(proposals, allowUnroute, true)
+		found := map[string]bool{}
+		for _, o := range opts {
+			found[o.Value] = true
+			if o.Value == "p-redacted-domain" || o.Value == "p-redacted-ip" {
+				if !strings.Contains(o.Key, control.PoolExitDestinationLabel) {
+					t.Fatalf("redacted proposal label = %q, want the display marker", o.Key)
+				}
+			}
+		}
+		if !found["p-redacted-domain"] || !found["p-redacted-ip"] {
+			t.Fatalf("redacted proposals missing (allowUnroute=%t): %+v", allowUnroute, opts)
+		}
+		if !allowUnroute && found["p-3"] {
+			t.Fatalf("recheck listed an unroute proposal: %+v", opts)
+		}
+		if n < 2 {
+			t.Fatalf("pending count = %d, want the redacted rows included", n)
+		}
+	}
+	if !proposalRedacted(proposals, "p-redacted-ip") || proposalRedacted(proposals, "p-1") {
+		t.Fatal("proposalRedacted did not read the additive field")
 	}
 }
 

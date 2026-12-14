@@ -716,3 +716,100 @@ NAT و full-cone) با این شواهد قابل‌اثبات نیست و به 
   دسترسی خودکار مجدد به Bugzilla/SUMO/MDN و ویدیوی Apple در ۲۰۲۶-۱۲-۰۶
   برای برخی URLها timeout/403 داد؛ محتوای همان صفحات پیش‌تر در همین تحقیق
   خوانده شد و URLها برای بازبینی انسانی باقی مانده‌اند.
+
+## بررسی release موتورها (۲۰۲۶-۱۲-۱۴)
+
+این snapshot از **metadata عمومی GitHub** خوانده شد؛ هیچ assetی دانلود، اجرا،
+امضا یا نصب نشد. منبع: `releases/latest` هر دو repo و فهرست ۵ release اخیر Xray.
+
+| موتور | آخرین stable | انتشار | asset لینوکس | `digest` | امضای مستقل | مجوز |
+| --- | --- | --- | --- | --- | --- | --- |
+| Xray-core | `v26.11.9` | ۲۰۲۶-۱۱-۰۹ | `Xray-linux-{64,32,arm64-v8a,arm32-v7a,...}.zip` + `.dgst` | sha256 هر asset | PGP/`SHA256SUMS` در فهرست نبود | MPL-2.0 |
+| sing-box | `v1.14.9` | ۲۰۲۶-۱۲-۱۱ | `sing-box-1.14.9-linux-{amd64,arm64,armv7,...}{,-glibc,-musl}.tar.gz` + بستهٔ distro | sha256 هر asset | همان | GPL-3.0-or-later |
+
+- **digest و امضا:** API برای هر asset یک `digest` از نوع `sha256:` می‌دهد؛
+  `.dgst` ایکس‌ری چند hash است، نه امضا. هیچ `.asc`/`SHA256SUMS`/کلید PGP در
+  release دیده نشد؛ اعتماد به HTTPS و digest API محدود است و digest باید pin شود.
+- **mutability:** releaseهای GitHub پس از انتشار قابل ویرایش‌اند و asset می‌تواند
+  بدون تغییر tag جایگزین شود. tagهای Xray تقویمی‌اند: `v26.11.9`، `v26.10.31`،
+  `v26.10.21`، `v26.9.30` (سال.ماه.patch). پس pin بر tag کافی نیست.
+- **variantهای سینگ‌باکس:** وجود `-glibc`/`-musl` یعنی انتخاب فایل نباید فقط از
+  نام معماری بیاید؛ تفاوت CGO/naive باید از release notes همان tag تأیید شود.
+- **نرخ API:** بدون auth سقف ۶۰ درخواست در ساعت دیده شد (header
+  `x-ratelimit-limit: 60`). پاسخ `releases/latest` یک object است (سینگ‌باکس
+  ۱۶۸ asset) و لیست ۱۰۰ release به‌مراتب بزرگ‌تر؛ ابزار باید فقط tag/asset لازم
+  را بخواند و cache کند. اندازهٔ بایتی دقیق اندازه‌گیری نشد.
+- **مجوز:** Xray در باینری لینک است (MPL-2.0) و سینگ‌باکس executable جداست
+  (GPL-3.0-or-later). process جدا طبق تفسیر رایج GPL را به کد RouteLatch
+  سرریز نمی‌کند، اما توزیع باینری تعهد source/notice دارد؛ «runtime download»
+  در برابر «bundling» یک انتخاب حقوقی است که audit نهایی تأیید کند.
+
+## امکان‌سنجی موتور Xray خارجی (۲۰۲۶-۱۲-۱۴)
+
+فقط سورس/config خوانده شد؛ هیچ engine، listener، TUN یا exit واقعی اجرا نشد.
+
+- **reuse outbound JSON:** outbound تولیدی اپ برای هر node می‌تواند مستقیم در
+  config خارجی بیاید، به شرط حفظ فیلدهای opaque (transport/extra) و اعتبارسنجی
+  پیش از ساخت engine؛ builder جای sandbox نیست.
+- **یک inbound SOCKS با auth به‌ازای هر exit:** هر exit یک inbound لوپ‌بک با
+  پورت و username/password جدا می‌گیرد و اپ با انتخاب پورت، exit را تعیین می‌کند.
+  auth مانع processهای محلی دیگر می‌شود، ولی روی loopback مرز امنیتی واقعی نیست.
+- **routing و fail-closed:** همهٔ ruleها در config تولیدی اپ می‌آیند و default
+  باید block/blackhole باشد؛ هیچ fallback مستقیم بی‌صدا مجاز نیست. اگر rule گم
+  شود، ترافیک approved نباید direct شود.
+- **TUN/loop:** TUN در همان process، بستهٔ خود engine به exit را هم می‌گیرد و
+  loop می‌سازد. bypass با bind به interface فیزیکی ممکن است، ولی controller
+  سراسری process است و اثرش دائمی می‌ماند. تصمیم: TUN و UDP در نسخهٔ اول
+  **خاموش**؛ TUN فقط پس از اجرای کنترل‌شده.
+- **یک process برای همهٔ exitها:** یک core/config به‌جای process به‌ازای exit،
+  از تداخل process-global و چند برابر شدن منابع جلوگیری می‌کند؛ ولی بستن یک
+  exit بدون frontend/بالانسر ممکن است restart کل را بطلبد (E05).
+- **کلاس اثبات:** موفقیت CONNECT به SOCKS لوپ‌بک یا echo محلی فقط hop محلی را
+  ثابت می‌کند، نه exit را. تأیید exit باید از مشاهدهٔ آدرس/پاسخ سمت exit بیاید؛
+  تا آن زمان «اتصال برقرار شد» اثبات مسیر نیست.
+
+## MAC randomization در NetworkManager (۲۰۲۶-۱۲-۱۴)
+
+- **per-connection:** `cloned-mac-address` روی `802-3-ethernet` و
+  `802-11-wireless` است و روی D-Bus `assigned-mac-address`. مقدار می‌تواند MAC
+  صریح یا `preserve`/`permanent`/`random`/`stable` باشد؛ `stable-ssid` فقط
+  Wi-Fi است (man صفحهٔ nmcli 1.58.1).
+- **معنا:** `random` هر اتصال MAC نو؛ `stable` hash از stable-id و کلید ماشین؛
+  `stable-ssid` hash از SSID، یعنی یک MAC ثابت برای هر شبکه.
+- **راه تنظیم:** `nmcli connection modify <name> wifi.cloned-mac-address stable`
+  یا `ethernet.cloned-mac-address`، یا D-Bus `Update2`؛ اعمال در فعال‌سازی
+  بعدی/اتصال مجدد، نه زنده.
+- **polkit:** تغییر connectionهای system به
+  `org.freedesktop.NetworkManager.settings.modify.system` نیاز دارد؛
+  connectionهای user-owned ممکن است بدون آن کار کنند و خطا باید قابل‌تشخیص باشد.
+- **اثر جانبی:** reconnect، lease جدید DHCP (IP ممکن است عوض شود)، 802.1X/EAP و
+  captive portal/NAC مبتنی بر MAC ممکن است دوباره auth یا رد شوند؛
+  bond/bridge/AP mode قواعد خودشان را دارند.
+- **دامنه:** فقط لایهٔ ۲. IP، DNS، hostname، fingerprint TCP/TLS و محتوای
+  ترافیک تغییر نمی‌کند؛ پس MAC randomization ناشناس‌سازی نیست.
+
+## ضد انگشت‌نگاری و نشت (۲۰۲۶-۱۲-۱۴)
+
+- **uTLS در هستهٔ pin‌شده:** `fp` خالی به `utls.HelloChrome_Auto` می‌رود.
+  `unsafe` مجاز است ولی مسیر TLS استاندارد Go را انتخاب می‌کند؛ `hellogolang`
+  در builderهای TLS/REALITY رد می‌شود. انتخاب باید صریح و pin‌شده باشد.
+- **finalmask (TLS-hello fragmentation):** پیاده‌سازی pin‌شده اولین TLS record
+  (handshake) را به چند record با طول/تأخیر تصادفی می‌شکند. این فقط مرز record
+  را عوض می‌کند: middlebox می‌تواند reassemble کند، latency/MTU هزینه دارد، SNI
+  را بدون ECH پنهان نمی‌کند و نتیجه برای هر مسیر/سرور یکسان نیست.
+- **mux/TFO:** multiplexing و TFO شکل و timing ترافیک را تغییر می‌دهند و
+  معمولاً stealth-negative هستند؛ config فعلی mux نمی‌سازد و باید همین بماند.
+- **IPv6:** با TUN روشن، IPv6 هم داخل capture است؛ بدون TUN مسیر جدا و نشت
+  بالقوه دارد. ادعای پوشش IPv6 فقط با TUN معنا دارد.
+- **DNS:** نشت واقعی باقی‌مانده DNS plain است (D15)؛ TUN بدون سیاست DNS،
+  query را از resolver سیستم می‌فرستد و DoH/DoT از pool (R16-I) باز است.
+- **MAC در TUN:** TUN لایهٔ ۳ است و header اترنت ندارد؛ پس randomization در سطح
+  TUN ممکن نیست و باید در لایهٔ ۲/NetworkManager بماند.
+
+**محدودیت‌های این تحقیق:** همهٔ موارد از **خواندن metadata/source/config**
+آمده‌اند: هیچ asset دانلود یا اجرا نشد، هیچ config به engine واقعی داده نشد،
+هیچ TUN یا ترافیک واقعی capture نشد، و هیچ تغییر NetworkManager یا تست exit
+عمومی انجام نشد. بنابراین «config-level» و «source-inferred» از
+«runtime-tested» جدا است؛ ادعاهای اثربخشی ضد انگشت‌نگاری، نشت DNS/MAC و عبور از
+exit تا اجرای کنترل‌شده معتبر نیستند. نسخه‌ها لحظهٔ ۲۰۲۶-۱۲-۱۴ هستند و tagهای
+تقویمی/`latest` ممکن است جلوتر رفته باشند.

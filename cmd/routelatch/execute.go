@@ -219,6 +219,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 		return c.tunCmd(ctx, rest)
 	case "udp":
 		return c.udpCmd(ctx, rest)
+	case "mac":
+		return c.macCmd(ctx, rest)
 	case "mode":
 		return c.mode(ctx, rest)
 	case "rules":
@@ -235,6 +237,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 		return c.proposals(ctx, rest)
 	case "config":
 		return c.config(ctx, rest)
+	case "update":
+		return c.updateCmd(ctx, rest)
 	case "doctor":
 		return c.doctor(ctx)
 	case "autostart":
@@ -373,6 +377,8 @@ func (c *cli) doctor(ctx context.Context) int {
 	svc, svcErr := control.NewService(ctx, control.Options{
 		Store: st, Paths: c.paths, LogOutput: io.Discard,
 		TrayProbe: appTrayProbe, PIDFDProbe: appPIDFDProbe,
+		MAC:           control.NewMACController(c.paths.StateDir),
+		UpdateFactory: control.NewUpdateFactory(control.UpdateFactoryConfig{StateDir: c.paths.StateDir}),
 	})
 	if svcErr != nil {
 		return c.localFailure("doctor", svcErr)
@@ -456,7 +462,8 @@ func (c *cli) human(env contract.Envelope) {
 				if ref, ok := env.Error.Detail["source_id"]; ok {
 					fmt.Fprintln(c.stderr, "source:", control.SanitizeTerminal(fmt.Sprint(ref)))
 				}
-				if reason, ok := env.Error.Detail["reason"]; ok && strings.HasPrefix(env.Command, "tun ") {
+				if reason, ok := env.Error.Detail["reason"]; ok &&
+					(strings.HasPrefix(env.Command, "tun ") || strings.HasPrefix(env.Command, "mac ")) {
 					fmt.Fprintln(c.stderr, "reason:", control.SanitizeTerminal(fmt.Sprint(reason)))
 				}
 			}
@@ -499,6 +506,21 @@ func (c *cli) human(env contract.Envelope) {
 	case "udp status":
 		if d, ok := env.Data.(map[string]any); ok {
 			c.printUDPStatus(d)
+			return
+		}
+	case "mac status":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printMACStatus(d)
+			return
+		}
+	case "mac apply", "mac revert":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printMACResult(d)
+			return
+		}
+	case "mac reset":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printMACDiscarded(d)
 			return
 		}
 	case "udp mode":
@@ -780,9 +802,13 @@ func (c *cli) human(env contract.Envelope) {
 				rows := make([][]string, 0, len(list))
 				for _, item := range list {
 					if p, ok := item.(map[string]any); ok {
+						dest := destinationText(p["destination"])
+						if redacted, _ := p["destination_redacted"].(bool); redacted {
+							dest = control.PoolExitDestinationLabel
+						}
 						rows = append(rows, []string{
 							fmt.Sprint(p["id"]), fmt.Sprint(p["kind"]),
-							destinationText(p["destination"]), fmt.Sprint(p["status"]), fmt.Sprint(p["expires_at"]),
+							dest, fmt.Sprint(p["status"]), fmt.Sprint(p["expires_at"]),
 						})
 					}
 				}
@@ -805,6 +831,15 @@ func (c *cli) human(env contract.Envelope) {
 				for _, key := range []string{"http_listen", "socks_listen", "log_level", "udp_mode"} {
 					fmt.Fprintf(c.stdout, "%v: %v\n", key, values[key])
 				}
+				if updates, ok := values["updates"].(map[string]any); ok {
+					check := updates["check"]
+					if check == nil {
+						check = true
+					}
+					fmt.Fprintf(c.stdout, "updates.check: %v\n", yesNo(check))
+					fmt.Fprintf(c.stdout, "updates.auto_install: %v\n", yesNo(updates["auto_install"]))
+				}
+				fmt.Fprintf(c.stdout, "privacy.tls_fragment: %v\n", yesNo(values["privacy_tls_fragment"]))
 			}
 			return
 		}
@@ -815,6 +850,24 @@ func (c *cli) human(env contract.Envelope) {
 				fmt.Fprintf(c.stdout, "log: %v\n", logPath)
 			} else {
 				fmt.Fprintln(c.stdout, "log: unknown (the running service does not report the log path; restart it after upgrading)")
+			}
+			return
+		}
+	case "update status", "update check":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printUpdateStatus(d)
+			return
+		}
+	case "update install":
+		if d, ok := env.Data.(map[string]any); ok {
+			installed, _ := d["installed"].(bool)
+			if installed {
+				fmt.Fprintf(c.stdout, "installed %v %v at %v\n", d["engine"], d["version"], d["path"])
+				if notice, _ := d["notice"].(string); notice != "" {
+					fmt.Fprintln(c.stderr, notice)
+				}
+			} else {
+				fmt.Fprintf(c.stdout, "%v: %v\n", d["engine"], firstNonEmpty(d["notice"]))
 			}
 			return
 		}
@@ -1021,6 +1074,55 @@ func (c *cli) printEnvState(d map[string]any) {
 	}
 }
 
+func (c *cli) printUpdateStatus(d map[string]any) {
+	fmt.Fprintf(c.stdout, "automatic checks: %v, auto-install: %v, checking: %v\n",
+		yesNo(d["enabled"]), yesNo(d["auto_install"]), yesNo(d["checking"]))
+	if checked, _ := d["checked_at"].(string); checked != "" {
+		fmt.Fprintf(c.stdout, "last check: %v\n", control.SanitizeTerminal(checked))
+	} else {
+		fmt.Fprintln(c.stdout, "last check: never")
+	}
+	engines, _ := d["engines"].([]any)
+	for _, item := range engines {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		current := "-"
+		if value, _ := row["current"].(string); value != "" {
+			current = control.SanitizeTerminal(value)
+		}
+		latest := "-"
+		if value, _ := row["latest"].(string); value != "" {
+			latest = control.SanitizeTerminal(value)
+		}
+		line := fmt.Sprintf("%v: current %v, latest %v", row["engine"], current, latest)
+		if row["update_available"] == true {
+			line += " (update available"
+			if kind, _ := row["kind"].(string); kind != "" && kind != "none" {
+				line += ", " + control.SanitizeTerminal(kind)
+			}
+			line += ")"
+		}
+		if row["installed"] != true {
+			line += " [not installed]"
+		}
+		fmt.Fprintln(c.stdout, line)
+		if path, _ := row["path"].(string); path != "" {
+			fmt.Fprintf(c.stdout, "  path: %v\n", control.SanitizeTerminal(path))
+		}
+		if reason, _ := row["reason"].(string); reason != "" {
+			fmt.Fprintf(c.stdout, "  reason: %v\n", control.SanitizeTerminal(reason))
+		}
+		if row["confirmation_required"] == true {
+			fmt.Fprintln(c.stdout, "  confirmation required before an automatic install")
+		}
+		if errText, _ := row["error"].(string); errText != "" {
+			fmt.Fprintf(c.stderr, "warning: %v: %v\n", row["engine"], control.SanitizeTerminal(errText))
+		}
+	}
+}
+
 func (c *cli) printStatus(d map[string]any) {
 	fmt.Fprintf(c.stdout, "mode: %v (policy %v)\n", d["mode"], d["policy_version"])
 	// An older running service does not send selected_exit. Absence must not be
@@ -1072,6 +1174,19 @@ func (c *cli) printStatus(d map[string]any) {
 	if tun, ok := d["tun"].(map[string]any); ok {
 		fmt.Fprintf(c.stdout, "tun: %v (udp %v, mode %v)\n",
 			tun["state"], tun["udp"], tun["udp_mode"])
+	}
+	// The engine object is additive; an older service does not send it, so an
+	// absent key prints nothing instead of inventing embedded mode.
+	if eng, ok := d["engine"].(map[string]any); ok {
+		line := fmt.Sprintf("engine: %v (available %v",
+			control.SanitizeTerminal(fmt.Sprint(eng["mode"])), yesNo(eng["available"]))
+		if version, _ := eng["version"].(string); version != "" {
+			line += ", version " + control.SanitizeTerminal(version)
+		}
+		fmt.Fprintln(c.stdout, line+")")
+		if reason, _ := eng["reason"].(string); reason != "" {
+			fmt.Fprintf(c.stdout, "engine reason: %s\n", control.SanitizeTerminal(reason))
+		}
 	}
 	if warnings, ok := d["warnings"].([]any); ok {
 		for _, w := range warnings {

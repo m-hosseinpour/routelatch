@@ -42,6 +42,14 @@ type Request struct {
 	// Failover carries the on/off value for udp.failover (D69). It never
 	// applies to an already open flow.
 	Failover string `json:"failover,omitempty"`
+	// MACMode carries the stable|random value for mac.apply. MAC changes are
+	// kept off the generic Mode field so they cannot be confused with a
+	// routing-mode switch.
+	MACMode string `json:"mac_mode,omitempty"`
+	// Force is the explicit acknowledgement for destructive operations. It is
+	// required by mac.reset because the journal holds the only record of the
+	// previous cloned MAC.
+	Force bool `json:"force,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and
@@ -116,6 +124,20 @@ const (
 	// env.socks toggles the D66 ALL_PROXY rendering without touching the
 	// three-state mode. The request field is socks=on|off.
 	OpEnvSocks = "env.socks"
+	// The update surface is local status, an explicit release check, and a
+	// verified install. Automatic checks run in the background; status and
+	// doctor never perform network I/O.
+	OpUpdateStatus  = "update.status"
+	OpUpdateCheck   = "update.check"
+	OpUpdateInstall = "update.install"
+	// The MAC randomization surface is scoped to the active physical profile.
+	// Apply and revert reconnect the link, so they refuse while TUN is on or
+	// transitioning; status is always read-only. Reset discards the journal
+	// without touching NetworkManager and therefore only needs explicit force.
+	OpMACStatus = "mac.status"
+	OpMACApply  = "mac.apply"
+	OpMACRevert = "mac.revert"
+	OpMACReset  = "mac.reset"
 )
 
 // CommandName maps an operation to the command string shown in envelopes.
@@ -189,6 +211,20 @@ func CommandName(op string) string {
 		return "env set"
 	case OpEnvSocks:
 		return "env socks"
+	case OpUpdateStatus:
+		return "update status"
+	case OpUpdateCheck:
+		return "update check"
+	case OpUpdateInstall:
+		return "update install"
+	case OpMACStatus:
+		return "mac status"
+	case OpMACApply:
+		return "mac apply"
+	case OpMACRevert:
+		return "mac revert"
+	case OpMACReset:
+		return "mac reset"
 	default:
 		return op
 	}

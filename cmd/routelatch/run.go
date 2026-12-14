@@ -140,8 +140,10 @@ func (c *cli) runHeadless(ctx context.Context) int {
 		Tun:                   &tun.Client{Path: tun.ControlSocketPath},
 		ProxyEnv:              platform.NewProxyEnvManager(c.paths.StateDir),
 		SystemProxy:           systemproxy.NewClient(),
+		MAC:                   control.NewMACController(c.paths.StateDir),
 		PreserveTunOnShutdown: supervised,
 		TunShutdownMarker:     app.TunShutdownIntentPath(c.paths.RuntimeDir),
+		UpdateFactory:         control.NewUpdateFactory(control.UpdateFactoryConfig{StateDir: c.paths.StateDir}),
 	})
 	if err != nil {
 		return c.runFailure(err, false)

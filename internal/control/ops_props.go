@@ -124,6 +124,13 @@ type ProposalView struct {
 	// hostname route proposal. It is empty when suffix acceptance is not
 	// offered. It lives only in the live view (D21), never in persisted state.
 	Suffix string `json:"suffix,omitempty"`
+	// DestinationRedacted marks a proposal whose destination became a pool exit
+	// endpoint. Destination carries a display-only placeholder with its original
+	// kind; the endpoint, its port and any derived suffix are never emitted.
+	// Consumers use this to withhold acceptance of route proposals while
+	// keeping recheck available; an unroute suggestion stays acceptable because
+	// accepting it only removes a rule (D65).
+	DestinationRedacted bool `json:"destination_redacted,omitempty"`
 }
 
 // ProposalsData is the `proposals list` payload.
@@ -131,29 +138,53 @@ type ProposalsData struct {
 	Proposals []ProposalView `json:"proposals"`
 }
 
-func proposalView(p contract.Proposal) ProposalView {
+// PoolExitDestinationLabel is the display replacement for a proposal whose
+// destination became an imported exit endpoint after the proposal was
+// recorded. The view never carries the endpoint address (D65); the stable
+// proposal ID still identifies the entry for reject/clear/recheck.
+const PoolExitDestinationLabel = "pool exit (address hidden)"
+
+// poolExitProposalRefusal is the reason accept refuses a stale pool-endpoint
+// proposal. The address stays hidden and a rule cannot target the exit.
+// Reject, clear and recheck remain available (D65).
+const poolExitProposalRefusal = "destination is a pool exit server; its address is hidden and it cannot be accepted as a rule"
+
+// proposalView renders one proposal. A destination that matches a pool exit
+// endpoint keeps its original kind but loses its address, port and derived
+// suffix, so list, recheck and unroute paths cannot print the exit endpoint.
+// The kind is not rewritten to domain, so an address proposal never appears to
+// offer suffix acceptance.
+func (s *Service) proposalView(id contract.ProposalID, kind contract.ProposalKind, ruleID contract.RuleID, dst contract.Destination, status contract.ProposalStatus, expiresAt time.Time, note string) ProposalView {
 	v := ProposalView{
-		ID: p.ID, Kind: p.Kind, RuleID: p.RuleID, Destination: p.Destination,
-		Status: p.Status, ExpiresAt: p.ExpiresAt, Note: SanitizeTerminal(p.Note),
+		ID: id, Kind: kind, RuleID: ruleID, Destination: dst,
+		Status: status, ExpiresAt: expiresAt, Note: SanitizeTerminal(note),
 	}
-	if p.Kind == contract.ProposalRoute && p.Destination.Kind == contract.DestDomain {
-		v.Suffix = routing.RegistrableDomain(p.Destination.Host)
+	if s.poolEndpoint(dst) {
+		v.Destination = contract.Destination{Kind: dst.Kind}
+		if dst.Kind == contract.DestDomain {
+			v.Destination.Host = PoolExitDestinationLabel
+		}
+		v.DestinationRedacted = true
+		return v
+	}
+	if kind == contract.ProposalRoute && dst.Kind == contract.DestDomain {
+		v.Suffix = routing.RegistrableDomain(dst.Host)
 	}
 	return v
+}
+
+func (s *Service) proposalViewOf(p contract.Proposal) ProposalView {
+	return s.proposalView(p.ID, p.Kind, p.RuleID, p.Destination, p.Status, p.ExpiresAt, p.Note)
 }
 
 func (s *Service) listProposals() ProposalsData {
 	list := s.props.List()
 	out := make([]ProposalView, 0, len(list))
 	for _, p := range list {
-		out = append(out, proposalView(p))
+		out = append(out, s.proposalViewOf(p))
 	}
 	for _, u := range s.props.ListUnroutes() {
-		out = append(out, ProposalView{
-			ID: contract.ProposalID(u.ID), Kind: contract.ProposalUnroute, RuleID: u.RuleID,
-			Destination: u.Destination, Status: u.Status, ExpiresAt: u.ExpiresAt,
-			Note: SanitizeTerminal(u.Note),
-		})
+		out = append(out, s.proposalView(contract.ProposalID(u.ID), contract.ProposalUnroute, u.RuleID, u.Destination, u.Status, u.ExpiresAt, u.Note))
 	}
 	return ProposalsData{Proposals: out}
 }
@@ -256,7 +287,7 @@ func (s *Service) acceptProposal(ctx context.Context, rawID, rawKind string) (Pr
 		if s.poolEndpoint(p.Destination) {
 			return ProposalAcceptData{}, &contract.Failure{
 				Kind: contract.PolicyDenied, Path: contract.PathLocal, Op: "proposals.accept",
-				Message: "destination is a pool exit server; a rule cannot repair or route the exit",
+				Message: poolExitProposalRefusal,
 			}
 		}
 		if kind == contract.RuleDomainSuffix &&
@@ -309,6 +340,9 @@ type ProposalRecheckData struct {
 	Attempts      []AttemptView `json:"attempts"`
 	Eligible      bool          `json:"eligible"`
 	EvidenceAdded bool          `json:"evidence_added"`
+	// Reason matches diagnose when the recheck probe ran for a destination that
+	// is not eligible for evidence, currently pool_endpoint (D65).
+	Reason string `json:"reason,omitempty"`
 }
 
 func (s *Service) recheckProposal(ctx context.Context, rawID string) (ProposalRecheckData, error) {
@@ -324,13 +358,17 @@ func (s *Service) recheckProposal(ctx context.Context, rawID string) (ProposalRe
 	if p, ok := s.props.Get(id); ok && p.Kind == contract.ProposalUnroute {
 		return ProposalRecheckData{}, &OpError{Kind: contract.StateLocked, Exit: contract.ExitConflict, Message: "an unroute proposal has no probe evidence to recheck"}
 	}
+	// A stale proposal whose destination became a pool exit endpoint stays
+	// manually recheckable (D65). The probe target is the stored destination,
+	// but the recheck payload goes through proposalViewOf, so the response never
+	// carries the endpoint, its port or a derived suffix.
 	res, err := s.diag.Recheck(ctx, id)
 	if err != nil {
 		return ProposalRecheckData{}, mapDiagnosticsError(err)
 	}
 	return ProposalRecheckData{
-		Proposal: proposalView(res.Proposal), Attempts: attemptViews(res.Attempts),
-		Eligible: res.Eligible, EvidenceAdded: res.EvidenceAdded,
+		Proposal: s.proposalViewOf(res.Proposal), Attempts: attemptViews(res.Attempts),
+		Eligible: res.Eligible, EvidenceAdded: res.EvidenceAdded, Reason: res.Reason,
 	}, nil
 }
 
@@ -639,19 +677,22 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 		}
 	}
 	desktopNotice := s.restoreDesktopNoProxyLocked(ctx, &after, before.State.Desktop)
-	if err := s.reconcileExits(ctx, before, after); err != nil {
+	notices, err := s.reconcileExitsReport(ctx, before, after)
+	if err != nil {
 		return RestoreData{}, err
 	}
+	engineNotice := strings.Join(notices, "; ")
 	nextPolicy, err := s.rebuildPolicy(after)
 	if err != nil {
 		return RestoreData{}, err
 	}
 	s.commitSnapshotLocked(after, nextPolicy)
+	s.versions.clear()
 	if after.State.Mode == contract.ModeStopped {
 		if wasStopped {
 			return RestoreData{
 				Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(),
-				Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+				Notice: joinNotices(desktopNotice, engineNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
 			}, nil
 		}
 		report, err := s.sweep(ctx, contract.CloseStop, nextPolicy.PolicyVersion(), nil)
@@ -676,7 +717,7 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 		s.stoppedByThisProcess = true
 		return RestoreData{
 			Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed,
-			Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+			Notice: joinNotices(desktopNotice, engineNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
 		}, nil
 	}
 	if wasStopped {
@@ -699,7 +740,7 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 		}
 		return RestoreData{
 			Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(),
-			Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+			Notice: joinNotices(desktopNotice, engineNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
 		}, nil
 	}
 	report, err := s.sweep(ctx, contract.CloseShutdown, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
@@ -708,7 +749,7 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 	}
 	return RestoreData{
 		Mode: after.State.Mode, PolicyVersion: nextPolicy.PolicyVersion(), Closed: report.Closed,
-		Notice: joinNotices(desktopNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
+		Notice: joinNotices(desktopNotice, engineNotice, s.refreshProxyEnvAfterRestorePubHeldLocked(ctx, before)),
 	}, nil
 }
 

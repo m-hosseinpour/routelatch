@@ -752,6 +752,42 @@ func TestExplicitEmptyTargetsStayEmpty(t *testing.T) {
 	}
 }
 
+func TestConfigUpdatesDefaultsAndNormalization(t *testing.T) {
+	def := DefaultConfig()
+	if !def.Updates.CheckEnabled() || def.Updates.AutoInstall || def.TLSFragment {
+		t.Fatalf("default updates = %+v fragment=%v", def.Updates, def.TLSFragment)
+	}
+
+	s := newTestStore(t)
+	writeConfigFile(t, s, `{"schema_version":1}`)
+	snap, err := s.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Config.Updates.CheckEnabled() || snap.Config.Updates.AutoInstall || snap.Config.TLSFragment {
+		t.Fatalf("older config normalized to %+v fragment=%v", snap.Config.Updates, snap.Config.TLSFragment)
+	}
+
+	writeConfigFile(t, s, `{"schema_version":1,"updates":{"check":false,"auto_install":true},"privacy_tls_fragment":true}`)
+	snap, err = s.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Config.Updates.CheckEnabled() || !snap.Config.Updates.AutoInstall || !snap.Config.TLSFragment {
+		t.Fatalf("explicit config decoded to %+v fragment=%v", snap.Config.Updates, snap.Config.TLSFragment)
+	}
+
+	// An explicit JSON null is also a missing check value, which means on.
+	writeConfigFile(t, s, `{"schema_version":1,"updates":{"check":null}}`)
+	snap, err = s.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Config.Updates.CheckEnabled() {
+		t.Fatalf("null check normalized to %+v", snap.Config.Updates)
+	}
+}
+
 func ruleIDs(rules []contract.Rule) []string {
 	out := make([]string, len(rules))
 	for i, rule := range rules {

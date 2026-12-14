@@ -122,19 +122,19 @@ func (s *Service) tunStatusRaw(ctx context.Context, snap contract.Snapshot) cont
 				// conflict, not a silent retarget: live flows must not be
 				// switched without a disable/enable (§10.3, §10.6).
 				status.LastError = contract.TunReasonConflict
-				status.Detail = "TUN targets a different SOCKS listener; disable and enable coverage"
+				status.Detail = "TUN targets a different SOCKS listener; disable and enable TUN"
 			}
 			if status.State == contract.TunOn && (!snap.Config.TunEnabled || snap.State.Mode == contract.ModeStopped) {
 				// Crash-left coverage while the user disabled it (or while the
 				// service is stopped) is never a healthy "on": say so.
 				status.LastError = contract.TunReasonConflict
-				status.Detail = "TUN coverage is on although coverage is not requested; stop or disable it"
+				status.Detail = "TUN is on although it is not requested; stop or disable it"
 			} else if s.tunCoverageUncertain && status.State != contract.TunOff {
 				// Startup or off could not prove that coverage is gone. Even
 				// when coverage was requested, an overlay that may belong to
 				// another live engine is not a healthy "on" (§10.4).
 				status.LastError = contract.TunReasonConflict
-				status.Detail = "TUN coverage could not be verified off; the engine keeps its own dials outside it"
+				status.Detail = "TUN could not be verified off; the engine keeps its own dials outside it"
 			}
 			return s.applyTunBypassTruth(status, snap)
 		}
@@ -146,7 +146,7 @@ func (s *Service) tunStatusRaw(ctx context.Context, snap contract.Snapshot) cont
 				// keep the bypass instead of a quiet off (§10.4).
 				st.State = contract.TunUnavailable
 				st.LastError = contract.TunReasonConflict
-				st.Detail = "the TUN helper did not answer; coverage could not be verified off"
+				st.Detail = "the TUN helper did not answer; TUN could not be verified off"
 				return st
 			}
 			// Nothing was requested and the runtime is unreachable. Reporting a
@@ -158,7 +158,7 @@ func (s *Service) tunStatusRaw(ctx context.Context, snap contract.Snapshot) cont
 		st.State = contract.TunUnavailable
 		if s.tunLinkWitnessed() {
 			st.LastError = contract.TunReasonConflict
-			st.Detail = "the TUN helper did not answer; coverage could not be verified off"
+			st.Detail = "the TUN helper did not answer; TUN could not be verified off"
 			return s.applyTunBypassTruth(st, snap)
 		}
 		st.LastError = contract.TunReasonServiceUnavailable
@@ -184,9 +184,9 @@ func (s *Service) applyTunBypassTruth(st contract.TunStatus, snap contract.Snaps
 		st.LastError = s.tunBypassReason
 		switch s.tunBypassReason {
 		case contract.TunReasonConflict:
-			st.Detail = "TUN could not be retargeted to this listener; disable and re-enable coverage"
+			st.Detail = "TUN could not be retargeted to this listener; disable and re-enable TUN"
 		case contract.TunReasonSidecarLoopRisk:
-			st.Detail = "the sidecar cannot bind to the physical interface; coverage stays off"
+			st.Detail = "the sidecar cannot bind to the physical interface; TUN stays off"
 		case contract.TunReasonHelperUnavailable:
 			st.Detail = "the TUN helper is not installed or not usable"
 		default:
@@ -424,6 +424,18 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			Message: "service is stopped; choose a mode before enabling TUN",
 		}
 	}
+	// engine.external requires TUN off: the external Xray process dials its
+	// outbounds itself, and an overlay would capture those sockets and loop
+	// them back into it. The guard covers both the persisted mode and a running
+	// external engine (a live switch to embedded only happens at the next
+	// start), and it runs before the wish is persisted so a refusal changes
+	// nothing and never switches engines silently.
+	if snap.Config.EngineExternal || s.engineMode == engineModeExternal {
+		return s.tunStatus(ctx, snap), &OpError{
+			Kind:    contract.Unsupported,
+			Message: "engine.external requires TUN off; turn engine.external off and restart before enabling TUN",
+		}
+	}
 	// Persist the explicit wish before attempting the runtime. Only `tun off`
 	// clears it, so a missing helper stays visible after a restart instead of
 	// silently forgetting that the user asked for coverage (§10.1–10.2).
@@ -450,7 +462,7 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			// retarget this one (§10.4); keep the bypass active.
 			status := s.tunStatus(ctx, snap)
 			status.LastError = contract.TunReasonConflict
-			status.Detail = "TUN coverage is served by another live listener; stop that engine before enabling coverage here"
+			status.Detail = "TUN is served by another live listener; stop that engine before enabling TUN here"
 			return status, &OpError{
 				Kind:    contract.StateLocked,
 				Message: tunReasonMessage(contract.TunReasonConflict),
@@ -518,7 +530,7 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 		}
 		status := s.tunStatus(ctx, snap)
 		status.LastError = contract.TunReasonConflict
-		status.Detail = "TUN coverage is served by another live listener; stop that engine before disabling coverage"
+		status.Detail = "TUN is served by another live listener; stop that engine before disabling TUN"
 		return status, &OpError{
 			Kind:    contract.StateLocked,
 			Message: tunReasonMessage(contract.TunReasonConflict),
@@ -612,7 +624,7 @@ func (s *Service) stopTunForModeStopped(ctx context.Context) error {
 		if !s.tunCoverageSafeToDisable(st) {
 			// This engine is not serving that overlay; its listener is about to
 			// close, so leave the peer's live coverage untouched (§10.4).
-			s.logger.Logf(levelWarning, "tun.mode_stop_peer", "TUN coverage belongs to another live listener; it was left running")
+			s.logger.Logf(levelWarning, "tun.mode_stop_peer", logTunPeer)
 			return nil
 		}
 	} else if s.tunRuntimeMissing(err) {
@@ -658,7 +670,7 @@ func (s *Service) prepareTunBypass(ctx context.Context) error {
 		// physical interface is sidecar_loop_risk (§10.6): enabling coverage
 		// would loop hysteria2 exits through TUN.
 		s.tunBypassReason = contract.TunReasonSidecarLoopRisk
-		s.logger.Logf(levelWarning, "tun.sidecar_loop_risk", "TUN coverage stays off: the sidecar cannot bind to the physical interface")
+		s.logger.Logf(levelWarning, "tun.sidecar_loop_risk", logTunSidecarLoopRisk)
 		return &OpError{
 			Kind:    contract.Unsupported,
 			Message: "the sidecar cannot bind to the physical interface; hysteria2 exits would loop through TUN",
@@ -752,7 +764,7 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 		}
 		if s.tunTargetMatches(pre) {
 			s.syncTunUDPModeLocked(ctx)
-			s.logger.Logf(levelInfo, "tun.adopt", "existing coverage is healthy")
+			s.logger.Logf(levelInfo, "tun.adopt", logTunHealthy)
 			return nil
 		}
 		// Crash-left coverage points at a listener that is no longer live. It
@@ -814,12 +826,12 @@ func (s *Service) reconcileUnwantedTun(ctx context.Context) bool {
 		// The overlay belongs to a different live engine. Leaving it is the
 		// only safe choice: disabling it would send host traffic direct.
 		s.tunBypassReason = contract.TunReasonConflict
-		s.logger.Logf(levelWarning, "tun.peer_coverage", "TUN coverage belongs to another live listener; it was left running")
+		s.logger.Logf(levelWarning, "tun.peer_coverage", logTunPeer)
 		return true
 	}
 	if derr := s.tun.Disable(ctx); derr != nil {
 		s.tunBypassReason = contract.TunReasonConflict
-		s.logger.Logf(levelError, "tun.crash_leftover", "TUN coverage could not be closed: %s", derr.Error())
+		s.logger.Logf(levelError, "tun.crash_leftover", logTunCloseFailed, derr.Error())
 		return true
 	}
 	// Disable reported success; confirm before releasing the bypass.
@@ -855,7 +867,7 @@ func (s *Service) stopTunForStoppedStart(ctx context.Context) error {
 		if s.tunCoverageHeldByPeer(st) {
 			// This stopped instance has no listener to serve the overlay and
 			// must not close another engine's live coverage (§10.4).
-			s.logger.Logf(levelWarning, "tun.stopped_peer", "TUN coverage belongs to another live listener; it was left running")
+			s.logger.Logf(levelWarning, "tun.stopped_peer", logTunPeer)
 			return nil
 		}
 		return &OpError{
@@ -883,7 +895,7 @@ func (s *Service) stopTunAfterListenerFailure(ctx context.Context) {
 	if st, err := s.tun.Status(ctx); err == nil && !s.tunCoverageSafeToDisable(st) {
 		// The listener that failed to bind is not the target this overlay is
 		// served by; leave the other engine's coverage alone (§10.4).
-		s.logger.Logf(levelWarning, "tun.listener_failure_peer", "TUN coverage belongs to another live listener; it was left running")
+		s.logger.Logf(levelWarning, "tun.listener_failure_peer", logTunPeer)
 		return
 	}
 	if err := s.tun.Disable(ctx); err != nil {
@@ -923,7 +935,7 @@ func (s *Service) stopTunForShutdown(ctx context.Context) error {
 		// Quit of a second instance must not tear down coverage another live
 		// engine is serving (§10.4). Leave the bypass bound while this process
 		// finishes; host traffic keeps its current path.
-		s.logger.Logf(levelWarning, "tun.shutdown_peer", "TUN coverage belongs to another live listener; it was left running")
+		s.logger.Logf(levelWarning, "tun.shutdown_peer", logTunPeer)
 		return nil
 	}
 	if err := s.tun.Disable(ctx); err != nil {

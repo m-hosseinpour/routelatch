@@ -140,8 +140,8 @@ tooltip متنی و بازخوانی پروکسی دسکتاپ هر ۲۰ ثان�
 (نه autostart) در `share/applications` با آیکن نصب می‌کنند و
 `desktop entry install|status|remove` نسخهٔ کاربری را با مسیر مطلق باینری می‌سازد
 (D52). apply تراکنشی/rollback، رد symlink فایل کامل و restore point `0600` مقادیر
-قبلی user manager هم در همین دور رفع شدند. مستند کاربر در `README.md` بخش «Proxy
-environment for apps»، `deploy/README.md` و `packaging/README.md` است؛ جزئیات
+قبلی user manager هم در همین دور رفع شدند. مستند کاربر در `usage.md` (بخش «Proxy
+environment for apps»)، `deploy/README.md` و `packaging/README.md` است؛ جزئیات
 واحدها/checkها/limits در R25 پلن و بخش R25 در
 `release-readiness.md`. **محدودیت‌های باز:** اعمال env روی login/systemd واقعی و
 جفت‌شدن end-to-end پروکسی دسکتاپ→env آزمون نشده، runtime تری با status notifier
@@ -173,6 +173,8 @@ probeی که همین بودجه قطعش کند canceled/بدون شاهد اس
 
 | سند | مرجع اصلی برای |
 | --- | --- |
+| [راهنمای استفاده](usage.md) | نصب و ارتقا، مدل اجرا، سطح tray و منوی ترمینال، TUN، UDP، محیط پروکسی و گردش‌کار pool/import |
+| [امنیت و حریم خصوصی](security.md) | مدل اعتماد، رفتار fail-closed، پوشش‌نشده‌ها و خلاصهٔ وضعیت تأییدشده |
 | [نیازمندی‌ها](requirements.md) | تصمیم‌های کاربر، رفتار محصول و معیارهای پذیرش |
 | [معماری](architecture.md) | مرز اجزا، امنیت و «چرا»ی تصمیم‌ها |
 | [قراردادها](contracts.md) | مدل مقصد، ماتریس مسیر، تاکسونومی خطا، state، pool/import، probe، CLI و `internal/contract` |

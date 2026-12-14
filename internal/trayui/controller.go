@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -133,6 +134,9 @@ type Controller struct {
 	// click with no healthy exit only arms this flag; a Confirm click sends the
 	// unchanged OpMode request and Cancel (or any other action) clears it.
 	pendingAllProxyConfirm bool
+	// restartPending marks a TLS/external settings change that only the next
+	// engine start can apply. The tray keeps a Restart engine action visible.
+	restartPending bool
 
 	cachedRoot Node
 	cachedFP   string
@@ -174,6 +178,7 @@ func copySnapshot(s Snapshot) Snapshot {
 	out := s
 	out.Status.Warnings = append([]string(nil), s.Status.Warnings...)
 	out.Status.Tun.Warnings = append([]contract.TunWarning(nil), s.Status.Tun.Warnings...)
+	out.Status.Update.Engines = append([]UpdateEngine(nil), s.Status.Update.Engines...)
 	if s.Status.ResumeRequiresRestart != nil {
 		v := *s.Status.ResumeRequiresRestart
 		out.Status.ResumeRequiresRestart = &v
@@ -465,9 +470,9 @@ func (c *Controller) dispatch(ctx context.Context, action Action, target Target)
 // non-job mutation waits for a job in its own domain, except pool selection
 // during a probe job. Jobs in different domains stay independent, except that
 // the probe engine is shared and a process job needs every other job to finish
-// first. An exclusive job (restart, quit-with-restore or a coverage transition)
-// blocks every mutation while it runs; a coverage transition may itself start
-// beside unrelated jobs.
+// first. An exclusive job (restart, quit-with-restore, MAC apply/revert or a
+// coverage transition) blocks every mutation while it runs; a coverage
+// transition may itself start beside unrelated jobs.
 func (c *Controller) jobBlocksLocked(action Action) bool {
 	if len(c.jobs) == 0 {
 		return false
@@ -662,6 +667,14 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 				return ErrBlocked
 			}
 		}
+		// A redacted pool-endpoint route proposal cannot be accepted, but an
+		// unroute suggestion may be: accepting it only removes a rule (D65).
+		// Recheck stays available for both.
+		if action == ActionProposalAccept || action == ActionProposalAcceptSuffix {
+			if p, ok := c.proposalByIDLocked(target.ProposalID); ok && !proposalAcceptAllowed(p.Kind, p.DestinationRedacted) {
+				return ErrBlocked
+			}
+		}
 	case ActionDesktopSet:
 		if !c.desktopSetAllowedLocked() {
 			return ErrBlocked
@@ -692,6 +705,33 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if c.envModeBlockedReasonLocked() != "" {
 			return ErrBlocked
 		}
+	case ActionConfigSet:
+		if !c.snap.Config.Known {
+			return ErrBlocked
+		}
+		if c.configSetBlockedReasonLocked(target) != "" {
+			return ErrBlocked
+		}
+	case ActionUpdateCheck:
+		// No extra gate: the explicit check is local and works while stopped.
+	case ActionUpdateInstall:
+		if target.UpdateEngine != updateEngineXray && target.UpdateEngine != updateEngineSingBox {
+			return ErrBlocked
+		}
+		if !c.updateInstallAvailableLocked(target.UpdateEngine) {
+			return ErrBlocked
+		}
+	case ActionMACApply:
+		if target.MACMode != macModeStable && target.MACMode != macModeRandom {
+			return ErrBlocked
+		}
+		if c.macActionBlockedReasonLocked() != "" {
+			return ErrBlocked
+		}
+	case ActionMACRevert:
+		if c.macActionBlockedReasonLocked() != "" {
+			return ErrBlocked
+		}
 	}
 	return nil
 }
@@ -700,7 +740,8 @@ func stoppedActionAllowed(action Action) bool {
 	switch action {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllProxyCancel, ActionModeAllDirect,
 		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable,
-		ActionUDPMode, ActionEnvRefresh, ActionEnvSet:
+		ActionUDPMode, ActionEnvRefresh, ActionEnvSet, ActionConfigSet,
+		ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
 		return true
 	default:
 		// Pool/probe/rules mutation, proposals and diagnostics do not run while
@@ -797,21 +838,21 @@ func (c *Controller) tunActionBlockedReasonLocked(action Action) string {
 		// proven off+unrequested state is a no-op; stopping must remain
 		// actionable so a transition cannot strand the user.
 		if t.State == contract.TunOff && !t.Desired {
-			return "coverage is already off"
+			return "TUN is already off"
 		}
 		return ""
 	}
 	switch t.State {
 	case contract.TunOn:
-		return "coverage is already on"
+		return "TUN is already on"
 	case contract.TunStarting:
-		return "coverage is starting"
+		return "TUN is starting"
 	case contract.TunStopping:
-		return "coverage is stopping"
+		return "TUN is stopping"
 	case contract.TunOff, contract.TunStateError, contract.TunUnavailable:
 		// Off, failed or unavailable is a safe retry target.
 	default:
-		return "the coverage state is unknown"
+		return "the TUN state is unknown"
 	}
 	switch t.Helper {
 	case contract.TunHelperInstalled:
@@ -876,6 +917,91 @@ func (c *Controller) envModeBlockedReasonLocked() string {
 		return "proxy environment status could not be read"
 	}
 	return ""
+}
+
+// configSetBlockedReasonLocked is the one rule behind both a disabled
+// Settings checkbox and a rejected click. The external engine mode has two
+// documented gates the tray can inspect: TUN and UDP must both be off.
+func (c *Controller) configSetBlockedReasonLocked(t Target) string {
+	if c.jobBlocksLocked(ActionConfigSet) {
+		return "another job is running"
+	}
+	switch t.ConfigKey {
+	case "updates.check", "updates.auto_install", "privacy.tls_fragment", "udp_failover", "engine.external":
+	default:
+		return "unknown setting"
+	}
+	if t.ConfigValue != "on" && t.ConfigValue != "off" {
+		return "invalid value"
+	}
+	if !c.snap.Config.Known {
+		return "configuration is unavailable"
+	}
+	if t.ConfigKey == "engine.external" && t.ConfigValue == "on" {
+		if reason := c.engineExternalGateReasonLocked(); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+// engineExternalGateReasonLocked reports the gates the tray can prove before a
+// config set: the external engine is TCP-only, so TUN and UDP must be off.
+func (c *Controller) engineExternalGateReasonLocked() string {
+	t := c.snap.Status.Tun
+	if t.Known && t.Desired {
+		return "TUN must be off"
+	}
+	if t.Known {
+		switch t.State {
+		case contract.TunOn, contract.TunStarting, contract.TunStopping:
+			return "TUN must be off"
+		}
+	}
+	if c.snap.Status.UDPMode.Valid() && c.snap.Status.UDPMode != contract.UDPModeOff {
+		return "UDP mode must be off"
+	}
+	return ""
+}
+
+// macActionBlockedReasonLocked is the TUN gate for MAC apply/revert. Reverting
+// or changing the cloned MAC reactivates the link, which would tear down TUN.
+// The reset row is deliberately not gated: discarding the journal does not
+// touch NetworkManager.
+func (c *Controller) macActionBlockedReasonLocked() string {
+	switch c.snap.Engine {
+	case EngineLoading:
+		return "TUN status is loading"
+	case EngineStarting:
+		return "the engine is starting"
+	case EngineUnavailable:
+		return "the engine is unavailable"
+	case EngineRestarting:
+		return "the engine is restarting"
+	}
+	t := c.snap.Status.Tun
+	if t.Known {
+		switch t.State {
+		case contract.TunOn, contract.TunStarting, contract.TunStopping:
+			return "TUN must be off"
+		}
+	}
+	return ""
+}
+
+// updateInstallAvailableLocked reports a currently offered install for one
+// engine. The row and a stale click use the same check.
+func (c *Controller) updateInstallAvailableLocked(engine string) bool {
+	u := c.snap.Status.Update
+	if u.Checking {
+		return false
+	}
+	for _, row := range u.Engines {
+		if row.Engine == engine && row.UpdateAvailable && row.Error == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Controller) startJobLocked(action Action, target Target, name string) *job {
@@ -1007,6 +1133,7 @@ func (c *Controller) HandleEvent(event LifecycleEvent) {
 	c.mu.Lock()
 	if event.Kind == LifecycleRestarting {
 		c.restarting = true
+		c.snap.Status.Known = false
 		c.lastAction = "Restarting engine…"
 		for _, j := range c.jobs {
 			if j.action == ActionRestartEngine {
@@ -1031,6 +1158,8 @@ func (c *Controller) HandleEvent(event LifecycleEvent) {
 	// ready state enable management actions or show its lists as current.
 	c.snap.Engine = EngineStarting
 	c.snap.ListsKnown = false
+	c.snap.Status.Known = false
+	c.restartPending = false
 	var finished *job
 	message := ""
 	for i, j := range c.jobs {
@@ -1294,6 +1423,19 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 		c.applyUDPMode(data.UDPMode)
 		message = udpModeResultLabel(data.UDPMode, data.Closed)
+	case ActionConfigSet:
+		var data control.ConfigData
+		if err := decodeData(env, &data); err != nil {
+			return c.failSync(action, err)
+		}
+		message = c.applyConfigSet(data, target.ConfigKey, target.ConfigValue)
+	case ActionMACStatus:
+		var data macStatusData
+		if err := decodeData(env, &data); err != nil {
+			return c.failSync(action, err)
+		}
+		c.applyMAC(macFromData(data))
+		message = "MAC status refreshed"
 	}
 	if message == "" {
 		message = "Done: " + action.String()
@@ -1424,26 +1566,148 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 			// turn that into an "off" claim.
 			switch data.State {
 			case contract.TunOff:
-				return "System-wide coverage off", nil
+				return "TUN mode off", nil
 			case contract.TunStopping:
-				return "System-wide coverage stopping", nil
+				return "TUN mode stopping", nil
 			default:
-				return "System-wide coverage not confirmed off", nil
+				return "TUN mode not confirmed off", nil
 			}
 		}
 		switch data.State {
 		case contract.TunOn:
-			return "System-wide coverage on", nil
+			return "TUN mode on", nil
 		case contract.TunStarting:
-			return "System-wide coverage starting", nil
+			return "TUN mode starting", nil
 		default:
-			return "System-wide coverage not active", nil
+			return "TUN mode not active", nil
 		}
 	case ActionBackup:
 		return "Backup created", nil
+	case ActionUpdateCheck:
+		var data control.UpdateStatusData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		available := 0
+		failed := 0
+		firstError := ""
+		for _, row := range data.Engines {
+			if row.UpdateAvailable {
+				available++
+			}
+			if row.Error != "" {
+				failed++
+				if firstError == "" {
+					firstError = redactUpdateReason(row.Error)
+				}
+			}
+		}
+		if failed > 0 {
+			// A partial failure is still a failure: never let one successful
+			// row turn the completion line into "no updates".
+			message := "Update check finished with errors"
+			if firstError != "" {
+				message += ": " + firstError
+			}
+			return message, nil
+		}
+		if available == 1 {
+			return "Update check finished: 1 update available", nil
+		}
+		if available > 1 {
+			return fmt.Sprintf("Update check finished: %d updates available", available), nil
+		}
+		return "Update check finished: no updates", nil
+	case ActionUpdateInstall:
+		var data control.UpdateInstallData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		if !data.Installed {
+			if notice := SanitizeHeader(data.Notice); notice != "" {
+				return "Install did not complete: " + notice, nil
+			}
+			return "Install did not complete", nil
+		}
+		message := "Installed " + SanitizeLabel(string(data.Engine))
+		if version := SanitizeLabel(data.Version); version != "" {
+			message += " " + version
+		}
+		if notice := SanitizeHeader(data.Notice); notice != "" {
+			// The service notice stays verbose for CLI/JSON; the tray only needs
+			// the short action and whether the managed binary is actually used.
+			message = installCompletionLabel(string(data.Engine), data.Version, notice)
+		}
+		return message, nil
+	case ActionMACApply:
+		var data macResultData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		return macApplyResultLabel(target.MACMode, data), nil
+	case ActionMACRevert:
+		var data macResultData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		return macRevertResultLabel(data), nil
+	case ActionMACReset:
+		var data macDiscardedData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		if data.Present {
+			return "MAC change record discarded", nil
+		}
+		return "No MAC change record to discard", nil
 	default:
 		return "Done: " + action.String(), nil
 	}
+}
+
+const (
+	installRestartAction  = "restart the engine to use it"
+	installOverrideAction = "an environment override is still in use"
+	installEmbeddedAction = "unused until engine.external is on"
+)
+
+// installCompletionLabel renders the short tray completion for a verified
+// install. The service notice is kept for CLI/JSON output; the tray only says
+// whether the new binary is used and, when it is not, why. The action phrase is
+// always kept intact and the whole line stays inside the item-label bound
+// without a mid-word ellipsis.
+func installCompletionLabel(engine, version, notice string) string {
+	suffix := installRestartAction
+	switch {
+	case strings.Contains(notice, "engine.external"):
+		suffix = installEmbeddedAction
+	case strings.Contains(notice, "takes precedence"):
+		suffix = installOverrideAction
+	}
+	name := SanitizeLabel(engine)
+	ver := SanitizeLabel(version)
+	head := "Installed " + name
+	tail := "; " + suffix
+	if ver != "" {
+		withVersion := head + " " + ver + tail
+		if len([]rune(withVersion)) <= LabelLimit {
+			return withVersion
+		}
+	}
+	if len([]rune(head+tail)) <= LabelLimit {
+		return head + tail
+	}
+	// A pathological engine name is the only part left to shorten; dropping
+	// the version first keeps the action and the bound.
+	maxName := LabelLimit - len([]rune("Installed ")) - len([]rune(tail))
+	if maxName < 1 {
+		return SanitizeLabel(suffix)
+	}
+	r := []rune(name)
+	if len(r) > maxName {
+		r = r[:maxName]
+	}
+	return "Installed " + string(r) + tail
 }
 
 func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Request) (string, error) {
@@ -1620,6 +1884,95 @@ func closedFlowLabel(n int) string {
 	return fmt.Sprintf("%d flows closed", n)
 }
 
+// macResultData is the display subset of macrand.Result. The live and
+// permanent addresses are deliberately not kept: the tray reports the outcome,
+// not the user's link addresses.
+type macResultData struct {
+	Changed        bool `json:"changed"`
+	AlreadyApplied bool `json:"already_applied"`
+	RolledBack     bool `json:"rolled_back"`
+	Recovered      bool `json:"recovered"`
+	LiveVerified   bool `json:"live_verified"`
+}
+
+// macDiscardedData is the display subset of macrand.Discarded. Only presence is
+// needed to word the result; the recorded address is never shown.
+type macDiscardedData struct {
+	Present bool `json:"present"`
+	Unsafe  bool `json:"unsafe"`
+}
+
+// macStatusData is the display subset of macrand.Status. The target's id and
+// permission detail are unused; the stored/live/permanent addresses are shown
+// only in the on-demand preview.
+type macStatusData struct {
+	Target struct {
+		Name   string `json:"name"`
+		Device string `json:"device"`
+	} `json:"target"`
+	ProfileClonedMAC  string `json:"profile_cloned_mac"`
+	ProfileRandomizes bool   `json:"profile_randomizes"`
+	SystemRandomizes  bool   `json:"system_randomizes"`
+	LiveMAC           string `json:"live_mac"`
+	PermanentMAC      string `json:"permanent_mac"`
+	CanModify         bool   `json:"can_modify"`
+}
+
+func macFromData(d macStatusData) MACView {
+	return MACView{
+		Known:             true,
+		Profile:           SanitizeLabel(d.Target.Name),
+		Device:            SanitizeLabel(d.Target.Device),
+		ClonedMAC:         SanitizeLabel(d.ProfileClonedMAC),
+		LiveMAC:           SanitizeLabel(d.LiveMAC),
+		PermanentMAC:      SanitizeLabel(d.PermanentMAC),
+		ProfileRandomizes: d.ProfileRandomizes,
+		SystemRandomizes:  d.SystemRandomizes,
+		CanModify:         d.CanModify,
+	}
+}
+
+func (c *Controller) applyMAC(v MACView) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap.MAC = v
+}
+
+func macApplyResultLabel(mode string, data macResultData) string {
+	label := "MAC " + mode + ": "
+	switch {
+	case data.AlreadyApplied:
+		label += "already active"
+	case data.Changed:
+		label += "applied"
+	default:
+		label += "not changed"
+	}
+	if data.RolledBack {
+		label += "; rolled back"
+	}
+	if data.Recovered {
+		label += "; recovered"
+	}
+	if !data.LiveVerified && !data.AlreadyApplied {
+		label += "; live address not verified"
+	}
+	return SanitizeHeader(label)
+}
+
+func macRevertResultLabel(data macResultData) string {
+	switch {
+	case data.Changed:
+		return "Previous MAC restored"
+	case data.AlreadyApplied:
+		return "Previous MAC already restored"
+	case data.Recovered:
+		return "Previous MAC recovered"
+	default:
+		return "MAC restore not confirmed"
+	}
+}
+
 // envProxySetSummary reports the persisted wish and the derived file state. A
 // drifted file is named as drift instead of being reported as applied.
 func envProxySetSummary(d control.EnvStateData) string {
@@ -1720,6 +2073,7 @@ type fingerprintPayload struct {
 	Env                    EnvView
 	ProxyEnv               EnvProxyView
 	Config                 ConfigView
+	MAC                    MACView
 	Paths                  Paths
 	Doctor                 []Check
 	Jobs                   []Job
@@ -1728,6 +2082,7 @@ type fingerprintPayload struct {
 	IsLoaded               bool
 	ListsKnown             bool
 	PendingAllProxyConfirm bool
+	RestartPending         bool
 }
 
 func (c *Controller) menuFingerprintLocked(engine EngineState) string {
@@ -1744,6 +2099,7 @@ func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 		Env:                    c.snap.Env,
 		ProxyEnv:               c.snap.ProxyEnv,
 		Config:                 c.snap.Config,
+		MAC:                    c.snap.MAC,
 		Paths:                  c.snap.Paths,
 		Doctor:                 c.snap.Doctor,
 		Jobs:                   copyJobs(c.jobs),
@@ -1752,6 +2108,7 @@ func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 		IsLoaded:               c.snap.Engine != EngineLoading,
 		ListsKnown:             c.snap.ListsKnown,
 		PendingAllProxyConfirm: c.pendingAllProxyConfirm,
+		RestartPending:         c.restartPending,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

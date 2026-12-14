@@ -90,7 +90,7 @@ func TestTunFingerprintRefreshesOnlyOnChange(t *testing.T) {
 	if s.ctl.builds != builds+1 {
 		t.Fatalf("TUN change builds = %d, want %d", s.ctl.builds, builds+1)
 	}
-	if summary, _ := findNode(changed.Root, "coverage.summary"); summary.Label != "Coverage: on · desired on" {
+	if summary, _ := findNode(changed.Root, "coverage.summary"); summary.Label != "TUN: on · desired on" {
 		t.Fatalf("summary after change = %q", summary.Label)
 	}
 
@@ -120,7 +120,7 @@ func TestCoverageMenuStateHelperWarningsAndActions(t *testing.T) {
 	s := newSetup(t, fx, nil)
 	view := s.ctl.View()
 
-	if summary, _ := findNode(view.Root, "coverage.summary"); summary.Label != "Coverage: on · desired on" {
+	if summary, _ := findNode(view.Root, "coverage.summary"); summary.Label != "TUN: on · desired on" {
 		t.Fatalf("summary = %q", summary.Label)
 	}
 	if helper, _ := findNode(view.Root, "coverage.helper"); helper.Label != "Helper: installed" {
@@ -129,7 +129,7 @@ func TestCoverageMenuStateHelperWarningsAndActions(t *testing.T) {
 	if iface, _ := findNode(view.Root, "coverage.interface"); iface.Label != "Interface: rl-tun0" {
 		t.Fatalf("interface = %q", iface.Label)
 	}
-	if errLine, _ := findNode(view.Root, "coverage.error"); errLine.Label != "Error: coverage conflict" {
+	if errLine, _ := findNode(view.Root, "coverage.error"); errLine.Label != "Error: TUN conflict" {
 		t.Fatalf("error = %q", errLine.Label)
 	}
 	warnings, _ := findNode(view.Root, "coverage.warnings")
@@ -145,7 +145,7 @@ func TestCoverageMenuStateHelperWarningsAndActions(t *testing.T) {
 		"UDP/QUIC: non-DNS UDP is blocked",
 		"Desktop proxy: apps using it bypass TUN",
 		"All direct: pool is unused; non-DNS UDP stays blocked",
-		"Conflict: coverage could not be applied or verified",
+		"Conflict: TUN could not be applied or verified",
 	} {
 		if !containsLabel(labels, want) {
 			t.Fatalf("missing warning %q in %v", want, labels)
@@ -178,7 +178,7 @@ func TestCoverageMenuHelperAndUnknownStates(t *testing.T) {
 	}
 	s := newSetup(t, fx, nil)
 	view := s.ctl.View()
-	if summary, _ := findNode(view.Root, "coverage.summary"); summary.Label != "Coverage: unavailable · desired on · not active" {
+	if summary, _ := findNode(view.Root, "coverage.summary"); summary.Label != "TUN: unavailable · desired on · not active" {
 		t.Fatalf("summary = %q", summary.Label)
 	}
 	if helper, _ := findNode(view.Root, "coverage.helper"); !strings.Contains(helper.Label, "missing") {
@@ -235,7 +235,7 @@ func TestCoverageWarningsRefreshStateAfterTunAction(t *testing.T) {
 	if warnings.Label != "Warnings (refreshing)" {
 		t.Fatalf("pre-refresh warning title = %q", warnings.Label)
 	}
-	if len(warnings.Children) != 1 || warnings.Children[0].Label != "Coverage warnings refreshing…" {
+	if len(warnings.Children) != 1 || warnings.Children[0].Label != "TUN warnings refreshing…" {
 		t.Fatalf("pre-refresh warnings = %+v", warnings.Children)
 	}
 
@@ -246,7 +246,7 @@ func TestCoverageWarningsRefreshStateAfterTunAction(t *testing.T) {
 	if warnings.Label != "Warnings (0)" {
 		t.Fatalf("post-refresh warning title = %q", warnings.Label)
 	}
-	if len(warnings.Children) != 1 || warnings.Children[0].Label != "No coverage warnings" {
+	if len(warnings.Children) != 1 || warnings.Children[0].Label != "No TUN warnings" {
 		t.Fatalf("post-refresh warnings = %+v", warnings.Children)
 	}
 }
@@ -338,7 +338,7 @@ func TestTunActionsRunOnTheClickAndRejectDuplicates(t *testing.T) {
 		t.Fatalf("enable requests = %d, want 1", n)
 	}
 	notes := s.notifier.all()
-	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Body, "coverage") {
+	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Body, "TUN") {
 		t.Fatalf("notifications = %+v", notes)
 	}
 	for _, n := range notes {

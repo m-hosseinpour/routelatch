@@ -171,7 +171,7 @@ func TestRealityLinkRejections(t *testing.T) {
 		{"short id odd length", strings.Replace(base, "sid=ab12", "sid=abc", 1), contract.RecordInvalid, ReasonInvalidRealityShort},
 		{"short id too long", strings.Replace(base, "sid=ab12", "sid=00112233445566778899", 1), contract.RecordInvalid, ReasonInvalidRealityShort},
 		{"spiderX relative", strings.Replace(base, "spx=%2Fprobe", "spx=probe", 1), contract.RecordInvalid, ReasonInvalidPath},
-		{"unsupported fingerprint", strings.Replace(base, "fp=chrome", "fp=unsafe", 1), contract.RecordInvalid, ReasonInvalidFingerprint},
+		{"unsupported fingerprint", strings.Replace(base, "fp=chrome", "fp=unsafe", 1), contract.RecordUnsupported, ReasonUnsupportedFingerprint},
 		{"unknown fingerprint", strings.Replace(base, "fp=chrome", "fp=not-a-utls-name", 1), contract.RecordInvalid, ReasonInvalidFingerprint},
 		{"websocket transport", base + "&type=ws", contract.RecordUnsupported, ReasonUnsupportedTransport},
 		{"tls transport alias", base + "&type=tls", contract.RecordUnsupported, ReasonUnsupportedTransport},
@@ -1326,6 +1326,42 @@ func TestVMessLinkTrustFields(t *testing.T) {
 	}
 	if len(bad) != 1 || bad[0].Status != contract.RecordInvalid || bad[0].StatusReason != ReasonInvalidPin {
 		t.Fatalf("bad pin: %+v", bad)
+	}
+}
+
+// TestTLSFingerprintUsesTheSharedUTLSPolicy pins TLS to the same uTLS table as
+// REALITY: the two non-uTLS presets are unsupported, unknown names are invalid,
+// and a whitespace/mixed-case value is normalized before storage.
+func TestTLSFingerprintUsesTheSharedUTLSPolicy(t *testing.T) {
+	im := newTestImporter()
+	base := "vless://" + testUUID + "@example.com:443?security=tls&fp=chrome&sni=www.example.com"
+	cases := []struct {
+		name        string
+		link        string
+		status      contract.RecordStatus
+		reason      string
+		fingerprint string
+	}{
+		{"chrome", base, contract.RecordUnknown, "", "chrome"},
+		{"unsafe", strings.Replace(base, "fp=chrome", "fp=unsafe", 1), contract.RecordUnsupported, ReasonUnsupportedFingerprint, "unsafe"},
+		{"hello golang", strings.Replace(base, "fp=chrome", "fp=hellogolang", 1), contract.RecordUnsupported, ReasonUnsupportedFingerprint, "hellogolang"},
+		{"unknown", strings.Replace(base, "fp=chrome", "fp=not-a-utls-name", 1), contract.RecordInvalid, ReasonInvalidFingerprint, "not-a-utls-name"},
+		{"normalized", strings.Replace(base, "fp=chrome", "fp=%20Chrome%20", 1), contract.RecordUnknown, "", "chrome"},
+	}
+	for _, tc := range cases {
+		recs, err := im.Import(context.Background(), testSource(contract.SourceManual, tc.link), []byte(tc.link))
+		if err != nil {
+			t.Fatalf("%s: import: %v", tc.name, err)
+		}
+		if len(recs) != 1 {
+			t.Fatalf("%s: records=%d", tc.name, len(recs))
+		}
+		if recs[0].Status != tc.status || recs[0].StatusReason != tc.reason {
+			t.Fatalf("%s: status=%s reason=%s, want %s/%s", tc.name, recs[0].Status, recs[0].StatusReason, tc.status, tc.reason)
+		}
+		if recs[0].Fingerprint != tc.fingerprint {
+			t.Fatalf("%s: fingerprint=%q, want %q", tc.name, recs[0].Fingerprint, tc.fingerprint)
+		}
 	}
 }
 

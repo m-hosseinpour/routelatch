@@ -104,6 +104,11 @@ type RecheckResult struct {
 	Attempts      []Attempt
 	Eligible      bool
 	EvidenceAdded bool
+	// Reason mirrors DiagnoseResult.Reason when the manual probe still ran but
+	// the destination is not eligible for evidence. The current value is
+	// pool_endpoint: a stale proposal whose destination became an imported exit
+	// is probed for the user, but no evidence is appended (D65).
+	Reason string
 }
 
 const diagnoseScope = "one destination, direct probes only (TCP, plus verified TLS on port 443); no application bytes and no request replay"
@@ -438,10 +443,22 @@ func (m *Manager) Recheck(ctx context.Context, id contract.ProposalID) (RecheckR
 	}
 	// Pending and rejected proposals may both be rechecked; the registry keeps
 	// a rejected one rejected.
+	//
+	// A stale proposal whose destination became a pool exit is still probed as
+	// a manual recheck (D65), but the result must match diagnose: ineligible
+	// with reason pool_endpoint and no evidence appended, so recheck can never
+	// turn the hidden endpoint into an accepted rule.
+	poolEndpoint := m.isPoolEndpoint(p.Destination)
 	results, ev, err := m.runManual(ctx, p.Destination)
 	out := RecheckResult{Proposal: p, Attempts: attempts(results)}
+	if poolEndpoint || m.isPoolEndpoint(p.Destination) {
+		out.Reason = ReasonPoolEndpoint
+	}
 	if err != nil {
 		return out, err
+	}
+	if out.Reason != "" {
+		return out, nil
 	}
 	if ev != nil {
 		out.Eligible = true

@@ -291,6 +291,15 @@ func requestTimeout(req Request) time.Duration {
 		return 60 * time.Second
 	case OpPoolRefresh:
 		return 90 * time.Second
+	case OpUpdateCheck:
+		// A release check makes two bounded GitHub requests; the 5s default
+		// would cancel a slow but valid check before it reports a result.
+		return 90 * time.Second
+	case OpUpdateInstall:
+		// A verified install downloads and hashes an engine asset, then
+		// commits the version pointer; the 5s default cancelled real
+		// downloads mid-flight.
+		return 15 * time.Minute
 	case OpImport, OpPoolAdd, OpPoolRepoint:
 		// A subscription fetch is bounded by SourceTotalTimeout (30s); a file
 		// import or repoint validation is local. The 5s default would cut a

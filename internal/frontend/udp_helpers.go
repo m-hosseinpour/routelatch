@@ -80,12 +80,21 @@ func (f *Frontend) udpFailoverEnabled() bool {
 	return f.opts.UDPFailover != nil && f.opts.UDPFailover()
 }
 
-// udpCapabilityRefusal reports the only error class the pre-send failover may
-// retry: an explicit engine capability refusal. Timeout, ambiguous, payload and
-// sidecar-unavailable failures stay non-retryable.
+// udpCapabilityRefusal reports the pre-send error classes the opted-in failover
+// may act on: an explicit engine capability refusal and the short recent-failure
+// avoid hint of an already-sent flow. Both are decided before this flow's first
+// datagram; timeout, payload and sidecar-unavailable failures stay
+// non-retryable.
 func udpCapabilityRefusal(err error) bool {
 	var flowErr *engine.UDPFlowError
-	return errors.As(err, &flowErr) && flowErr.Capability
+	return errors.As(err, &flowErr) && (flowErr.Capability || flowErr.Avoid)
+}
+
+// udpAvoidRefusal reports the soft avoid hint alone. It is not capability proof,
+// so the caller may allow the same exit when no other candidate exists.
+func udpAvoidRefusal(err error) bool {
+	var flowErr *engine.UDPFlowError
+	return errors.As(err, &flowErr) && flowErr.Avoid
 }
 
 // udpFailoverExit asks the read-only selector for one other exit. A missing

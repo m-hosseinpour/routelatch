@@ -74,6 +74,7 @@ func TestAppModeRealEngineIsolatedDataDir(t *testing.T) {
 	httpAddr, socksAddr := freeLoopbackPair(t)
 	cfg, _ := json.Marshal(map[string]any{
 		"schema_version": 1, "http_listen": httpAddr, "socks_listen": socksAddr, "log_level": "warning",
+		"updates": map[string]any{"check": false, "auto_install": false},
 	})
 	if err := os.WriteFile(filepath.Join(data, "config.json"), cfg, 0o600); err != nil {
 		t.Fatal(err)

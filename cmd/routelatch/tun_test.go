@@ -542,8 +542,10 @@ func TestTunMenuMappingAndInstallHelpOnly(t *testing.T) {
 	for _, choice := range menuChoices() {
 		if choice.Key == "tun" {
 			found = true
+			// The phase row itself offers no installation; the dedicated
+			// tun.setup/tun.uninstall rows carry the privileged commands.
 			if strings.Contains(choice.Label, "setup") || strings.Contains(choice.Label, "sudo") {
-				t.Fatalf("menu label must not offer installation: %q", choice.Label)
+				t.Fatalf("the tun phase row must not run installation: %q", choice.Label)
 			}
 		}
 	}

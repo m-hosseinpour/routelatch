@@ -52,11 +52,25 @@ type Options struct {
 	// exits are excluded and a dial naming one fails closed. It never affects
 	// the pinned Xray path.
 	Sidecar contract.SidecarRuntime
+	// External moves every Xray-native outbound (everything except SOCKS5 and
+	// hysteria2) into a separate Xray process. The application keeps policy,
+	// selection, probes, listeners and the fail-closed behavior; the embedded
+	// core still runs as this engine's dispatcher, but an external exit has no
+	// embedded handler, so there is nothing to fall back to. A nil value keeps
+	// the embedded mode. It is an explicit mode, not an optimization: with a
+	// non-nil value every such record is either served by the separate process
+	// or excluded, never dialed by the embedded core.
+	External ExternalRuntime
 	// Bypass keeps the engine's own sockets outside an active TUN. The pinned
 	// core uses its registered dialer controller; the SOCKS5 UDP adapter owns
 	// its relay and control sockets and takes the same controller here
 	// (docs/contracts.md §10.6, §11.4).
 	Bypass *egress.Controller
+	// FragmentTLSHello is opt-in and defaults to false. When true, eligible
+	// TLS/REALITY TCP outbounds split their TLS ClientHello into short writes
+	// through the pinned core's finalmask. It does not hide the SNI, encrypt
+	// anything, cover QUIC/UDP, or enable mux/TCP Fast Open.
+	FragmentTLSHello bool
 }
 
 // Exit is the engine's per-record dialing handle. Tag is empty only for SOCKS5
@@ -118,8 +132,15 @@ type Engine struct {
 	version   contract.PolicyVersion
 	stopped   bool
 	rawConfig []byte
+	// outboundOpts is the stream shaping applied to every core outbound this
+	// engine builds, including exits added after Start.
+	outboundOpts outboundOptions
 	// sidecar manages hysteria2 exits. It is nil when no runtime was supplied.
 	sidecar contract.SidecarRuntime
+	// external is the separate Xray process that owns every Xray-native
+	// outbound while external mode is active. A nil value means the embedded
+	// core dials those exits itself.
+	external ExternalRuntime
 	// excluded records could not be built and are reported, not fatal.
 	excluded []ExcludedExit
 	// handlers is the set of tags that already have a core outbound handler.
@@ -144,6 +165,7 @@ type Engine struct {
 	// docs/contracts.md §11.2–11.4, §11.8).
 	udpMu       sync.Mutex
 	udpCaps     *udpCapabilityCache
+	udpFails    *udpRecentFailureCache
 	udpCounters *UDPCounters
 	// udpOpen substitutes the core UDP opener in tests so a specific stream
 	// failure can be injected without a real exit; nil uses the pinned core.
@@ -160,6 +182,9 @@ type exitSpec struct {
 	// sidecar marks an exit dialed through the separate sing-box process, not
 	// the pinned core. Such an exit has no core outbound/handler.
 	sidecar bool
+	// external marks an exit dialed through the separate Xray process. Such an
+	// exit also has no core handler: the embedded core can never serve it.
+	external bool
 }
 
 // ReasonRecordRejected is the stable StatusReason for a record the engine could
@@ -179,13 +204,23 @@ type ExcludedExit struct {
 	Kind   contract.ErrorKind `json:"kind"`
 	Reason string             `json:"reason"`
 	Detail string             `json:"detail,omitempty"`
+	// Transient marks an exclusion caused by this process's external runtime
+	// (absent, failed start/Sync, missing handoff) rather than by the record.
+	// Control must keep such a record loaded instead of persisting a verdict.
+	Transient bool `json:"transient,omitempty"`
 }
 
 // CheckRecord reports whether one record can become a dialable exit without
 // starting a core. It is the same validation and config build Start performs,
 // exposed so the import path can reject unbuildable records before committing.
 func CheckRecord(rec contract.Record) error {
-	_, ob, err := prepareExit(rec)
+	return CheckRecordWithOptions(rec, Options{})
+}
+
+// CheckRecordWithOptions is CheckRecord with the stream-shaping options Start
+// would apply, so a preview validates the exact document Start will generate.
+func CheckRecordWithOptions(rec contract.Record, opts Options) error {
+	_, ob, err := prepareExitWith(rec, outboundOptions{fragmentTLSHello: opts.FragmentTLSHello})
 	if err != nil {
 		return err
 	}
@@ -213,12 +248,16 @@ func Start(opts Options) (_ *Engine, err error) {
 		retired:  make(map[contract.ExitID]string),
 		version:  opts.PolicyVersion,
 		sidecar:  opts.Sidecar,
+		external: opts.External,
 		bypass:   bypassControl(opts.Bypass),
+		outboundOpts: outboundOptions{
+			fragmentTLSHello: opts.FragmentTLSHello,
+		},
 	}
 
 	accepted := make([]*exitSpec, 0, len(opts.Exits))
 	for _, rec := range opts.Exits {
-		spec, ob, err := prepareExit(rec)
+		spec, ob, err := prepareExitWith(rec, e.outboundOpts)
 		if err != nil {
 			excluded, ok := exclusionFor(rec, err)
 			if !ok {
@@ -243,6 +282,11 @@ func Start(opts Options) (_ *Engine, err error) {
 				e.excluded = append(e.excluded, excluded)
 				continue
 			}
+		}
+		if e.external != nil && ob != nil {
+			// The separate process owns this outbound; the embedded core never
+			// gets a handler for it, so no dial can fall back to it.
+			spec.external = true
 		}
 		e.exits[spec.exit.ID] = spec
 		accepted = append(accepted, spec)
@@ -275,9 +319,10 @@ func Start(opts Options) (_ *Engine, err error) {
 	for {
 		outbounds := make([]coreOutbound, 0, len(accepted))
 		for _, spec := range accepted {
-			if spec.outbound != nil {
-				outbounds = append(outbounds, *spec.outbound)
+			if spec.outbound == nil || spec.external {
+				continue
 			}
+			outbounds = append(outbounds, *spec.outbound)
 		}
 		var err error
 		raw, err = generatedConfig(logLevelOrDefault(opts.LogLevel), outbounds)
@@ -316,7 +361,7 @@ func Start(opts Options) (_ *Engine, err error) {
 	}
 
 	for _, spec := range accepted {
-		if spec.outbound != nil {
+		if spec.outbound != nil && !spec.external {
 			e.handlers[spec.outbound.Tag] = struct{}{}
 		}
 	}
@@ -332,6 +377,12 @@ func Start(opts Options) (_ *Engine, err error) {
 
 	e.inst = inst
 	e.rawConfig = raw
+	// The external process starts last: a core failure above must not leave a
+	// second process running, and a refused exit is excluded rather than
+	// taking the service down (like the hysteria2 sidecar).
+	if e.external != nil {
+		e.syncExternalExits(accepted)
+	}
 	return e, nil
 }
 
@@ -524,6 +575,8 @@ func (e *Engine) Stop(ctx context.Context) error {
 	e.inst = nil
 	sidecar := e.sidecar
 	e.sidecar = nil
+	external := e.external
+	e.external = nil
 	e.mu.Unlock()
 
 	// From here a concurrent dial that already passed the stopped check must
@@ -572,38 +625,52 @@ func (e *Engine) Stop(ctx context.Context) error {
 		}
 	}
 
+	// The stop path must not leave either separate process behind: each Stop is
+	// attempted even when an earlier one failed, and every error is joined so
+	// the caller sees all of them. In particular the external process and its
+	// 0600 credential config are withdrawn regardless of the sidecar result.
+	var stopErr error
 	if inst != nil {
 		if err := inst.Close(); err != nil {
-			if sidecar != nil {
-				_ = sidecar.Stop(ctx)
-			}
-			return &contract.Failure{
+			stopErr = errors.Join(stopErr, &contract.Failure{
 				Kind:    contract.Internal,
 				Path:    contract.PathLocal,
 				Op:      "engine.stop",
 				Message: "engine core did not close cleanly",
 				Err:     err,
-			}
+			})
 		}
 	}
 	// The second executable is stopped through the same narrow interface; no
 	// handoff survives a stopped engine.
 	if sidecar != nil {
 		if err := sidecar.Stop(ctx); err != nil {
-			return err
+			stopErr = errors.Join(stopErr, err)
+		}
+	}
+	// The external Xray process is stopped the same way. Its handoffs are
+	// withdrawn before this returns, so no dial can reach a stopped exit.
+	if external != nil {
+		if err := external.Stop(ctx); err != nil {
+			stopErr = errors.Join(stopErr, err)
 		}
 	}
 	if closeErr != nil {
-		return &contract.Failure{
+		stopErr = errors.Join(stopErr, &contract.Failure{
 			Kind:    contract.Internal,
 			Path:    contract.PathLocal,
 			Op:      "engine.stop",
 			Message: "a connection did not close cleanly",
 			Err:     closeErr,
-		}
+		})
 	}
-	return nil
+	return stopErr
 }
+
+// CoreVersion reports the pinned embedded core's version for the status
+// surface. In external mode it names nothing about the separate process; the
+// caller reports that process's own probed version there.
+func CoreVersion() string { return core.Version() }
 
 // PolicyVersion reports the version the engine fences dials against.
 func (e *Engine) PolicyVersion() contract.PolicyVersion {
@@ -622,6 +689,15 @@ func (e *Engine) SetPolicyVersion(v contract.PolicyVersion) {
 	e.mu.Unlock()
 }
 
+// addExitPlan is the quick snapshot AddExit regenerates from. changed is false
+// for an already registered exit, which needs no runtime work.
+type addExitPlan struct {
+	spec     *exitSpec
+	changed  bool
+	sidecar  []contract.SidecarExit
+	external []ExternalExit
+}
+
 // AddExit registers one record at runtime without restarting the core. A
 // record whose id is already registered must not have different settings: ids
 // are derived from the record identity (docs/contracts.md §5.1), so a changed
@@ -634,58 +710,94 @@ func (e *Engine) AddExit(rec contract.Record) (Exit, error) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 
-	spec, snapshot, needsSync, err := e.prepareAddExit(rec)
+	plan, err := e.prepareAddExit(rec)
 	if err != nil {
 		return Exit{}, err
 	}
-	if !needsSync {
-		return spec.exit, nil
+	if !plan.changed {
+		return plan.spec.exit, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), sidecarSyncTimeout)
-	sidecar, err := e.syncSidecar(ctx, snapshot)
-	cancel()
-	if err != nil {
-		// No half-registered exit: the runtime never published a handoff, so
-		// remove the spec committed by prepareAddExit. syncMu keeps this
-		// rollback atomic with respect to other regenerations.
-		e.mu.Lock()
-		delete(e.exits, spec.exit.ID)
-		e.mu.Unlock()
-		var failure *contract.Failure
-		if errors.As(err, &failure) {
-			failure.Exit = spec.exit.ID
-			return Exit{}, failure
+	if plan.spec.sidecar {
+		ctx, cancel := context.WithTimeout(context.Background(), sidecarSyncTimeout)
+		sidecar, err := e.syncSidecar(ctx, plan.sidecar)
+		cancel()
+		if err != nil {
+			return e.rollbackAddExit(plan.spec, err)
 		}
-		return Exit{}, err
-	}
-	if e.stopIfStopped(sidecar) {
-		// A Stop ran while Sync was in flight. Its runtime is stopped above and
-		// the exit must not be handed out by the now-stopped engine.
-		e.mu.Lock()
-		delete(e.exits, spec.exit.ID)
-		e.mu.Unlock()
-		return Exit{}, &contract.Failure{
-			Kind:    contract.Stopped,
-			Path:    contract.PathLocal,
-			Exit:    spec.exit.ID,
-			Op:      "engine.add_exit",
-			Message: "engine is stopped",
+		if e.stopIfStopped(sidecar) {
+			return e.rollbackStoppedAdd(plan.spec)
 		}
 	}
-	return spec.exit, nil
+	if plan.spec.external {
+		ctx, cancel := context.WithTimeout(context.Background(), externalSyncTimeout)
+		external, err := e.syncExternal(ctx, plan.external)
+		cancel()
+		if err != nil {
+			// A failed regeneration may already have withdrawn every handoff;
+			// the engine keeps them withdrawn (fail closed) and reports why.
+			// The failure belongs to the process, not the record, so a caller
+			// may keep the record loaded and retry later.
+			_, rollbackErr := e.rollbackAddExit(plan.spec, err)
+			return Exit{}, externalUnavailable(rollbackErr)
+		}
+		if _, ok := external.HandoffByID(string(plan.spec.exit.ID)); !ok {
+			_, rollbackErr := e.rollbackAddExit(plan.spec, &contract.Failure{
+				Kind:    contract.Unsupported,
+				Path:    contract.PathLocal,
+				Exit:    plan.spec.exit.ID,
+				Op:      "engine.add_exit",
+				Message: "the external Xray process published no handoff for the exit",
+			})
+			return Exit{}, externalUnavailable(rollbackErr)
+		}
+		if e.externalStopped(external) {
+			return e.rollbackStoppedAdd(plan.spec)
+		}
+	}
+	return plan.spec.exit, nil
+}
+
+// rollbackAddExit removes a spec committed by prepareAddExit when its runtime
+// regeneration failed, so no half-registered exit survives. syncMu keeps this
+// rollback atomic with respect to other regenerations.
+func (e *Engine) rollbackAddExit(spec *exitSpec, err error) (Exit, error) {
+	e.mu.Lock()
+	delete(e.exits, spec.exit.ID)
+	e.mu.Unlock()
+	var failure *contract.Failure
+	if errors.As(err, &failure) {
+		failure.Exit = spec.exit.ID
+		return Exit{}, failure
+	}
+	return Exit{}, err
+}
+
+// rollbackStoppedAdd removes the spec of a registration that lost a race with
+// Stop, so a stopped engine never hands it out.
+func (e *Engine) rollbackStoppedAdd(spec *exitSpec) (Exit, error) {
+	e.mu.Lock()
+	delete(e.exits, spec.exit.ID)
+	e.mu.Unlock()
+	return Exit{}, &contract.Failure{
+		Kind:    contract.Stopped,
+		Path:    contract.PathLocal,
+		Exit:    spec.exit.ID,
+		Op:      "engine.add_exit",
+		Message: "engine is stopped",
+	}
 }
 
 // prepareAddExit performs the quick, non-blocking part of AddExit under e.mu:
 // checks, core handler registration, and committing the spec to the exit table.
-// needsSync is true only when a new sidecar exit was committed; an already
-// registered exit or a core-backed one returns false and is not regenerated.
-// The snapshot of sidecar exits is built under the same lock so the caller can
-// regenerate the runtime without holding e.mu.
-func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.SidecarExit, bool, error) {
+// changed is true only when a new runtime-backed exit was committed; an
+// already registered exit or a core-backed one is not regenerated. The
+// snapshot of runtime exits is built under the same lock so the caller can
+// regenerate without holding e.mu.
+func (e *Engine) prepareAddExit(rec contract.Record) (*addExitPlan, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped || e.inst == nil {
-		return nil, nil, false, &contract.Failure{
+		return nil, &contract.Failure{
 			Kind:    contract.Stopped,
 			Path:    contract.PathLocal,
 			Op:      "engine.add_exit",
@@ -696,7 +808,7 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.Side
 	if key, ok := e.retired[exitID]; ok && key != rec.DedupeKey {
 		// Peek only: a failed re-add must not consume the reservation and let a
 		// later, different record inherit the stale handler.
-		return nil, nil, false, &contract.Failure{
+		return nil, &contract.Failure{
 			Kind:    contract.Internal,
 			Path:    contract.PathLocal,
 			Exit:    exitID,
@@ -706,21 +818,21 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.Side
 	}
 	if cur, ok := e.exits[exitID]; ok {
 		if cur.record.DedupeKey != rec.DedupeKey {
-			return nil, nil, false, &contract.Failure{
+			return nil, &contract.Failure{
 				Kind:    contract.Internal,
 				Path:    contract.PathLocal,
 				Op:      "engine.add_exit",
 				Message: "exit id is already registered with different settings",
 			}
 		}
-		return cur, nil, false, nil
+		return &addExitPlan{spec: cur}, nil
 	}
 	// A stored gecko record without an obfs password predates the import gate.
 	// Refuse it before prepareExit commits it and before Sync can stop the
 	// running sidecar: the rest of the hysteria2 group must keep its handoffs.
 	if rec.Protocol == contract.ProtocolHysteria2 &&
 		contract.Hysteria2ObfsPasswordMissing(rec.Hysteria2Obfs, rec.Hysteria2ObfsPassword) {
-		return nil, nil, false, &contract.Failure{
+		return nil, &contract.Failure{
 			Kind:    contract.Unsupported,
 			Path:    contract.PathLocal,
 			Exit:    exitID,
@@ -728,24 +840,28 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.Side
 			Message: "the hysteria2 record has no obfs password for its obfuscator",
 		}
 	}
-	spec, ob, err := prepareExit(rec)
+	spec, ob, err := prepareExitWith(rec, e.outboundOpts)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, err
 	}
 	if ob != nil {
-		if _, registered := e.handlers[ob.Tag]; !registered {
+		if e.external != nil {
+			// The separate process owns this outbound; registering an embedded
+			// handler would be a fallback path that must not exist.
+			spec.external = true
+		} else if _, registered := e.handlers[ob.Tag]; !registered {
 			cfg, err := singleOutboundConfig(*ob)
 			if err != nil {
 				var f *contract.Failure
 				if errors.As(err, &f) && f.Kind == contract.Internal {
-					return nil, nil, false, err
+					return nil, err
 				}
 				failure := describeRecordError(err).(*contract.Failure)
 				failure.Exit = spec.exit.ID
-				return nil, nil, false, failure
+				return nil, failure
 			}
 			if len(cfg.Outbound) != 2 {
-				return nil, nil, false, &contract.Failure{
+				return nil, &contract.Failure{
 					Kind:    contract.Internal,
 					Path:    contract.PathLocal,
 					Op:      "engine.add_exit",
@@ -753,7 +869,7 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.Side
 				}
 			}
 			if err := core.AddOutboundHandler(e.inst, cfg.Outbound[1]); err != nil {
-				return nil, nil, false, &contract.Failure{
+				return nil, &contract.Failure{
 					Kind:    contract.Internal,
 					Path:    contract.PathLocal,
 					Exit:    spec.exit.ID,
@@ -767,11 +883,33 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.Side
 	}
 	delete(e.retired, spec.exit.ID)
 	e.exits[spec.exit.ID] = spec
-	var snapshot []contract.SidecarExit
+	plan := &addExitPlan{spec: spec, changed: true}
 	if spec.sidecar {
-		snapshot = e.sidecarExitsLocked()
+		plan.sidecar = e.sidecarExitsLocked()
 	}
-	return spec, snapshot, spec.sidecar, nil
+	if spec.external {
+		exits, excluded := e.externalExitsLocked()
+		if len(excluded) > 0 {
+			delete(e.exits, spec.exit.ID)
+			return nil, &contract.Failure{
+				Kind:    contract.Internal,
+				Path:    contract.PathLocal,
+				Exit:    spec.exit.ID,
+				Op:      "engine.add_exit",
+				Message: "the external exit document could not be encoded",
+			}
+		}
+		plan.external = exits
+	}
+	return plan, nil
+}
+
+// removeExitPlan is the snapshot RemoveExit regenerates from.
+type removeExitPlan struct {
+	sidecar         []contract.SidecarExit
+	sidecarChanged  bool
+	external        []ExternalExit
+	externalChanged bool
 }
 
 // RemoveExit makes an exit undialable. The core handler is intentionally left
@@ -780,48 +918,73 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*exitSpec, []contract.Side
 // exit id instead. A dial naming the removed exit returns PoolUnavailable. The
 // tag stays reserved, so restoring the same record reuses its handler instead
 // of failing on a duplicate tag.
-func (e *Engine) RemoveExit(id contract.ExitID) bool {
+//
+// known is false for an unknown id. A failed external regeneration is returned
+// as an error and its remaining external exits are reported unavailable: their
+// handoffs may already be withdrawn, and a silent success would leave them
+// undialable with no visible reason.
+func (e *Engine) RemoveExit(id contract.ExitID) (known bool, err error) {
 	// syncMu serializes this regeneration with other regenerations; e.mu is
 	// released by prepareRemoveExit before the slow Sync, so dials and Stop
 	// are never blocked. A Stop racing the Sync is cleaned up below.
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 
-	snapshot, sidecar, ok := e.prepareRemoveExit(id)
+	plan, ok := e.prepareRemoveExit(id)
 	if !ok {
-		return false
+		return false, nil
 	}
-	if sidecar {
+	if plan.sidecarChanged {
 		// There is no remove-outbound RPC: a full regeneration restarts the
-		// process and drops connections to the removed exit. The call has no
-		// error return, so a failed regeneration leaves every handoff withdrawn
-		// (fail closed) rather than reviving the removed exit.
+		// process and drops connections to the removed exit. A failed
+		// regeneration leaves every handoff withdrawn (fail closed) rather than
+		// reviving the removed exit.
 		ctx, cancel := context.WithTimeout(context.Background(), sidecarSyncTimeout)
-		runtime, _ := e.syncSidecar(ctx, snapshot)
+		runtime, _ := e.syncSidecar(ctx, plan.sidecar)
 		cancel()
 		// If a Stop landed while Sync was in flight, stop the process this
 		// regeneration started so it does not outlive the stopped engine.
 		e.stopIfStopped(runtime)
 	}
-	return true
+	if plan.externalChanged {
+		// The external document has no remove-outbound RPC either, so the same
+		// full regeneration applies. A failure withdraws every handoff; report
+		// the remaining exits as unavailable instead of returning a silent
+		// success that leaves them undialable.
+		ctx, cancel := context.WithTimeout(context.Background(), externalSyncTimeout)
+		runtime, syncErr := e.syncExternal(ctx, plan.external)
+		cancel()
+		e.externalStopped(runtime)
+		if syncErr != nil {
+			e.excludeExternalExits(externalExclusions(plan.external,
+				"the external Xray process did not accept the updated exit list"))
+			return true, externalUnavailable(syncErr)
+		}
+	}
+	return true, nil
 }
 
-// prepareRemoveExit deletes the exit from the table under e.mu and returns a
-// snapshot of the remaining sidecar exits, so the caller can regenerate the
-// runtime without holding e.mu.
-func (e *Engine) prepareRemoveExit(id contract.ExitID) ([]contract.SidecarExit, bool, bool) {
+// prepareRemoveExit deletes the exit from the table under e.mu and returns the
+// remaining runtime exits, so the caller can regenerate without holding e.mu.
+func (e *Engine) prepareRemoveExit(id contract.ExitID) (removeExitPlan, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	spec, ok := e.exits[id]
 	if !ok {
-		return nil, false, false
+		return removeExitPlan{}, false
 	}
 	delete(e.exits, id)
 	e.retired[id] = spec.record.DedupeKey
-	if !spec.sidecar {
-		return nil, false, true
+	var plan removeExitPlan
+	if spec.sidecar {
+		plan.sidecar = e.sidecarExitsLocked()
+		plan.sidecarChanged = true
 	}
-	return e.sidecarExitsLocked(), true, true
+	if spec.external {
+		plan.external, _ = e.externalExitsLocked()
+		plan.externalChanged = true
+	}
+	return plan, true
 }
 
 // HasExit reports whether the tag is currently dialable.
@@ -890,6 +1053,7 @@ func (e *Engine) Dial(ctx context.Context, req DialRequest) (DialResult, error) 
 	inst := e.inst
 	version := e.version
 	sidecar := e.sidecar
+	external := e.external
 	spec, ok := e.exits[req.Exit]
 	e.mu.RUnlock()
 
@@ -929,6 +1093,19 @@ func (e *Engine) Dial(ctx context.Context, req DialRequest) (DialResult, error) 
 		}
 		return e.dialSidecar(ctx, spec, req.Destination, handoff)
 	}
+	if spec.external {
+		// Same fail-closed rule for the separate Xray process: no runtime, no
+		// published handoff, or a dead process is PoolUnavailable here, never a
+		// fallback to the embedded core (which has no handler for this tag).
+		if external == nil {
+			return DialResult{}, poolUnavailable("the external Xray engine is unavailable", req.Exit, req.Destination)
+		}
+		handoff, ok := external.HandoffByID(string(spec.exit.ID))
+		if !ok {
+			return DialResult{}, poolUnavailable("the external Xray engine has no handoff for this exit", req.Exit, req.Destination)
+		}
+		return e.dialExternal(ctx, spec, req.Destination, handoff)
+	}
 	if spec.exit.Protocol == contract.ProtocolSOCKS5 {
 		return e.dialSOCKS5(ctx, spec, req.Destination)
 	}
@@ -937,6 +1114,11 @@ func (e *Engine) Dial(ctx context.Context, req DialRequest) (DialResult, error) 
 
 // prepareExit validates one record and builds its engine handle.
 func prepareExit(rec contract.Record) (*exitSpec, *coreOutbound, error) {
+	return prepareExitWith(rec, outboundOptions{})
+}
+
+// prepareExitWith is prepareExit with explicit stream shaping.
+func prepareExitWith(rec contract.Record, opts outboundOptions) (*exitSpec, *coreOutbound, error) {
 	if err := validateRecord(rec); err != nil {
 		return nil, nil, err
 	}
@@ -958,7 +1140,7 @@ func prepareExit(rec contract.Record) (*exitSpec, *coreOutbound, error) {
 		spec.exit.Tag = tagFor(rec.ID)
 		return spec, nil, nil
 	}
-	ob, err := buildOutbound(rec)
+	ob, err := buildOutboundWith(rec, opts)
 	if err != nil {
 		return nil, nil, err
 	}

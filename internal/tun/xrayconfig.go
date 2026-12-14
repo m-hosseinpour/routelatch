@@ -115,7 +115,11 @@ func buildXrayRoutingFor(mode contract.UDPMode, dead bool) (xrayRouting, error) 
 			{Type: "field", InboundTag: []string{inboundTag}, Network: "tcp", OutboundTag: socksTag},
 			// Non-DNS UDP follows the fixed udp_mode route. The service has
 			// no destination policy: off is the explicit direct choice, both
-			// on-* modes hand UDP to the engine.
+			// on-* modes hand UDP to the engine. In off mode peer-reflexive
+			// replies still work because the pinned TUN inbound keys UDP by
+			// application source and this freedom outbound uses an
+			// unconnected packet socket; the gated matrix test
+			// off/direct-peer-reflexive pins that behavior.
 			{Type: "field", Network: "udp", OutboundTag: udpTag},
 			// Final catch-all: never a direct fallback. The network field
 			// is required; the pinned router refuses a rule with no

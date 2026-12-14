@@ -21,6 +21,7 @@ CLI / منوی huh / tray control surface / GUI آینده
     │
     ├── مقصد مستقیم ── dialer مستقیم و DNS سیستم ── شبکه
     └── مقصد pool ── adapter هستهٔ Xray pin‌شده ── tag صریح ── خروجی ── مقصد
+        (در `engine.external` همین hop یک handoff به process جداگانهٔ Xray است؛ D73، §۱۱)
 ```
 
 کد اختصاصی ما: سیاست، وضعیت، انتخاب خروجی، ثبت/قطع اتصال، sanitization و CLI.
@@ -63,14 +64,16 @@ dial، سپس `200`، سپس replay بایت‌های buffer. برای CONNECT �
 (§contracts ۱۱) همان listener یک relay کنترل‌شده و loopback-only دارد.
 پیش‌فرض `on-block` است، نه «UDP کاملاً رد».
 
-**چرخهٔ عمر موتور.** یک `core.Instance` در هر process (probe هم از همان با tag صریح)؛
+**چرخهٔ عمر موتور.** در حالت پیش‌فرض یک `core.Instance` در هر process (probe هم از همان با tag صریح)؛
 restart درون‌process ممنوع است، چون `core.Stop` وضعیت dialer سراسری gRPC/XHTTP را پاک
 نمی‌کند (۲→۵ goroutine و transportهای warm باقی می‌مانند). tag هر exit پایدار است
 (`rl-<recordID>`) و با تغییر mode/rule عوض نمی‌شود؛ تصمیم مقصد در registry است و
 `PolicyVersion` فقط dialهای کهنه/exit حذف‌شده را fence می‌کند. حالت «متوقف» engine را می‌بندد؛ خروج از
 آن process جدید می‌خواهد. سوکت‌های idle باقی‌مانده در `status` شمرده می‌شوند و نقض
 D13 نیستند، چون هیچ درخواست جدیدی از آن‌ها استفاده نمی‌کند. انتخاب عادی exit، موتور را
-restart نمی‌کند.
+restart نمی‌کند. در حالت opt-in `engine.external` (D73، §۱۱) همین نقش را یک process
+جداگانهٔ Xray با یک inbound SOCKS احرازشده به‌ازای هر exit دارد؛ پیش‌فرض همچنان هستهٔ
+embedded است و این حالت جای آن را فقط وقتی می‌گیرد که کاربر صریحاً روشن کرده باشد.
 
 ## ۳. سیاست مسیر و DNS
 
@@ -859,3 +862,87 @@ unchecked) و هر toggle مستقل checkbox است و کلیک همان action
 نبود tray؛ روی GNOME بدون StatusNotifier host همان `run` با خطای روشن
 `tray_unavailable`/`7` و پیشنهاد `--headless` متوقف می‌شود و entry هیچ fallback
 بی‌صدایی نمی‌سازد.
+
+## ۱۱. موتور خارجی، به‌روزرسانی، MAC، TLS و حریم پیشنهاد (D73–D77؛ ۲۰۲۶-۱۲-۱۴)
+
+**مرز process موتور خارجی (D73).** `engine.external` یک حالت opt-in است و هستهٔ
+embedded پیش‌فرض می‌ماند. در این حالت RouteLatch سیاست مسیر، انتخاب exit، probe،
+listener و registry را نگه می‌دارد و فقط outboundهای Xray-native را به **یک**
+process جداگانهٔ Xray می‌سپارد؛ برای هر exit یک inbound SOCKS loopback با
+username/password تولید می‌شود و یک rule صریح همان inbound را به tag همان outbound
+می‌رساند، با outbound مسدودکننده به‌عنوان fallback نهایی. app هیچ‌وقت مقصد را
+مستقیم یا از طریق هستهٔ embedded در این حالت dial نمی‌کند. گیت فعال‌سازی در
+`config set` و start یکی است: TUN خاموش، `udp_mode=off`، باینری مطلق از
+`ROUTELATCH_XRAY_EXEC` یا `<state>/engines/xray/current/xray` (بدون `PATH`)، و
+نسخه‌ای که از هستهٔ embedded قدیمی‌تر نباشد. proof همان کلاس `accepted` است:
+پاسخ SOCKS محلی فقط پذیرش hop app→process را نشان می‌دهد، نه تأیید مقصد یا
+سالم‌بودن exit. شکست start/Sync/نبود handoff، exitهای متأثر را با
+`external_unavailable` کنار می‌گذارد، آن‌ها را dial نمی‌کند و هیچ fallback به
+هستهٔ embedded ندارد؛ UDP هم typed refuse می‌شود و direct نمی‌شود. تا وقتی این
+حالت پیکربندی یا فعال است، TUN و هر `udp_mode` غیر `off` رد می‌شوند. تغییر کلید
+در start بعدی اثر می‌کند، پس از رفع گیت import دوباره لازم نیست، و پیش از
+downgrade به باینری قدیمی باید `engine_external` خاموش شود.
+
+**زنجیرهٔ اعتماد به‌روزرسانی (D74).** بررسی پیش‌فرض روشن و نصب خودکار پیش‌فرض
+خاموش است. منبع فقط GitHub `/releases/latest` است؛ asset دقیق engine/پلتفرم از
+همان release انتخاب می‌شود و صحت آن با `digest` و اندازهٔ ثبت‌شدهٔ همان asset
+سنجیده می‌شود. امضای upstream یا کلید منتشرکنندهٔ موتور وجود ندارد، پس اعتماد
+TOFU و شفاف است: کاربر به حساب GitHub و TLS آن تکیه می‌کند، نه به یک کلید
+مستقل. نصب فقط در پوشهٔ engines زیر state قابل‌نوشتن کاربر انجام می‌شود؛ هر نسخه
+دایرکتوری خودش را دارد و pointer `current`/`previous` با switch اتمیک و rollback
+عوض می‌شود، بنابراین شکست هیچ باینری سالمی را خراب نمی‌کند. هستهٔ Xray embedded
+فقط همراه ریلیز RouteLatch به‌روز می‌شود؛ auto-install برای sing-box فقط در همان
+minor و برای Xray فقط با تأیید جهش سال/نسخهٔ اصلی است. هیچ restart خودکار engine
+انجام نمی‌شود: نتیجه به‌صورت notice و action صریح restart اعلام می‌شود. بررسی‌ها
+ETag را نگه می‌دارند و به rate-limit (حداکثر روزی یک‌بار) احترام می‌گذارند؛
+دانلود از transport مستقیم و سازگار با TUN استفاده می‌کند و هرگز proxy محیطی را
+به ارث نمی‌برد. هر خطای شبکه، digest/اندازه، استخراج یا smoke test fail-closed
+است و نسخهٔ قبلی سر جایش می‌ماند.
+
+**پوشش MAC با NetworkManager (D75).** این یک wrapper نازک و برگشت‌پذیر روی
+`nmcli` است، نه یک قابلیت ناشناس‌سازی. هدف فقط همان پروفایل فعال Wi-Fi/Ethernet
+است که default route را حمل می‌کند (با lookup مسیر، بدون ارسال بسته). فقط
+`cloned-mac-address` همان پروفایل عوض می‌شود: `stable` روی Wi-Fi `stable-ssid` و
+روی Ethernet `stable`، یا `random`. مقدار قبلی دقیق (شامل unset) پیش از هر نوشتن
+در journal خصوصی `0700` ثبت می‌شود؛ یک قفل انحصاری عملیات را سریال می‌کند و
+preview/status، apply، revert و discard اجباری journal (با تأیید صریح) مسیرهای
+بازیابی‌اند. شکست پس از نوشتن مقدار journal را restore و اتصال را reactivate
+می‌کند. فعال‌سازی با TUN روشن رد می‌شود و نوشتن به مجوز
+`settings.modify=yes` نیاز دارد؛ هیچ prompt یا escalation خودکاری انجام نمی‌شود.
+global defaults، scan randomization، IP/DNS/hostname، association و پروفایل‌های
+نامرتبط دست‌نخورده می‌مانند؛ فقط آدرس لایهٔ ۲ عوض می‌شود و هیچ ادعای پوشش
+بالاتر از آن نیست.
+
+**جایگاه fingerprint و fragment در تولید config (D76).** اعتبارسنجی import از
+جدول uTLS همان هستهٔ pin‌شده استفاده می‌کند: مقدار خالی یعنی Chrome default، و
+`unsafe`/`hellogolang` برای TLS و REALITY با reason پایدار رد می‌شوند، بدون
+fallback به plain Go TLS. fragment کردن ClientHello یک سوئیچ opt-in با پیش‌فرض
+خاموش است و در تولید config به‌صورت `streamSettings.finalmask` با split
+`tlshello` فقط برای exitهای TCP-carried TLS/REALITY واجد شرایط
+(`raw`/`tls`/`ws`/`grpc` و XHTTP غیر-H3) اضافه می‌شود؛ این داده از import نمی‌آید و
+فقط app آن را می‌سازد. fragment فقط شکل اولین نوشتن‌های TCP را عوض می‌کند:
+SNI را پنهان یا رمز نمی‌کند، padding نمی‌سازد و QUIC/UDP را پوشش نمی‌دهد. mux و
+TCP Fast Open عمداً خاموش می‌مانند چون برای stealth اثر منفی دارند. IPv6 از قبل
+زیر TUN پوشش دارد؛ DNS معمولی همان leak مستند D15 است و رفع‌شده ادعا نمی‌شود؛
+MAC هم در سطح TUN پنهان نمی‌شود.
+
+**redaction پیشنهاد در سطح کنترل (D77).** وقتی مقصد یک پیشنهاد stale بعداً با
+`server` یکی از رکوردهای pool برابر شود، لایهٔ view مقصد را با برچسب
+`pool exit (address hidden)` و kind اصلی جایگزین می‌کند: آدرس، پورت و suffix
+مشتق‌شده هرگز در list/recheck/خطاها نمی‌آیند و `destination_redacted` additive
+ست می‌شود. Accept و accept-as-suffix پیش از مصرف پیشنهاد با `policy_denied`
+بسته‌اند تا قانون روی زیرساخت pool ساخته نشود؛ reject/clear باز می‌مانند و
+recheck طبق D65 مجاز است ولی `eligible=false`، `reason=pool_endpoint` و بدون
+evidence برمی‌گردد. این محدودیت view است و D21، retention یا eligibility عمومی
+را تغییر نمی‌دهد.
+
+**مسیر avoid UDP (D77).** فهرست recent-failure بخشی از `udp_failover` opt-in است
+و در engine، در حافظه و به‌ازای exit+port نگه داشته می‌شود (کران ۲۵۶ entry و TTL
+کوتاه). فقط شکست قابل‌انتساب به exit **پس از ارسال** ثبت می‌شود: `ExitUnreachable`
+مسیر pool بدون capability/counter؛ EOF، timeout، خطای محلی/مالفرم، refusal
+capability/payload و کلاس ambiguous هرگز ثبت نمی‌شوند. یک پاسخ مثبت همان
+exit+port را پاک می‌کند. flow بعدی opted-in یک hint `Avoid` می‌گیرد و frontend
+پیش از ارسال حداکثر یک exit دیگر را مثل D69 امتحان می‌کند؛ هیچ datagramی replay
+نمی‌شود، هیچ fallback مستقیمی وجود ندارد و اگر تنها یک کاندید باشد همان exit با
+hint خاموش دوباره باز می‌شود. این فهرست capability نمایشی، health/ranking،
+`state.SelectedExit` یا pin دستی را تغییر نمی‌دهد و persist نمی‌شود.

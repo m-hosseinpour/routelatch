@@ -295,6 +295,68 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 به‌روز شوند. درخواست «کارهای باز را شروع کن» فقط taskهای رفع‌مانع‌شده را مجاز می‌کند؛
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
+**به‌روزرسانی موتور، موتور خارجی، MAC، حریم TLS و اصلاح پیشنهاد (D73–D77؛ ۲۰۲۶-۱۲-۱۴؛ درخواست کاربر؛ پیاده/تست کامل واحدها و suite؛ بازبینی نهایی/CI و انتشار باز).**
+درخواست کاربر هفت محور داشت: بستن نشت آدرس exitهای pool در پیشنهادها، بازبینی صادق
+پوشش UDP/QUIC، هم‌ترازی منوهای tray/TUI و تغییر برچسب Coverage به TUN همراه با
+نمایش شمار healthy در ردیف اصلی Pool، قابلیت‌های حریم/پنهان‌سازی در سطح اپ و سیستم
+(MAC، fingerprint، fragment)، به‌روزرسانی دوره‌ای Xray/sing-box با چک پیش‌فرض روشن و
+نصب خودکار پیش‌فرض خاموش، موتور Xray بیرونی opt-in، و کوتاه‌کردن README.
+تصمیم‌ها: **D73** موتور خارجی TCP-only با گیت TUN/`udp_mode=off`، باینری مطلق
+env-first و نه قدیمی‌تر از embedded، proof=`accepted`، `external_unavailable`
+گذرا و بدون fallback؛ **D74** بررسی از GitHub `/releases/latest` با digest/اندازهٔ
+asset، اعتماد TOFU، نصب زیر `<state>/engines` با pointer/rollback، بدون restart
+خودکار؛ **D75** MAC برگشت‌پذیر فقط روی پروفایل فعالِ default route با journal
+خصوصی، نیازمند `settings.modify=yes` و TUN off؛ **D76** رد
+`unsafe`/`hellogolang` در TLS/REALITY و fragment اختیاری ClientHello فقط برای
+TCP-carried TLS/REALITY؛ **D77** redaction پیشنهاد pool-endpoint و فهرست avoid
+کوتاه post-send فقط تحت `udp_failover`.
+
+واحدهای تحویل‌شده (همه در **کامیت batch نهایی**؛ تاریخچه پیش از انتشار squash
+می‌شود): redaction پیشنهاد، برچسب‌های TUN/هم‌ترازی منو و شمار healthy، اثبات
+`udp_mode=off`/avoid opt-in، سخت‌سازی fingerprint و fragment، پکیج
+check/install و اتصال config/control/CLI/status، موتور خارجی، پکیج و
+CLI/منوی MAC، README کوتاه‌شده با `docs/usage.md`/`docs/security.md`، و
+زیرمنوهای Updates/Privacy/Settings/TUN در tray و TUI. تصمیم‌ها/معماری هم در
+همان کامیت batch نهایی ثبت شدند.
+
+checkهای اجراشده (نهایی): `gofmt -l internal cmd` تمیز و `go build ./...` /
+`go vet ./...` در دور تأیید UI سبز بودند؛ suite کامل
+`go test -count=1 -p 1 -timeout=15m ./...` روی کامیت batch چهار بار سبز شد
+(acceptance ۱۳۴٫۶۵۹s، ۱۳۴٫۵۲۸s، ۱۳۵٫۴۵۵s و ۱۳۴٫۱۰۰s). `-race` روی پکیج‌های
+تغییرکرده (`engine`، `control`، `update`، `xrayexec`، `macrand`، `trayui`،
+`frontend`) سبز شد؛ در اجرای اول یک flake در `internal/frontend`
+(`TestCommittedTunnelKeepsUploadIndependentOfClientReads`) زیر بار کل پکیج دیده
+شد و همان تست در ۵ اجرای تنها و ۲ اجرای کل پکیج سبز شد؛ مسیر TCP آن تست در
+دلتای این batch نیست. تست‌های هدفمند واحدها (پروپوزال با کنترل منفی و CLI
+واقعی با data-dir موقت؛ منو در PTY واقعی با `Pool · 7 healthy` و صفر برچسب قدیمی «Coverage»؛ `xrayexec` با handoff/مجوز/routing؛ MAC با ۷ سناریو و بدون تغییر
+واقعی سیستم؛ آپدیت با چک زندهٔ GitHub: xray `26.11.9` و sing-box `1.14.9` با
+asset/digest معتبر و `/releases/latest`؛ موتور خارجی و UDP با تست‌های
+گیت/refuse/avoid) سبز بودند.
+
+**نصب زنده (۲۰۲۶-۱۲-۱۴):** `update install xray` واقعاً از GitHub نسخهٔ
+`26.11.9` را دانلود کرد، digest/اندازهٔ asset را تأیید کرد، باینری را زیر یک
+data-dir موقت نصب کرد و `xray version` روی همان باینری اجرا شد؛ status
+`installed=true` و `installed_version=26.11.9` داد. سرویس موقت و worktree پس
+از تست حذف شدند و هیچ باینری سیستمی جایگزین نشد.
+
+verdictهای بازبینی: پروپوزال دو دور `Ready with findings` و رفع یافته‌ها؛ منو
+`Ready with findings`؛ آپدیت پکیج `Not ready`→`Ready` و اتصال `Not ready`→رفع
+(تأیید نهایی در بازبینی UI/نصب همین batch)؛ موتور خارجی دو دور `Ready with findings` و رفع؛
+MAC دو دور `Ready with findings` (دور دوم فقط Low) و رفع؛ حریم TLS یک یافتهٔ
+wiring/import و رفع؛ UDP یافته‌های High/Medium و رفع. بازبینی نهایی UI/مستندات
+verdict `Ready with findings` داد (بدون نقص blocking)؛ یافته‌های P2/P3 آن
+(اعلام نصب بدون توجه به `ROUTELATCH_XRAY_EXEC`، گم‌شدن نصب مدیریت‌شده پس از
+restart، پنهان‌شدن خطای یک engine در بررسی جزئی، over-redaction نام asset، و
+overlay نصب managed در حالت embedded) در دور نهایی بسته شدند و بازبینی متمرکز
+دلتا `Ready` شد؛ تست مستقل همان دلتا هم سبز بود.
+
+گپ‌های runtime مستند: هیچ process واقعی Xray خارجی روی این host اجرا/آزموده
+نشد؛ هیچ apply واقعی MAC روی NetworkManager انجام نشد؛ و عبور UDP از exit
+واقعی همچنان unproven است (J-5/R43-1b). **قدم بعد:** push به remoteهای
+پیکربندی‌شده، CI سبز روی کامیت tagشده، بررسی ۱۷ دارایی/`SHA256SUMS`/checksum
+و سپس tag/release واجد شرایط طبق گیت‌های `AGENTS.md`؛ تا آن زمان CI و انتشار
+انجام‌نشده‌اند.
+
 **پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده؛ CI سبز).**
 در ۲۳۱ اجرای workflow «CI»، ۳۵ اجرا ناموفق بود و ۳۴ مورد در step «Test» (شامل
 commitهای فقط‌مستندات) شکست خورد. علت‌ها: تست UDP sweep پیش از ثبت handle

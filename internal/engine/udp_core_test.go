@@ -2,7 +2,9 @@ package engine_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -35,6 +37,11 @@ func udpEchoPeerAt(t *testing.T, ip net.IP) *net.UDPAddr {
 		}
 		t.Fatalf("udp echo %s: %v", ip, err)
 	}
+	return serveUDPEcho(t, conn)
+}
+
+func serveUDPEcho(t *testing.T, conn *net.UDPConn) *net.UDPAddr {
+	t.Helper()
 	t.Cleanup(func() { _ = conn.Close() })
 	go func() {
 		buf := make([]byte, 2048)
@@ -47,6 +54,15 @@ func udpEchoPeerAt(t *testing.T, ip net.IP) *net.UDPAddr {
 		}
 	}()
 	return conn.LocalAddr().(*net.UDPAddr)
+}
+
+// ss2022Key builds a valid base64 key for the pinned core's SS2022 methods.
+func ss2022Key(method string) string {
+	length := 32
+	if method == "2022-blake3-aes-128-gcm" {
+		length = 16
+	}
+	return base64.StdEncoding.EncodeToString(make([]byte, length))
 }
 
 func ip6Destination(port uint16) contract.Destination {
@@ -306,10 +322,9 @@ func TestUDPTransportMatrix(t *testing.T) {
 // TestUDPShadowsocksVMessMatrix proves the pinned core carries datagrams for
 // Shadowsocks and VMess. Shadowsocks dials a separate UDP socket with
 // per-packet AEAD; VMess wraps non-53/443 UDP in mux.cool/XUDP and sends 53/443
-// as a plain UDP command. The Shadowsocks and VMess non-443 cells are
-// exercised over IPv4 and IPv6 up to the pooled cap (1472/1452), and the
-// over-cap drop is counted without killing the flow; the 53/443 plain-command
-// split is source-inferred because the fixture cannot bind a privileged port.
+// as a plain UDP command (TestUDPVMessPlainCommandPorts executes that branch).
+// The cells are exercised over IPv4 and IPv6 up to the pooled cap (1472/1452),
+// and the over-cap drop is counted without killing the flow.
 func TestUDPShadowsocksVMessMatrix(t *testing.T) {
 	cells := []struct {
 		name          string
@@ -321,6 +336,9 @@ func TestUDPShadowsocksVMessMatrix(t *testing.T) {
 		{"shadowsocks-aes-256-gcm", "shadowsocks", "aes-256-gcm", ""},
 		{"shadowsocks-chacha20-ietf-poly1305", "shadowsocks", "chacha20-poly1305", ""},
 		{"shadowsocks-xchacha20-ietf-poly1305", "shadowsocks", "xchacha20-poly1305", ""},
+		{"shadowsocks-2022-aes-128-gcm", "shadowsocks", "2022-blake3-aes-128-gcm", ""},
+		{"shadowsocks-2022-aes-256-gcm", "shadowsocks", "2022-blake3-aes-256-gcm", ""},
+		{"shadowsocks-2022-chacha20-poly1305", "shadowsocks", "2022-blake3-chacha20-poly1305", ""},
 		{"vmess-auto", "vmess", "", "auto"},
 		{"vmess-aes-128-gcm", "vmess", "", "aes-128-gcm"},
 		{"vmess-chacha20-poly1305", "vmess", "", "chacha20-poly1305"},
@@ -349,6 +367,9 @@ func TestUDPShadowsocksVMessMatrix(t *testing.T) {
 				}
 				if cell.protocol == "shadowsocks" {
 					spec.Method = cell.method
+					if strings.HasPrefix(cell.method, "2022-") {
+						secret = ss2022Key(cell.method)
+					}
 					spec.Password = secret
 				} else {
 					spec.UUID = secret
@@ -408,6 +429,57 @@ func TestUDPShadowsocksVMessMatrix(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestUDPVMessPlainCommandPorts executes both sides of the pinned VMess
+// 53/443 branch: those destination ports encode a plain UDP command on the
+// VMess stream instead of mux.cool/XUDP. The client-visible destination port is
+// the privileged one; the exit fixture redirects the final freedom hop to an
+// unprivileged loopback echo, so the cell runs without CAP_NET_BIND_SERVICE and
+// no product behavior is changed. The product frontend keeps port 53 direct
+// (§11.7), so this is an engine-level cell, not a SOCKS flow.
+func TestUDPVMessPlainCommandPorts(t *testing.T) {
+	for _, port := range []uint16{443, 53} {
+		port := port
+		t.Run(fmt.Sprintf("udp-%d", port), func(t *testing.T) {
+			echo := udpEchoPeer(t)
+			secret := randomUUID(t)
+			exit := startExit(t, exitSpec{
+				Protocol: "vmess",
+				Port:     int(freePort(t)),
+				UUID:     secret,
+				Redirect: net.JoinHostPort(echo.IP.String(), fmt.Sprint(echo.Port)),
+			})
+			rec := vmessRecord("x-vmess-plain-"+fmt.Sprint(port), "127.0.0.1", uint16(exit.port), secret, "auto", nil)
+			e := startEngine(t, 1, rec)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			flow, err := e.OpenUDPFlow(ctx, udpFlowRequest(contract.ExitID(rec.ID), ipDestination(port)))
+			if err != nil {
+				t.Fatalf("open UDP flow to port %d: %v", port, err)
+			}
+			defer flow.Close()
+
+			for _, size := range []int{64, 1200, contract.UDPPayloadIPv4} {
+				payload := make([]byte, size)
+				for i := range payload {
+					payload[i] = byte(i*11 + size)
+				}
+				if err := flow.Send(payload, time.Now().Add(3*time.Second)); err != nil {
+					t.Fatalf("send %d bytes to port %d: %v", size, port, err)
+				}
+				buf := make([]byte, contract.UDPPayloadIPv4)
+				n, err := flow.Recv(buf, time.Now().Add(5*time.Second))
+				if err != nil {
+					t.Fatalf("recv %d bytes from port %d: %v", size, port, err)
+				}
+				if n != size || string(buf[:n]) != string(payload) {
+					t.Fatalf("port %d echo n=%d, want %d bytes", port, n, size)
+				}
+			}
+		})
 	}
 }
 

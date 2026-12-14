@@ -30,6 +30,8 @@ func (s *Service) listPool(ctx context.Context, limit, offset int) (PoolListData
 	if err := ctx.Err(); err != nil {
 		return PoolListData{}, err
 	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	if limit <= 0 {
 		limit = 100
 	}
@@ -37,7 +39,7 @@ func (s *Service) listPool(ctx context.Context, limit, offset int) (PoolListData
 		offset = 0
 	}
 	snap := s.Snapshot()
-	p := pool.Build(snap.State, s.now().UTC())
+	p := s.poolView(snap.State, s.now().UTC())
 	rows := p.List()
 	total := len(rows)
 	if offset > total {
@@ -180,11 +182,14 @@ func (s *Service) importSource(ctx context.Context, req Request) (AddData, error
 	return data, nil
 }
 
-// buildCheck runs the engine's record validation before the import commit. A
-// record-specific rejection is downgraded to unsupported; an unexpected error
-// aborts the import before anything is written.
-func buildCheck(rec contract.Record) (string, error) {
-	err := engine.CheckRecord(rec)
+// buildCheck runs the engine's record validation before the import commit,
+// with the same stream-shaping options Start will use. A record-specific
+// rejection is downgraded to unsupported; an unexpected error aborts the import
+// before anything is written.
+func (s *Service) buildCheck(rec contract.Record) (string, error) {
+	err := engine.CheckRecordWithOptions(rec, engine.Options{
+		FragmentTLSHello: s.Snapshot().Config.TLSFragment,
+	})
 	if err == nil {
 		return "", nil
 	}
@@ -276,7 +281,8 @@ func (s *Service) addAndReload(ctx context.Context, do func() (imports.AddResult
 	if err != nil {
 		return AddData{}, mapImportError(err)
 	}
-	if err := s.reloadAfterImport(ctx); err != nil {
+	notices, err := s.reloadAfterImportReport(ctx)
+	if err != nil {
 		// The rollback must still run when the caller's request context is
 		// already canceled or expired; otherwise the failed import would be
 		// reported with a non-zero exit while its record stayed persisted.
@@ -292,19 +298,31 @@ func (s *Service) addAndReload(ctx context.Context, do func() (imports.AddResult
 		}
 		return AddData{}, err
 	}
-	return addData(result), nil
+	data := addData(result)
+	data.Notices = append(data.Notices, notices...)
+	return data, nil
 }
 
 // reloadAfterImport loads the committed state, adds new exits to the live
 // engine and installs the matching policy. Imports never bump a policy version
 // by themselves; additions do not change an existing destination's route.
 func (s *Service) reloadAfterImport(ctx context.Context) error {
+	notices, err := s.reloadAfterImportReport(ctx)
+	for _, notice := range notices {
+		s.logger.Logf(levelWarning, "engine.external.notice", "%s", notice)
+	}
+	return err
+}
+
+// reloadAfterImportReport is reloadAfterImport with the transient
+// external-engine notices the caller can show to the user.
+func (s *Service) reloadAfterImportReport(ctx context.Context) ([]string, error) {
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()
 	before := s.Snapshot()
 	after, err := s.store.Load(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	lost := lostExits(before, after)
 	if len(lost) > 0 && after.State.PolicyVersion <= before.State.PolicyVersion {
@@ -313,15 +331,16 @@ func (s *Service) reloadAfterImport(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err := s.reconcileExits(ctx, before, after); err != nil {
-		return err
+	notices, err := s.reconcileExitsReport(ctx, before, after)
+	if err != nil {
+		return nil, err
 	}
 	nextPolicy, err := s.rebuildPolicy(after)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.commitSnapshotLocked(after, nextPolicy)
 	if len(lost) > 0 {
@@ -332,34 +351,85 @@ func (s *Service) reloadAfterImport(ctx context.Context) error {
 			return routeKeep(nextPolicy)(ci)
 		}
 		if _, err := s.sweep(ctx, contract.CloseExitGone, nextPolicy.PolicyVersion(), keep); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return notices, nil
 }
 
 // reconcileExits adds and removes engine exits to match the committed state. A
 // removed exit is closed by the caller's sweep; this function never dials.
 func (s *Service) reconcileExits(ctx context.Context, before, after contract.Snapshot) error {
-	if s.engine == nil {
-		return nil
+	notices, err := s.reconcileExitsReport(ctx, before, after)
+	for _, notice := range notices {
+		s.logger.Logf(levelWarning, "engine.external.notice", "%s", notice)
 	}
+	return err
+}
+
+// reconcileExitsReport is reconcileExits plus the user-facing notices for a
+// transient external-engine condition. An Xray-native record whose separate
+// process is unavailable stays loaded and is skipped, so the rest of a pool
+// add/refresh/restore still commits instead of being rolled back.
+func (s *Service) reconcileExitsReport(ctx context.Context, before, after contract.Snapshot) ([]string, error) {
+	if s.engine == nil {
+		return nil, nil
+	}
+	// The gate/runtime-setup stand-in cannot recover inside this process, so
+	// skip its exits without attempting an AddExit for every record. A real
+	// runtime failure is discovered on the first attempt and then treated the
+	// same for the rest of this reconcile.
+	externalUnavailable := s.externalTransient
+	skipped := 0
 	want := make(map[contract.ExitID]bool)
 	for _, rec := range dialableRecords(after.State) {
-		want[contract.ExitID(rec.ID)] = true
-		if !s.engine.HasExit(contract.ExitID(rec.ID)) {
-			if _, err := s.engine.AddExit(rec); err != nil {
-				return err
+		id := contract.ExitID(rec.ID)
+		want[id] = true
+		if s.engine.HasExit(id) {
+			continue
+		}
+		if externalUnavailable && needsExternalExit(rec) {
+			skipped++
+			continue
+		}
+		if _, err := s.engine.AddExit(rec); err != nil {
+			if needsExternalExit(rec) && engine.IsExternalUnavailable(err) {
+				externalUnavailable = true
+				skipped++
+				continue
 			}
+			return nil, err
 		}
 	}
 	for _, rec := range dialableRecords(before.State) {
 		id := contract.ExitID(rec.ID)
-		if !want[id] {
-			s.engine.RemoveExit(id)
+		if want[id] {
+			continue
+		}
+		if _, err := s.engine.RemoveExit(id); err != nil {
+			if needsExternalExit(rec) && engine.IsExternalUnavailable(err) {
+				// The exit is already removed from the engine and the failed
+				// regeneration withdrew the remaining handoffs (fail closed).
+				// Continuing keeps the committed state and the other records
+				// consistent; the rest is reported unavailable.
+				continue
+			}
+			return nil, err
 		}
 	}
-	return nil
+	if !s.externalTransient && s.externalFailure == externalFailureRuntime &&
+		s.external != nil && s.external.Healthy() {
+		// A successful regeneration after a transient process failure clears
+		// the runtime verdict so status stops reporting the old condition.
+		s.externalFailure = ""
+		s.externalReason = ""
+	}
+	if skipped == 0 {
+		return nil, nil
+	}
+	return []string{fmt.Sprintf(
+		"%d Xray-native exit(s) stay loaded because the external Xray engine is unavailable; the other records still apply and these exits are retried after the engine recovers (no re-import needed)",
+		skipped)}, nil
 }
 
 // ErrRecordNotFound distinguishes a missing pool record.
@@ -402,7 +472,7 @@ func (s *Service) poolRemove(ctx context.Context, rawID string) (PoolRemoveData,
 		}
 		return PoolRemoveData{}, err
 	}
-	s.engineRemove(contract.ExitID(id))
+	removeErr := s.engineRemove(contract.ExitID(id))
 	keep := func(ci contract.ConnInfo) bool {
 		if ci.Exit == contract.ExitID(id) {
 			return false
@@ -413,14 +483,19 @@ func (s *Service) poolRemove(ctx context.Context, rawID string) (PoolRemoveData,
 	if err != nil {
 		return PoolRemoveData{Removed: id, Closed: report.Closed}, err
 	}
+	if removeErr != nil {
+		return PoolRemoveData{Removed: id, Closed: report.Closed}, removeErr
+	}
 	s.logger.Logf(levelInfo, "pool.remove", "record=%s closed=%d", id, report.Closed)
 	return PoolRemoveData{Removed: id, Closed: report.Closed}, nil
 }
 
-func (s *Service) engineRemove(id contract.ExitID) {
-	if s.engine != nil {
-		s.engine.RemoveExit(id)
+func (s *Service) engineRemove(id contract.ExitID) error {
+	if s.engine == nil {
+		return nil
 	}
+	_, err := s.engine.RemoveExit(id)
+	return err
 }
 
 // PoolRepointData is the `pool repoint` payload. Records is the number of
@@ -552,8 +627,11 @@ func (s *Service) poolRemoveSource(ctx context.Context, req Request) (PoolSource
 		s.logger.Logf(levelInfo, "pool.remove_source", "source=%s records=0 closed=0", id)
 		return data, nil
 	}
+	var removeErr error
 	for exit := range removed {
-		s.engineRemove(exit)
+		if err := s.engineRemove(exit); err != nil {
+			removeErr = errors.Join(removeErr, err)
+		}
 	}
 	keep := func(ci contract.ConnInfo) bool {
 		if _, gone := removed[ci.Exit]; gone {
@@ -564,6 +642,9 @@ func (s *Service) poolRemoveSource(ctx context.Context, req Request) (PoolSource
 	report, err := s.sweep(ctx, contract.CloseExitGone, nextPolicy.PolicyVersion(), keep)
 	if err != nil {
 		return PoolSourceRemoveData{Removed: id, RecordsRemoved: len(removed), Closed: report.Closed}, err
+	}
+	if removeErr != nil {
+		return PoolSourceRemoveData{Removed: id, RecordsRemoved: len(removed), Closed: report.Closed}, removeErr
 	}
 	data.Closed = report.Closed
 	s.logger.Logf(levelInfo, "pool.remove_source", "source=%s records=%d closed=%d", id, len(removed), report.Closed)
@@ -652,7 +733,8 @@ func (s *Service) poolRefresh(ctx context.Context, req Request) (imports.Refresh
 			return result, err
 		}
 	}
-	if err := s.reconcileExits(ctx, before, after); err != nil {
+	notices, err := s.reconcileExitsReport(ctx, before, after)
+	if err != nil {
 		return result, err
 	}
 	nextPolicy, err := s.rebuildPolicy(after)
@@ -668,6 +750,14 @@ func (s *Service) poolRefresh(ctx context.Context, req Request) (imports.Refresh
 	}
 	if _, err := s.sweep(ctx, contract.CloseExitGone, nextPolicy.PolicyVersion(), keep); err != nil {
 		return result, err
+	}
+	// RefreshResult has no top-level notice field; attach the transient engine
+	// condition to each source row and keep a log line for an empty refresh.
+	for _, notice := range notices {
+		s.logger.Logf(levelWarning, "engine.external.notice", "%s", notice)
+	}
+	for i := range result.Sources {
+		result.Sources[i].Notices = append(result.Sources[i].Notices, notices...)
 	}
 	s.logger.Logf(levelInfo, "pool.refresh", "sources=%d kept_last_good=%t", len(result.Sources), result.KeptLastGood)
 	return result, nil
@@ -780,7 +870,7 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 		kind = contract.ProbeEgress
 	}
 	snap := s.Snapshot()
-	p := pool.Build(snap.State, s.now().UTC())
+	p := s.poolView(snap.State, s.now().UTC())
 	var exits []contract.ExitID
 	if req.ID != "" {
 		exit := contract.ExitID(req.ID)
@@ -923,7 +1013,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 		return PoolScanData{}, &contract.Failure{Kind: contract.Stopped, Path: contract.PathLocal, Op: "pool.scan", Message: "the probe engine is not running"}
 	}
 	snap := s.Snapshot()
-	p := pool.Build(snap.State, s.now().UTC())
+	p := s.poolView(snap.State, s.now().UTC())
 	exits := make([]contract.ExitID, 0, len(snap.State.Records))
 	for _, rec := range p.Records() {
 		if pool.Dialable(rec) {

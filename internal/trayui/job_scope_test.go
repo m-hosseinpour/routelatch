@@ -335,6 +335,96 @@ func TestProcessJobsWaitForRunningJobs(t *testing.T) {
 	waitFor(t, "backup job end", func() bool { return s.ctl.View().Job == nil })
 }
 
+// TestMACActionsWaitForEveryOtherJob covers one direction of the MAC
+// exclusivity rule: a running pool probe/scan, proposal recheck, update install
+// or TUN transition blocks both MAC apply and revert, and the click reaches no
+// MAC operation. MAC reset stays a data-only job and is not part of this rule.
+func TestMACActionsWaitForEveryOtherJob(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		start  Action
+		gate   string
+		target Target
+	}{
+		{"pool test", ActionPoolTestFirst20, control.OpPoolTest, Target{}},
+		{"pool check", ActionPoolScan, control.OpPoolScan, Target{}},
+		{"proposal recheck", ActionProposalRecheck, control.OpProposalsRecheck, Target{ProposalID: "p-route-2"}},
+		{"update install", ActionUpdateInstall, control.OpUpdateInstall, Target{UpdateEngine: "xray"}},
+		{"tun transition", ActionTunEnable, control.OpTunEnable, Target{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture()
+			fx.engine, fx.update = fixtureEngineUpdate()
+			s := newSetup(t, fx, nil)
+			entered, release := s.caller.gateOn(tc.gate)
+			if res, err := s.ctl.Trigger(ctx, tc.start, tc.target); err != nil || res.Status != ResultJobStarted {
+				t.Fatalf("start %s = %+v, %v", tc.name, res, err)
+			}
+			<-entered
+			defer release()
+
+			if _, err := s.ctl.Trigger(ctx, ActionMACApply, Target{MACMode: macModeStable}); !errors.Is(err, ErrBusy) {
+				t.Fatalf("MAC apply during %s = %v, want ErrBusy", tc.name, err)
+			}
+			if _, err := s.ctl.Trigger(ctx, ActionMACRevert, Target{}); !errors.Is(err, ErrBusy) {
+				t.Fatalf("MAC revert during %s = %v, want ErrBusy", tc.name, err)
+			}
+			if got := s.caller.countOp(control.OpMACApply) + s.caller.countOp(control.OpMACRevert); got != 0 {
+				t.Fatalf("MAC operation reached the socket %d time(s) during %s", got, tc.name)
+			}
+			release()
+			waitFor(t, tc.name+" job end", func() bool { return s.ctl.View().Job == nil })
+		})
+	}
+}
+
+// TestMACJobBlocksEveryOtherJob covers the other direction: while MAC apply
+// runs, every other job and process mutation waits, and the menu disables them.
+func TestMACJobBlocksEveryOtherJob(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture()
+	fx.engine, fx.update = fixtureEngineUpdate()
+	s := newSetup(t, fx, nil)
+
+	entered, release := s.caller.gateOn(control.OpMACApply)
+	if res, err := s.ctl.Trigger(ctx, ActionMACApply, Target{MACMode: macModeStable}); err != nil || res.Status != ResultJobStarted {
+		t.Fatalf("MAC apply start = %+v, %v", res, err)
+	}
+	<-entered
+	defer release()
+
+	others := []struct {
+		name   string
+		action Action
+		target Target
+	}{
+		{"pool test", ActionPoolTestFirst20, Target{}},
+		{"pool check", ActionPoolScan, Target{}},
+		{"proposal recheck", ActionProposalRecheck, Target{ProposalID: "p-route-2"}},
+		{"update install", ActionUpdateInstall, Target{UpdateEngine: "xray"}},
+		{"tun enable", ActionTunEnable, Target{}},
+		{"restart", ActionRestartEngine, Target{}},
+		{"quit restore", ActionQuitRestoreDesktop, Target{}},
+		{"MAC revert", ActionMACRevert, Target{}},
+	}
+	for _, tc := range others {
+		if _, err := s.ctl.Trigger(ctx, tc.action, tc.target); !errors.Is(err, ErrBusy) {
+			t.Errorf("%s during MAC apply = %v, want ErrBusy", tc.name, err)
+		}
+	}
+	view := s.ctl.View()
+	for _, key := range []string{"pool.test.all", "pool.scan", "proposals.pending.p-route-2.recheck", "updates.install.xray", "coverage.toggle", "advanced.restart", "privacy.mac.revert"} {
+		n, ok := findNode(view.Root, key)
+		if !ok || n.Enabled {
+			t.Errorf("%s enabled = %+v (found %t), want disabled during MAC apply", key, n, ok)
+		}
+	}
+	release()
+	waitFor(t, "MAC job end", func() bool { return s.ctl.View().Job == nil })
+}
+
 // TestPrimaryJobPromotesAfterFirstFinishes pins the View.Job/menu-key behavior
 // when the oldest job ends before a later job: the remaining job becomes the
 // primary "job" row and View.Job points at it.
@@ -434,13 +524,13 @@ func notified(notes []Notification, body string) bool {
 // blocked. Process jobs also require an empty job list; a coverage transition
 // may start beside unrelated non-exclusive jobs.
 func TestExclusiveJobCoversEveryMutation(t *testing.T) {
-	exclusive := []Action{ActionRestartEngine, ActionQuitRestoreDesktop, ActionTunEnable, ActionTunDisable}
+	exclusive := []Action{ActionRestartEngine, ActionQuitRestoreDesktop, ActionTunEnable, ActionTunDisable, ActionMACApply, ActionMACRevert, ActionMACReset}
 	for _, a := range exclusive {
 		if !exclusiveJob(a) {
 			t.Errorf("%s is not marked exclusive", a)
 		}
 	}
-	for _, a := range []Action{ActionPoolRefresh, ActionPoolTest, ActionPoolScan, ActionProposalRecheck, ActionDesktopSet, ActionEnvSet, ActionBackup, ActionDoctor, ActionAutostartToggle} {
+	for _, a := range []Action{ActionPoolRefresh, ActionPoolTest, ActionPoolScan, ActionProposalRecheck, ActionDesktopSet, ActionEnvSet, ActionBackup, ActionDoctor, ActionAutostartToggle, ActionUpdateCheck, ActionUpdateInstall} {
 		if exclusiveJob(a) {
 			t.Errorf("job %s must keep its own domain only", a)
 		}
@@ -452,13 +542,13 @@ func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 		}
 	}
 	// Every mutating management action must have a domain, otherwise it would
-	// stay enabled during a job whose resource it edits. The two status reads
-	// are the only requests that must stay domain-free.
+	// stay enabled during a job whose resource it edits. The read-only requests
+	// are the only ones that stay domain-free.
 	for _, a := range allActions {
 		if kindOf(a) != kindRequest {
 			continue
 		}
-		if a == ActionDesktopRefresh || a == ActionEnvRefresh {
+		if a == ActionDesktopRefresh || a == ActionEnvRefresh || a == ActionMACStatus {
 			if actionDomain(a) != domainNone {
 				t.Errorf("read-only action %s must not have a job domain", a)
 			}
@@ -472,13 +562,14 @@ func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 		t.Fatal("stop listening must stay a mode action")
 	}
 	// Restart/quit own the engine and cannot interleave with another job;
-	// a TUN transition is exclusive only while it runs.
-	for _, a := range []Action{ActionRestartEngine, ActionQuitRestoreDesktop} {
+	// MAC apply/revert reactivate the link, so they are process jobs too. A
+	// TUN transition is exclusive only while it runs.
+	for _, a := range []Action{ActionRestartEngine, ActionQuitRestoreDesktop, ActionMACApply, ActionMACRevert} {
 		if !processJob(a) {
 			t.Errorf("%s must be a process job", a)
 		}
 	}
-	for _, a := range []Action{ActionTunEnable, ActionTunDisable, ActionBackup, ActionPoolTest} {
+	for _, a := range []Action{ActionTunEnable, ActionTunDisable, ActionBackup, ActionPoolTest, ActionMACReset} {
 		if processJob(a) {
 			t.Errorf("%s must not require an empty job list", a)
 		}

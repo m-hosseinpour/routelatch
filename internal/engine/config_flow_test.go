@@ -206,7 +206,7 @@ func TestRealityOutboundConfig(t *testing.T) {
 		{"bad public key", func(r *contract.Record) { r.PublicKey = "abc" }, contract.ImportInvalid},
 		{"bad short id", func(r *contract.Record) { r.ShortID = "xyz" }, contract.ImportInvalid},
 		{"relative spiderX", func(r *contract.Record) { r.SpiderX = "probe" }, contract.ImportInvalid},
-		{"unsupported fingerprint", func(r *contract.Record) { r.Fingerprint = "unsafe" }, contract.ImportInvalid},
+		{"fingerprint that disables uTLS", func(r *contract.Record) { r.Fingerprint = "unsafe" }, contract.Unsupported},
 		{"explicit alpn", func(r *contract.Record) { r.ALPN = []string{"h2"} }, contract.ImportInvalid},
 		{"certificate pin", func(r *contract.Record) { r.PinnedPeerCertSHA256 = strings.Repeat("ab", 32) }, contract.ImportInvalid},
 	}

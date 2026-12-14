@@ -88,6 +88,9 @@ type exitSpec struct {
 	ALPN      []string `json:"alpn,omitempty"`   // tlsSettings.alpn
 	Listen    string   `json:"listen,omitempty"` // defaults to 127.0.0.1
 	Flow      string   `json:"flow,omitempty"`   // VLESS server account flow
+	// Redirect rewrites the fixture freedom outbound's destination. Tests use
+	// it to send a client-encoded privileged port to an unprivileged echo.
+	Redirect string `json:"redirect,omitempty"`
 	// REALITY server settings replace TLS files: the inbound terminates
 	// REALITY and steals Dest's cover certificate.
 	RealityDest       string   `json:"reality_dest,omitempty"`
@@ -218,13 +221,10 @@ func (s exitSpec) config() []byte {
 			// The pinned core blocks private destinations in freedom by
 			// default; this loopback fixture explicitly allows 127/8 and ::1
 			// for TCP and UDP. It is a test-exit exception, not RouteLatch
-			// behaviour (T1 §0).
-			"settings": map[string]any{
-				"finalRules": []any{
-					map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8", "::1/128"}},
-					map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8", "::1/128"}},
-				},
-			},
+			// behaviour (T1 §0). Redirect is another fixture-only exception:
+			// it lets a request to a privileged destination port land on an
+			// unprivileged echo without changing the port the client encoded.
+			"settings": freedomSettings(s.Redirect),
 		}},
 	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
@@ -232,6 +232,19 @@ func (s exitSpec) config() []byte {
 		panic(err)
 	}
 	return raw
+}
+
+func freedomSettings(redirect string) map[string]any {
+	settings := map[string]any{
+		"finalRules": []any{
+			map[string]any{"action": "allow", "network": "tcp", "ip": []string{"127.0.0.0/8", "::1/128"}},
+			map[string]any{"action": "allow", "network": "udp", "ip": []string{"127.0.0.0/8", "::1/128"}},
+		},
+	}
+	if redirect != "" {
+		settings["redirect"] = redirect
+	}
+	return settings
 }
 
 type exitProc struct {

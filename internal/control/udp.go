@@ -448,6 +448,20 @@ func (s *Service) applyUDPModeSetting(ctx context.Context, next contract.UDPMode
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	// The reciprocal of the TUN guard: the external Xray process is TCP-only, so
+	// a non-off live switch would send approved UDP around the pool through the
+	// direct path. It covers both the persisted mode and a running external
+	// engine (a live switch to embedded only happens at the next start), and it
+	// runs before any route or relay change so a refusal changes nothing.
+	if next != contract.UDPModeOff {
+		cfg := s.Snapshot().Config
+		if cfg.EngineExternal || s.engineMode == engineModeExternal {
+			return udpModeChange{}, &contract.Failure{
+				Kind: contract.Unsupported, Path: contract.PathLocal, Op: "control.udp_mode",
+				Message: "engine.external requires udp_mode=off; turn engine.external off and restart before enabling UDP",
+			}
+		}
+	}
 	prev := effectiveUDPMode(s.Snapshot().Config.UDPMode)
 	configured, err := s.configureTunUDPMode(ctx, next, false)
 	if err != nil {
@@ -482,6 +496,7 @@ func (s *Service) applyUDPModeSetting(ctx context.Context, next contract.UDPMode
 		return udpModeChange{}, err
 	}
 	s.snap.Store(&snap)
+	s.versions.clear()
 	s.pubMu.Unlock()
 	s.udpModeMismatch = false
 	// The persisted value is valid and a write drops a pre-release udp_enabled

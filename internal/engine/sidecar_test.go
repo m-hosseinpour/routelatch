@@ -26,6 +26,8 @@ type fakeSidecar struct {
 	healthy   bool
 	stopped   bool
 	syncErr   error
+	stopErr   error
+	stopCalls int
 	noHandoff bool
 	atyp      byte
 	host      string
@@ -83,10 +85,11 @@ func (f *fakeSidecar) Healthy() bool {
 func (f *fakeSidecar) Stop(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.stopCalls++
 	f.stopped = true
 	f.healthy = false
 	f.handoffs = nil
-	return nil
+	return f.stopErr
 }
 
 func (f *fakeSidecar) syncedExits() []contract.SidecarExit {
@@ -384,8 +387,8 @@ func TestHysteria2AddRemoveResyncsSidecar(t *testing.T) {
 	if exits := fake.syncedExits(); len(exits) != 1 || exits[0].Tag != "rl-x-hy4" {
 		t.Fatalf("exits after add=%+v", exits)
 	}
-	if !e.RemoveExit("x-hy4") {
-		t.Fatal("remove reported a missing exit")
+	if known, err := e.RemoveExit("x-hy4"); !known || err != nil {
+		t.Fatalf("RemoveExit = %v, %v, want a known exit without error", known, err)
 	}
 	if exits := fake.syncedExits(); len(exits) != 0 {
 		t.Fatalf("exits after remove=%+v", exits)

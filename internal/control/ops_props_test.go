@@ -2,10 +2,13 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
+	"time"
 
 	"routelatch/internal/contract"
 	"routelatch/internal/diagnostics"
@@ -77,6 +80,271 @@ func requireUsageError(t *testing.T, err error) {
 	}
 	if opErr.Exit != contract.ExitUsage {
 		t.Fatalf("exit = %d, want usage %d: %v", opErr.Exit, contract.ExitUsage, err)
+	}
+}
+
+// probeRecording counts manual probe runs so a refusal can be proven not to
+// have reached the prober.
+type probeRecording struct {
+	fixedProber
+	runs *int
+}
+
+func (p probeRecording) Run(ctx context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+	*p.runs++
+	return p.fixedProber.Run(ctx, req)
+}
+
+// TestStalePoolEndpointProposalIsRedactedAndRecheckable covers proposals
+// recorded before their destination became an imported pool exit: the view
+// hides the endpoint, its port and any derived suffix in list, recheck and
+// unroute paths while preserving the destination kind. Accept is refused, but
+// recheck stays available (D65), and reject still works.
+func TestStalePoolEndpointProposalIsRedactedAndRecheckable(t *testing.T) {
+	svc := newProposalService(t)
+	ctx := context.Background()
+	const (
+		endpointHost = "pool.example.com"
+		endpointIP   = "203.0.113.9"
+		endpointPort = 8443
+	)
+	domainDst := contract.Destination{Kind: contract.DestDomain, Host: endpointHost, Port: endpointPort}
+	ipDst := contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr(endpointIP), Port: endpointPort}
+	domainProposal := seedRouteProposal(t, svc, domainDst)
+	ipProposal := seedRouteProposal(t, svc, ipDst)
+	normalDst := contract.Destination{Kind: contract.DestDomain, Host: "api.ordinary.example", Port: 443}
+	normal := seedRouteProposal(t, svc, normalDst)
+	rule, err := svc.addRule(ctx, Request{Input: "stale-unroute.example"})
+	if err != nil {
+		t.Fatalf("seed unroute rule: %v", err)
+	}
+	unroute, _, err := svc.props.SuggestUnroute(rule.Rule.ID, domainDst, "")
+	if err != nil {
+		t.Fatalf("seed unroute suggestion: %v", err)
+	}
+
+	// The sources are imported after the proposals already exist.
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{
+		{ID: "exit-domain", Server: endpointHost, Port: 443},
+		{ID: "exit-ip", Server: endpointIP, Port: 443},
+	}
+	svc.snap.Store(&snap)
+
+	svc.diag.Close(ctx)
+	runs := 0
+	svc.diag = diagnostics.New(svc.diagnosticsOptions(probeRecording{fixedProber{now: svc.now}, &runs}))
+	t.Cleanup(func() { svc.diag.Close(context.Background()) })
+
+	out, err := svc.Handle(ctx, Request{Op: OpProposalsList})
+	if err != nil {
+		t.Fatalf("proposals list: %v", err)
+	}
+	if runs != 0 {
+		t.Fatalf("proposals list ran %d probes; listing must not probe", runs)
+	}
+	list := out.(ProposalsData)
+	byID := make(map[contract.ProposalID]ProposalView, len(list.Proposals))
+	for _, v := range list.Proposals {
+		byID[v.ID] = v
+	}
+	requireRedacted := func(t *testing.T, got ProposalView) {
+		t.Helper()
+		if !got.DestinationRedacted {
+			t.Fatalf("view = %#v, want destination_redacted", got)
+		}
+		if got.Suffix != "" {
+			t.Fatalf("view = %#v, want an empty suffix", got)
+		}
+		if got.Destination.Port != 0 {
+			t.Fatalf("view = %#v, want no port", got)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		id   contract.ProposalID
+		kind contract.DestKind
+	}{
+		{"hostname endpoint", domainProposal.ID, contract.DestDomain},
+		{"IP endpoint", ipProposal.ID, contract.DestIP},
+	} {
+		got := byID[tc.id]
+		requireRedacted(t, got)
+		if got.Destination.Kind != tc.kind {
+			t.Fatalf("%s view kind = %s, want the original %s", tc.name, got.Destination.Kind, tc.kind)
+		}
+	}
+	if got := byID[domainProposal.ID]; got.Destination.Host != PoolExitDestinationLabel {
+		t.Fatalf("hostname redacted host = %q, want the display marker", got.Destination.Host)
+	}
+	if got := byID[ipProposal.ID]; got.Destination.Host != "" || got.Destination.Addr.IsValid() {
+		t.Fatalf("IP redacted destination = %#v, want address hidden", got.Destination)
+	}
+	got := byID[contract.ProposalID(unroute.ID)]
+	requireRedacted(t, got)
+	if got.Destination.Kind != contract.DestDomain || got.Destination.Host != PoolExitDestinationLabel {
+		t.Fatalf("stale unroute view = %#v, want the redacted domain marker", got)
+	}
+	if got := byID[normal.ID]; got.Destination != normalDst || got.Suffix != "ordinary.example" || got.DestinationRedacted {
+		t.Fatalf("normal view = %#v, want unchanged destination and suffix", got)
+	}
+
+	raw, err := json.Marshal(list)
+	if err != nil {
+		t.Fatalf("marshal proposals: %v", err)
+	}
+	for _, leak := range []string{endpointHost, endpointIP, "8443"} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("proposal list leaks %q:\n%s", leak, raw)
+		}
+	}
+	if !strings.Contains(string(raw), normalDst.Host) {
+		t.Fatalf("proposal list lost the ordinary destination:\n%s", raw)
+	}
+	if !strings.Contains(string(raw), `"destination_redacted":true`) {
+		t.Fatalf("proposal list is missing the additive redaction field:\n%s", raw)
+	}
+	normalRaw, err := json.Marshal(byID[normal.ID])
+	if err != nil {
+		t.Fatalf("marshal normal proposal: %v", err)
+	}
+	if strings.Contains(string(normalRaw), "destination_redacted") {
+		t.Fatalf("normal proposal gained the additive field:\n%s", normalRaw)
+	}
+
+	// Recheck stays available for a stale proposal (D65), but its payload uses
+	// the same redacted view: the probe target is never echoed back. The probe
+	// still runs, yet the destination must not become eligible and no evidence
+	// may be appended.
+	for _, id := range []contract.ProposalID{domainProposal.ID, ipProposal.ID} {
+		before, ok := svc.props.Get(id)
+		if !ok {
+			t.Fatalf("recheck target %s disappeared", id)
+		}
+		out, err := svc.Handle(ctx, Request{Op: OpProposalsRecheck, ID: string(id)})
+		if err != nil {
+			t.Fatalf("recheck stale proposal %s: %v", id, err)
+		}
+		data, ok := out.(ProposalRecheckData)
+		if !ok {
+			t.Fatalf("recheck returned %T, want ProposalRecheckData", out)
+		}
+		requireRedacted(t, data.Proposal)
+		if data.Eligible || data.EvidenceAdded || data.Reason != diagnostics.ReasonPoolEndpoint {
+			t.Fatalf("recheck of stale proposal %s = %#v, want ineligible with pool_endpoint and no evidence", id, data)
+		}
+		after, ok := svc.props.Get(id)
+		if !ok {
+			t.Fatalf("recheck target %s disappeared", id)
+		}
+		if len(after.Evidence) != len(before.Evidence) {
+			t.Fatalf("recheck of stale proposal %s appended evidence: %d -> %d", id, len(before.Evidence), len(after.Evidence))
+		}
+		if after.Status != contract.ProposalPending {
+			t.Fatalf("recheck of stale proposal %s changed status to %s", id, after.Status)
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatalf("marshal recheck: %v", err)
+		}
+		for _, leak := range []string{endpointHost, endpointIP, "8443"} {
+			if strings.Contains(string(raw), leak) {
+				t.Fatalf("recheck payload leaks %q:\n%s", leak, raw)
+			}
+		}
+	}
+	if runs == 0 {
+		t.Fatal("recheck of a stale proposal did not run a probe")
+	}
+
+	// Accept is closed for both endpoint kinds.
+	for _, id := range []contract.ProposalID{domainProposal.ID, ipProposal.ID} {
+		_, err = acceptViaHandle(t, svc, id, "")
+		var failure *contract.Failure
+		if !errors.As(err, &failure) || failure.Kind != contract.PolicyDenied {
+			t.Fatalf("accept pool endpoint %s = %v, want policy_denied", id, err)
+		}
+		for _, leak := range []string{endpointHost, endpointIP, "8443"} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("accept refusal leaks %q: %v", leak, err)
+			}
+		}
+		if got := proposalStatus(t, svc, id); got != contract.ProposalPending {
+			t.Fatalf("refused accept changed %s to %s", id, got)
+		}
+	}
+	// A hostname endpoint never advertises suffix acceptance, and asking for
+	// one is still refused.
+	if got := byID[domainProposal.ID].Suffix; got != "" {
+		t.Fatalf("stale hostname suffix hint = %q, want empty", got)
+	}
+	_, err = acceptViaHandle(t, svc, domainProposal.ID, string(contract.RuleDomainSuffix))
+	var failure *contract.Failure
+	if !errors.As(err, &failure) || failure.Kind != contract.PolicyDenied {
+		t.Fatalf("suffix accept pool endpoint = %v, want policy_denied", err)
+	}
+
+	out, err = svc.Handle(ctx, Request{Op: OpProposalsReject, ID: string(ipProposal.ID)})
+	if err != nil {
+		t.Fatalf("reject stale proposal: %v", err)
+	}
+	if status := out.(ProposalStatusData).Status; status != contract.ProposalRejected {
+		t.Fatalf("reject status = %s, want rejected", status)
+	}
+	if got := proposalStatus(t, svc, ipProposal.ID); got != contract.ProposalRejected {
+		t.Fatalf("stale proposal status = %s, want rejected", got)
+	}
+
+	// A redacted unroute suggestion stays acceptable: accepting it only removes
+	// the approved rule, and its hidden destination is never needed.
+	out, err = svc.Handle(ctx, Request{Op: OpProposalsAccept, ID: string(unroute.ID)})
+	if err != nil {
+		t.Fatalf("accept redacted unroute: %v", err)
+	}
+	accepted, ok := out.(ProposalAcceptData)
+	if !ok || accepted.RuleID != rule.Rule.ID {
+		t.Fatalf("redacted unroute accept = %#v, want rule %s", out, rule.Rule.ID)
+	}
+	if got := proposalStatus(t, svc, contract.ProposalID(unroute.ID)); got != contract.ProposalAccepted {
+		t.Fatalf("redacted unroute status = %s, want accepted", got)
+	}
+	for _, existing := range svc.Snapshot().State.Rules {
+		if existing.ID == rule.Rule.ID {
+			t.Fatalf("redacted unroute accept left rule %s in place", rule.Rule.ID)
+		}
+	}
+
+	// Clear still removes redacted rows; it touches registry memory only.
+	out, err = svc.Handle(ctx, Request{Op: OpProposalsClearAll})
+	if err != nil {
+		t.Fatalf("clear all proposals: %v", err)
+	}
+	if cleared := out.(ProposalStatusData).Cleared; cleared != 4 {
+		t.Fatalf("clear all removed %d proposals, want 4", cleared)
+	}
+	for _, id := range []contract.ProposalID{domainProposal.ID, ipProposal.ID} {
+		if _, ok := svc.props.Get(id); ok {
+			t.Fatalf("cleared stale proposal %s is still present", id)
+		}
+	}
+}
+
+// TestProposalViewNormalJSONUnchanged pins the normal view bytes: the additive
+// destination_redacted field is omitted, so existing consumers see exactly the
+// documented proposal shape.
+func TestProposalViewNormalJSONUnchanged(t *testing.T) {
+	svc := newProposalService(t)
+	expires := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	view := svc.proposalView("p-normal", contract.ProposalRoute, "", contract.Destination{
+		Kind: contract.DestDomain, Host: "api.ordinary.example", Port: 443,
+	}, contract.ProposalPending, expires, "")
+	raw, err := json.Marshal(view)
+	if err != nil {
+		t.Fatalf("marshal normal view: %v", err)
+	}
+	want := `{"id":"p-normal","kind":"route","destination":{"kind":"domain","host":"api.ordinary.example","port":443},"status":"pending","expires_at":"2026-12-14T10:00:00Z","suffix":"ordinary.example"}`
+	if string(raw) != want {
+		t.Fatalf("normal view JSON changed:\n got %s\nwant %s", raw, want)
 	}
 }
 

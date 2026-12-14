@@ -1414,6 +1414,185 @@ func (s splitFailoverEngine) OpenUDPFlow(ctx context.Context, req engineUDPFlowR
 // TestUDPFailoverUsesRealPoolPreviewAndEngineRefusal runs the failover through
 // the real pool.Dialer exclude/preview path and a real engine open refusal,
 // rather than a hand-built selector and UDPFlowError.
+func TestUDPPreSendRetryRecognizesRecentFailureCooldown(t *testing.T) {
+	if udpCapabilityRefusal(errors.New("ambiguous transport failure")) {
+		t.Fatalf("an untyped failure was retryable")
+	}
+	if udpCapabilityRefusal(&engine.UDPFlowError{}) {
+		t.Fatalf("a plain flow error was retryable")
+	}
+	if !udpCapabilityRefusal(&engine.UDPFlowError{Capability: true}) {
+		t.Fatalf("a definitive capability refusal was not retryable")
+	}
+	if !udpCapabilityRefusal(&engine.UDPFlowError{Avoid: true}) {
+		t.Fatalf("the short recent-failure cooldown was not retryable before send")
+	}
+}
+
+func TestUDPFailoverFlagThreadedToEngine(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		enabled := enabled
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
+			s := newStack(t, func(s *testStack) {
+				s.udpMode = contract.UDPModeOnBlock
+				s.udpFailover = enabled
+				s.router.fn = func(contract.Destination) (contract.Decision, error) {
+					return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+				}
+			})
+			client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+			_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+			sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.9:443"), []byte("one"))
+			waitFor(t, 5*time.Second, func() bool { return s.udpEngine.count() == 1 }, "udp open")
+			if got := s.udpEngine.requests()[0].UDPFailover; got != enabled {
+				t.Fatalf("engine request UDPFailover = %v, want %v", got, enabled)
+			}
+		})
+	}
+}
+
+// TestUDPFailoverAvoidSoftAllowsOnlyExit proves the avoid hint is soft: with no
+// other candidate the preferred exit is reopened instead of losing UDP for the
+// cooldown window. No datagram is replayed and the flow stays on the pool.
+func TestUDPFailoverAvoidSoftAllowsOnlyExit(t *testing.T) {
+	echo := startUDPEcho(t)
+	var carriedMu sync.Mutex
+	var carried *echoUDPFlow
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpFailover = true
+		s.udpSelector.exit = "x-only"
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(req engineUDPFlowRequest) (engineUDPFlow, error) {
+			if req.Exit != "x-only" {
+				return nil, errors.New("unexpected exit")
+			}
+			if req.UDPFailover {
+				return nil, &engine.UDPFlowError{
+					Failure: &contract.Failure{Kind: contract.Timeout, Path: contract.PathPool, Message: "recent failure"},
+					Avoid:   true,
+				}
+			}
+			fl, err := newEchoUDPFlow(echo.LocalAddr().(*net.UDPAddr))
+			if err != nil {
+				return nil, err
+			}
+			carriedMu.Lock()
+			carried = fl
+			carriedMu.Unlock()
+			return fl, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.10:443"), []byte("one"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "one" {
+		t.Fatalf("soft-avoid reply = %q", got)
+	}
+	waitFor(t, 5*time.Second, func() bool { return s.udpEngine.count() == 2 }, "soft avoid reopen")
+	reqs := s.udpEngine.requests()
+	if reqs[0].Exit != "x-only" || !reqs[0].UDPFailover {
+		t.Fatalf("first request = %+v, want the opted-in preferred exit", reqs[0])
+	}
+	if reqs[1].Exit != "x-only" || reqs[1].UDPFailover {
+		t.Fatalf("soft retry = %+v, want the same exit with the avoid hint off", reqs[1])
+	}
+	if s.udpSelector.previewCalls() != 1 {
+		t.Fatalf("preview calls = %d, want exactly 1", s.udpSelector.previewCalls())
+	}
+	if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 0 ||
+		s.udpCounters.get(contract.UDPCounterFailoverSuccess) != 0 ||
+		s.udpCounters.get(contract.UDPCounterFailoverRefused) != 0 {
+		t.Fatalf("soft avoid counted a failover: attempts %d, success %d, refused %d",
+			s.udpCounters.get(contract.UDPCounterFailoverAttempts),
+			s.udpCounters.get(contract.UDPCounterFailoverSuccess),
+			s.udpCounters.get(contract.UDPCounterFailoverRefused))
+	}
+	if hasUDPWarning(s.warnings(), contract.UDPWarningFailoverUsed) {
+		t.Fatalf("warnings = %v, want no failover warning for a soft reopen", s.warnings())
+	}
+	carriedMu.Lock()
+	finalFlow := carried
+	carriedMu.Unlock()
+	if finalFlow == nil || finalFlow.sent() != 1 {
+		t.Fatalf("the reopened exit carried %v datagrams, want exactly 1", finalFlow)
+	}
+	if h := s.registry.firstHandle(); h == nil || h.info().Exit != "x-only" {
+		t.Fatalf("registered exit = %+v, want x-only", h)
+	}
+}
+
+// TestUDPFailoverSoftReopenAfterRefusedRetryIsNotFailover proves that when the
+// one retry is refused but the soft avoid reopen of the preferred exit then
+// carries the flow, no failover counter or warning is emitted: no different exit
+// actually carried the flow.
+func TestUDPFailoverSoftReopenAfterRefusedRetryIsNotFailover(t *testing.T) {
+	echo := startUDPEcho(t)
+	var carriedMu sync.Mutex
+	var carried *echoUDPFlow
+	s := newStack(t, func(s *testStack) {
+		s.udpMode = contract.UDPModeOnBlock
+		s.udpFailover = true
+		s.udpSelector.exit = "x-first"
+		s.udpSelector.previewExit = "x-second"
+		s.router.fn = func(contract.Destination) (contract.Decision, error) {
+			return contract.Decision{Route: contract.RoutePool, PolicyVersion: 1, Reason: contract.ReasonApprovedRule}, nil
+		}
+		s.udpEngine.fn = func(req engineUDPFlowRequest) (engineUDPFlow, error) {
+			if req.UDPFailover {
+				return nil, &engine.UDPFlowError{
+					Failure: &contract.Failure{Kind: contract.Timeout, Path: contract.PathPool, Message: "recent failure"},
+					Avoid:   true,
+				}
+			}
+			fl, err := newEchoUDPFlow(echo.LocalAddr().(*net.UDPAddr))
+			if err != nil {
+				return nil, err
+			}
+			carriedMu.Lock()
+			carried = fl
+			carriedMu.Unlock()
+			return fl, nil
+		}
+	})
+	client := newUDPClient(t, net.IPv4(127, 0, 0, 1))
+	_, relay := udpAssociate(t, s, net.IPv4(127, 0, 0, 1), clientPort(client))
+	sendUDPDatagram(t, client, relay, mustDestination(t, "203.0.113.11:443"), []byte("one"))
+	if _, got := readUDPReply(t, client, 3*time.Second); string(got) != "one" {
+		t.Fatalf("soft-reopen reply = %q", got)
+	}
+	waitFor(t, 5*time.Second, func() bool { return s.udpEngine.count() == 3 }, "refused retry and soft reopen")
+	reqs := s.udpEngine.requests()
+	if reqs[1].Exit != "x-second" || !reqs[1].UDPFailover {
+		t.Fatalf("retry request = %+v, want the previewed x-second", reqs[1])
+	}
+	if reqs[2].Exit != "x-first" || reqs[2].UDPFailover {
+		t.Fatalf("soft reopen = %+v, want the preferred x-first without the hint", reqs[2])
+	}
+	if s.udpCounters.get(contract.UDPCounterFailoverAttempts) != 0 ||
+		s.udpCounters.get(contract.UDPCounterFailoverSuccess) != 0 ||
+		s.udpCounters.get(contract.UDPCounterFailoverRefused) != 0 {
+		t.Fatalf("soft reopen counted a failover: attempts %d, success %d, refused %d",
+			s.udpCounters.get(contract.UDPCounterFailoverAttempts),
+			s.udpCounters.get(contract.UDPCounterFailoverSuccess),
+			s.udpCounters.get(contract.UDPCounterFailoverRefused))
+	}
+	if hasUDPWarning(s.warnings(), contract.UDPWarningFailoverUsed) {
+		t.Fatalf("warnings = %v, want no failover warning when the preferred exit carried", s.warnings())
+	}
+	carriedMu.Lock()
+	finalFlow := carried
+	carriedMu.Unlock()
+	if finalFlow == nil || finalFlow.sent() != 1 {
+		t.Fatalf("the reopened exit carried %v datagrams, want exactly 1", finalFlow)
+	}
+	if h := s.registry.firstHandle(); h == nil || h.info().Exit != "x-first" {
+		t.Fatalf("registered exit = %+v, want x-first", h)
+	}
+}
+
 func TestUDPFailoverUsesRealPoolPreviewAndEngineRefusal(t *testing.T) {
 	echo := startUDPEcho(t)
 	uuid := "11111111-1111-4111-8111-111111111111"

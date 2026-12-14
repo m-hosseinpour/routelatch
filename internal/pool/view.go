@@ -12,16 +12,30 @@ import (
 
 // Pool is an immutable view built from one consistent state snapshot.
 type Pool struct {
-	records []contract.Record
-	byID    map[contract.ExitID]int
-	health  map[contract.ExitID]contract.ExitHealth
-	now     time.Time
+	records             []contract.Record
+	byID                map[contract.ExitID]int
+	health              map[contract.ExitID]contract.ExitHealth
+	now                 time.Time
+	externalUnavailable bool
+}
+
+// BuildOption adjusts a view for a condition the persisted state cannot
+// express. It never changes stored records.
+type BuildOption func(*Pool)
+
+// WithExternalUnavailable makes the view report Xray-native records as
+// temporarily unavailable while the separate Xray process is absent. The
+// records keep their stored status; only the view derives unsupported with the
+// transient external_unavailable reason, so list, counts and status cannot
+// claim they are usable or healthy.
+func WithExternalUnavailable(unavailable bool) BuildOption {
+	return func(p *Pool) { p.externalUnavailable = unavailable }
 }
 
 // Build snapshots the records with their effective status. Expired cooldowns
 // read as unknown; the persisted state is normalized by SyncStatuses during a
 // mutation, not on the dial path.
-func Build(state contract.State, now time.Time) *Pool {
+func Build(state contract.State, now time.Time, options ...BuildOption) *Pool {
 	p := &Pool{
 		records: make([]contract.Record, len(state.Records)),
 		byID:    make(map[contract.ExitID]int, len(state.Records)),
@@ -43,7 +57,30 @@ func Build(state contract.State, now time.Time) *Pool {
 		rec.Status, rec.StatusReason = EffectiveStatus(*rec, p.health[contract.ExitID(rec.ID)], now)
 		p.byID[contract.ExitID(rec.ID)] = i
 	}
+	for _, opt := range options {
+		opt(p)
+	}
+	if p.externalUnavailable {
+		p.hideExternalUnavailable()
+	}
 	return p
+}
+
+// hideExternalUnavailable applies the view-only transient verdict. Invalid and
+// already-unsupported records keep their own stricter reason; SOCKS5 and
+// hysteria2 are served by the adapter and sidecar, not the external process.
+func (p *Pool) hideExternalUnavailable() {
+	for i := range p.records {
+		rec := &p.records[i]
+		if rec.Status == contract.RecordInvalid || rec.Status == contract.RecordUnsupported {
+			continue
+		}
+		if rec.Protocol == contract.ProtocolSOCKS5 || rec.Protocol.RequiresSidecar() {
+			continue
+		}
+		rec.Status = contract.RecordUnsupported
+		rec.StatusReason = contract.ReasonExternalUnavailable
+	}
 }
 
 // Records returns the stable display order (user order, then id).

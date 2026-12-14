@@ -120,6 +120,7 @@ func writeAppConfig(t *testing.T, data, httpAddr, socksAddr string) {
 	t.Helper()
 	cfg, err := json.Marshal(map[string]any{
 		"schema_version": 1, "http_listen": httpAddr, "socks_listen": socksAddr, "log_level": "warning",
+		"updates": map[string]any{"check": false, "auto_install": false},
 	})
 	if err != nil {
 		t.Fatal(err)

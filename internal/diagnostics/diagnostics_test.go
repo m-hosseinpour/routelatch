@@ -923,6 +923,44 @@ func TestRecheckRejectedProposalKeepsRejected(t *testing.T) {
 	}
 }
 
+func TestRecheckPoolEndpointStaysIneligibleWithoutEvidence(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "pool.example.com:443")
+	h.m.opts.IsPoolEndpoint = func(candidate contract.Destination) bool { return candidate == dst }
+	id := fakeID(dst)
+	h.store.byID[id] = contract.Proposal{
+		ID: id, Destination: dst, Status: contract.ProposalPending,
+		CreatedAt: h.clock.now(), ExpiresAt: h.clock.now().Add(contract.ProposalRetention),
+	}
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		return contract.ProbeResult{
+			Kind: req.Kind, Destination: req.Destination, StartedAt: time.Now(),
+			Outcome: contract.OutcomeRefused, Failure: contract.ConnectRefused, Eligible: true,
+		}, nil
+	}
+
+	res, err := h.m.Recheck(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Eligible || res.EvidenceAdded || res.Reason != ReasonPoolEndpoint {
+		t.Fatalf("pool endpoint recheck = %#v, want ineligible with %q and no evidence", res, ReasonPoolEndpoint)
+	}
+	if got := h.prober.callCount(); got == 0 {
+		t.Fatal("pool endpoint recheck skipped the manual probe")
+	}
+	p, ok := h.store.Get(id)
+	if !ok {
+		t.Fatal("recheck target disappeared")
+	}
+	if len(p.Evidence) != 0 {
+		t.Fatalf("pool endpoint recheck appended evidence: %#v", p.Evidence)
+	}
+	if p.Status != contract.ProposalPending {
+		t.Fatalf("pool endpoint recheck changed status to %s", p.Status)
+	}
+}
+
 func TestAcceptReturnsExactChosenDestination(t *testing.T) {
 	h := newHarness(t)
 	dst := hostPort(t, "api.example.com:8443")

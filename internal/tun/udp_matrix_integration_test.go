@@ -1161,6 +1161,75 @@ func TestTunEngineUDPMatrix(t *testing.T) {
 		t.Logf("off: same-source-port flow left directly; SOCKS UDP ASSOCIATE answered 0x07")
 	})
 
+	t.Run("off/direct-peer-reflexive", func(t *testing.T) {
+		// off sends non-DNS UDP straight to the TUN freedom outbound, not the
+		// engine's shared session. The pinned TUN stack still keys one UDP
+		// connection by application source address:port, and the freedom
+		// socket is unconnected, so a reply from a peer address the app never
+		// contacted must reach the same app socket. This is the test that
+		// keeps the documented direct/STUN behavior honest for off mode.
+		eng.setUDPMode(contract.UDPModeOff)
+		off := eng.waitStatus(func(st matrixStatus) bool {
+			return st.UDPMode == contract.UDPModeOff && st.Tun != nil &&
+				st.Tun.UDP == contract.TunUDPDirect && st.Tun.UDPState == contract.TunUDPStateApplied
+		}, 10*time.Second)
+		if off.UDPMode != contract.UDPModeOff || off.Tun == nil || off.Tun.UDP != contract.TunUDPDirect {
+			t.Fatalf("active mode/tun.udp = %q/%+v, want off/direct", off.UDPMode, off.Tun)
+		}
+		view := tunStatusNow(t, client)
+		if view.UDPView == nil || view.UDPView.Mode != contract.UDPModeOff ||
+			view.UDPView.Route != contract.TunUDPRouteDirect {
+			t.Fatalf("TUN UDP view = %+v, want mode off route direct", view.UDPView)
+		}
+		// Off mode's non-DNS UDP rule must reference the fixed direct outbound;
+		// the proxied tag would be on-block's route, not this one.
+		routing, err := buildXrayRouting(contract.UDPModeOff)
+		if err != nil {
+			t.Fatalf("off routing table: %v", err)
+		}
+		udpTag := ""
+		for _, rule := range routing.Rules {
+			if rule.Network == "udp" {
+				udpTag = rule.OutboundTag
+			}
+		}
+		if udpTag != udpDirectTag {
+			t.Fatalf("off UDP routing tag = %q, want %q", udpTag, udpDirectTag)
+		}
+
+		app, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+		if err != nil {
+			t.Fatalf("app socket: %v", err)
+		}
+		defer app.Close()
+		_ = app.SetDeadline(time.Now().Add(3 * time.Second))
+		to, err := net.ResolveUDPAddr("udp", matrixFullConeAddr)
+		if err != nil {
+			t.Fatalf("resolve full-cone sink: %v", err)
+		}
+		if _, err := app.WriteToUDP([]byte("fc:off-probe"), to); err != nil {
+			t.Fatalf("send off-mode full-cone probe: %v", err)
+		}
+		peer.waitSink(t, "A2", "fc:off-probe", 3*time.Second)
+		buf := make([]byte, 2048)
+		n, from, err := app.ReadFromUDP(buf)
+		if err != nil {
+			t.Fatalf("no peer-reflexive reply in off mode: %v", err)
+		}
+		if string(buf[:n]) != "fc:reply" {
+			t.Fatalf("off-mode peer-reflexive payload = %q, want fc:reply", buf[:n])
+		}
+		want, err := net.ResolveUDPAddr("udp", matrixPeerSourceAddr)
+		if err != nil {
+			t.Fatalf("resolve reply source: %v", err)
+		}
+		if from.String() != want.String() {
+			t.Fatalf("off-mode reply source = %s, want %s", from, want)
+		}
+		peer.assertSinkAbsent(t, "B", "fc:off-probe", 250*time.Millisecond)
+		t.Logf("off-mode peer-reflexive reply from %s reached the app on the direct mapping", from)
+	})
+
 	t.Run("off/latency", func(t *testing.T) {
 		samples := measureFirstDatagram(t, peer, matrixFlowAddr, "A", 5)
 		median := medianDuration(samples)

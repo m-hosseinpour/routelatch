@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -46,6 +47,32 @@ func sanitizeLimit(s string, limit int) string {
 		return string(r[:limit-1]) + "…"
 	}
 	return string(r)
+}
+
+// updateInstallCompletion appends the service notice to an install result
+// without letting the header bound cut off the actionable clause. A managed
+// install that the running engine will not use gets a short action-specific
+// suffix; any other long notice keeps both ends.
+func updateInstallCompletion(message, notice string) string {
+	message = SanitizeHeader(message)
+	suffix := ""
+	switch {
+	case strings.Contains(notice, "engine.external"):
+		suffix = "managed install unused until engine.external is enabled"
+	case strings.Contains(notice, "takes precedence"):
+		suffix = "managed install unused until the override is removed"
+	default:
+		suffix = notice
+	}
+	full := message + "; " + suffix
+	if utf8.RuneCountInString(full) <= HeaderLimit {
+		return full
+	}
+	available := HeaderLimit - utf8.RuneCountInString(message) - 2
+	if available < 1 {
+		return message
+	}
+	return message + "; " + middleElide(suffix, available)
 }
 
 // manualCommandNotification shows the exact fallback command when it fits the
@@ -125,6 +152,30 @@ func shortID(s string) string {
 		return key[:10]
 	}
 	return key
+}
+
+// updateErrorPatterns strip the parts of a status.update error that D21 keeps
+// out of menu labels: a URL (an explicit scheme or a protocol-relative // form)
+// and an IP literal with an optional port. Bare words are kept because a
+// release check error can name an actionable artifact such as
+// xray-26.12.1-linux-64.zip; a hostname-only pattern would turn that into
+// "[host]". The remaining reason text is still untrusted and is sanitized.
+var (
+	updateURLPattern = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.\-]*:)?//[^\s"'<>]+`)
+	updateIPPattern  = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
+)
+
+// redactUpdateReason turns one status.update error into a bounded reason with
+// no URL or IP. It is the only form allowed in a menu label or the
+// update-check completion line.
+func redactUpdateReason(raw string) string {
+	reason := strings.TrimSpace(SanitizeHeader(raw))
+	if reason == "" {
+		return ""
+	}
+	reason = updateURLPattern.ReplaceAllString(reason, "[link]")
+	reason = updateIPPattern.ReplaceAllString(reason, "[host]")
+	return strings.TrimSpace(SanitizeHeader(reason))
 }
 
 // errorKindLabel is the only error text used in a last-action line,

@@ -168,6 +168,113 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
+## Engine updates, external engine, MAC, TLS privacy and proposal redaction (2026-12-14 batch; unreleased)
+
+This batch adds the opt-in external Xray process (D73), engine release checks and
+verified installs (D74), reversible per-profile MAC randomization (D75), TLS
+fingerprint policy and opt-in ClientHello fragmentation (D76), and proposal
+redaction plus an opt-in UDP avoid list (D77). The implementation and the final
+UI/menu and documentation alignment are complete; the batch will be squashed
+into one commit before publication. The full suite is green four times, and a real
+Xray install was verified. No tag, release or artifact for this batch exists
+yet, so the release gates below remain open.
+
+**Completed before publishing.**
+
+- `gofmt -l internal cmd` clean; `go build ./...` and `go vet ./...` were green
+  on the UI batch; the final batch commit passes the full suite below.
+- Full suite `go test -count=1 -p 1 -timeout=15m ./...` green four times
+  (acceptance 134.659s, 134.528s, 135.455s and 134.100s).
+- `-race` green on the changed packages (`engine`, `control`, `update`,
+  `xrayexec`, `macrand`, `trayui`, `frontend`). One run under the full
+  package load hit a flake in `internal/frontend`
+  (`TestCommittedTunnelKeepsUploadIndependentOfClientReads`); that test then
+  passed 5 standalone and 2 full-package runs, and this batch does not touch its
+  TCP path.
+- Live install: `update install xray` downloaded `26.11.9` from GitHub, verified
+  the recorded digest/size, installed it under a temporary data directory, and
+  `xray version` ran on the installed binary; status reported
+  `installed=true`/`installed_version=26.11.9`. The temporary service and
+  worktree were removed; no system binary was replaced.
+
+**Still required before publishing.**
+
+- Green CI on the tagged commit, then the existing release-pipeline artifact
+  checks: 17 assets, `SHA256SUMS`, no draft/prerelease, and a downloaded
+  tarball that reports the tagged version. This batch must not replace system
+  binaries: engine installs stay below the user state directory.
+- Close the final UI/menu review findings. Its verdict is **Ready with
+  findings**, with no blocking defect. The P2/P3 items (tray install completion
+  ignoring the service notice, the managed install not being recalled after a
+  restart, a partial check failure reported as clean, over-redaction of asset
+  names, and the embedded-mode managed-install overlay) were fixed in the final
+  round; the delta re-review returned **Ready** and its independent test passed.
+  The contract drift finding is addressed in `docs/contracts.md` (the new
+  `installed_version`/`installed_path` fields and MAC apply/revert as
+  process-exclusive jobs).
+- The proposal, update, external-engine, MAC and UDP units already had their own
+  review rounds; the batch-level UI/docs review is closed, leaving CI, artifact
+  verification and the tag/release as the remaining gates.
+
+**Update trust model.** The check reads only the official GitHub
+`/releases/latest` endpoint for `XTLS/Xray-core` and `SagerNet/sing-box`, selects
+the exact engine/platform asset, and verifies its recorded `digest` and size
+before extraction. There is no upstream signature and no independent publisher
+key, so trust is explicit TOFU through GitHub and its TLS: a compromise of that
+account/host is outside RouteLatch's verification. `updates.check` is on by
+default (at most one automatic check per 24h, ETag-aware); `updates.auto_install`
+is off by default. Auto-install, when enabled, is fail-closed: sing-box only
+within the same minor, Xray year/major jumps need confirmation, and failures
+leave the previous binary untouched. Nothing restarts the engine automatically;
+the UI must say that a restart is required. The install/check RPC budgets are
+90s/15m server-side with a slightly larger client budget. A missing external
+binary does not block an explicit install: the installer compares the latest
+stable release against the embedded core (Xray) or the current version
+(sing-box) and refuses a release older than that floor.
+
+**External engine gating and no fallback.** `engine.external` is opt-in and only
+usable with TUN off, `udp_mode=off`, and an absolute executable from
+`ROUTELATCH_XRAY_EXEC` or `<state>/engines/xray/current/xray` (never `PATH`) that
+is not older than the embedded core. Dial success is `ProofAccepted`, not
+destination confirmation. A start/Sync/process failure marks affected
+Xray-native exits temporarily `external_unavailable` in views without rewriting
+state; it never falls back to the embedded core or direct, and UDP is refused
+rather than downgraded. `tun.enable` and non-off UDP modes are refused while the
+mode is configured/active. A configuration with `engine_external=true` must be
+turned off before downgrading to a binary that predates the key; the old binary
+would silently run the embedded core.
+
+**MAC scope and permission.** MAC randomization is a system change, not
+anonymity: it touches only the active Wi-Fi/Ethernet profile that carries the
+default route, only its cloned-MAC property, and only after an explicit
+interactive confirmation (or `--yes`). It requires NetworkManager
+`settings.modify=yes`, never prompts/escalates, is refused while TUN is on, and
+keeps a private `0600` journal under `<state>/mac`. `mac reset --force` discards
+the journal without touching NetworkManager; a failed post-write step restores
+the journaled value and reactivates the link. IP, DNS, hostname, association,
+global defaults, scan randomization and unrelated profiles are unchanged.
+
+**TLS fragment limits and DNS.** `privacy.tls_fragment` is off by default; when
+on it only splits the first TCP writes of eligible TLS/REALITY outbounds
+(`raw`/`tls`, `ws`, `grpc`, XHTTP unless its ALPN is exactly `["h3"]`). It does
+not hide or encrypt SNI, does not add padding, does not cover QUIC/UDP, and does
+not enable mux or TCP Fast Open. IPv6 remains covered under TUN, but ordinary DNS
+is still the documented D15 leak and must not be described as fixed. The
+fingerprint gate rejects `unsafe`/`hellogolang` for TLS and REALITY with
+`unsupported_fingerprint` and unknown uTLS names with `invalid_fingerprint`; no
+plain-Go-TLS fallback is introduced.
+
+**Runtime gaps and remaining checks.** Before publishing, record that these are
+still not live-proven: a real external Xray process (the verified install only
+ran `xray version`), a real MAC apply/revert on NetworkManager, and UDP from a
+real public exit. The public GitHub install ran against a temporary data
+directory, not a user's normal state directory. Do not turn these into claims in
+the release notes. D60 is not expected for this batch unless packaging, units or
+data-directory migration actually change; if the final batch leaves the package,
+unit and state layout untouched, the annotated tag must not carry a
+`## Post-install / migration commands` section merely to say there is nothing to
+do.
+
 ## Crisp tray icon at small physical sizes (v1.26.3, 2026-12-13)
 
 Patch release `v1.26.3` from `v1.26.2` (D72): v1.26.2 already made the panel

@@ -2,6 +2,7 @@ package trayui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"routelatch/internal/contract"
 	"routelatch/internal/control"
 	"routelatch/internal/pool"
+	"routelatch/internal/update"
 )
 
 // ---------- fakes ----------
@@ -172,6 +174,17 @@ type fixture struct {
 	clearResult *control.DesktopData
 	// udpClosed is the close report a fixture udp.mode returns.
 	udpClosed control.CloseData
+	// engine/update are the additive status objects; nil omits the key so the
+	// parsing tests can distinguish an older payload from a reported one.
+	engine map[string]any
+	update map[string]any
+	// installResult overrides the update.install response so tests can cover
+	// the service notices that mark a managed install unused.
+	installResult *control.UpdateInstallData
+	// macStatus/macResult/macReset drive the MAC management responses.
+	macStatus map[string]any
+	macResult map[string]any
+	macReset  map[string]any
 }
 
 func newFixture() fixture {
@@ -355,6 +368,12 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		if !fx.noTun {
 			status["tun"] = fx.tun
 		}
+		if fx.engine != nil {
+			status["engine"] = fx.engine
+		}
+		if fx.update != nil {
+			status["update"] = fx.update
+		}
 		return ok(status)
 	case control.OpTunStatus:
 		return ok(fx.tun)
@@ -399,6 +418,70 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(fx.desktop)
 	case control.OpConfigGet:
 		return ok(control.ConfigData{Path: fx.paths.Config, Values: fx.config})
+	case control.OpConfigSet:
+		f.mu.Lock()
+		cfg := f.fx.config
+		switch req.Key {
+		case "updates.check":
+			enabled := req.Value == "on"
+			cfg.Updates.Check = &enabled
+		case "updates.auto_install":
+			cfg.Updates.AutoInstall = req.Value == "on"
+		case "privacy.tls_fragment":
+			cfg.TLSFragment = req.Value == "on"
+		case "udp_failover":
+			cfg.UDPFailover = req.Value == "on"
+		case "engine.external":
+			cfg.EngineExternal = req.Value == "on"
+		default:
+			f.mu.Unlock()
+			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
+				Error: &contract.ErrorBody{Kind: contract.Unsupported, Message: "unexpected config key"}}, nil
+		}
+		f.fx.config = cfg
+		f.mu.Unlock()
+		return ok(control.ConfigData{Path: fx.paths.Config, Values: cfg})
+	case control.OpUpdateCheck:
+		f.mu.Lock()
+		upd := f.fx.update
+		f.mu.Unlock()
+		if upd == nil {
+			upd = map[string]any{"enabled": true, "auto_install": false, "checking": false}
+		}
+		raw, _ := json.Marshal(upd)
+		var data control.UpdateStatusData
+		_ = json.Unmarshal(raw, &data)
+		return ok(data)
+	case control.OpUpdateInstall:
+		eng := updateEngineXray
+		if req.ID != "" {
+			eng = req.ID
+		}
+		if fx.installResult != nil {
+			return ok(*fx.installResult)
+		}
+		return ok(control.UpdateInstallData{Engine: update.Engine(eng), Installed: true, Version: "26.12.1", Notice: "restart required"})
+	case control.OpMACStatus:
+		if fx.macStatus != nil {
+			return ok(fx.macStatus)
+		}
+		return ok(map[string]any{
+			"target":             map[string]any{"name": "home", "kind": "ethernet", "device": "eth0"},
+			"live_mac":           "02:00:00:00:00:01",
+			"permanent_mac":      "00:11:22:33:44:55",
+			"can_modify":         true,
+			"profile_cloned_mac": "stable",
+		})
+	case control.OpMACApply, control.OpMACRevert:
+		if fx.macResult != nil {
+			return ok(fx.macResult)
+		}
+		return ok(map[string]any{"changed": true, "live_verified": true})
+	case control.OpMACReset:
+		if fx.macReset != nil {
+			return ok(fx.macReset)
+		}
+		return ok(map[string]any{"present": true})
 	case control.OpConfigPath:
 		return ok(fx.paths)
 	case control.OpEnv:

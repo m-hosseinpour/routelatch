@@ -185,7 +185,7 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 		t.Fatal("quit mapped to a command")
 	}
 	for _, choice := range menuChoices() {
-		if choice.Key == "quit" {
+		if choice.Key == "quit" || choice.Key == "update.restart" {
 			continue
 		}
 		if _, ok := menuCommand(choice.Key, "operand", "kind", ""); !ok {
@@ -326,6 +326,32 @@ func TestPrintStatusMarksClosedListeners(t *testing.T) {
 	text := out.String()
 	if !strings.Contains(text, "ready: yes") || !strings.Contains(text, "(closed)") {
 		t.Fatalf("stopped status = %q, want ready and a closed listener marker", text)
+	}
+}
+
+// TestPrintStatusReportsEngineMode keeps the additive engine view visible in
+// human output, including the redacted reason an unavailable external gate
+// reports.
+func TestPrintStatusReportsEngineMode(t *testing.T) {
+	var out bytes.Buffer
+	c := &cli{stdout: &out}
+	c.printStatus(map[string]any{
+		"mode": "targeted", "policy_version": 1,
+		"engine": map[string]any{
+			"mode": "external", "available": false, "healthy": false,
+			"version": "25.9.1",
+			"reason":  "engine.external requires TUN off; run 'routelatch tun off'\x1b[31m",
+		},
+	})
+	text := out.String()
+	for _, want := range []string{"engine: external (available no, version 25.9.1)",
+		"engine reason: engine.external requires TUN off"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("status = %q, want %q", text, want)
+		}
+	}
+	if strings.Contains(text, "\x1b") {
+		t.Fatalf("status = %q, contains a terminal control sequence", text)
 	}
 }
 

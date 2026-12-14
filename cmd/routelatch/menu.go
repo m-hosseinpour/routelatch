@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -25,11 +26,14 @@ const clearAllConfirm = "Clear ALL proposals, including pending ones? Approved r
 // only: every item still maps to the same CLI command.
 const (
 	menuGroupRuntime   = "Mode & runtime"
+	menuGroupUpdates   = "Updates"
+	menuGroupPrivacy   = "Privacy"
 	menuGroupPool      = "Pool"
 	menuGroupRules     = "Approved rules"
 	menuGroupBypass    = "Direct bypass"
 	menuGroupProposals = "Proposals"
 	menuGroupDiagnose  = "Diagnostics"
+	menuGroupSettings  = "Settings"
 	menuGroupData      = "Data & config"
 	menuGroupDesktop   = "Desktop"
 )
@@ -56,7 +60,9 @@ func menuChoices() []menuChoice {
 	return []menuChoice{
 		{"", "status", "Status"},
 		{menuGroupRuntime, "mode", "Change mode"},
-		{menuGroupRuntime, "tun", "TUN coverage (system-wide)"},
+		{menuGroupRuntime, "tun", "TUN mode (system-wide)"},
+		{menuGroupRuntime, "tun.setup", "Install the TUN helper (sudo)"},
+		{menuGroupRuntime, "tun.uninstall", "Remove the TUN helper (sudo)"},
 		{menuGroupRuntime, "udp.status", "UDP status"},
 		{menuGroupRuntime, "udp.mode", "UDP mode"},
 		{menuGroupRuntime, "run.headless", "Start headless (blocks this menu; Ctrl-C stops)"},
@@ -64,9 +70,26 @@ func menuChoices() []menuChoice {
 		{menuGroupRuntime, "service.status", "Service status (systemd user unit)"},
 		{menuGroupRuntime, "service.install", "Install the systemd user service (VPS)"},
 		{menuGroupRuntime, "service.uninstall", "Uninstall the systemd user service"},
+		{menuGroupRuntime, "autostart.status", "Start at login: status"},
+		{menuGroupRuntime, "autostart.enable", "Start at login: enable"},
+		{menuGroupRuntime, "autostart.disable", "Start at login: disable"},
+		{menuGroupUpdates, "update.status", "Engine update status"},
+		{menuGroupUpdates, "update.check", "Check for updates now"},
+		{menuGroupUpdates, "update.install.xray", "Install xray update"},
+		{menuGroupUpdates, "update.install.singbox", "Install sing-box update"},
+		{menuGroupUpdates, "update.restart", "Restart engine to apply"},
+		{menuGroupUpdates, "engine.status", "Engine mode, version and gate reason"},
+		{menuGroupPrivacy, "mac.status", "MAC status"},
+		{menuGroupPrivacy, "mac.apply.stable", "Randomize MAC (stable per network)"},
+		{menuGroupPrivacy, "mac.apply.random", "Randomize MAC (random each connect)"},
+		{menuGroupPrivacy, "mac.revert", "Restore previous MAC"},
+		{menuGroupPrivacy, "mac.reset", "Forget MAC change record"},
 		{menuGroupPool, "pool.list", "List exits"},
+		{menuGroupPool, "pool.sources", "List import sources"},
 		{menuGroupPool, "pool.add", "Add an exit (link or file)"},
 		{menuGroupPool, "import", "Import a source"},
+		{menuGroupPool, "pool.repoint", "Move a file source to a new file"},
+		{menuGroupPool, "pool.remove-source", "Remove an import source"},
 		{menuGroupPool, "pool.refresh", "Refresh the pool"},
 		{menuGroupPool, "pool.test", "Test all usable exits"},
 		{menuGroupPool, "pool.select", "Select an exit"},
@@ -89,8 +112,16 @@ func menuChoices() []menuChoice {
 		{menuGroupDiagnose, "diagnose", "Diagnose a destination"},
 		{menuGroupDiagnose, "env.status", "Proxy environment status"},
 		{menuGroupDiagnose, "env.mode", "Change proxy environment mode"},
+		{menuGroupDiagnose, "env.socks", "SOCKS ALL_PROXY (on/off)"},
+		{menuGroupDiagnose, "env.system.setup", "Install the package-manager proxy helper (sudo)"},
+		{menuGroupDiagnose, "env.system.uninstall", "Remove the package-manager proxy helper (sudo)"},
 		{menuGroupDiagnose, "env", "Show launcher environment"},
 		{menuGroupDiagnose, "exec", "Run an application through the proxy"},
+		{menuGroupSettings, "settings.updates.check", "Check for updates"},
+		{menuGroupSettings, "settings.updates.auto_install", "Install updates automatically"},
+		{menuGroupSettings, "settings.privacy.tls_fragment", "TLS fragmentation (stealth)"},
+		{menuGroupSettings, "settings.udp.failover", "UDP failover"},
+		{menuGroupSettings, "settings.engine.external", "External Xray engine"},
 		{menuGroupData, "config.get", "Show configuration"},
 		{menuGroupData, "config.set", "Change a configuration value"},
 		{menuGroupData, "config.path", "Show data paths"},
@@ -99,6 +130,9 @@ func menuChoices() []menuChoice {
 		{menuGroupDesktop, "desktop.status", "Desktop proxy status"},
 		{menuGroupDesktop, "desktop.set", "Apply desktop proxy"},
 		{menuGroupDesktop, "desktop.restore", "Restore desktop proxy"},
+		{menuGroupDesktop, "desktop.entry.install", "Install the application-menu entry"},
+		{menuGroupDesktop, "desktop.entry.status", "Application-menu entry status"},
+		{menuGroupDesktop, "desktop.entry.remove", "Remove the application-menu entry"},
 		{"", "quit", "Quit"},
 	}
 }
@@ -123,10 +157,50 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"mode", operand}, true
 	case "tun":
 		return []string{"tun", operand}, true
+	case "tun.setup":
+		return []string{"tun", "setup"}, true
+	case "tun.uninstall":
+		return []string{"tun", "uninstall"}, true
 	case "udp.status":
 		return []string{"udp", "status"}, true
 	case "udp.mode":
 		return []string{"udp", "mode", operand}, true
+	case "autostart.status":
+		return []string{"autostart", "status"}, true
+	case "autostart.enable":
+		return []string{"autostart", "enable"}, true
+	case "autostart.disable":
+		return []string{"autostart", "disable"}, true
+	case "update.status":
+		return []string{"update", "status"}, true
+	case "update.check":
+		return []string{"update", "check"}, true
+	case "update.install.xray":
+		return []string{"update", "install", "xray"}, true
+	case "update.install.singbox":
+		return []string{"update", "install", "sing-box"}, true
+	case "engine.status":
+		return []string{"status"}, true
+	case "mac.status":
+		return []string{"mac", "status"}, true
+	case "mac.apply.stable":
+		return []string{"mac", "apply", "stable", "--yes"}, true
+	case "mac.apply.random":
+		return []string{"mac", "apply", "random", "--yes"}, true
+	case "mac.revert":
+		return []string{"mac", "revert", "--yes"}, true
+	case "mac.reset":
+		return []string{"mac", "reset", "--force", "--yes"}, true
+	case "settings.updates.check":
+		return []string{"config", "set", "updates.check", operand}, true
+	case "settings.updates.auto_install":
+		return []string{"config", "set", "updates.auto_install", operand}, true
+	case "settings.privacy.tls_fragment":
+		return []string{"config", "set", "privacy.tls_fragment", operand}, true
+	case "settings.udp.failover":
+		return []string{"config", "set", "udp_failover", operand}, true
+	case "settings.engine.external":
+		return []string{"config", "set", "engine.external", operand}, true
 	case "rules.list":
 		return []string{"rules", "list"}, true
 	case "rules.add":
@@ -143,10 +217,22 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"bypass", "remove", operand}, true
 	case "pool.list":
 		return []string{"pool", "list"}, true
+	case "pool.sources":
+		return []string{"pool", "sources"}, true
 	case "pool.add":
 		return []string{"pool", "add", operand}, true
 	case "pool.remove":
 		return []string{"pool", "remove", operand}, true
+	// pool repoint and remove-source carry a second operand here: the
+	// replacement path and the purge marker respectively.
+	case "pool.repoint":
+		return []string{"pool", "repoint", operand, kind}, true
+	case "pool.remove-source":
+		args := []string{"pool", "remove-source"}
+		if kind == "purge" {
+			args = append(args, "--purge-records")
+		}
+		return append(args, operand), true
 	case "pool.refresh":
 		return []string{"pool", "refresh", "--all"}, true
 	case "pool.test":
@@ -185,6 +271,12 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"env", "status"}, true
 	case "env.mode":
 		return []string{"env", operand}, true
+	case "env.socks":
+		return []string{"env", "socks", operand}, true
+	case "env.system.setup":
+		return []string{"env", "system", "setup"}, true
+	case "env.system.uninstall":
+		return []string{"env", "system", "uninstall"}, true
 	case "exec":
 		return []string{"exec", "--", operand}, true
 	case "desktop.status":
@@ -193,6 +285,12 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"desktop", "proxy", "set"}, true
 	case "desktop.restore":
 		return []string{"desktop", "proxy", "restore"}, true
+	case "desktop.entry.install":
+		return []string{"desktop", "entry", "install"}, true
+	case "desktop.entry.status":
+		return []string{"desktop", "entry", "status"}, true
+	case "desktop.entry.remove":
+		return []string{"desktop", "entry", "remove"}, true
 	case "service.status":
 		return []string{"service", "status"}, true
 	case "service.install":
@@ -465,11 +563,12 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, mode, "", "")
 	case "tun":
-		// D28: coverage control is a thin alias for the same CLI ops. Helper
-		// installation is only shown as the sudo command; it is never run from
-		// the menu and asks for no text input.
+		// D28: coverage control is a thin alias for the same CLI ops. The
+		// privileged helper is its own row, because the menu cannot elevate:
+		// it runs the CLI command and the root guard refuses safely unless the
+		// menu was started as root.
 		var action string
-		if err := c.selectPrompt(ctx, "TUN coverage", []huh.Option[string]{
+		if err := c.selectPrompt(ctx, "TUN mode", []huh.Option[string]{
 			huh.NewOption("Status", "status"),
 			huh.NewOption("Turn on (system-wide)", "on"),
 			huh.NewOption("Turn off", "off"),
@@ -478,6 +577,14 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, action, "", "")
+	case "tun.setup":
+		if !c.confirm(ctx, "Install the privileged TUN helper? It needs root: use 'sudo routelatch tun setup' when this menu cannot elevate.") {
+			return nil, false
+		}
+	case "tun.uninstall":
+		if !c.confirm(ctx, "Remove the privileged TUN helper? TUN mode cannot work afterwards. It needs root: use 'sudo routelatch tun uninstall'.") {
+			return nil, false
+		}
 	case "udp.mode":
 		var mode string
 		if err := c.selectPrompt(ctx, "UDP proxy mode", udpModeMenuOptions(), &mode); err != nil {
@@ -494,6 +601,23 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, mode, "", "")
+	case "env.socks":
+		var value string
+		if err := c.selectPrompt(ctx, "ALL_PROXY rendering", []huh.Option[string]{
+			huh.NewOption("On — socks5h:// through the SOCKS5 listener", "on"),
+			huh.NewOption("Off — http:// through the HTTP listener (default)", "off"),
+		}, &value); err != nil {
+			return nil, false
+		}
+		return menuCommand(key, value, "", "")
+	case "env.system.setup":
+		if !c.confirm(ctx, "Install the privileged package-manager proxy helper? It needs root: use 'sudo routelatch env system setup' when this menu cannot elevate.") {
+			return nil, false
+		}
+	case "env.system.uninstall":
+		if !c.confirm(ctx, "Remove the package-manager proxy helper and its drop-ins? It needs root: use 'sudo routelatch env system uninstall'.") {
+			return nil, false
+		}
 	case "rules.add":
 		var host string
 		if err := c.input(ctx, "Hostname, IP or CIDR", &host); err != nil || strings.TrimSpace(host) == "" {
@@ -573,6 +697,39 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, id, "", "")
+	case "pool.remove-source":
+		id, ok := c.pickSourceID(ctx, "Remove which import source?", false)
+		if !ok {
+			return nil, false
+		}
+		var mode string
+		if err := c.selectPrompt(ctx, "Records of the removed source", []huh.Option[string]{
+			huh.NewOption("Keep records (refuse if they would be orphaned)", "keep"),
+			huh.NewOption("Purge records no other source owns (connections close)", "purge"),
+		}, &mode); err != nil {
+			return nil, false
+		}
+		warning := "Remove source " + menuLabel(id) + "? Records another source owns are kept."
+		if mode == "purge" {
+			warning = "Remove source " + menuLabel(id) + " and purge records no other source owns? Their connections close."
+		}
+		if !c.confirm(ctx, warning) {
+			return nil, false
+		}
+		return menuCommand(key, id, mode, "")
+	case "pool.repoint":
+		id, ok := c.pickSourceID(ctx, "Repoint which file source?", true)
+		if !ok {
+			return nil, false
+		}
+		var path string
+		if err := c.input(ctx, "Replacement file path", &path); err != nil || strings.TrimSpace(path) == "" {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Point source "+menuLabel(id)+" at "+menuLabel(path)+"? Run 'pool refresh' afterwards to load the new file.") {
+			return nil, false
+		}
+		return menuCommand(key, id, path, "")
 	case "pool.select":
 		id, ok := c.pickPoolID(ctx, "Select which exit?", true)
 		if !ok {
@@ -608,7 +765,11 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, input, "", "")
 	case "proposals.accept":
-		choice, ok := c.pickProposalID(ctx, "Accept which proposal?", true)
+		// A redacted pool-endpoint route proposal cannot be accepted (D65), so
+		// it is not offered here; a redacted unroute suggestion stays
+		// acceptable because it only removes a rule. Reject and recheck still
+		// list every redacted proposal.
+		choice, ok := c.pickProposalID(ctx, "Accept which proposal?", true, false)
 		if !ok {
 			return nil, false
 		}
@@ -617,7 +778,7 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, choice.ID, "", "")
 	case "proposals.reject":
-		choice, ok := c.pickProposalID(ctx, "Reject which proposal?", true)
+		choice, ok := c.pickProposalID(ctx, "Reject which proposal?", true, true)
 		if !ok {
 			return nil, false
 		}
@@ -626,7 +787,7 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, choice.ID, "", "")
 	case "proposals.recheck":
-		choice, ok := c.pickProposalID(ctx, "Recheck which proposal?", false)
+		choice, ok := c.pickProposalID(ctx, "Recheck which proposal?", false, true)
 		if !ok {
 			return nil, false
 		}
@@ -661,6 +822,79 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		if !c.confirm(ctx, "Restore the previous desktop proxy values?") {
 			return nil, false
 		}
+	case "desktop.entry.install":
+		if !c.confirm(ctx, "Write the RouteLatch application-menu entry for this user?") {
+			return nil, false
+		}
+	case "desktop.entry.remove":
+		if !c.confirm(ctx, "Remove the RouteLatch application-menu entry? A file RouteLatch does not own is left untouched.") {
+			return nil, false
+		}
+	case "autostart.enable":
+		if !c.confirm(ctx, "Write and enable the XDG login entry for this user?") {
+			return nil, false
+		}
+	case "autostart.disable":
+		if !c.confirm(ctx, "Disable and remove the RouteLatch XDG login entry?") {
+			return nil, false
+		}
+	case "update.install.xray":
+		if !c.confirm(ctx, "Install the latest xray update? The running engine is not restarted; the new binary applies at the next engine start.") {
+			return nil, false
+		}
+	case "update.install.singbox":
+		if !c.confirm(ctx, "Install the latest sing-box update? The running engine is not restarted; the new binary applies at the next engine start.") {
+			return nil, false
+		}
+	case "update.restart":
+		fmt.Fprintln(c.stdout, "Restart RouteLatch to apply the change: use the tray's Restart engine action, or restart the service/process that runs RouteLatch.")
+		return nil, false
+	case "mac.apply.stable":
+		if !c.confirm(ctx, "Apply the stable MAC mode to the active connection? The link reconnects and live connections drop.") {
+			return nil, false
+		}
+	case "mac.apply.random":
+		if !c.confirm(ctx, "Apply the random MAC mode to the active connection? The link reconnects and live connections drop.") {
+			return nil, false
+		}
+	case "mac.revert":
+		if !c.confirm(ctx, "Restore the journaled cloned-MAC value? The link reconnects and live connections drop.") {
+			return nil, false
+		}
+	case "mac.reset":
+		if !c.confirm(ctx, "Discard the pending MAC journal? The recorded previous address is abandoned and will not be restored.") {
+			return nil, false
+		}
+	case "settings.updates.check":
+		data, ok := c.menuConfig(ctx)
+		if !ok {
+			return nil, false
+		}
+		return c.toggleConfig(ctx, "updates.check", "automatic update checks", data.Values.Updates.CheckEnabled())
+	case "settings.updates.auto_install":
+		data, ok := c.menuConfig(ctx)
+		if !ok {
+			return nil, false
+		}
+		return c.toggleConfig(ctx, "updates.auto_install", "automatic update installs", data.Values.Updates.AutoInstall)
+	case "settings.privacy.tls_fragment":
+		data, ok := c.menuConfig(ctx)
+		if !ok {
+			return nil, false
+		}
+		return c.toggleConfig(ctx, "privacy.tls_fragment", "TLS ClientHello fragmentation", data.Values.TLSFragment)
+	case "settings.udp.failover":
+		data, ok := c.menuConfig(ctx)
+		if !ok {
+			return nil, false
+		}
+		return c.toggleConfig(ctx, "udp_failover", "UDP failover", data.Values.UDPFailover)
+	case "settings.engine.external":
+		data, ok := c.menuConfig(ctx)
+		if !ok {
+			return nil, false
+		}
+		return c.toggleConfig(ctx, "engine.external", "the external Xray engine", data.Values.EngineExternal)
 	case "service.install":
 		if !c.confirm(ctx, "Install and start the systemd user service for this user?") {
 			return nil, false
@@ -787,6 +1021,63 @@ func (c *cli) pickPoolID(ctx context.Context, title string, allowAuto bool) (str
 	return selected, true
 }
 
+// pickSourceID lists live import sources so remove-source and repoint do not
+// require typing an id. fileOnly keeps repoint to the file-backed kinds the
+// command accepts. Any failure or an empty list falls back to the old text
+// input.
+func (c *cli) pickSourceID(ctx context.Context, title string, fileOnly bool) (string, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpPoolSources})
+	if err != nil || !env.OK {
+		return c.inputID(ctx, title)
+	}
+	data, _ := env.Data.(map[string]any)
+	sources, _ := data["sources"].([]any)
+	options := sourcePickOptions(sources, fileOnly)
+	if len(options) == 0 {
+		if fileOnly {
+			fmt.Fprintln(c.stderr, "no file sources to repoint")
+			return "", false
+		}
+		return c.inputID(ctx, title)
+	}
+	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
+	detail := ""
+	if fileOnly {
+		detail = "file sources only"
+	}
+	selected, ok := c.pickFiltered(ctx, title, detail, options)
+	if !ok {
+		return "", false
+	}
+	if selected == menuManualChoice {
+		return c.inputID(ctx, title)
+	}
+	return selected, true
+}
+
+// sourcePickOptions builds the live-source rows. Labels carry the id, kind,
+// record count and the persisted last error; pool sources never reports the
+// origin, file path or subscription URL.
+func sourcePickOptions(sources []any, fileOnly bool) []huh.Option[string] {
+	options := make([]huh.Option[string], 0, len(sources))
+	for _, item := range sources {
+		source, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind := fmt.Sprint(source["kind"])
+		if fileOnly && kind != string(contract.SourceFile) && kind != string(contract.SourceV2rayN) {
+			continue
+		}
+		label := fmt.Sprintf("%v · %v · %v records", source["id"], kind, source["records"])
+		if lastError, _ := source["error"].(string); lastError != "" {
+			label += " · " + lastError
+		}
+		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(source["id"])))
+	}
+	return options
+}
+
 // proposalChoice is one pending proposal selected from the live list. Kind is
 // "route" or "unroute" when known; a manually typed id is looked up in the same
 // list so the confirmation wording still matches the real action.
@@ -797,7 +1088,11 @@ type proposalChoice struct {
 
 // pickProposalID lists pending proposals. allowUnroute is false for recheck,
 // which the service refuses for an unroute proposal (it has no probe evidence).
-func (c *cli) pickProposalID(ctx context.Context, title string, allowUnroute bool) (proposalChoice, bool) {
+// allowRedacted is false for accept, which is refused for a redacted
+// pool-endpoint route proposal (D65); a redacted unroute suggestion stays
+// acceptable because accepting it only removes a rule. Reject and recheck still
+// list every redacted proposal.
+func (c *cli) pickProposalID(ctx context.Context, title string, allowUnroute, allowRedacted bool) (proposalChoice, bool) {
 	env, err := c.client().Call(ctx, control.Request{Op: control.OpProposalsList})
 	if err != nil || !env.OK {
 		id, ok := c.inputID(ctx, title)
@@ -805,13 +1100,9 @@ func (c *cli) pickProposalID(ctx context.Context, title string, allowUnroute boo
 	}
 	data, _ := env.Data.(map[string]any)
 	list, _ := data["proposals"].([]any)
-	options, pending := proposalPickOptions(list, allowUnroute)
+	options, pending := proposalPickOptions(list, allowUnroute, allowRedacted)
 	if pending == 0 {
-		if allowUnroute {
-			fmt.Fprintln(c.stderr, "no pending proposals")
-		} else {
-			fmt.Fprintln(c.stderr, "no pending route proposals to recheck")
-		}
+		fmt.Fprintln(c.stderr, proposalEmptyMessage(allowUnroute))
 		return proposalChoice{}, false
 	}
 	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
@@ -829,9 +1120,56 @@ func (c *cli) pickProposalID(ctx context.Context, title string, allowUnroute boo
 			fmt.Fprintln(c.stderr, "an unroute proposal has no probe evidence to recheck")
 			return proposalChoice{}, false
 		}
+		if !allowRedacted {
+			if reason := proposalManualAcceptRefusal(list, id); reason != "" {
+				fmt.Fprintln(c.stderr, reason)
+				return proposalChoice{}, false
+			}
+		}
 		return proposalChoice{ID: id, Kind: kind}, true
 	}
 	return proposalChoice{ID: selected, Kind: proposalKind(list, selected)}, true
+}
+
+// proposalAcceptAllowed keeps a redacted destination un-acceptable for a route
+// proposal, while a redacted unroute suggestion stays acceptable because it
+// only removes an approved rule (D65).
+func proposalAcceptAllowed(kind string, redacted bool) bool {
+	return !redacted || kind == "unroute"
+}
+
+// proposalEmptyMessage keeps the accept picker's empty-list text ("no pending
+// proposals") identical before and after a proposal is accepted. Only recheck,
+// which also requires probe evidence, uses the narrower wording.
+func proposalEmptyMessage(allowUnroute bool) string {
+	if allowUnroute {
+		return "no pending proposals"
+	}
+	return "no pending route proposals to recheck"
+}
+
+// proposalManualAcceptRefusal returns the refusal for a manually typed id, or
+// "" when accept may proceed. It applies the same redaction rule as the live
+// picker so typing an id cannot bypass the withheld Accept action.
+func proposalManualAcceptRefusal(list []any, id string) string {
+	if proposalAcceptAllowed(proposalKind(list, id), proposalRedacted(list, id)) {
+		return ""
+	}
+	return "this proposal's destination is a hidden pool exit and cannot be accepted"
+}
+
+// proposalRedacted reports whether one live proposal hides a pool-endpoint
+// destination. A missing field is false, so older services keep working.
+func proposalRedacted(list []any, id string) bool {
+	for _, item := range list {
+		p, ok := item.(map[string]any)
+		if !ok || fmt.Sprint(p["id"]) != id {
+			continue
+		}
+		redacted, _ := p["destination_redacted"].(bool)
+		return redacted
+	}
+	return false
 }
 
 // proposalKind returns the kind of one proposal id, or "" when the id is not in
@@ -865,6 +1203,43 @@ func proposalAcceptConfirm(kind, id string) string {
 	default:
 		return "Accept proposal " + id + "? It adds or removes one approved destination, as the proposal shows."
 	}
+}
+
+// menuConfig reads the live config values so a settings row toggles the real
+// current state. A missing service is an explicit failure, not an invented
+// default.
+func (c *cli) menuConfig(ctx context.Context) (control.ConfigData, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpConfigGet})
+	if err != nil || !env.OK {
+		fmt.Fprintln(c.stderr, "configuration unavailable; start the service or run --headless")
+		return control.ConfigData{}, false
+	}
+	raw, err := json.Marshal(env.Data)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "configuration unavailable")
+		return control.ConfigData{}, false
+	}
+	var data control.ConfigData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		fmt.Fprintln(c.stderr, "configuration unavailable")
+		return control.ConfigData{}, false
+	}
+	return data, true
+}
+
+// toggleConfig confirms the change (default No), then maps the opposite value
+// to the exact config.set command.
+func (c *cli) toggleConfig(ctx context.Context, key, label string, on bool) ([]string, bool) {
+	if on {
+		if !c.confirm(ctx, "Disable "+label+"?") {
+			return nil, false
+		}
+		return menuCommand("config.set", key, "off", "")
+	}
+	if !c.confirm(ctx, "Enable "+label+"?") {
+		return nil, false
+	}
+	return menuCommand("config.set", key, "on", "")
 }
 
 func (c *cli) inputID(ctx context.Context, title string) (string, bool) {
@@ -935,9 +1310,11 @@ func poolPickOptions(records []any, allowAuto bool, current string, currentKnown
 }
 
 // proposalPickOptions keeps only pending proposals. allowUnroute is false for
-// recheck, which has no probe evidence for an unroute proposal. It returns the
-// pending count so the caller can say "none" clearly.
-func proposalPickOptions(list []any, allowUnroute bool) ([]huh.Option[string], int) {
+// recheck, which has no probe evidence for an unroute proposal; allowRedacted
+// is false for accept, where a redacted route proposal is refused while a
+// redacted unroute suggestion stays acceptable (D65). It returns the pending
+// count so the caller can say "none" clearly.
+func proposalPickOptions(list []any, allowUnroute, allowRedacted bool) ([]huh.Option[string], int) {
 	options := make([]huh.Option[string], 0, len(list))
 	pending := 0
 	for _, item := range list {
@@ -949,8 +1326,16 @@ func proposalPickOptions(list []any, allowUnroute bool) ([]huh.Option[string], i
 		if kind == "unroute" && !allowUnroute {
 			continue
 		}
+		redacted, _ := p["destination_redacted"].(bool)
+		if redacted && !allowRedacted && !proposalAcceptAllowed(kind, redacted) {
+			continue
+		}
 		pending++
-		label := fmt.Sprintf("%v · %v · %v", p["id"], p["kind"], destinationText(p["destination"]))
+		dest := destinationText(p["destination"])
+		if redacted {
+			dest = control.PoolExitDestinationLabel
+		}
+		label := fmt.Sprintf("%v · %v · %v", p["id"], p["kind"], dest)
 		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(p["id"])))
 	}
 	return options, pending

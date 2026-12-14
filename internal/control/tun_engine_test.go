@@ -583,7 +583,7 @@ func TestTunDoctorStoppedReportsActualState(t *testing.T) {
 		want      string
 		mustSay   string
 	}{
-		{name: "off", status: contract.TunStatus{State: contract.TunOff, Helper: contract.TunHelperInstalled}, want: "ok", mustSay: "coverage is off"},
+		{name: "off", status: contract.TunStatus{State: contract.TunOff, Helper: contract.TunHelperInstalled}, want: "ok", mustSay: "TUN is off"},
 		{name: "on", status: contract.TunStatus{State: contract.TunOn, Helper: contract.TunHelperInstalled}, want: "warn", mustSay: "still on"},
 		{name: "unavailable", statusErr: errors.New("service down"), want: "warn", mustSay: "could not be verified off"},
 	}

@@ -111,6 +111,13 @@ func requestClientTimeout(req Request) time.Duration {
 		return 90 * time.Second
 	case OpPoolRefresh:
 		return 95 * time.Second
+	case OpUpdateCheck:
+		// Outlive the server's 90s release-check bound.
+		return 95 * time.Second
+	case OpUpdateInstall:
+		// Outlive the server's 15m install bound so a completed commit is not
+		// reported as a client timeout.
+		return 15*time.Minute + 30*time.Second
 	case OpImport, OpPoolAdd, OpPoolRepoint, OpPoolRemoveSource:
 		return 65 * time.Second
 	case OpDesktopSet, OpDesktopRestore, OpDesktopClear, OpBackup, OpRestore, OpEnvSet, OpEnvSocks,
