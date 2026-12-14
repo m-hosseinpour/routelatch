@@ -168,16 +168,15 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
-## Engine updates, external engine, MAC, TLS privacy and proposal redaction (2026-12-14 batch; unreleased)
+## Engine updates, external engine, MAC, TLS privacy and proposal redaction (2026-12-14 batch; released as v1.27.0)
 
 This batch adds the opt-in external Xray process (D73), engine release checks and
 verified installs (D74), reversible per-profile MAC randomization (D75), TLS
 fingerprint policy and opt-in ClientHello fragmentation (D76), and proposal
 redaction plus an opt-in UDP avoid list (D77). The implementation and the final
-UI/menu and documentation alignment are complete; the batch will be squashed
-into one commit before publication. The full suite is green four times, and a real
-Xray install was verified. No tag, release or artifact for this batch exists
-yet, so the release gates below remain open.
+UI/menu and documentation alignment are complete; the batch was squashed into
+commit `a09c500` and released as `v1.27.0`. The full suite is green four times,
+and a real Xray install was verified.
 
 **Completed before publishing.**
 
@@ -197,24 +196,22 @@ yet, so the release gates below remain open.
   `installed=true`/`installed_version=26.11.9`. The temporary service and
   worktree were removed; no system binary was replaced.
 
-**Still required before publishing.**
+**Release verification (completed).**
 
-- Green CI on the tagged commit, then the existing release-pipeline artifact
-  checks: 17 assets, `SHA256SUMS`, no draft/prerelease, and a downloaded
-  tarball that reports the tagged version. This batch must not replace system
-  binaries: engine installs stay below the user state directory.
-- Close the final UI/menu review findings. Its verdict is **Ready with
-  findings**, with no blocking defect. The P2/P3 items (tray install completion
-  ignoring the service notice, the managed install not being recalled after a
-  restart, a partial check failure reported as clean, over-redaction of asset
-  names, and the embedded-mode managed-install overlay) were fixed in the final
-  round; the delta re-review returned **Ready** and its independent test passed.
-  The contract drift finding is addressed in `docs/contracts.md` (the new
-  `installed_version`/`installed_path` fields and MAC apply/revert as
-  process-exclusive jobs).
-- The proposal, update, external-engine, MAC and UDP units already had their own
-  review rounds; the batch-level UI/docs review is closed, leaving CI, artifact
-  verification and the tag/release as the remaining gates.
+- CI main run `49200191614` and CI tag run `49200890651` are green on
+  `a09c500`; the Release workflow `49200890606` completed successfully.
+- Public Release `v1.27.0` (id `481043734`) has 17 assets and is neither a draft
+  nor a prerelease.
+- The downloaded amd64 tarball matched its `SHA256SUMS` line and reported
+  `RouteLatch v1.27.0` on `a09c500`. D60 required no post-install section.
+- The final UI/menu review findings were closed: the P2/P3 items (tray install
+  completion ignoring the service notice, the managed install not being recalled
+  after a restart, a partial check failure reported as clean, over-redaction of
+  asset names, and the embedded-mode managed-install overlay) were fixed; the
+  delta re-review returned **Ready** and its independent test passed. The
+  contract drift finding is addressed in `docs/contracts.md`.
+- Engine installs stay below the user state directory; no system binary is
+  replaced by this batch.
 
 **Update trust model.** The check reads only the official GitHub
 `/releases/latest` endpoint for `XTLS/Xray-core` and `SagerNet/sing-box`, selects
