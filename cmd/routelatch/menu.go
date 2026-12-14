@@ -1331,11 +1331,7 @@ func proposalPickOptions(list []any, allowUnroute, allowRedacted bool) ([]huh.Op
 			continue
 		}
 		pending++
-		dest := destinationText(p["destination"])
-		if redacted {
-			dest = control.PoolExitDestinationLabel
-		}
-		label := fmt.Sprintf("%v · %v · %v", p["id"], p["kind"], dest)
+		label := fmt.Sprintf("%v · %v · %v", p["id"], p["kind"], proposalDestinationLabel(p))
 		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(p["id"])))
 	}
 	return options, pending
@@ -1396,6 +1392,25 @@ func destinationText(raw any) string {
 		text = "tls://" + text
 	}
 	return menuLabel(text)
+}
+
+// proposalDestinationLabel is the single CLI composition of a proposal
+// destination, shared by the table and the interactive picker.
+func proposalDestinationLabel(p map[string]any) string {
+	if redacted, _ := p["destination_redacted"].(bool); redacted {
+		return control.PoolExitDestinationLabel
+	}
+	dest := destinationText(p["destination"])
+	if dest == "" {
+		return ""
+	}
+	if hint, _ := p["destination_hint"].(string); hint != "" {
+		return menuLabel(hint + " (" + dest + ")")
+	}
+	if ipOnly, _ := p["destination_ip_only"].(bool); ipOnly {
+		return dest + " (IP only)"
+	}
+	return dest
 }
 
 // udpModeMenuOptions is the interactive prompt's three-option list. It mirrors

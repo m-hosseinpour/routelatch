@@ -364,6 +364,51 @@ draft/prerelease منتشر شد. tarball amd64 دانلود شد، خط `SHA256
 واقعی) همچنان به‌عنوان محدودیت مستند باقی می‌مانند و در batchهای بعدی نیاز به
 مجوز/محیط جدا دارند.
 
+**نشانه‌های DNS برای برچسب پیشنهاد (D78؛ ۲۰۲۶-۱۲-۱۵؛ درخواست کاربر؛ پیاده/تست/بازبینی).**
+کد در سه commit `30556c8`، `16b9357`، `906a309` روی `1f9cab6` (انتشار `v1.27.0`)
+پیاده شده است؛ این به‌روزرسانی مستندات هنوز commit/منتشر نشده و انتشار batch
+تابع گیت‌های `AGENTS.md` است.
+درخواست کاربر برچسب‌گذاری مقصدهای IP در پیشنهادها با نام دامنهٔ مشاهده‌شده از
+DNS بود، بدون تغییر DNS-through-pool، سیاست یا پذیرش. **واحد ۱ (`30556c8`):**
+مشاهدهٔ passive پاسخ‌های plain DNS روی همان مسیر مستقیم پورت ۵۳ سرویس TUN
+(D15 بدون تغییر: `rl-tun-dns` freedom، بدون DNS-through-pool)، نقشهٔ درون‌حافظه
+با سقف ۱۲۸ ورودی، A/AAAA کلاس INET پس از CNAME، TTL clamp ۶۰s..۱h، نام lowercase
+معتبر و بدون arpa معکوس، آخرین نام برنده، انقضا/eviction، پاک‌شدن با
+disable/stop، و عدم persist/log/status عمومی؛ فرمان خصوصی UID-checked
+`dns_hints`؛ `contract.TunDNSHint{Addr,Name,ExpiresAt}` و قابلیت اختیاری
+`contract.TunDNSHintSource`؛ سقف پاسخ ۱۲۸ KiB برای کلاینت TUN. **اصلاح (`16b9357`):**
+مشاهده روی `buf.Writer` لینک به‌جای `net.Conn` تا buffer/packet metadata، framing
+و خطاها حفظ شوند؛ مالکیت پاسخ از زنجیرهٔ CNAME با حداقل TTL زنجیره و فقط INET؛
+حداکثر frame TCP DNS برابر ۶۵۵۳۷ بایت. **واحد ۲ (`906a309`):** فیلدهای additive
+`ProposalView` یعنی `destination_hint` و `destination_ip_only`؛ خواندن hint از
+TUN با timeout تقریباً ۳۰۰ms مشتق از context و خطای بی‌اثر؛ فقط پیشنهاد
+IP-literal غیر-redacted hint می‌گیرد (redacted pool exit هرگز، دامنه/CIDR
+بدون تغییر)؛ نمایش `domain (ip:port)` یا `ip:port (IP only)` در جدول CLI،
+انتخاب‌گر منوی ترمینال و tray با sanitize؛ hint فقط نمایشی است، Accept همچنان
+قانون ذخیره‌شدهٔ IP را می‌سازد و چیزی از hint persist نمی‌شود؛ پیشنهاد IP موجود
+اگر همان IP بعداً پرسیده شود در زمان نمایش نام می‌گیرد.
+
+**checkهای اجراشده (گزارش‌شده برای همین batch):** overlay `gofmt`؛
+`go test -count=1 ./internal/tun ./internal/contract`؛ `-race` متمرکز روی
+`internal/tun`؛ `go build ./...`؛ `go vet ./...`؛ تست‌های متمرکز control/trayui/
+cmd/app. بازبینی مستقل read-only هر دو واحد verdictهای `Ready` /
+`Ready with findings` دادند و تنها یادداشت‌های Low دربارهٔ TTL زنجیرهٔ CNAME در
+DNS مالفرم و سخت‌گیری برچسب نام نمایشی بودند. تأیید مستقل در worktree جداگانه
+شامل تست‌های `buf.Writer` handler پچ‌شده بود. suite کامل
+`go test -count=1 -p 1 -timeout=15m ./...` روی `16b9357` در worktree جداگانه
+سبز شد (همهٔ بسته‌ها PASS).
+
+**محدودیت‌ها و حدود تأیید:** فقط plain DNS عبوری از TUN نام می‌سازد؛ DoH/DoT،
+کلاینتی که upstream آن TUN را دور می‌زند و خطاهای پیش از دیدن DNS/SNI hint
+نمی‌گیرند. hintها گذرا و فقط نمایشی‌اند، شاهد تشخیص نیستند و سیاست
+targeted/pool، مسیریابی، پذیرش و canary سابقهٔ مقصد D21 را تغییر نمی‌دهند؛
+Accept همچنان قانون IP ذخیره‌شده می‌سازد و هیچ دادهٔ hint persist/log/status
+نمی‌شود. **ترافیک واقعی DNS از TUN اجرا/آزموده نشد** (harness کانتینری
+گیت‌شده)؛ این ادعای runtime verification برای TUN نیست. **قدم بعد:** انتشار
+minor این batch (برچسب IP-only/نام دامنه رفتار کاربرمحور است) پس از squash، push
+و CI سبز طبق `AGENTS.md`؛ آزمون runtime گیت‌شدهٔ DNS از TUN در محیط مجاز همچنان
+باز می‌ماند.
+
 **پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده؛ CI سبز).**
 در ۲۳۱ اجرای workflow «CI»، ۳۵ اجرا ناموفق بود و ۳۴ مورد در step «Test» (شامل
 commitهای فقط‌مستندات) شکست خورد. علت‌ها: تست UDP sweep پیش از ثبت handle
@@ -5216,8 +5261,10 @@ NTP)؛ مسیر TUN تا exit واقعی unproven است؛ J-5 ۰/۱۰ معتب�
 
 ### نقطهٔ شروع جلسهٔ بعد
 
-**قدم بعد: R16-I-1 (DNS) همچنان design-only/نیازمند تصمیم است؛ R27 (D70؛ A–D)
-با `v1.26.0` منتشر شد.** شاهد اولیه (pool
+**قدم بعد (۲۰۲۶-۱۲-۱۵): ثبت suite کامل/CI برای batch نشانه‌های DNS (D78) و
+آزمون runtime گیت‌شدهٔ DNS از TUN؛ R16-I-1 (DNS-through-pool) همچنان
+design-only/نیازمند تصمیم است؛ R27 (D70؛ A–D) با `v1.26.0` و batch D73–D77 با
+`v1.27.0` منتشر شدند.** شاهد اولیه (pool
 با `usable > 0` و `healthy == 0`، پنجرهٔ all-proxy و قطعی `stopped`) و گزینه‌های
 A–D در بخش R27 همین سند ثبت شده‌اند. R29 (D57؛ مدیریت healthy و بازبینی egress) در همین تاریخ پس از
 دو دور بازبینی و verdict نهایی `Ready` با `v1.13.0` منتشر شد؛ R28 (پاسخ‌گویی tray

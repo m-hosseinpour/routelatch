@@ -653,8 +653,13 @@ func proposalsFromData(d control.ProposalsData) []Proposal {
 	out := make([]Proposal, 0, len(d.Proposals))
 	for _, p := range d.Proposals {
 		dest := destinationText(p.Destination)
-		if p.DestinationRedacted {
+		switch {
+		case p.DestinationRedacted:
 			dest = control.PoolExitDestinationLabel
+		case p.DestinationHint != "":
+			dest = p.DestinationHint + " (" + dest + ")"
+		case p.DestinationIPOnly:
+			dest = dest + " (IP only)"
 		}
 		out = append(out, Proposal{
 			ID:                  p.ID,

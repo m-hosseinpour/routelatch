@@ -984,7 +984,7 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 	case OpDiagnose:
 		return s.diagnose(ctx, req)
 	case OpProposalsList:
-		return s.listProposals(), nil
+		return s.listProposals(ctx), nil
 	case OpProposalsAccept:
 		return s.acceptProposal(ctx, req.ID, req.RuleKind)
 	case OpProposalsReject:

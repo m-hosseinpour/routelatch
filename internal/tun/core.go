@@ -58,13 +58,15 @@ func (xrayCoreFactory) New(socksAddress string, mode contract.UDPMode) (Core, er
 	if err != nil {
 		return nil, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
-	return &xrayCore{inst: inst}, nil
+	return &xrayCore{inst: inst, dns: newDNSHints(nil)}, nil
 }
 
 type xrayCore struct {
 	inst *core.Instance
 	// udp is the patched TUN inbound handler; nil before Start and after Stop.
 	udp *coretun.Handler
+	// dns holds short-lived passive DNS hints observed by the overlay.
+	dns *dnsHints
 }
 
 func (c *xrayCore) Start(context.Context) error {
@@ -109,7 +111,19 @@ func (c *xrayCore) bindUDPHandler() error {
 		return fmt.Errorf("the TUN inbound is not the patched handler")
 	}
 	c.udp = udp
+	if c.dns == nil {
+		c.dns = newDNSHints(nil)
+	}
+	udp.SetDNSObserver(c.dns)
 	return nil
+}
+
+// DNSHints returns the current unexpired passive DNS hints.
+func (c *xrayCore) DNSHints() []contract.TunDNSHint {
+	if c.dns == nil {
+		return nil
+	}
+	return c.dns.Snapshot()
 }
 
 // UDPFlowController is the optional part of a started core that the service
@@ -213,12 +227,18 @@ func (c *xrayCore) UDPMetrics() (UDPMetrics, error) {
 // Stop closes the fresh core and lets the pinned implementation remove its
 // routes, addresses and link. The service still verifies the result afterwards.
 func (c *xrayCore) Stop(context.Context) error {
-	if c.inst == nil {
-		return nil
+	var err error
+	if c.inst != nil {
+		err = c.inst.Close()
+		c.inst = nil
 	}
-	err := c.inst.Close()
-	c.inst = nil
-	c.udp = nil
+	if c.udp != nil {
+		c.udp.SetDNSObserver(nil)
+		c.udp = nil
+	}
+	if c.dns != nil {
+		c.dns.Reset()
+	}
 	if err != nil {
 		return &contract.TunError{Kind: contract.Internal, Err: err}
 	}

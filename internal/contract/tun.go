@@ -264,6 +264,20 @@ func (e *TunError) Error() string {
 
 func (e *TunError) Unwrap() error { return e.Err }
 
+// TunDNSHint is one short-lived, in-memory observed IP-to-domain hint. It is
+// private to the TUN application surface and is never part of public status.
+type TunDNSHint struct {
+	Addr      string    `json:"addr"`
+	Name      string    `json:"name"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// TunDNSHintSource is the optional capability for reading passive DNS hints
+// from a running TUN runtime over its private socket.
+type TunDNSHintSource interface {
+	DNSHints(context.Context) ([]TunDNSHint, error)
+}
+
 // TunRuntime is the narrow seam between the management service and the TUN
 // helper. R16-C supplies the service/client and R16-D wires it into the engine;
 // the management service keeps this data model and its operations usable

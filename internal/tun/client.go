@@ -15,7 +15,7 @@ const (
 	// successful enable/disable is not reported as a timeout. The service's
 	// own connection deadline is controlTimeout.
 	defaultClientTimeout = controlTimeout + 5*time.Second
-	maxControlResponse   = 64 * 1024
+	maxControlResponse   = 128 * 1024
 )
 
 // Client talks to the installed TUN service over its protected Unix socket. It
@@ -28,6 +28,7 @@ type Client struct {
 
 var _ contract.TunRuntime = (*Client)(nil)
 var _ contract.TunConfigurer = (*Client)(nil)
+var _ contract.TunDNSHintSource = (*Client)(nil)
 
 func (c *Client) Status(ctx context.Context) (contract.TunStatus, error) {
 	return c.call(ctx, "status", "")
@@ -62,9 +63,23 @@ func (c *Client) Configure(ctx context.Context, mode contract.UDPMode) (contract
 	return *st.UDPView, nil
 }
 
+// DNSHints reads passive DNS hints over the private control socket.
+func (c *Client) DNSHints(ctx context.Context) ([]contract.TunDNSHint, error) {
+	resp, err := c.exchange(ctx, "dns_hints", "")
+	if err != nil {
+		return nil, err
+	}
+	return resp.DNSHints, nil
+}
+
 func (c *Client) call(ctx context.Context, cmd string, mode contract.UDPMode) (contract.TunStatus, error) {
+	resp, err := c.exchange(ctx, cmd, mode)
+	return resp.Status, err
+}
+
+func (c *Client) exchange(ctx context.Context, cmd string, mode contract.UDPMode) (controlResponse, error) {
 	if c.Path == "" {
-		return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal}
+		return controlResponse{}, &contract.TunError{Kind: contract.Internal}
 	}
 	timeout := c.Timeout
 	if timeout <= 0 {
@@ -80,9 +95,9 @@ func (c *Client) call(ctx context.Context, cmd string, mode contract.UDPMode) (c
 		// socket proves nothing about coverage, so callers keep the fail-closed
 		// path for it.
 		if cmd == "status" {
-			return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal, Reason: contract.TunReasonServiceUnavailable, Err: err}
+			return controlResponse{}, &contract.TunError{Kind: contract.Internal, Reason: contract.TunReasonServiceUnavailable, Err: err}
 		}
-		return contract.TunStatus{}, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable, Err: err}
+		return controlResponse{}, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable, Err: err}
 	}
 	defer conn.Close()
 	deadline := time.Now().Add(timeout)
@@ -106,30 +121,31 @@ func (c *Client) call(ctx context.Context, cmd string, mode contract.UDPMode) (c
 
 	req, err := json.Marshal(controlRequest{Cmd: cmd, UDPMode: string(mode)})
 	if err != nil {
-		return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal, Err: err}
+		return controlResponse{}, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
 	if _, err := conn.Write(append(req, '\n')); err != nil {
-		return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal, Err: err}
+		return controlResponse{}, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
 	var resp controlResponse
 	dec := json.NewDecoder(io.LimitReader(conn, maxControlResponse))
 	if err := dec.Decode(&resp); err != nil {
-		return contract.TunStatus{}, &contract.TunError{Kind: contract.Internal, Err: err}
+		return controlResponse{}, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
 	if resp.SocksAddress != "" {
 		resp.Status.SocksAddress = resp.SocksAddress
 	}
 	resp.Status.UDPView = resp.UDP
 	if !resp.OK {
-		// An older helper rejects the configure command (unknown command) or
-		// its new field (bad_request). Both are incompatibility, not a failed
-		// route: report unsupported so the engine leaves udp_state=mismatch.
-		if cmd == "configure" && (resp.Error == "unknown_command" || resp.Error == "bad_request") {
-			return resp.Status, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
+		// An older helper rejects the configure or dns_hints command (unknown
+		// command) or a new field (bad_request). Both are incompatibility, not
+		// a failed route: report unsupported so the caller never mistakes it
+		// for a successful empty result.
+		if (cmd == "configure" || cmd == "dns_hints") && (resp.Error == "unknown_command" || resp.Error == "bad_request") {
+			return resp, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
 		}
-		return resp.Status, serviceFailure(resp.Error, resp.Reason)
+		return resp, serviceFailure(resp.Error, resp.Reason)
 	}
-	return resp.Status, nil
+	return resp, nil
 }
 
 // serviceFailure turns the private socket's error code into a contract error.

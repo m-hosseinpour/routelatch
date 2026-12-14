@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/netip"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -27,6 +29,13 @@ import (
 // udpIdleTimeout is the RouteLatch pilot's per-flow UDP idle bound.
 const udpIdleTimeout = 120 * time.Second
 
+// DNSResponseSink observes DNS response bytes written back to TUN clients.
+// TCP data is raw stream bytes; UDP data is one datagram.
+type DNSResponseSink interface {
+	ObserveDNS(network string, flow uint64, data []byte)
+	CloseDNSFlow(flow uint64)
+}
+
 // Handler is managing object that tie together tun interface, ip stack and dispatch connections to the routing
 type Handler struct {
 	ctx             context.Context
@@ -39,6 +48,52 @@ type Handler struct {
 	sniffingRequest session.SniffingRequest
 	uplinkCounter   stats.Counter
 	downlinkCounter stats.Counter
+	dnsMu           sync.RWMutex
+	dnsSink         DNSResponseSink
+	dnsFlow         atomic.Uint64
+}
+
+// SetDNSObserver installs or clears the DNS response observer. It is safe to
+// call while connections are being handled.
+func (t *Handler) SetDNSObserver(sink DNSResponseSink) {
+	t.dnsMu.Lock()
+	t.dnsSink = sink
+	t.dnsMu.Unlock()
+}
+
+func (t *Handler) dnsObserver() DNSResponseSink {
+	t.dnsMu.RLock()
+	sink := t.dnsSink
+	t.dnsMu.RUnlock()
+	return sink
+}
+
+type dnsObserverWriter struct {
+	writer  buf.Writer
+	sink    DNSResponseSink
+	network string
+	flow    uint64
+}
+
+func (w *dnsObserverWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+	payloads := make([][]byte, 0, len(mb))
+	for _, b := range mb {
+		if b == nil {
+			continue
+		}
+		data := b.Bytes()
+		if len(data) == 0 {
+			continue
+		}
+		payloads = append(payloads, append([]byte(nil), data...))
+	}
+	if err := w.writer.WriteMultiBuffer(mb); err != nil {
+		return err
+	}
+	for _, data := range payloads {
+		w.sink.ObserveDNS(w.network, w.flow, data)
+	}
+	return nil
 }
 
 type tunUDPStatsWriter struct {
@@ -246,6 +301,24 @@ func (t *Handler) HandleConnection(conn net.Conn, destination net.Destination) {
 	// to close, send completion packets back to the network, and cleanup
 	defer conn.Close()
 
+	var dnsSink DNSResponseSink
+	var dnsNetwork string
+	var dnsFlow uint64
+	if destination.Port == 53 {
+		if sink := t.dnsObserver(); sink != nil {
+			switch destination.Network {
+			case net.Network_TCP, net.Network_UDP:
+				dnsSink = sink
+				dnsNetwork = "tcp"
+				if destination.Network == net.Network_UDP {
+					dnsNetwork = "udp"
+				}
+				dnsFlow = t.dnsFlow.Add(1)
+				defer sink.CloseDNSFlow(dnsFlow)
+			}
+		}
+	}
+
 	ctx, cancel := context.WithCancel(t.ctx)
 	defer cancel()
 	ctx = c.ContextWithID(ctx, session.NewID())
@@ -283,6 +356,9 @@ func (t *Handler) HandleConnection(conn net.Conn, destination net.Destination) {
 		writer = &TCPWriter{Writer: writer, Counter: t.downlinkCounter}
 	} else if t.downlinkCounter != nil {
 		writer = &tunUDPStatsWriter{writer: writer, counter: t.downlinkCounter}
+	}
+	if dnsSink != nil {
+		writer = &dnsObserverWriter{writer: writer, sink: dnsSink, network: dnsNetwork, flow: dnsFlow}
 	}
 
 	link := &transport.Link{

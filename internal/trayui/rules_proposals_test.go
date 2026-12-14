@@ -682,3 +682,70 @@ func TestConcurrentProposalActionAndRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestProposalsFromDataComposeDNSHintLabels(t *testing.T) {
+	d := control.ProposalsData{Proposals: []control.ProposalView{
+		{
+			ID: "p-hint", Kind: contract.ProposalRoute, Status: contract.ProposalPending,
+			Destination:     contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.10"), Port: 443},
+			DestinationHint: "api.example.com",
+		},
+		{
+			ID: "p-iponly", Kind: contract.ProposalRoute, Status: contract.ProposalPending,
+			Destination:       contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.20"), Port: 443},
+			DestinationIPOnly: true,
+		},
+		{
+			ID: "p-domain", Kind: contract.ProposalRoute, Status: contract.ProposalPending,
+			Destination: contract.Destination{Kind: contract.DestDomain, Host: "plain.example", Port: 443},
+		},
+		{
+			ID: "p-redacted", Kind: contract.ProposalRoute, Status: contract.ProposalPending,
+			Destination:         contract.Destination{Kind: contract.DestIP},
+			DestinationRedacted: true,
+			DestinationHint:     "hidden.example",
+			DestinationIPOnly:   true,
+		},
+	}}
+	proposals := proposalsFromData(d)
+	if len(proposals) != 4 {
+		t.Fatalf("proposals = %+v", proposals)
+	}
+	byID := make(map[contract.ProposalID]Proposal, len(proposals))
+	for _, p := range proposals {
+		byID[p.ID] = p
+	}
+	for id, want := range map[contract.ProposalID]string{
+		"p-hint":     "api.example.com (198.51.100.10:443)",
+		"p-iponly":   "198.51.100.20:443 (IP only)",
+		"p-domain":   "plain.example:443",
+		"p-redacted": control.PoolExitDestinationLabel,
+	} {
+		if got := byID[id].Destination; got != want {
+			t.Fatalf("destination for %s = %q, want %q", id, got, want)
+		}
+		if got := proposalLabel(byID[id]); !strings.Contains(got, want) {
+			t.Fatalf("menu label for %s = %q, want %q", id, got, want)
+		}
+	}
+	if byID["p-redacted"].SuffixOK {
+		t.Fatal("redacted proposal gained suffix acceptance")
+	}
+	if proposalAcceptAllowed(byID["p-redacted"].Kind, byID["p-redacted"].DestinationRedacted) {
+		t.Fatal("redacted route proposal became acceptable")
+	}
+
+	// Hints stay display-only under the tray's header/label bounds.
+	longHint := strings.Repeat("a", 60) + "." + strings.Repeat("b", 60) + ".example"
+	long := proposalsFromData(control.ProposalsData{Proposals: []control.ProposalView{{
+		ID: "p-long", Kind: contract.ProposalRoute, Status: contract.ProposalPending,
+		Destination:     contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.30"), Port: 443},
+		DestinationHint: longHint + "\x1b[31m",
+	}}})
+	if len(long) != 1 || strings.ContainsRune(long[0].Destination, 0x1b) {
+		t.Fatalf("long hint destination = %+v", long)
+	}
+	if len([]rune(long[0].Destination)) > HeaderLimit || len([]rune(proposalLabel(long[0]))) > LabelLimit {
+		t.Fatalf("long hint exceeded label bounds: dest=%d label=%d", len([]rune(long[0].Destination)), len([]rune(proposalLabel(long[0]))))
+	}
+}

@@ -745,6 +745,18 @@ usage/وضعیت پیش از این گارد حفظ می‌شوند: فقط پی
 پیشنهاد expired/accepted/rejected همچنان خطای وضعیت خودش را می‌دهد. این محدودیت
 view است و routing، health، retention و D21 را تغییر نمی‌دهد.
 
+**برچسب DNS برای پیشنهاد IP (D78).** نمای پیشنهاد IP-literal غیر-redacted فیلدهای
+additive `destination_hint` (نام دامنهٔ مشاهده‌شده) و `destination_ip_only`
+(هیچ hint زنده‌ای نیست) را می‌گیرد؛ این‌ها فقط display هستند، در eligibility،
+evidence، status، state، backup یا retention وارد نمی‌شوند و برای پیشنهاد
+redacted pool exit، دامنه یا CIDR ست نمی‌شوند. `proposals list` و پاسخ `recheck`
+hintها را از `contract.TunDNSHintSource` (وقتی runtime این قابلیت را داشته باشد)
+با timeout تقریباً ۳۰۰ms مشتق از context می‌خوانند؛ خطا/نبود قابلیت/گذشت زمان
+ نتیجه را بدون hint و بی‌اثر می‌گذارد. نمایش انسانی در §۷.۳ و §۷.۱ قرارداد
+دارد؛ Accept همچنان قانون IP ذخیره‌شده می‌سازد و hint هیچ‌جا persist نمی‌شود.
+مشاهدهٔ hint در TUN (§۱۰.۹) passive روی plain DNS موجود است و مسیر DNS، D15/D31،
+سیاست targeted/pool و canary سابقهٔ مقصد D21 را تغییر نمی‌دهد.
+
 **trigger روشن‌بودن TLS، شاهد نیست (D61).** یک تونل direct برای هاست‌نامهٔ پورت ۴۴۳
 که ۳ بایت اول streamش (حتی اگر بین چند write تقسیم شده باشد) یک TLS record باشد و تا
 `DirectTLSStallWindow` هیچ بایتی از مقصد نگیرد، فقط یک candidate تشخیصی submit
@@ -1975,7 +1987,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
 | `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{outcome,duration_ms}], eligible, reason?, proposal_id?`؛ `reason=pool_endpoint` وقتی مقصد دقیقاً server یکی از exitهای pool است (D65) و proposal ساخته نمی‌شود | 0، 2، 3، 8، 11 | «تشخیص» |
-| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65) | 0، 2، 3، 5، 6 | «پیشنهادها» |
+| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?,destination_redacted?,destination_hint?,destination_ip_only?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `destination_hint`/`destination_ip_only` (D78) فقط برای پیشنهاد IP-literal غیر-redacted نمایشی‌اند و برچسب‌های انسانی طبق §۷.۳ ساخته می‌شوند؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65) | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,socks`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است؛ `ALL_PROXY` با D66 ممکن است `socks5h://<SOCKS5 listener>` باشد و `socks` وضعیت additive آن است | 0، 3، 7 | «اجرای برنامه» |
@@ -2646,7 +2658,17 @@ Clear decided/expired باز می‌مانند. **Accept as domain suffix (D34).
 `rule_kind=domain_suffix` را می‌فرستد و سرویس قانون را روی دامنهٔ registrable
 می‌سازد، نه روی hostname پیشنهاد (مثلاً `shared.akamai.steamstatic.com` →
 `steamstatic.com`). برای پیشنهاد IP/CIDR و `unroute` این آیتم وجود ندارد و
-notification نتیجه همچنان بدون مقصد است (D21). **Details** یک rule شامل ID کوتاه، kind، operand، note
+notification نتیجه همچنان بدون مقصد است (D21). **برچسب مقصد پیشنهاد IP (D78).**
+ردیف‌های پیشنهاد در جدول CLI، انتخاب‌گر منوی ترمینال و tray از یک ترکیب نمایشی
+استفاده می‌کنند: اگر پیشنهاد redacted باشد متن ثابت `pool exit (address hidden)`
+است و هیچ hint نمی‌گیرد؛ وگرنه برای پیشنهاد IP-literal با `destination_hint` متن
+`domain (ip:port)` و با `destination_ip_only` متن `ip:port (IP only)` نمایش داده
+می‌شود؛ دامنه/CIDR و `unroute` بدون این برچسب‌ها می‌مانند. برچسب‌های CLI از
+`menuLabel` و برچسب tray از `SanitizeHeader` عبور می‌کنند و طول/کنترل
+کاراکترها کران‌دار است. hint فقط نمایشی است؛ Accept همچنان قانون IP را می‌سازد،
+هیچ hintی persist یا بخشی از evidence/policy نمی‌شود و پیشنهاد IP موجود هم اگر
+همان IP بعداً در نقشهٔ زندهٔ DNS دیده شود در زمان نمایش نام می‌گیرد (D21).
+**Details** یک rule شامل ID کوتاه، kind، operand، note
 sanitize‌شده و added_at است. برای ruleهای دامنه، بین Remove و Details یک آیتم
 تبدیل هست (D51): `domain` → «Convert to domain suffix» (کلید
 `<rule>.convert-suffix`) و `domain_suffix` → «Convert to exact domain» (کلید
@@ -3686,9 +3708,13 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   `fc00::1/64`، `/run/routelatch-tun/{control.sock,lease.json}`)؛ فیلد ناشناخته
   config رد می‌شود و هیچ interface/route/domain/log-level از آن پذیرفته نیست.
 - control socket `0600`، peer credential برابر uid مجاز، ورودی فقط listener
-  لوپ‌بک، `udp_mode` معتبر (`off|on-block|on-fallback`) و `enable|disable|status`
-  (و در صورت پشتیبانی `configure` برای تغییر زندهٔ mode). `udp_mode` فقط انتخاب
-  مسیر ثابت UDP است، نه سیاست مقصد. هر درخواست/آدرس دیگر رد می‌شود.
+  لوپ‌بک، `udp_mode` معتبر (`off|on-block|on-fallback`) و
+  `enable|disable|status|configure|dns_hints` (بقیهٔ دستورها/فیلدها رد می‌شوند).
+  `udp_mode` فقط انتخاب مسیر ثابت UDP است، نه سیاست مقصد؛ `dns_hints` (D78)
+  فقط snapshot در حافظهٔ hintهای DNS را برمی‌گرداند و هیچ ورودی/دامنه/آدرس
+  نمی‌پذیرد. پاسخ‌های کلاینت سقف ۱۲۸ KiB دارند و helper قدیمی که `configure` یا
+  `dns_hints` را نمی‌شناسد `unsupported` می‌دهد، نه نتیجهٔ خالی موفق. هر
+  درخواست/آدرس دیگر رد می‌شود.
   `.socket` unit با `SocketMode=0600`/`SocketUser=<uid>` و
   `DirectoryMode=0755` ساخته می‌شود (tmpfiles.d مسیر `/run/routelatch-tun/` را
   با مالکیت uid می‌سازد؛ `DirectoryMode` فقط fallback قابل‌عبور است)؛ service در
@@ -3808,6 +3834,9 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 
 - D21: هیچ مقصد/دامنه/flow در log، state، backup، notification، label tray یا
   helper log نوشته نمی‌شود. sniffing metadata فقط در حافظهٔ همان flow است.
+  hintهای DNS (D78) هم فقط در حافظهٔ سرویس TUN و پاسخ خصوصی `dns_hints` هستند،
+  با disable/stop پاک می‌شوند و در status عمومی/lease/log/state/backup و سابقهٔ
+  مقصد نمی‌آیند؛ فقط برچسب نمایشی زندهٔ پیشنهاد می‌تواند آن‌ها را نشان دهد.
 - TUN تمام ترافیک host را می‌گیرد، از جمله کاربران دیگر؛ setup با sudo و هشدار
   صریح است. یک TUN در هر host؛ مدل per-UID/per-app خارج از فاز اول (R-24).
 - plain DNS مستقیم است و «proxied» ادعا نمی‌شود؛ در `udp_mode=on-block` پیش‌فرض
@@ -3850,6 +3879,7 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 | A02/A03/A04 | همان ماتریس §۲.۵ روی flowهای TUN؛ pool empty/dead برای **TCP** خطا و بدون direct؛ UDP طبق `udp_mode` (on-block drop، on-fallback/off direct)؛ mode/udp_mode switch → registry/TUN flow sweep |
 | A08/A09/A12 | DNS سیستم بدون تغییر؛ hostname تا exit؛ loopback-only؛ socket/lease `0600`؛ UDP غیرDNS در `off` `0x07`/بدون سوکت، در `on-block` ناسازگاری/engine-down blackhole، و در `on-fallback` فقط مسیر directِ اعلام‌شده (`udp_direct*`) |
 | A15 | `run` readiness و tray؛ stop/restart/Quit با TUN؛ crash/teardown بدون orphan TUN |
+| A23 | D78 hintها: مشاهدهٔ passive پاسخ UDP/TCP DNS روی `buf.Writer` با حفظ metadata/framing/error؛ A/AAAA کلاس INET پس از CNAME با TTL حداقل زنجیره و clamp ۶۰s..۱h، نام lowercase معتبر بدون arpa معکوس، آخرین نام برنده، سقف ۱۲۸/expiry/eviction و پاک‌شدن disable/stop؛ frame TCP تا ۶۵۵۳۷ و سقف پاسخ کلاینت ۱۲۸ KiB؛ `dns_hints` خصوصی/UID-checked و `contract.TunDNSHint`/`TunDNSHintSource`؛ عدم حضور hint در status/log/state/backup/lease؛ `ProposalView` additive و برچسب‌های `domain (ip:port)`/`ip:port (IP only)` فقط IP-literal غیر-redacted در CLI/menu/tray با sanitize و timeout بی‌اثر؛ redacted/domain/CIDR بدون hint؛ Accept قانون IP و D21 canary بدون تغییر |
 
 DNS-through-pool و پوشش UDP در D30/R16-I/J تعریف شده‌اند و **بخشی از این
 قرارداد فاز اول نیستند**؛ DNS یک switch مستقل خواهد داشت (جدا از `udp_mode`) و
@@ -3881,6 +3911,58 @@ R16-J کامل و هیچ کار باز v1 نمانده است.** `v1.5.0` (minor
 انتشار است.
 در v1.1.0 هیچ TUN وجود نداشت؛
 v1.2.0 (release `460485888`) آن را opt-in اضافه کرد.
+
+### ۱۰.۹ DNS hints passive (D78؛ ۲۰۲۶-۱۲-۱۵)
+
+این بخش قرارداد hintهای DNS برای برچسب نمایشی پیشنهاد است و **DNS-through-pool
+نیست**: D15 و D30/D31 بدون تغییرند، سیستم DNS عوض نمی‌شود و plain DNS (TCP/UDP
+پورت ۵۳) همچنان از `rl-tun-dns` (freedom bind‌شده به interface فیزیکی) مستقیم
+می‌رود.
+
+- **مشاهده.** پاسخ‌های DNS روی مسیر مستقیم موجود به‌صورت passive روی
+  `buf.Writer` لینک TUN مشاهده می‌شوند (نه wrapping `net.Conn`) تا packet/buffer
+  metadata، framing و خطاهای نوشتن دست‌نخورده بمانند و مشاهده فقط پس از
+  موفقیت نوشتن انجام شود. TCP DNS با framing دو بایتی و حداکثر پیام ۶۵۵۳۵
+  بایت (حداکثر frame ۶۵۵۳۷ بایت) و حداکثر ۳۲ جریان ناتمام بافر می‌شود؛ UDP یک
+  datagram است. مشاهدات هیچ ترافیکی را replay/تغییر/مسدود نمی‌کنند و خطای
+  parse بی‌اثر است.
+- **استخراج.** فقط پیام پاسخ با حداقل یک پرسش، دامنهٔ پرسش اول با نام lowercase
+  معتبر (حروف کوچک/رقم/`-`/`.`، حداکثر ۲۵۳، بدون `..`/برچسب خالی و بدون
+  `in-addr.arpa`/`ip6.arpa`) و پاسخ‌های A/AAAA کلاس INET که با زنجیرهٔ CNAME از
+  همان پرسش اول به مالکشان می‌رسند پذیرفته می‌شوند؛ سایر انواع/کلاس‌ها و
+  پاسخ‌های بی‌ارتباط با زنجیره نادیده می‌شوند. TTL هر پاسخ به حداقل TTL زنجیره
+  محدود و سپس در بازهٔ ۶۰ ثانیه تا ۱ ساعت clamp می‌شود. نام پرسش اول برای هر
+  آدرس ثبت می‌شود؛ آخرین نام برنده است.
+- **حافظه و پاک‌سازی.** نقشهٔ IP→{name,expires_at} فقط در حافظهٔ سرویس TUN است،
+  سقف ۱۲۸ ورودی دارد (ورودی منقضی حذف و در سقف، نزدیک‌ترین انقضا evict
+  می‌شود)، `Snapshot` فقط ورودی‌های منقضی‌نشده را مرتب برمی‌گرداند و با
+  disable/stop (و reset core) کاملاً پاک می‌شود. این داده در lease، state،
+  backup، config، log یا فیلدهای عمومی `status`/`tun status` نوشته نمی‌شود.
+- **کنترل خصوصی.** دستور `dns_hints` روی همان socket `0600` و peer-UID check
+  سرویس TUN است؛ پاسخ فقط `dns_hints:[{addr,name,expires_at}]`
+  (`contract.TunDNSHint`) است و هیچ ورودی نمی‌پذیرد. `contract.TunDNSHintSource`
+  متد `DNSHints(context.Context) ([]TunDNSHint, error)` را تعریف می‌کند و
+  `Client` آن را پیاده می‌کند. کلاینت در هر تبادل حداکثر ۱۲۸ KiB پاسخ می‌خواند
+  و `unknown_command`/`bad_request` برای `dns_hints` به `unsupported` نگاشت
+  می‌شود. hintها هرگز در سطح management/JSON عمومی commandها emit نمی‌شوند.
+- **نمای پیشنهاد و نمایش.** `control.ProposalView` فیلدهای additive
+  `destination_hint string` و `destination_ip_only bool` را دارد
+  (`omitempty`). سرویس در `proposals list`/`recheck` hintها را فقط اگر runtime
+  `TunDNSHintSource` باشد با context timeout تقریباً ۳۰۰ms می‌خواند؛ خطا، timeout
+  یا نبود قابلیت نتیجه را بدون hint می‌گذارد. فقط پیشنهاد IP-literal غیر-redacted
+  hint می‌گیرد (آدرس unmapped با کلید `Addr`)؛ پیشنهاد redacted pool exit هرگز
+  hint نمی‌گیرد و دامنه/CIDR بدون تغییر است. برای همان پیشنهاد IP غیر-redacted،
+  وقتی hint نباشد `destination_ip_only=true` است. برچسب نمایشی در جدول CLI، انتخاب‌گر منوی
+  ترمینال و tray به‌ترتیب `domain (ip:port)` یا `ip:port (IP only)` است (تولید
+  مشترک CLI و sanitize در tray/CLI؛ redacted همچنان `pool exit (address hidden)`).
+  hint فقط نمایشی/گذرا و غیرشاهدی است، پیشنهاد IP موجود در صورت دیده‌شدن همان IP
+  بعداً در زمان نمایش نام می‌گیرد و Accept همچنان قانون IP ذخیره‌شده می‌سازد؛
+  هیچ hintی persist نمی‌شود.
+- **محدودیت‌ها.** فقط plain DNS عبوری از TUN نام تولید می‌کند: DoH/DoT،
+  کلاینتی که upstream آن TUN را دور می‌زند و خطاهای پیش از دیدن DNS/SNI hint
+  ندارند. hint شاهد تشخیص/سلامت/انتخاب exit نیست، سیاست targeted/pool، مسیریابی،
+  eligibility، پذیرش یا canary سابقهٔ مقصد D21 را تغییر نمی‌دهد و با
+  disable/stop از بین می‌رود.
 
 ## ۱۱. Pilot UDP/QUIC (D32/D42/D43/D44؛ قرارداد R16-J-1 — ۲۰۲۶-۱۱-۲۹)
 

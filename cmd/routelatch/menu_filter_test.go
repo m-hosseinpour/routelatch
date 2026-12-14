@@ -588,3 +588,69 @@ func TestHumanConfigPathShowsLog(t *testing.T) {
 		t.Fatalf("config path is missing %q:\n%s", want, res.stdout)
 	}
 }
+
+func TestProposalHintLabelsMatchAcrossTableAndPicker(t *testing.T) {
+	list := []any{
+		map[string]any{
+			"id": "p-hint", "kind": "route", "status": "pending",
+			"destination":      map[string]any{"kind": "ip", "addr": "198.51.100.10", "port": float64(443)},
+			"destination_hint": "api.example.com",
+			"expires_at":       "2026-12-16T00:00:00Z",
+		},
+		map[string]any{
+			"id": "p-iponly", "kind": "route", "status": "pending",
+			"destination":         map[string]any{"kind": "ip", "addr": "198.51.100.20", "port": float64(443)},
+			"destination_ip_only": true,
+			"expires_at":          "2026-12-16T00:00:00Z",
+		},
+		map[string]any{
+			"id": "p-domain", "kind": "route", "status": "pending",
+			"destination": map[string]any{"kind": "domain", "host": "plain.example", "port": float64(443)},
+			"expires_at":  "2026-12-16T00:00:00Z",
+		},
+		map[string]any{
+			"id": "p-redacted", "kind": "route", "status": "pending",
+			"destination":          map[string]any{"kind": "ip"},
+			"destination_redacted": true,
+			"destination_hint":     "hidden.example",
+			"destination_ip_only":  true,
+			"expires_at":           "2026-12-16T00:00:00Z",
+		},
+	}
+	var out bytes.Buffer
+	c := &cli{stdout: &out, stderr: &out}
+	c.human(contract.Envelope{OK: true, Command: "proposals list", Data: map[string]any{"proposals": list}})
+	text := out.String()
+	for _, want := range []string{
+		"api.example.com (198.51.100.10:443)",
+		"198.51.100.20:443 (IP only)",
+		"plain.example:443",
+		control.PoolExitDestinationLabel,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("proposals table missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "plain.example:443 (IP only)") || strings.Contains(text, "hidden.example") {
+		t.Fatalf("proposals table changed a domain or exposed a redacted hint:\n%s", text)
+	}
+
+	options, pending := proposalPickOptions(list, true, true)
+	if pending != 4 || len(options) != 4 {
+		t.Fatalf("picker options = %+v, pending = %d", options, pending)
+	}
+	byID := make(map[string]string, len(options))
+	for _, option := range options {
+		byID[option.Value] = option.Key
+	}
+	for id, want := range map[string]string{
+		"p-hint":     "api.example.com (198.51.100.10:443)",
+		"p-iponly":   "198.51.100.20:443 (IP only)",
+		"p-domain":   "plain.example:443",
+		"p-redacted": control.PoolExitDestinationLabel,
+	} {
+		if !strings.Contains(byID[id], want) {
+			t.Fatalf("picker label for %s = %q, want %q", id, byID[id], want)
+		}
+	}
+}

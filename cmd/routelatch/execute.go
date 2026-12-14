@@ -802,13 +802,9 @@ func (c *cli) human(env contract.Envelope) {
 				rows := make([][]string, 0, len(list))
 				for _, item := range list {
 					if p, ok := item.(map[string]any); ok {
-						dest := destinationText(p["destination"])
-						if redacted, _ := p["destination_redacted"].(bool); redacted {
-							dest = control.PoolExitDestinationLabel
-						}
 						rows = append(rows, []string{
 							fmt.Sprint(p["id"]), fmt.Sprint(p["kind"]),
-							dest, fmt.Sprint(p["status"]), fmt.Sprint(p["expires_at"]),
+							proposalDestinationLabel(p), fmt.Sprint(p["status"]), fmt.Sprint(p["expires_at"]),
 						})
 					}
 				}

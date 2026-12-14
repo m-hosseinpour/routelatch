@@ -35,6 +35,7 @@ type fakeCore struct {
 	flushes         int
 	flushStarted    chan struct{}
 	flushRelease    chan struct{}
+	dnsHints        []contract.TunDNSHint
 }
 
 func (c *fakeCore) Start(context.Context) error {
@@ -91,6 +92,18 @@ func (c *fakeCore) UDPMetrics() (UDPMetrics, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.udpMetrics, nil
+}
+
+func (c *fakeCore) DNSHints() []contract.TunDNSHint {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]contract.TunDNSHint(nil), c.dnsHints...)
+}
+
+func (c *fakeCore) setDNSHints(hints []contract.TunDNSHint) {
+	c.mu.Lock()
+	c.dnsHints = append([]contract.TunDNSHint(nil), hints...)
+	c.mu.Unlock()
 }
 
 func (c *fakeCore) deadApplied() int {

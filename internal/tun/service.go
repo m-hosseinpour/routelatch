@@ -238,6 +238,24 @@ func (s *Service) statusLocked() contract.TunStatus {
 	return st
 }
 
+type localDNSHintSource interface {
+	DNSHints() []contract.TunDNSHint
+}
+
+func (s *Service) dnsHints() []contract.TunDNSHint {
+	s.mu.Lock()
+	state, core := s.state, s.core
+	s.mu.Unlock()
+	if state != contract.TunOn || core == nil {
+		return nil
+	}
+	source, ok := core.(localDNSHintSource)
+	if !ok {
+		return nil
+	}
+	return source.DNSHints()
+}
+
 // Enable is idempotent while coverage is on. It creates a fresh core, which
 // creates the TUN link, addresses and half routes; the service then verifies
 // them before reporting on.

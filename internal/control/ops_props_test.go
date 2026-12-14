@@ -337,7 +337,7 @@ func TestProposalViewNormalJSONUnchanged(t *testing.T) {
 	expires := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	view := svc.proposalView("p-normal", contract.ProposalRoute, "", contract.Destination{
 		Kind: contract.DestDomain, Host: "api.ordinary.example", Port: 443,
-	}, contract.ProposalPending, expires, "")
+	}, contract.ProposalPending, expires, "", nil)
 	raw, err := json.Marshal(view)
 	if err != nil {
 		t.Fatalf("marshal normal view: %v", err)
@@ -858,5 +858,235 @@ func TestAcceptProposalRefusesKindMismatch(t *testing.T) {
 	}
 	if got := len(svc.Snapshot().State.Rules); got != 2 {
 		t.Fatalf("rules after recovery = %d, want 2", got)
+	}
+}
+
+type fakeHintTun struct {
+	fakeTun
+	hints    []contract.TunDNSHint
+	hintsErr error
+	block    bool
+}
+
+func (f *fakeHintTun) DNSHints(ctx context.Context) ([]contract.TunDNSHint, error) {
+	if f.block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return f.hints, f.hintsErr
+}
+
+func TestNormalizeDNSHintName(t *testing.T) {
+	long := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"Example.COM.", "example.com", true},
+		{"a.b-c0.example", "a.b-c0.example", true},
+		{"name.", "name", true},
+		{long, long, true},
+		{long + "x", "", false},
+		{"", "", false},
+		{".", "", false},
+		{".leading.example", "", false},
+		{"double..dot.example", "", false},
+		{"trailing..", "", false},
+		{"bad name.example", "", false},
+		{"under_score.example", "", false},
+		{"slash/name.example", "", false},
+		{"unicodé.example", "", false},
+	} {
+		got, ok := normalizeDNSHintName(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("normalizeDNSHintName(%q) = (%q, %t), want (%q, %t)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestProposalViewsExposeDNSHintsDisplayOnly(t *testing.T) {
+	svc := newProposalService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	svc.now = func() time.Time { return now }
+
+	hinted := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.10"), Port: 443})
+	missing := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.20"), Port: 443})
+	invalidName := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.30"), Port: 443})
+	mapped := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("::ffff:198.51.100.40"), Port: 443})
+	expired := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.50"), Port: 443})
+	domain := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "api.ordinary.example", Port: 443})
+	redactedIP := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("203.0.113.9"), Port: 8443})
+	redactedDomain := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestDomain, Host: "pool.example.com", Port: 8443})
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{
+		{ID: "exit-ip", Server: "203.0.113.9", Port: 443},
+		{ID: "exit-domain", Server: "pool.example.com", Port: 443},
+	}
+	svc.snap.Store(&snap)
+
+	svc.tun = &fakeHintTun{hints: []contract.TunDNSHint{
+		{Addr: "198.51.100.10", Name: "API.Example.COM.", ExpiresAt: now.Add(time.Minute)},
+		{Addr: "::ffff:198.51.100.40", Name: "mapped.example", ExpiresAt: now.Add(time.Minute)},
+		{Addr: "198.51.100.30", Name: "bad name", ExpiresAt: now.Add(time.Minute)},
+		{Addr: "198.51.100.50", Name: "expired.example", ExpiresAt: now},
+		{Addr: "203.0.113.9", Name: "hidden-hint.example", ExpiresAt: now.Add(time.Minute)},
+	}}
+
+	out, err := svc.Handle(ctx, Request{Op: OpProposalsList})
+	if err != nil {
+		t.Fatalf("proposals list: %v", err)
+	}
+	list, ok := out.(ProposalsData)
+	if !ok {
+		t.Fatalf("proposals list returned %T", out)
+	}
+	byID := make(map[contract.ProposalID]ProposalView, len(list.Proposals))
+	for _, v := range list.Proposals {
+		byID[v.ID] = v
+	}
+	if got := byID[hinted.ID]; got.DestinationHint != "api.example.com" || got.DestinationIPOnly || got.Destination.Addr.String() != "198.51.100.10" {
+		t.Fatalf("hinted IP view = %#v", got)
+	}
+	if got := byID[mapped.ID]; got.DestinationHint != "mapped.example" || got.DestinationIPOnly {
+		t.Fatalf("mapped IP view = %#v, want canonical lookup", got)
+	}
+	for _, tc := range []struct {
+		name string
+		id   contract.ProposalID
+	}{
+		{"missing", missing.ID}, {"invalid name", invalidName.ID}, {"expired", expired.ID},
+	} {
+		got := byID[tc.id]
+		if got.DestinationHint != "" || !got.DestinationIPOnly {
+			t.Fatalf("%s IP view = %#v, want IP-only without hint", tc.name, got)
+		}
+	}
+	if got := byID[domain.ID]; got.DestinationHint != "" || got.DestinationIPOnly || got.Destination.Host != "api.ordinary.example" {
+		t.Fatalf("domain view = %#v, want unchanged domain", got)
+	}
+	for _, id := range []contract.ProposalID{redactedIP.ID, redactedDomain.ID} {
+		got := byID[id]
+		if !got.DestinationRedacted || got.DestinationHint != "" || got.DestinationIPOnly {
+			t.Fatalf("redacted view = %#v, want no hint or IP-only flag", got)
+		}
+	}
+
+	// Accept still creates an IP rule from the stored destination, not the hint.
+	accepted, err := acceptViaHandle(t, svc, hinted.ID, "")
+	if err != nil {
+		t.Fatalf("accept hinted proposal: %v", err)
+	}
+	var found *contract.Rule
+	for i := range svc.Snapshot().State.Rules {
+		if svc.Snapshot().State.Rules[i].ID == accepted.RuleID {
+			found = &svc.Snapshot().State.Rules[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("accepted rule %s not found", accepted.RuleID)
+	}
+	if found.Kind != contract.RuleIP || !found.Addr.IsValid() || found.Addr.Unmap().String() != "198.51.100.10" || found.Host != "" {
+		t.Fatalf("accepted rule = %#v, want IP rule for the stored address", found)
+	}
+	stateRaw, err := json.Marshal(svc.Snapshot().State)
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	if strings.Contains(string(stateRaw), "api.example.com") {
+		t.Fatalf("state persisted the DNS hint:\n%s", stateRaw)
+	}
+}
+
+func TestProposalHintsFailOpen(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		tun  contract.TunRuntime
+	}{
+		{"missing capability", &fakeTun{}},
+		{"nil runtime", nil},
+		{"rpc error", &fakeHintTun{hintsErr: errors.New("hint rpc failed")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newProposalService(t)
+			p := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.77"), Port: 443})
+			svc.tun = tc.tun
+			out, err := svc.Handle(ctx, Request{Op: OpProposalsList})
+			if err != nil {
+				t.Fatalf("proposals list: %v", err)
+			}
+			list, ok := out.(ProposalsData)
+			if !ok || len(list.Proposals) != 1 {
+				t.Fatalf("proposals list = %#v", out)
+			}
+			if got := list.Proposals[0]; got.ID != p.ID || got.DestinationHint != "" || !got.DestinationIPOnly {
+				t.Fatalf("view = %#v, want harmless IP-only", got)
+			}
+		})
+	}
+
+	svc := newProposalService(t)
+	seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.78"), Port: 443})
+	svc.tun = &fakeHintTun{block: true}
+	start := time.Now()
+	out, err := svc.Handle(ctx, Request{Op: OpProposalsList})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("proposals list on hint timeout: %v", err)
+	}
+	list := out.(ProposalsData)
+	if len(list.Proposals) != 1 || list.Proposals[0].DestinationIPOnly != true || list.Proposals[0].DestinationHint != "" {
+		t.Fatalf("timed-out hint view = %#v", list.Proposals)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("hint timeout took %s, want a short bound", elapsed)
+	}
+}
+
+func TestRecheckProposalEnrichesDNSHints(t *testing.T) {
+	svc := newProposalService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	svc.now = func() time.Time { return now }
+	if svc.diag != nil {
+		svc.diag.Close(ctx)
+	}
+	svc.diag = diagnostics.New(svc.diagnosticsOptions(fixedProber{now: svc.now}))
+	t.Cleanup(func() { svc.diag.Close(context.Background()) })
+
+	hinted := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.81"), Port: 443})
+	missing := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("198.51.100.82"), Port: 443})
+	redacted := seedRouteProposal(t, svc, contract.Destination{Kind: contract.DestIP, Addr: netip.MustParseAddr("203.0.113.19"), Port: 8443})
+	snap := svc.Snapshot()
+	snap.State.Records = []contract.Record{{ID: "exit-ip", Server: "203.0.113.19", Port: 443}}
+	svc.snap.Store(&snap)
+	svc.tun = &fakeHintTun{hints: []contract.TunDNSHint{
+		{Addr: "198.51.100.81", Name: "recheck.example", ExpiresAt: now.Add(time.Minute)},
+		{Addr: "203.0.113.19", Name: "hidden.example", ExpiresAt: now.Add(time.Minute)},
+	}}
+
+	for _, tc := range []struct {
+		name     string
+		id       contract.ProposalID
+		hint     string
+		ipOnly   bool
+		redacted bool
+	}{
+		{"hinted", hinted.ID, "recheck.example", false, false},
+		{"missing", missing.ID, "", true, false},
+		{"redacted", redacted.ID, "", false, true},
+	} {
+		out, err := svc.Handle(ctx, Request{Op: OpProposalsRecheck, ID: string(tc.id)})
+		if err != nil {
+			t.Fatalf("recheck %s: %v", tc.name, err)
+		}
+		data := out.(ProposalRecheckData)
+		got := data.Proposal
+		if got.DestinationHint != tc.hint || got.DestinationIPOnly != tc.ipOnly || got.DestinationRedacted != tc.redacted {
+			t.Fatalf("recheck %s view = %#v", tc.name, got)
+		}
 	}
 }

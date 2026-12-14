@@ -48,6 +48,9 @@ type controlResponse struct {
 	// FlushedFlows mirrors the monotonic configure total for callers that read
 	// the private response directly.
 	FlushedFlows uint64 `json:"flushed_flows,omitempty"`
+	// DNSHints carries passive DNS hints only on the private socket for the
+	// dns_hints command. It is never part of public status.
+	DNSHints []contract.TunDNSHint `json:"dns_hints,omitempty"`
 }
 
 func (s *Service) handle(conn net.Conn) {
@@ -81,10 +84,13 @@ func (s *Service) handle(conn net.Conn) {
 	defer cancel()
 
 	var opErr error
+	var dnsHints []contract.TunDNSHint
 	switch req.Cmd {
 	case "status":
 		// Status takes only mu so a concurrent configure flush stays visible
 		// as udp_state=applying.
+	case "dns_hints":
+		dnsHints = s.dnsHints()
 	case "configure":
 		mode := contract.DefaultUDPMode
 		if req.UDPMode != "" {
@@ -117,7 +123,7 @@ func (s *Service) handle(conn net.Conn) {
 		flushed = udp.FlushedFlows
 	}
 
-	resp := controlResponse{OK: opErr == nil, Status: st, SocksAddress: s.cfg.SocksAddress, UDP: udp, FlushedFlows: flushed}
+	resp := controlResponse{OK: opErr == nil, Status: st, SocksAddress: s.cfg.SocksAddress, UDP: udp, FlushedFlows: flushed, DNSHints: dnsHints}
 	if opErr != nil {
 		if errors.Is(opErr, errUnknownCommand) {
 			resp.Error = "unknown_command"

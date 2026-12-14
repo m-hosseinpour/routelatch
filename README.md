@@ -40,7 +40,10 @@ version-by-version detail.
 - Import from share links, link files, subscription URLs and v2rayN exports.
   Records that fail validation stay quarantined and are never dialed.
 - Diagnostics that write **proposals** only; adding or removing a route needs
-  your confirmation, and a failed request is never replayed.
+  your confirmation, and a failed request is never replayed. IP-literal
+  proposals can show a passive TUN DNS display hint such as
+  `example.com (203.0.113.5:443)` or `203.0.113.5:443 (IP only)`; hints are
+  ephemeral, never persisted, not evidence, and accepting still approves the IP.
 - Optional GNOME/KDE desktop-proxy integration and a managed proxy environment
   for new processes (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, with
   Git/npm/pip layers and an optional APT/DNF5 helper).
@@ -176,9 +179,10 @@ same loopback listeners and the same approved-destination policy. It shipped in
 the only part that runs as root and the only program that receives
 `CAP_NET_ADMIN`; the engine, tray and CLI never become root. TUN captures all
 host users' traffic, so enabling it is a deliberate system-wide change. Plain
-DNS (port 53) remains direct; non-DNS UDP follows `udp_mode`. With the engine
-gone, TUN keeps its routes and TCP fails closed instead of falling back to
-direct.
+DNS (port 53) remains direct; non-DNS UDP follows `udp_mode`. Passive
+observation of those direct DNS replies can label IP proposals with a
+display-only name (D78), never changing DNS routing. With the engine gone, TUN
+keeps its routes and TCP fails closed instead of falling back to direct.
 
 ```sh
 sudo routelatch tun setup          # one-time, records the invoking uid

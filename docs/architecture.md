@@ -109,6 +109,9 @@ embedded است و این حالت جای آن را فقط وقتی می‌گی�
   opt-in است و DNS سیستم و firewall را تغییر نمی‌دهد؛ فقط routeهای TUN و یک
   سرویس کمکی جدا اضافه می‌شوند. TPROXY/nftables/cgroup مسیر capture محصول نیستند
   (D68)؛ TUN تنها مسیر capture سیستم‌wide است.
+- مشاهدهٔ passive پاسخ‌های plain DNS روی مسیر مستقیم TUN فقط نشانهٔ نمایشی
+  IP→نام تولید می‌کند (D78، §۱۱)؛ مسیر DNS، resolver، سیاست مقصد و D15/D31
+  تغییر نمی‌کنند و hint شاهد تشخیص یا ورودی مسیریابی نیست.
 
 ## ۴. pool و سلامت
 
@@ -208,6 +211,9 @@ exit را سالم کند، و فرستادن آدرس exit از pool می‌ت�
 evidence فقط مقصد/پورت/نوع/زمان/نتیجه را نگه می‌دارد، نه URL، query، header، body،
 کوکی یا token. retention محدود و پاک‌کردن صریح دارد؛ خاموش‌کردن تشخیص صف را لغو
 می‌کند و probe مقصد جدید را متوقف می‌کند، ولی سلامت pool و فرمان دستی مستقل‌اند.
+نشانهٔ DNS (D78) که در نمای زندهٔ پیشنهاد IP کنار آدرس نمایش داده می‌شود فقط
+یک hint گذرا از سرویس TUN است: شاهد eligibility نیست، در evidence/retention/state
+وارد نمی‌شود، پذیرش را عوض نمی‌کند و سابقهٔ مقصد D21 را نمی‌سازد.
 
 ## ۶. امنیت محلی و ورودی‌ها
 
@@ -524,7 +530,11 @@ unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. 
 **DNS و UDP.** DNS سیستم تغییر نمی‌کند (D15). کوئری plain DNS (TCP/UDP پورت 53)
 توسط Xray TUN دریافت و از طریق `freedom` bind‌شده به interface فیزیکی مستقیم
 فرستاده می‌شود؛ بنابراین نام‌ها در شبکهٔ محلی/resolver دیده می‌شوند و «proxied»
-نیستند. DoH/DoT روی TCP مسیر عادی SOCKS/pool را طی می‌کنند. **سه‌حالت UDP
+نیستند. پاسخ‌های همین مسیر مستقیم به‌صورت passive روی writer لینک مشاهده
+می‌شوند تا یک نقشهٔ کوتاه‌عمر IP→نام در حافظهٔ سرویس TUN فقط برای برچسب نمایشی
+پیشنهاد IP بسازند (D78، §۱۱)؛ هیچ کوئری/پاسخ اضافه، مسیر DNS تازه، DNS-through-pool
+یا فیلد عمومی status ساخته نمی‌شود و با disable/stop پاک می‌شود. DoH/DoT روی TCP
+مسیر عادی SOCKS/pool را طی می‌کنند. **سه‌حالت UDP
 (D44/`contracts.md §۱۱`):** `on-block` پیش‌فرض است؛ UDP غیرDNS همان ماتریس
 mode/rule TCP را دنبال می‌کند و هر محدودیت pool/exit/pin/payload را block/drop
 می‌کند. `on-fallback` همان ماتریس را دنبال می‌کند و محدودیت‌ها را مستقیم
@@ -863,7 +873,7 @@ unchecked) و هر toggle مستقل checkbox است و کلیک همان action
 `tray_unavailable`/`7` و پیشنهاد `--headless` متوقف می‌شود و entry هیچ fallback
 بی‌صدایی نمی‌سازد.
 
-## ۱۱. موتور خارجی، به‌روزرسانی، MAC، TLS و حریم پیشنهاد (D73–D77؛ ۲۰۲۶-۱۲-۱۴)
+## ۱۱. موتور خارجی، به‌روزرسانی، MAC، TLS و حریم پیشنهاد (D73–D78؛ ۲۰۲۶-۱۲-۱۴/۱۵)
 
 **مرز process موتور خارجی (D73).** `engine.external` یک حالت opt-in است و هستهٔ
 embedded پیش‌فرض می‌ماند. در این حالت RouteLatch سیاست مسیر، انتخاب exit، probe،
@@ -946,3 +956,26 @@ exit+port را پاک می‌کند. flow بعدی opted-in یک hint `Avoid` م
 نمی‌شود، هیچ fallback مستقیمی وجود ندارد و اگر تنها یک کاندید باشد همان exit با
 hint خاموش دوباره باز می‌شود. این فهرست capability نمایشی، health/ranking،
 `state.SelectedExit` یا pin دستی را تغییر نمی‌دهد و persist نمی‌شود.
+
+**نشانه‌های DNS و برچسب پیشنهاد (D78).** سرویس TUN پاسخ‌های plain DNS را که از
+قبل روی مسیر مستقیم پورت ۵۳ به `rl-tun-dns` می‌رفتند، بدون تغییر مسیر یا
+سیاست، به‌صورت passive روی `buf.Writer` لینک مشاهده می‌کند؛ wrapping در سطح
+writer عمدی است تا packet/buffer metadata، framing و خطاهای نوشتن دست‌نخورده
+بمانند. فقط پاسخ معتبر با پرسش اول و پاسخ‌های A/AAAA کلاس INET پس از زنجیرهٔ
+CNAME دامنهٔ پرسش اول ثبت می‌شوند؛ TTL هر پاسخ به حداقل TTL زنجیره محدود و سپس
+به ۶۰ ثانیه..۱ ساعت clamp می‌شود. نام‌ها lowercase معتبر و بدون `arpa` معکوس
+هستند. نقشه در حافظهٔ سرویس TUN و حداکثر ۱۲۸ ورودی است (آخرین نام برنده،
+انقضا/eviction کران‌دار) و با disable/stop پاک می‌شود؛ هیچ log/persist/lease یا
+فیلد status عمومی ندارد. خواندن آن فقط با فرمان خصوصی و UID-checked `dns_hints`
+روی socket سرویس TUN و قرارداد `contract.TunDNSHint{Addr,Name,ExpiresAt}` +
+`contract.TunDNSHintSource` ممکن است؛ کلاینت سرویس سقف پاسخ ۱۲۸ KiB دارد.
+پیشنهادها در سطح کنترل hintها را با timeout تقریباً ۳۰۰ms از context می‌خوانند
+که خطا/نبود قابلیت آن بی‌اثر است؛ فقط پیشنهاد IP-literal غیر-redacted برچسب
+`domain (ip:port)` یا `ip:port (IP only)` می‌گیرد و redacted pool exit و
+دامنه/CIDR بدون این برچسب می‌مانند. برچسب در جدول CLI،
+انتخاب‌گر منو و tray (sanitize‌شده) نمایش داده می‌شود و پیشنهاد IP موجود هم در
+زمان نمایش از نقشهٔ فعلی نام می‌گیرد. Accept همچنان فقط قانون IP ذخیره‌شده را
+می‌سازد و هیچ دادهٔ hint persist نمی‌شود. محدودیت‌ها: فقط plain DNS عبوری از TUN
+(DoH/DoT و کلاینتی که upstream آن TUN را دور می‌زند hint نمی‌سازند)، و خطای
+پیش از دیدن DNS/SNI نامی ندارد؛ hintها کوتاه‌عمر و نمایشی‌اند، شاهد نیستند و
+سیاست targeted/pool، مسیریابی، eligibility و D21 را تغییر نمی‌دهند.

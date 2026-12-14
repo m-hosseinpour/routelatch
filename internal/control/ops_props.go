@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/netip"
 	"os"
 	"reflect"
 	"strings"
@@ -131,6 +132,11 @@ type ProposalView struct {
 	// keeping recheck available; an unroute suggestion stays acceptable because
 	// accepting it only removes a rule (D65).
 	DestinationRedacted bool `json:"destination_redacted,omitempty"`
+	// DestinationHint is a display-only passive DNS domain hint for an IP
+	// destination. Accept never uses it; it is never persisted.
+	DestinationHint string `json:"destination_hint,omitempty"`
+	// DestinationIPOnly marks a non-redacted IP proposal with no live DNS hint.
+	DestinationIPOnly bool `json:"destination_ip_only,omitempty"`
 }
 
 // ProposalsData is the `proposals list` payload.
@@ -154,7 +160,62 @@ const poolExitProposalRefusal = "destination is a pool exit server; its address 
 // suffix, so list, recheck and unroute paths cannot print the exit endpoint.
 // The kind is not rewritten to domain, so an address proposal never appears to
 // offer suffix acceptance.
-func (s *Service) proposalView(id contract.ProposalID, kind contract.ProposalKind, ruleID contract.RuleID, dst contract.Destination, status contract.ProposalStatus, expiresAt time.Time, note string) ProposalView {
+const proposalHintTimeout = 300 * time.Millisecond
+
+// normalizeDNSHintName accepts only display-safe, canonical DNS names.
+func normalizeDNSHintName(raw string) (string, bool) {
+	name := strings.TrimSuffix(raw, ".")
+	if name == "" || len(name) > 253 {
+		return "", false
+	}
+	name = strings.ToLower(name)
+	if name[0] == '.' || name[len(name)-1] == '.' || strings.Contains(name, "..") {
+		return "", false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' {
+			continue
+		}
+		return "", false
+	}
+	return name, true
+}
+
+// proposalDNSHints reads short-lived passive DNS hints from the TUN runtime.
+// Missing capability, errors and timeouts degrade to no hints without affecting
+// proposal listing. Hints are display-only and never logged.
+func (s *Service) proposalDNSHints(ctx context.Context) map[string]string {
+	out := make(map[string]string)
+	src, ok := s.tun.(contract.TunDNSHintSource)
+	if !ok {
+		return out
+	}
+	hctx, cancel := context.WithTimeout(ctx, proposalHintTimeout)
+	defer cancel()
+	hints, err := src.DNSHints(hctx)
+	if err != nil || hctx.Err() != nil {
+		return out
+	}
+	now := s.now()
+	for _, h := range hints {
+		if !h.ExpiresAt.After(now) {
+			continue
+		}
+		addr, err := netip.ParseAddr(strings.TrimSpace(h.Addr))
+		if err != nil {
+			continue
+		}
+		name, ok := normalizeDNSHintName(h.Name)
+		if !ok {
+			continue
+		}
+		out[addr.Unmap().String()] = name
+	}
+	return out
+}
+
+func (s *Service) proposalView(id contract.ProposalID, kind contract.ProposalKind, ruleID contract.RuleID, dst contract.Destination, status contract.ProposalStatus, expiresAt time.Time, note string, hints map[string]string) ProposalView {
 	v := ProposalView{
 		ID: id, Kind: kind, RuleID: ruleID, Destination: dst,
 		Status: status, ExpiresAt: expiresAt, Note: SanitizeTerminal(note),
@@ -170,21 +231,31 @@ func (s *Service) proposalView(id contract.ProposalID, kind contract.ProposalKin
 	if kind == contract.ProposalRoute && dst.Kind == contract.DestDomain {
 		v.Suffix = routing.RegistrableDomain(dst.Host)
 	}
+	if dst.Kind == contract.DestIP {
+		if dst.Addr.IsValid() {
+			if hint, ok := hints[dst.Addr.Unmap().String()]; ok && hint != "" {
+				v.DestinationHint = hint
+				return v
+			}
+		}
+		v.DestinationIPOnly = true
+	}
 	return v
 }
 
-func (s *Service) proposalViewOf(p contract.Proposal) ProposalView {
-	return s.proposalView(p.ID, p.Kind, p.RuleID, p.Destination, p.Status, p.ExpiresAt, p.Note)
+func (s *Service) proposalViewOf(p contract.Proposal, hints map[string]string) ProposalView {
+	return s.proposalView(p.ID, p.Kind, p.RuleID, p.Destination, p.Status, p.ExpiresAt, p.Note, hints)
 }
 
-func (s *Service) listProposals() ProposalsData {
+func (s *Service) listProposals(ctx context.Context) ProposalsData {
+	hints := s.proposalDNSHints(ctx)
 	list := s.props.List()
 	out := make([]ProposalView, 0, len(list))
 	for _, p := range list {
-		out = append(out, s.proposalViewOf(p))
+		out = append(out, s.proposalViewOf(p, hints))
 	}
 	for _, u := range s.props.ListUnroutes() {
-		out = append(out, s.proposalView(contract.ProposalID(u.ID), contract.ProposalUnroute, u.RuleID, u.Destination, u.Status, u.ExpiresAt, u.Note))
+		out = append(out, s.proposalView(contract.ProposalID(u.ID), contract.ProposalUnroute, u.RuleID, u.Destination, u.Status, u.ExpiresAt, u.Note, hints))
 	}
 	return ProposalsData{Proposals: out}
 }
@@ -366,8 +437,9 @@ func (s *Service) recheckProposal(ctx context.Context, rawID string) (ProposalRe
 	if err != nil {
 		return ProposalRecheckData{}, mapDiagnosticsError(err)
 	}
+	hints := s.proposalDNSHints(ctx)
 	return ProposalRecheckData{
-		Proposal: s.proposalViewOf(res.Proposal), Attempts: attemptViews(res.Attempts),
+		Proposal: s.proposalViewOf(res.Proposal, hints), Attempts: attemptViews(res.Attempts),
 		Eligible: res.Eligible, EvidenceAdded: res.EvidenceAdded, Reason: res.Reason,
 	}, nil
 }
