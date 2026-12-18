@@ -271,7 +271,7 @@ R15 (سطح کنترل tray) یک capability پس از v1 است که در بخ�
 | A10/A11 | T5/T6، CLI/menu/launcher/desktop recovery در T7 |
 | A16 | R15، سطح کنترل tray: نگاشت actionها، اجرای تک‌کلیکی (D33)، pagination، حالت unavailable/stopped، sanitize/D21، restart و Quit/restore؛ check نهایی در R15-H |
 | A17 | R16، پوشش TUN: helper/setup، dual-stack، TCP→router/pool، sniffing، DNS مستقیم/UDP غیرDNS طبق `udp_mode` (محدودیت‌ها در `on-block`)، fail-closed، persistence، tray/icon، D21؛ check نهایی در R16-A/H و `contracts.md §۱۰.۸` |
-| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷ پیشنهاد design/contract گرفت و همچنان design-only/pending تصمیم است |
+| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷ پیشنهاد design/contract گرفت، در ۲۰۲۶-۱۲-۱۸ تحقیق جامع/شاهد runtime گرفت و همچنان design-only/pending تصمیم است |
 | A19 | R25 (D49–D53): env سه‌حالتی/فایل‌های managed/اتمیک و تراکنشی/revert روی stop/restore point `0600` و رد symlink؛ آیکن سه‌لایه + halo و بازخوانی ۲۰s؛ radio/checkbox و `rules.set-kind` (D13)؛ آلیاس‌ها؛ desktop entry در tarball/`.deb`/RPM و user-level؛ D21. checkها و محدودیت‌های واقعی در بخش R25 ثبت شده‌اند |
 | A21 | R27 (D70): هشدار/نگهبان بر پایهٔ exit اثبات‌شده: ماتریس `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped؛ یک notification در هر episode و recovery یک‌باره بدون flapping؛ sweep سالم‌محور bounded با cadence ۶۰s و همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion/direct fallback؛ تأیید/لغو all-proxy در CLI/tray؛ status additive `usable_count`/`healthy_count`/`alert.reason` و tray/tooltip؛ D21 و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance). محدودیت: تأیید واقعی host tray و مسیر تعاملی CLI روی TTY اجرا نشد؛ acceptance فقط مسیر غیرتعاملی/`--json` را می‌سنجد |
 | A14 | **مجوز/ممیزی/بسته (R3+R8):** Apache-2.0، ممیزی ۶۸ ماژول، بستهٔ release با checksum و source offer؛ طبق تصمیم کاربر بررسی رسمی نام لازم نیست، ایمیل committer قابل‌انتشار است، و push مجاز است — ./release-readiness.md |
@@ -416,7 +416,7 @@ draft/prerelease منتشر شد. tarball amd64 از طریق asset API دانل
 runtime گیت‌شدهٔ DNS از TUN در محیط مجاز همچنان به‌عنوان محدودیت مستند باقی
 می‌ماند.
 
-**رد پیشنهاد خودکار IP-literal (D79؛ ۲۰۲۶-۱۲-۱۸؛ درخواست کاربر؛ پیاده/تست/بازبینی؛ آمادهٔ انتشار).**
+**رد پیشنهاد خودکار IP-literal (D79؛ ۲۰۲۶-۱۲-۱۸؛ درخواست کاربر؛ پیاده/تست/بازبینی؛ منتشرشده با `v1.28.1`).**
 کاربر پس از دیدن چند پیشنهاد IP-only (از جمله اتصال‌های پس‌زمینهٔ پورت ۵۲۲۸
 گوگل و `IP:443` کلادفلر) گفت اگر دامنه‌ای برای تصمیم‌گیری قابل استخراج نیست،
 این نوع پیشنهاد اصلاً ساخته نشود. تصمیم **D79/A24**: مسیر خودکار تشخیص
@@ -449,8 +449,16 @@ overlay full suite با `-count=1 -p 1 -timeout=15m ./...` سبز شد (acceptan
 ۱۳۶٫۹۷۱s). **بازبینی مستقل:** verdict `Ready with findings` با دو یافتهٔ
 Important (ضعف assertion پذیرش برای پیشنهاد IP با تأخیر؛ نبود همین entry پلن) که
 با barrier قطعی دامنه/queue 0 و این entry رفع شدند؛ بازبینی متمرکزِ همان بازبین
-دو یافته را `Closed` و verdict `Ready` داد. **قدم بعد:** commit/push، CI سبز،
-tag/انتشار patch `v1.28.1` طبق گیت‌های `AGENTS.md` و ثبت انتشار در همین بخش.
+دو یافته را `Closed` و verdict `Ready` داد.
+
+**انتشار (۲۰۲۶-۱۲-۱۸):** batch (patch، رفع نویز پیشنهادهای IP-literal) در commit
+`808fed4` روی `ec4c041` به هر دو remote push شد. CI main run `50370145032` و CI
+tag run `50371438334` سبز شدند؛ Release workflow `50371438490` سبز و Release
+عمومی id `488385049` با ۱۷ دارایی و بدون draft/prerelease منتشر شد. tarball amd64
+از طریق asset API دانلود شد، خط `SHA256SUMS` را پاس کرد و `RouteLatch v1.28.1`
+با commit `808fed4` گزارش کرد؛ D60 لازم نبود (هیچ اقدام دستی پس از نصب لازم
+نیست). **قدم بعد:** ندارد؛ پیشنهادهای IP-literal خودکار دیگر ساخته نمی‌شوند و
+`diagnose`/`recheck` دستی همچنان در دسترس‌اند.
 
 **پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده؛ CI سبز).**
 در ۲۳۱ اجرای workflow «CI»، ۳۵ اجرا ناموفق بود و ۳۴ مورد در step «Test» (شامل
@@ -571,6 +579,42 @@ migration/rollback و محدودیت‌های پوشش. هیچ کد/تست/DNS/�
 opt-in surface، fallback policy، `all-direct`، per-app، live switch، حفاظت listener
 محلی، status shape و PolicyVersion. **قدم بعد:** تأیید/رد تصمیم‌ها و سپس یک
 milestone پیاده‌سازی جدا؛ هیچ ادعای پیاده‌سازی یا تغییر DNS تا آن زمان مجاز نیست.
+
+**تحقیق جامع DNS-through-pool (R16-I-1؛ ۲۰۲۶-۱۲-۱۸؛ research-only؛ verdict `Ready for decision`).**
+گزارش `spike/tun/R16-I-2-DNS-RESEARCH.md` و شاهد اجرایی
+`spike/tun/evidence/r16i2-2026-12-18/` نوشته و proposal
+`docs/r16-i-1-dns-through-pool.md` به‌روز رسید؛ `docs/research.md` هم snapshot
+تازه گرفت. harness بازتولیدپذیر `spike/tun/r16i2/` با دو کانتینر موقت Ubuntu
+26.04، Xray pin‌شده، fixtureهای محلی DoH/DoT/SOCKS5 و resolver مستقیم اجرا شد
+(هیچ resolver/exit عمومی، credential یا سرویس/شبکهٔ host استفاده یا تغییر نکرد؛
+`rl-tun0` زندهٔ host دست‌نخورده ماند و کانتینر/شبکه‌ها پاک شدند).
+**شاهدهای runtime:** مسیر TUN→relay/forwarder→DoH از pool برای UDP/TCP، A/AAAA،
+IPv4/IPv6، HTTP/2/TLS 1.3؛ IP-SAN/no-SNI و رد wrong SAN با صفر HTTP query؛
+NXDOMAIN/NODATA/TC، EDNS large/medium و TCP retry؛ concurrency با ID یکسان؛
+رد redirect/media-type/HTTP 500/timeout؛ fail-closed با exit/forwarder مرده و
+صفر query مستقیم؛ hostname bootstrap با resolve در exit؛ DoT prototype با ALPN
+`dot`؛ جداسازی `Proxy:nil` در برابر decoy env-proxy؛ و bypass شدن TUN توسط
+pinning شبیه systemd-resolved و resolver روی subnet متصل. `/etc/resolv.conf`
+هش ثابت داشت و D21 canary scan سطوح محصولی container A صفر match بود.
+**یافته‌های اصلاحی:** `freedom.settings.redirect` ثابت است و با routing API عوض
+نمی‌شود؛ پس سرویس TUN به relay کوچک loopback با outbound ثابت و ذخیرهٔ DNS
+mode/target در lease نیاز دارد تا `tun.configure` زنده و restart/adopt بدون
+پنجرهٔ مستقیم ممکن شود. parser EDNS باید answer/authority را skip کند؛
+`DefaultTransport`/`ProxyFromEnvironment` مسیر DoH را از env منحرف می‌کند؛
+systemd-resolved per-link sockets با `IP_UNICAST_IF`/`SO_BINDTOIFINDEX` از TUN
+عبور نمی‌کنند و پوشش دسکتاپ resolved بدون تصمیم D15/D29 ممکن است عملاً کم/صفر
+باشد. cache از توصیهٔ قبلی به **بدون cache در اولین release** تغییر کرد؛
+hostname-via-exit، سقف EDNS/UDP و سیاست ECS/DoT/DoQ/FakeIP هم در تصمیم‌های
+به‌روزشده (۱۵ مورد) آمدند.
+**checkهای اجراشده:** `gofmt` روی `spike/tun/r16i2/{fixture,forwarder}/main.go`؛
+`go build` برای fixture/forwarder داخل image و build خود harness؛ اجرای کامل
+`RL_R16I2_OVERWRITE=1 bash spike/tun/r16i2/run.sh` با exit 0 (چند بار، آخرین
+اجرا پس از رفع probe IPv6/EDNS و decoy)؛ `bash -n` روی `run.sh`؛ بررسی
+`git diff --check` و جست‌وجوی مسیر/secret/private در شاهد. **بازبینی مستقل:**
+این کار research-only/بدون تغییر محصول است؛ بازبینی قرارداد/کد محصول هنوز
+موضوع milestone بعدی است. **قدم بعد:** پاسخ کاربر به تصمیم‌های ۱–۱۵ (به‌ویژه
+تصمیم ۱۳ دربارهٔ systemd-resolved) و سپس نوشتن/تأیید contract و milestone
+پیاده‌سازی جدا؛ هیچ تغییر رفتار/DNS تا آن زمان مجاز نیست.
 
 **سازگاری `NO_PROXY` با httpx (پیگیری D64؛ ۲۰۲۶-۱۲-۰۴؛ درخواست کاربر؛ پیاده/تست؛ بازبینی مستقل `Ready with findings` و nitها رفع شد).**
 روی یک VPS، پس از فعال‌شدن env مدیریت‌شده، یک سرویس پایتونی هنگام ساخت
@@ -3786,6 +3830,30 @@ fallback policy، رفتار `all-direct`، per-app، live switch، حفاظت l
 status shape و PolicyVersion. **پیاده‌سازی تا تأیید کاربر و milestone جدا شروع
 نمی‌شود.**
 
+**به‌روزرسانی ۲۰۲۶-۱۲-۱۸ (R16-I-1 — تحقیق جامع انجام شد؛ design proposal به‌روز شد؛ همچنان pending تصمیم و بدون کد):**
+گزارش کامل `spike/tun/R16-I-2-DNS-RESEARCH.md` و شاهد
+`spike/tun/evidence/r16i2-2026-12-18/` (reproducer: `spike/tun/r16i2/run.sh`)
+verdict `Ready for decision` دارد. این تحقیق جایگزین snapshot تاریخی
+۲۰۲۶-۱۱-۲۷ نیست و شواهد تازهٔ runtime با fixture محلی در کانتینر موقت را اضافه
+می‌کند: DoH/TUN relay با HTTP/2/TLS 1.3، IPv4/IPv6، IP-SAN/no-SNI و رد wrong
+SAN؛ NXDOMAIN/NODATA/TC/EDNS/TCP retry؛ concurrency؛ fail-closed exit/forwarder
+مرده با صفر direct؛ hostname resolve در exit؛ DoT prototype (ALPN `dot`)؛
+جداسازی `Proxy:nil` در برابر env-proxy decoy؛ و پوشش/boundaryهای systemd-resolved
+و LAN resolver. **اصلاح معماری:** چون `freedom.redirect` ثابت است،
+`tun.configure` باید target را به یک relay متعلق به سرویس TUN بدهد (با outbound
+ثابت direct/redirect) و DNS mode/target در lease ذخیره شود؛ dead-route و
+restart/adopt باید fail-closed شروع کنند و پنجرهٔ مستقیم نسازند. proposal
+`docs/r16-i-1-dns-through-pool.md` با این یافته‌ها، توصیهٔ **بدون cache در اولین
+release**، جزئیات EDNS/ECS/validation و ۱۵ تصمیم باز به‌روزرسانی شد (سه تصمیم
+تازه: پوشش systemd-resolved/D15-D29، hostname mode/DoT/DoQ، سقف UDP و ECS).
+`docs/research.md` هم بخش تازه گرفت. هیچ کد محصول، تست محصول، DNS سیستم، سرویس،
+TUN یا شبکهٔ host تغییر نکرد؛ همهٔ شواهد در کانتینرهای موقت با fixture محلی بود
+و پاک شد. **checkها:** `gofmt` و build fixture/forwarder، `bash -n` روی
+`run.sh`، اجرای کامل harness با exit 0 و پاک‌سازی container/network. **تصمیم‌های
+باز:** همان ۱۵ مورد proposal؛ به‌ویژه تصمیم ۱۳ (پوشش systemd-resolved) پیش از
+تصویب scope. **next:** پاسخ کاربر به تصمیم‌ها و سپس contract/milestone
+پیاده‌سازی جدا؛ هیچ تغییر رفتار/DNS تا آن زمان مجاز نیست.
+
 #### R16-J — پوشش UDP/QUIC (تحقیق؛ بعد از H)
 
 **وابستگی:** R16-A/H و D30. **بخشی از A17 نیست** و تا verdict، UDP غیرDNS
@@ -3938,20 +4006,24 @@ capability gap مستند) تفسیر و ثبت شده است.
 
 #### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۱-۳۰؛ R16-J-1 تا J-6 انجام شدند؛ R16-I-1 قدم بعد و تنها کار باز R16 است)
 
-- **R16-I-1 — design/contract سوئیچ DNS (بدون کد). پیشنهاد ۲۰۲۶-۱۲-۰۷ نوشته شد؛
-  design-only و pending تصمیم/تأیید.** خروجی
-  `docs/r16-i-1-dns-through-pool.md` است. ورودی‌ها:
+- **R16-I-1 — design/contract سوئیچ DNS (بدون کد). تحقیق جامع ۲۰۲۶-۱۲-۱۸ انجام
+  شد؛ proposal ۲۰۲۶-۱۲-۰۷ به‌روز و همچنان design-only/pending تصمیم/تأیید.**
+  خروجی `docs/r16-i-1-dns-through-pool.md` + report
+  `spike/tun/R16-I-2-DNS-RESEARCH.md` + شاهد
+  `spike/tun/evidence/r16i2-2026-12-18/` است. ورودی‌ها:
   `spike/tun/R16-I-DNS-RESEARCH.md`، D30/D31 و `contracts.md §۱۰`. خروجی یک
   پیشنهاد است که این‌ها را روشن کند: دامنهٔ سیاست (approved-only یا همهٔ
-  کوئری‌ها)، DoH با IP literal از کاربر و بدون پیش‌فرض عمومی، bootstrap بدون
-  DNS سیستم، استثنای صریح DNS-egress تا حالت هدفمند هرگز resolver را مستقیم
-  نفرستد، خطای روشن pool مرده بدون fallback مستقیم، معنای switch (زنده در برابر
-  `tun off/on`)، پیش‌فرض خاموش، persistence/restart/backup، مرز CLI/tray (D28)،
-  DNS سیستم بدون تغییر، محدودیت‌های پوشش (systemd-resolved/stub، DoH مرورگر،
-  captive portal، split DNS)، D21 با `logLevel: none`، و IPv6/loop/latency.
-  دروازه: بازبینی مستقل + تأیید کاربر؛ سپس یک milestone پیاده‌سازی جدا. **هیچ کار
-  باز v1 وجود ندارد؛** R16-I-1 تنها کار باز R16 است و شروع آن درخواست/تصمیم
-  کاربر می‌خواهد.
+  کوئری‌ها)، DoH با IP literal/در صورت تصویب hostname-via-exit از کاربر و بدون
+  پیش‌فرض عمومی، bootstrap بدون DNS سیستم، استثنای صریح DNS-egress تا حالت
+  هدفمند هرگز resolver را مستقیم نفرستد، خطای روشن pool مرده بدون fallback
+  مستقیم، معنای switch (زنده با relay متعلق به TUN و lease/DNS mode)، پیش‌فرض
+  خاموش، persistence/restart/backup، مرز CLI/tray (D28)، DNS سیستم بدون تغییر،
+  محدودیت‌های پوشش (systemd-resolved/stub که با pinning از TUN bypass می‌کند،
+  DoH مرورگر، captive portal، split DNS)، D21 با `logLevel: none`، EDNS/ECS،
+  cache (پیشنهاد جدید: بدون cache در اولین release)، DoT/DoQ/FakeIP و
+  IPv6/loop/latency. دروازه: پاسخ کاربر به ۱۵ تصمیم + بازبینی مستقل + تأیید
+  کاربر؛ سپس یک milestone پیاده‌سازی جدا. **هیچ کار باز v1 وجود ندارد؛**
+  R16-I-1 تنها کار باز R16 است و شروع آن درخواست/تصمیم کاربر می‌خواهد.
 - **R16-J-1 — contract/acceptance برای pilot UDP (مدل سه‌حالتی D44، بدون کد): نوشته شد
   (۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ تأیید کاربر ۲۰۲۶-۱۱-۲۹).** ورودی‌ها:
   `spike/tun/R16-J-UDP-RESEARCH.md`، D30/D32، `contracts.md §۱۰` و A17. خروجی
