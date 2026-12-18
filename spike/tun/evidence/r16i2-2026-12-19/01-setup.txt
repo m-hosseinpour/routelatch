@@ -1,0 +1,25 @@
+
+$ docker network inspect --format {{.Name}} internal={{.Internal}} subnets={{range .IPAM.Config}}{{.Subnet}} {{end}} rl-r16i2-<run>-net
+rl-r16i2-<run>-net internal=true subnets=172.31.77.0/24 fd00:77::/64 
+
+$ docker exec rl-r16i2-<run>-b sh -c $'\nset -e\nip addr add 203.0.113.53/32 dev eth0 2>/dev/null || true\nip -6 addr add 2001:db8::53/128 dev eth0 2>/dev/null || true\necho "172.31.77.20 r16i-doh.test" >> /etc/hosts\nmkdir -p /work/logs\nnohup python3 /work/socks_peek.py --listen 0.0.0.0 --port 1080 --log /work/logs/socks.log >/work/logs/socks.out 2>&1 &\nnohup /work/fixture doh -addr :8443 -cert /work/server.pem -key /work/server.key -log /work/logs/doh.log >/work/logs/doh.out 2>&1 &\nnohup /work/fixture doh -addr :8444 -cert /work/wrong.pem -key /work/wrong.key -log /work/logs/doh-wrong.log >/work/logs/doh-wrong.out 2>&1 &\nnohup /work/fixture doh-goaway -addr :8445 -cert /work/server.pem -key /work/server.key -log /work/logs/doh-goaway.log >/work/logs/doh-goaway.out 2>&1 &\nnohup /work/fixture dot -addr :853 -cert /work/server.pem -key /work/server.key -log /work/logs/dot.log >/work/logs/dot.out 2>&1 &\nnohup dnsmasq --no-daemon --no-resolv --no-hosts --bind-interfaces \\\n  --listen-address=203.0.113.53 --listen-address=2001:db8::53 --listen-address=172.31.77.20 \\\n  --address=/canary-r16i.invalid/203.0.113.201 \\\n  --address=/canary-r16i.invalid/2001:db8::201 \\\n  --log-queries --log-facility=/work/logs/direct-dns.log >/work/logs/dnsmasq.out 2>&1 &\nsleep 1\nss -lnt | grep -E ":(1080|8443|8444|8445|853) " || true\nss -lun | grep -E ":(53) " || true\necho "resolv.conf:"; cat /etc/resolv.conf\necho "ip route:"; ip route\necho "ip -6 route:"; ip -6 route\n'
+LISTEN 0      128          0.0.0.0:1080       0.0.0.0:*   
+LISTEN 0      4096               *:8444             *:*   
+LISTEN 0      4096               *:8445             *:*   
+LISTEN 0      4096               *:8443             *:*   
+LISTEN 0      4096               *:853              *:*   
+UNCONN 0      0       172.31.77.20:53         0.0.0.0:*   
+UNCONN 0      0       203.0.113.53:53         0.0.0.0:*   
+resolv.conf:
+nameserver 127.0.0.1
+options timeout:1 attempts:1
+ip route:
+172.31.77.0/24 dev eth0 proto kernel scope link src 172.31.77.20 
+ip -6 route:
+2001:db8::53 dev eth0 proto kernel metric 256 pref medium
+fd00:77::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+
+$ docker exec rl-r16i2-<run>-b sh -c ss\ -lnt\ \|\ grep\ \":19090\ \"\ \|\|\ echo\ decoy-b-listener-missing\;\ cat\ /work/logs/decoy-b.log\ 2\>/dev/null\ \|\|\ true
+LISTEN 0      16         127.0.0.1:19090      0.0.0.0:*   
+decoy_listening

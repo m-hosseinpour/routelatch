@@ -12,8 +12,10 @@
 #     interface pinning bypass TUN capture
 #
 # No host DNS/firewall/route/interface/service is changed. No public resolver,
-# public exit, private subscription or credential is used. Containers and the
-# network are removed on exit.
+# public exit, private subscription or credential is used. The Docker bridge is
+# --internal (no external gateway); container /etc/resolv.conf points at
+# loopback with no listener so pre-TUN system lookups cannot leave the container.
+# Containers, the network and the temporary workdir are removed on exit.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -54,8 +56,13 @@ cleanup() {
   if [ "$KEEP" = "1" ]; then
     printf 'RL_R16I2_KEEP=1: %s %s %s kept\n' "$A" "$B" "$NET" >&2
   else
+    # Root inside each container owns the bind-mounted logs; remove them while
+    # the containers still exist so the temporary workdir can be deleted.
+    docker exec "$A" sh -c 'rm -rf /work/* /work/.[!.]* 2>/dev/null || true' >/dev/null 2>&1
+    docker exec "$B" sh -c 'rm -rf /work/* /work/.[!.]* 2>/dev/null || true' >/dev/null 2>&1
     docker rm -f "$A" "$B" >/dev/null 2>&1
     docker network rm "$NET" >/dev/null 2>&1
+    rm -rf "$WORK"
   fi
   {
     echo "host rl-tun0 preexisting: $HOST_TUN_PREEXISTING"
@@ -63,6 +70,7 @@ cleanup() {
     echo "host rl-tun0 route count: $(ip route 2>/dev/null | grep -c 'rl-tun0' || true)"
     echo "host containers: $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -c '^rl-r16i2-' || true)"
     echo "host networks: $(docker network ls --format '{{.Name}}' 2>/dev/null | grep -c '^rl-r16i2-' || true)"
+    echo "host rl-r16i2 leftover workdirs: $(find "$(dirname "$WORK")" -maxdepth 1 -type d -name 'rl-r16i2-*' 2>/dev/null | wc -l)"
     echo "repo changed paths: $(git -C "$REPO" status --porcelain=v1 | wc -l)"
   } >"$EVID/99-final-cleanup.txt" 2>&1
   if [ -d "$EVID" ]; then
@@ -74,7 +82,10 @@ cleanup() {
 trap cleanup EXIT
 
 log "preflight"
-docker image inspect "$IMG" >/dev/null 2>&1 || docker build --network host -t "$IMG" "$REPO/spike/tun/docker" >>"$EVID/run.log" 2>&1
+docker image inspect "$IMG" >/dev/null 2>&1 || {
+  echo "required local image $IMG is missing; build it separately (no host-network build in this harness)" >&2
+  exit 1
+}
 [ -x "$GO" ] || { echo "Go toolchain not found at $GO" >&2; exit 1; }
 
 # ---------------------------------------------------------------- build fixtures
@@ -88,18 +99,20 @@ cp "$R/probe.py" "$WORK/probe.py"
 cp "$REPO/spike/tun/r16i/socks_peek.py" "$WORK/socks_peek.py"
 chmod +x "$WORK/probe.py" "$WORK/socks_peek.py" "$WORK/fixture" "$WORK/forwarder"
 
-if [ ! -x "$WORK/xray" ]; then
-  if [ -n "${RL_XRAY_BIN:-}" ] && [ -x "${RL_XRAY_BIN}" ]; then
-    cp "$RL_XRAY_BIN" "$WORK/xray"
-  elif [ -x /tmp/opencode/rl-tun-spike/bin/xray-official ]; then
-    cp /tmp/opencode/rl-tun-spike/bin/xray-official "$WORK/xray"
-  else
-    moddir=$(cd "$REPO" && GOFLAGS= "$GO" list -m -f '{{.Dir}}' github.com/xtls/xray-core)
-    (cd "$moddir" && GOFLAGS= "$GO" build -mod=readonly -trimpath -buildvcs=false -o "$WORK/xray" ./main) >>"$EVID/run.log" 2>&1
-  fi
-fi
+# Always build the pinned module dependency from the project go.mod (no
+# prebuilt/env binary); record its build provenance and digest in evidence.
+(
+  cd "$REPO"
+  GOFLAGS= "$GO" build -mod=readonly -trimpath -buildvcs=false -o "$WORK/xray" github.com/xtls/xray-core/main
+) >>"$EVID/run.log" 2>&1
 chmod +x "$WORK/xray"
-"$WORK/xray" version >"$EVID/00-versions.txt" 2>&1 || true
+{
+  echo "xray module: github.com/xtls/xray-core $(cd "$REPO" && GOFLAGS= "$GO" list -m -f '{{.Version}}' github.com/xtls/xray-core)"
+  echo "xray binary sha256: $(sha256sum "$WORK/xray" | awk '{print $1}')"
+  echo "local image: $IMG $(docker image inspect --format '{{.Id}}' "$IMG")"
+  "$WORK/xray" version 2>&1 || true
+  "$GO" version -m "$WORK/xray" 2>&1 | grep -E '^\t(path|mod)\t' || true
+} >"$EVID/00-versions.txt"
 
 # ---------------------------------------------------------------- certificates
 cat >"$WORK/server.ext" <<'EOF'
@@ -151,16 +164,20 @@ chmod +x "$WORK/decoy_proxy.py"
 
 # ---------------------------------------------------------------- containers
 log "creating containers/network"
-docker network create --driver bridge --ipv6 \
-  --subnet 172.31.77.0/24 --gateway 172.31.77.1 \
-  --subnet fd00:77::/64 --gateway fd00:77::1 "$NET" >>"$EVID/run.log" 2>&1
+docker network create --driver bridge --internal --ipv6 \
+  --subnet 172.31.77.0/24 --subnet fd00:77::/64 "$NET" >>"$EVID/run.log" 2>&1
 docker run -d --name "$A" --hostname "$A" --privileged --cgroupns=private \
   --network "$NET" --ip 172.31.77.10 --ip6 fd00:77::10 \
-  --dns 203.0.113.99 -v "$WORK:/work" "$IMG" sleep infinity >>"$EVID/run.log" 2>&1
+  -v "$WORK:/work" "$IMG" sleep infinity >>"$EVID/run.log" 2>&1
 docker run -d --name "$B" --hostname "$B" --cap-add=NET_ADMIN \
   --network "$NET" --ip 172.31.77.20 --ip6 fd00:77::20 \
   -v "$WORK:/work" "$IMG" sleep infinity >>"$EVID/run.log" 2>&1
 sleep 1
+# Replace Docker's embedded DNS config in both containers. There is no listener
+# on 127.0.0.1:53, so pre-TUN system lookups fail locally and cannot reach host DNS.
+docker exec "$A" sh -c 'printf "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n" > /etc/resolv.conf'
+docker exec "$B" sh -c 'printf "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n" > /etc/resolv.conf'
+cap_file "01-setup.txt" docker network inspect --format '{{.Name}} internal={{.Internal}} subnets={{range .IPAM.Config}}{{.Subnet}} {{end}}' "$NET"
 
 # ---------------------------------------------------------------- peer fixtures
 log "starting peer fixtures"
@@ -173,6 +190,7 @@ mkdir -p /work/logs
 nohup python3 /work/socks_peek.py --listen 0.0.0.0 --port 1080 --log /work/logs/socks.log >/work/logs/socks.out 2>&1 &
 nohup /work/fixture doh -addr :8443 -cert /work/server.pem -key /work/server.key -log /work/logs/doh.log >/work/logs/doh.out 2>&1 &
 nohup /work/fixture doh -addr :8444 -cert /work/wrong.pem -key /work/wrong.key -log /work/logs/doh-wrong.log >/work/logs/doh-wrong.out 2>&1 &
+nohup /work/fixture doh-goaway -addr :8445 -cert /work/server.pem -key /work/server.key -log /work/logs/doh-goaway.log >/work/logs/doh-goaway.out 2>&1 &
 nohup /work/fixture dot -addr :853 -cert /work/server.pem -key /work/server.key -log /work/logs/dot.log >/work/logs/dot.out 2>&1 &
 nohup dnsmasq --no-daemon --no-resolv --no-hosts --bind-interfaces \
   --listen-address=203.0.113.53 --listen-address=2001:db8::53 --listen-address=172.31.77.20 \
@@ -180,8 +198,11 @@ nohup dnsmasq --no-daemon --no-resolv --no-hosts --bind-interfaces \
   --address=/canary-r16i.invalid/2001:db8::201 \
   --log-queries --log-facility=/work/logs/direct-dns.log >/work/logs/dnsmasq.out 2>&1 &
 sleep 1
-ss -lnt | grep -E ":(1080|8443|8444|853) " || true
+ss -lnt | grep -E ":(1080|8443|8444|8445|853) " || true
 ss -lun | grep -E ":(53) " || true
+echo "resolv.conf:"; cat /etc/resolv.conf
+echo "ip route:"; ip route
+echo "ip -6 route:"; ip -6 route
 '
 docker exec -d "$B" python3 /work/decoy_proxy.py 127.0.0.1 /work/logs/decoy-b.log
 sleep 0.3
@@ -196,8 +217,10 @@ ip route replace default via 172.31.77.20 dev eth0
 ip -6 route replace default via fd00:77::20 dev eth0
 cp /work/ca.pem /usr/local/share/ca-certificates/r16i2.crt
 update-ca-certificates >/dev/null 2>&1 || true
-cat /etc/resolv.conf
+echo "resolv.conf:"; cat /etc/resolv.conf
 sha256sum /etc/resolv.conf
+echo "ip route:"; ip route
+echo "ip -6 route:"; ip -6 route
 '
 docker exec -d "$A" python3 /work/decoy_proxy.py 127.0.0.1 /work/a-logs/decoy.log
 sleep 0.3
@@ -391,8 +414,21 @@ start_xray "/work/xray-pool-matrix.json"
   echo "=== concurrent same-ID queries (different names/answers) ==="
   docker exec "$A" sh -c 'rm -f /work/probe-out/c1.json /work/probe-out/c2.json; python3 /work/probe.py --server 203.0.113.53 --name ip211.canary-r16i.invalid --qtype A --qid 4242 --timeout 3 >/work/probe-out/c1.json & python3 /work/probe.py --server 203.0.113.53 --name ip212.canary-r16i.invalid --qtype A --qid 4242 --timeout 3 >/work/probe-out/c2.json & wait; cat /work/probe-out/c1.json /work/probe-out/c2.json'
 } >"$EVID/07-behavior-matrix.txt" 2>&1
-cap_sh_b "07-behavior-matrix.txt" 'echo "doh queries:"; tail -40 /work/logs/doh.log; echo "direct_hits=$(grep -Ec "(nx|nodata|truncate|large|wrongid|wrongq|badonce|redir|badtype|status500|slow|ip211|ip212)\\.canary-r16i\\.invalid" /work/logs/direct-dns.log 2>/dev/null || true)"'
+cap_sh_b "07-behavior-matrix.txt" 'echo "doh queries:"; tail -40 /work/logs/doh.log; echo "direct_hits=$(grep -Ec "(nx|nodata|truncate|large|medium|wrongid|wrongq|badonce|redir|badtype|status500|slow|ip211|ip212)\\.canary-r16i\\.invalid" /work/logs/direct-dns.log 2>/dev/null || true)"'
 cap_sh_a "07-behavior-matrix.txt" 'cat /work/a-logs/fwd.log'
+
+# ---------------------------------------------------------------- scenario 3b: single attempt on GOAWAY
+log "scenario 3b: single-attempt DoH transport on HTTP/2 GOAWAY"
+stop_forwarder
+FWD_ADDR=$(start_forwarder doh-goaway -mode doh -url 'https://172.31.77.20:8445/dns-query' -socks 172.31.77.20:1080 -timeout 3s -log /work/a-logs/fwd-goaway.log)
+write_tun_config "$WORK/xray-pool-goaway.json" pool "$FWD_ADDR"
+start_xray "/work/xray-pool-goaway.json"
+{
+  echo "=== DoH server sends GOAWAY before response (expect SERVFAIL, one connection) ==="
+  probe --server 203.0.113.53 --name goaway.canary-r16i.invalid --qtype A --timeout 5
+} >"$EVID/07b-doh-goaway.txt" 2>&1
+cap_sh_b "07b-doh-goaway.txt" 'echo "goaway_connections=$(grep -c "\"event\":\"doh_goaway_conn\"" /work/logs/doh-goaway.log 2>/dev/null || true)"; cat /work/logs/doh-goaway.log 2>/dev/null || true; echo "direct_hits=$(grep -c "goaway" /work/logs/direct-dns.log 2>/dev/null || true)"'
+cap_sh_a "07b-doh-goaway.txt" 'cat /work/a-logs/fwd-goaway.log 2>/dev/null || true'
 
 # ---------------------------------------------------------------- scenario 4: TLS negative
 log "scenario 4: certificate/IP SAN verification"
@@ -480,18 +516,21 @@ start_xray "/work/xray-pool-coverage.json"
 {
   echo "=== control: ordinary query to off-subnet resolver is captured -> DoH ==="
   probe --server 203.0.113.53 --name captured.canary-r16i.invalid --qtype A --timeout 3
-  echo "=== resolved-style IP_UNICAST_IF=eth0 to off-subnet resolver bypasses TUN ==="
-  probe --server 203.0.113.53 --name resolved-sim.canary-r16i.invalid --qtype A --unicast-if eth0 --timeout 3
-  echo "=== resolved-style IPv6 IPV6_UNICAST_IF=eth0 bypasses TUN ==="
-  probe --server 2001:db8::53 --name resolved-v6.canary-r16i.invalid --qtype AAAA --unicast-if eth0 --timeout 3
-  echo "=== resolved-style TCP bind eth0 to off-subnet resolver bypasses TUN ==="
-  probe --server 203.0.113.53 --name resolved-tcp.canary-r16i.invalid --qtype A --tcp --bind-device eth0 --timeout 3
+  echo "=== resolved-style IPv4 UDP IP_UNICAST_IF+SO_BINDTOIFINDEX=eth0 (unbind after connect) ==="
+  probe --server 203.0.113.53 --name resolved-sim.canary-r16i.invalid --qtype A --unicast-if eth0 --bind-ifindex eth0 --timeout 3
+  echo "=== resolved-style IPv6 UDP IPV6_UNICAST_IF+SO_BINDTOIFINDEX=eth0 (unbind after connect) ==="
+  probe --server 2001:db8::53 --name resolved-v6.canary-r16i.invalid --qtype AAAA --unicast-if eth0 --bind-ifindex eth0 --timeout 3
   echo "=== connected-subnet LAN resolver bypasses TUN without any pin ==="
   probe --server 172.31.77.20 --name landns.canary-r16i.invalid --qtype A --timeout 3
+  echo "=== route diagnostics inside A ==="
+  docker exec "$A" ip route get 203.0.113.53
+  docker exec "$A" ip -6 route get 2001:db8::53
   echo "=== system resolver file is unchanged in the container ==="
   docker exec "$A" cat /etc/resolv.conf
   docker exec "$A" sha256sum /etc/resolv.conf
   echo "expected_baseline=$RESOLV_BASE"
+  echo "=== resolved-style TCP IP_UNICAST_IF+SO_BINDTOIFINDEX=eth0 (unbind after connect); run last because failure can block dnsmasq TCP handling ==="
+  probe --server 203.0.113.53 --name resolved-tcp.canary-r16i.invalid --qtype A --tcp --unicast-if eth0 --bind-ifindex eth0 --timeout 3
 } >"$EVID/11-coverage-boundaries.txt" 2>&1
 cap_sh_b "11-coverage-boundaries.txt" 'echo "doh queries:"; tail -20 /work/logs/doh.log; echo "direct resolver hits:"; grep -E "captured|resolved-sim|resolved-v6|resolved-tcp|landns" /work/logs/direct-dns.log 2>/dev/null || true'
 
@@ -499,7 +538,7 @@ cap_sh_b "11-coverage-boundaries.txt" 'echo "doh queries:"; tail -20 /work/logs/
 log "collecting D21 and evidence"
 cap_sh_a "12-d21-and-resolv.txt" 'echo "canary matches on A product-like surfaces:"; grep -R -n "canary-r16i" /work/a-logs /etc/resolv.conf /run 2>/dev/null | head -20; echo "matches=$(grep -R -l "canary-r16i" /work/a-logs /etc/resolv.conf /run 2>/dev/null | wc -l)"; echo "fwd log:"; cat /work/a-logs/fwd.log 2>/dev/null | tail -10; echo "xray log:"; cat /work/a-logs/xray.log 2>/dev/null || true; echo "resolv hash:"; sha256sum /etc/resolv.conf; cat /etc/resolv.conf; echo "expected_baseline='"$RESOLV_BASE"'"'
 cap_sh_a "00-versions.txt" 'uname -a; /work/xray version; cat /etc/os-release | head -4; ip -V'
-cap_sh_b "00-versions.txt" 'uname -a; cat /etc/os-release | head -4; ss -lnt | grep -E ":(1080|8443|8444|853) " || true; ss -lun | grep -E ":(53) " || true'
+cap_sh_b "00-versions.txt" 'uname -a; cat /etc/os-release | head -4; ss -lnt | grep -E ":(1080|8443|8444|8445|853) " || true; ss -lun | grep -E ":(53) " || true'
 {
   echo "fixture sources: <repo>/spike/tun/r16i2/fixture/main.go, <repo>/spike/tun/r16i2/forwarder/main.go, <repo>/spike/tun/r16i2/probe.py"
   echo "socks fixture: <repo>/spike/tun/r16i/socks_peek.py"

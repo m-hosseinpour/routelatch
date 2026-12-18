@@ -1,0 +1,24 @@
+
+$ docker exec rl-r16i2-<run>-a sh -c echo\ \"canary\ matches\ on\ A\ product-like\ surfaces:\"\;\ grep\ -R\ -n\ \"canary-r16i\"\ /work/a-logs\ /etc/resolv.conf\ /run\ 2\>/dev/null\ \|\ head\ -20\;\ echo\ \"matches=\$\(grep\ -R\ -l\ \"canary-r16i\"\ /work/a-logs\ /etc/resolv.conf\ /run\ 2\>/dev/null\ \|\ wc\ -l\)\"\;\ echo\ \"fwd\ log:\"\;\ cat\ /work/a-logs/fwd.log\ 2\>/dev/null\ \|\ tail\ -10\;\ echo\ \"xray\ log:\"\;\ cat\ /work/a-logs/xray.log\ 2\>/dev/null\ \|\|\ true\;\ echo\ \"resolv\ hash:\"\;\ sha256sum\ /etc/resolv.conf\;\ cat\ /etc/resolv.conf\;\ echo\ \"expected_baseline=1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557\"
+canary matches on A product-like surfaces:
+matches=0
+fwd log:
+{"bytes":59,"event":"query_ok","ts":"2026-12-18T21:15:17.965940554Z","udp":true}
+{"event":"listening","mode":"doh","ts":"2026-12-18T21:15:20.815699687Z"}
+{"event":"query_fail","reason":"doh_transport","ts":"2026-12-18T21:15:21.917729202Z"}
+{"event":"query_fail","reason":"doh_transport","ts":"2026-12-18T21:15:22.02666566Z"}
+{"bytes":63,"event":"query_ok","ts":"2026-12-18T21:15:23.4600536Z","udp":true}
+{"event":"listening","mode":"doh","ts":"2026-12-18T21:15:27.1154036Z"}
+{"bytes":67,"event":"query_ok","ts":"2026-12-18T21:15:27.750928665Z","udp":true}
+{"event":"listening","mode":"doh","ts":"2026-12-18T21:15:30.525843249Z"}
+{"bytes":62,"event":"query_ok","ts":"2026-12-18T21:15:31.28112599Z","udp":true}
+{"bytes":77,"event":"query_ok","ts":"2026-12-18T21:15:31.467841523Z","udp":true}
+xray log:
+Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)
+A unified platform for anti-censorship.
+2026/12/18 21:15:31.073828 [Info] infra/conf/serial: Reading config: &{Name:/work/xray-pool-coverage.json Format:json}
+resolv hash:
+1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557  /etc/resolv.conf
+nameserver 127.0.0.1
+options timeout:1 attempts:1
+expected_baseline=1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557

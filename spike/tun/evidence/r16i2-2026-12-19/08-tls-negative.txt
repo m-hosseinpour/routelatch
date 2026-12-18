@@ -1,0 +1,16 @@
+=== wrong SAN query (expect SERVFAIL) ===
+{"ad": false, "answers": [], "bind_ifindex": "", "counts": {"an": 0, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 12, "name": "badtls.canary-r16i.invalid", "ok": true, "qid": 17165, "qid_matches": true, "qtype": "A", "rcode": "SERVFAIL", "rcode_num": 2, "response_bytes": 44, "rid": 17165, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"wrong-cert\ queries=\$\(grep\ -c\ \"doh_query\"\ /work/logs/doh-wrong.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ cat\ /work/logs/doh-wrong.log\ 2\>/dev/null\ \|\|\ true\;\ echo\ \"direct_hits=\$\(grep\ -c\ \"badtls\"\ /work/logs/direct-dns.log\ 2\>/dev/null\ \|\|\ true\)\"
+wrong-cert queries=0
+{"addr":":8444","event":"doh_listen","ts":"2026-12-18T21:15:00.655348362Z"}
+direct_hits=0
+
+$ docker exec rl-r16i2-<run>-a sh -c cat\ /work/a-logs/fwd-badtls.log\;\ cat\ /work/a-logs/fwd.log\ \|\ tail\ -5
+{"event":"listening","mode":"doh","ts":"2026-12-18T21:15:19.617570221Z"}
+{"event":"query_fail","reason":"tls_invalid","ts":"2026-12-18T21:15:20.312077438Z"}
+{"event":"query_fail","reason":"content_type","ts":"2026-12-18T21:15:15.484827597Z"}
+{"event":"query_fail","reason":"http_status","ts":"2026-12-18T21:15:15.605495414Z"}
+{"event":"query_fail","reason":"timeout","ts":"2026-12-18T21:15:17.732892569Z"}
+{"bytes":59,"event":"query_ok","ts":"2026-12-18T21:15:17.96570221Z","udp":true}
+{"bytes":59,"event":"query_ok","ts":"2026-12-18T21:15:17.965940554Z","udp":true}

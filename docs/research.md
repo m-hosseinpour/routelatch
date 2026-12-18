@@ -814,25 +814,28 @@ NAT و full-cone) با این شواهد قابل‌اثبات نیست و به 
 exit تا اجرای کنترل‌شده معتبر نیستند. نسخه‌ها لحظهٔ ۲۰۲۶-۱۲-۱۴ هستند و tagهای
 تقویمی/`latest` ممکن است جلوتر رفته باشند.
 
-## تحقیق جامع DNS-through-pool (۲۰۲۶-۱۲-۱۸، R16-I-1)
+## تحقیق جامع DNS-through-pool (۲۰۲۶-۱۲-۱۸؛ اصلاح‌شده ۲۰۲۶-۱۲-۱۹، R16-I-1)
 
-گزارش جدید `spike/tun/R16-I-2-DNS-RESEARCH.md` با شاهد اجرایی در
-`spike/tun/evidence/r16i2-2026-12-18/` نوشته شد و proposal
+گزارش `spike/tun/R16-I-2-DNS-RESEARCH.md` و شاهد اجرایی اصلاح‌شده در
+`spike/tun/evidence/r16i2-2026-12-19/` نوشته شد و proposal
 `docs/r16-i-1-dns-through-pool.md` بر اساس آن به‌روزرسانی شد. این snapshot
 جایگزین تحقیق ۲۰۲۶-۱۱-۲۷ نمی‌شود؛ آن را با شواهد تازه تکمیل و چند فرض قبلی را
-اصلاح می‌کند. **هیچ کد محصول، تست محصول، DNS سیستم، سرویس، TUN یا شبکهٔ host
-تغییر نکرد؛ همهٔ probeها در کانتینرهای موقت با fixtureهای محلی و بدون resolver/
-exit عمومی یا credential اجرا و پاک شدند.** verdict: `Ready for decision`؛
-تصمیم‌های باز و implementation هنوز تأیید نشده‌اند.
+اصلاح می‌کند. نسخهٔ اولیهٔ ۲۰۲۶-۱۲-۱۸ پس از بازبینی مستقل کنار گذاشته شد: شبکهٔ
+Docker آن `--internal` نبود، build پین‌شده از ماژول را اثبات نمی‌کرد و ادعای
+single-attempt بودن POST در HTTP/2 نادرست بود. اجرای نهایی روی bridge با
+`--internal`، `resolv.conf` فقط loopback و Xray ساخته‌شده از ماژول pin‌شده انجام
+شد؛ container/network/workdir پاک شدند. **هیچ کد محصول، تست محصول، DNS سیستم،
+سرویس، TUN یا شبکهٔ host تغییر نکرد.** verdict: `Ready for decision`؛ تصمیم‌های
+باز و implementation هنوز تأیید نشده‌اند.
 
 - **Data path و relay:** هستهٔ pin‌شده `freedom` `redirect` را روی TCP/UDP اعمال
   می‌کند و dialهای TUN به loopback را bind نمی‌کند؛ پس DNS/53 می‌تواند زنده بین
-  direct و یک relay لوپ‌بک عوض شود. اما `redirect` در تنظیمات outbound ثابت است و
-  routing API آن را تغییر نمی‌دهد. بنابراین پیشنهاد قبلی «هدف‌گرفتن مستقیم
-  forwarder با `tun.configure`» قابل اجرا نیست: سرویس TUN باید یک relay کوچک
-  loopback با outbound ثابت داشته باشد و target معتبر forwarder را بگیرد؛ mode و
-  target باید در lease ذخیره شوند تا restart/adopt سرویس TUN پنجرهٔ DNS مستقیم
-  نسازد. dead-route باید DNS mode را حفظ کند.
+  direct و یک relay لوپ‌بک عوض شود. `redirect` در helper فعلی در سند core ثابت
+  است و routing API آن را عوض نمی‌کند؛ Xray RPCهای Add/RemoveOutbound دارد ولی
+  helper فعلی استفاده نمی‌کند و این تحقیق مسیر ساده‌تر relay را انتخاب می‌کند.
+  سرویس TUN باید relay کوچک loopback با outbound ثابت داشته باشد و target معتبر
+  forwarder را بگیرد؛ mode و target باید در lease ذخیره شوند تا restart/adopt
+  سرویس TUN پنجرهٔ DNS مستقیم نسازد. dead-route باید DNS mode را حفظ کند.
 - **DoH/اعتماد/پروکسی:** DoH با POST، HTTP/2 روی TLS 1.3، A/AAAA، resolverهای
   IPv4/IPv6 و مقصدهای DNS IPv4/IPv6 از مسیر exit محلی کار کرد؛ exit فقط TLS
   ClientHello دید و direct resolver صفر query داشت. برای URL با IP literal،
@@ -841,6 +844,13 @@ exit عمومی یا credential اجرا و پاک شدند.** verdict: `Ready f
   امن با وجود `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` به decoyها دست نزد، ولی
   `ProxyFromEnvironment` باعث شد forwarder از طریق exit به decoy `CONNECT` بزند.
   redirect، media type اشتباه، HTTP 500 و timeout همگی SERVFAIL شدند.
+- **Single-attempt و HTTP/2:** فرض قبلی که `isReplayable` مانع retry POST می‌شود
+  فقط برای HTTP/1 است؛ transport داخلی HTTP/2 در Go 1.27 (و x/net/http2) روی
+  `GOAWAY`/`REFUSED_STREAM`/conn unusable تا ۷ بار با `GetBody` دوباره تلاش
+  می‌کند. prototype اکنون از `http.Transport.NewClientConn` +
+  `ClientConn.RoundTrip` روی یک اتصال با body یک‌بارمصرف استفاده می‌کند؛ fixture
+  `doh-goaway` نتیجهٔ SERVFAIL، یک connection و صفر direct داد
+  (`07b-doh-goaway.txt`). تصمیم ۱۶ این را الزامی می‌کند.
 - **Wire semantics و concurrency:** NXDOMAIN/NODATA/TC passthrough؛ پاسخ بزرگ
   UDP با EDNS 4096 به TC تبدیل و با TCP retry کامل (۶۰۸۵ بایت) دریافت شد؛ پاسخ
   ~۱۸۶۵ بایتی بالای MTU 1500 در کانتینر سالم رسید اما سقف محافظه‌کارانهٔ EDNS
@@ -852,23 +862,25 @@ exit عمومی یا credential اجرا و پاک شدند.** verdict: `Ready f
   pin شود. ECS اضافه نمی‌شود؛ ECS ارسالی client حفظ می‌شود مگر rewrite تست‌شده
   بعداً اضافه شود. توصیهٔ تازه: **بدون cache در اولین release** (ساده‌تر برای
   fail-closed؛ cache بعدی نیازمند تست TTL/Age/RFC 2308/EDNS/cleanup است).
-- **Bootstrap و DoT:** hostname resolver پیش از TUN در container resolve نمی‌شد؛
-  forwarder آن را به‌صورت SOCKS `ATYP=3` فرستاد، exit آن را resolve کرد و TLS با
-  SNI/سان‌ها موفق شد (صفر direct). این فقط مسیر SOCKS محلی را اثبات می‌کند؛
-  پذیرش هر protocol/exit اگر hostname mode تصویب شود جداگانه لازم است. نمونهٔ
-  DoT با TLS-DNS، ALPN `dot`، TLS 1.3، A/AAAA و صفر direct کار کرد؛ DoT فنی
-  ممکن است ولی به‌خاطر client/trust path دوم در اولین release توصیه نمی‌شود.
+- **Bootstrap و DoT:** با `resolv.conf` فقط loopback، hostname resolver پیش از
+  TUN در container resolve نمی‌شد؛ forwarder آن را به‌صورت SOCKS `ATYP=3` فرستاد،
+  exit آن را resolve کرد و TLS با SNI/سان‌ها موفق شد (صفر direct). این فقط مسیر
+  SOCKS محلی را اثبات می‌کند؛ فعال‌کردن hostname mode نیازمند بازنگری صریح D31
+  است. نمونهٔ DoT با TLS-DNS، ALPN `dot`، TLS 1.3، A/AAAA و صفر direct کار کرد؛
+  prototype سمت client ALPN را assert نکرد و فقط test CA مورد اعتماد را آزمود.
   DoQ در هستهٔ pin‌شده local-only است و DNS-over-TCP/plain UDP نام query را به
   exit نشان می‌دهد؛ FakeIP هم deferred است.
-- **پوشش:** query معمولی به resolver خارج subnet وارد TUN شد و از DoH عبور کرد؛
-  اما شبیه‌سازی systemd-resolved با `IP_UNICAST_IF` (v4/v6) و bind موقت TCP به
-  interface، و resolver روی subnet متصل (`172.31.77.20`) از TUN عبور نکردند.
-  سورس systemd-resolved همین pinning را برای per-link DNS تأیید می‌کند. پس روی
-  دسکتاپ معمول با `127.0.0.53` این قابلیت بدون تصمیم جدا برای D15/D29 ممکن است
-  پوشش واقعی کم یا صفر داشته باشد؛ این محدودیت باید صریح و پیش از تصویب scope
-  روشن شود. `/etc/resolv.conf` در همهٔ سناریوها هش یکسان داشت و canary scan
-  سطوح محصولی container A صفر match داد؛ logهای fixture B فقط نام‌های تست محلی
-  دارند. `autoSystemDnsToGateway` همچنان false است.
+- **پوشش:** query معمولی به resolver خارج subnet وارد TUN شد و از DoH عبور کرد.
+  شبیه‌سازی source-faithful systemd-resolved (نسخهٔ `v261`، commit
+  `de9dbc37…`؛ `IP_UNICAST_IF`/`IPV6_UNICAST_IF` + `SO_BINDTOIFINDEX` قبل از
+  connect و unbind با `SO_BINDTODEVICE NULL/0` بعد از آن) نشان داد: IPv4 UDP
+  مستقیماً از TUN bypass شد؛ IPv6 UDP دوباره توسط TUN/DoH گرفته شد؛ TCP با
+  connection reset شکست خورد (دقیقاً daemon واقعی resolved اجرا نشد). resolver
+  روی subnet متصل (`172.31.77.20`) هم بدون pin از TUN bypass شد. پس پوشش resolved
+  یکدست نیست و ممکن است leak مستقیم یا مسیر شکسته بدهد؛ تصمیم جدا برای D15/D29
+  لازم است. `/etc/resolv.conf` (baseline فقط loopback) در همهٔ سناریوها هش یکسان
+  داشت و canary scan سطوح محصولی container A صفر match داد؛ logهای fixture B فقط
+  نام‌های تست محلی دارند. `autoSystemDnsToGateway` همچنان false است.
 - **شکست‌ها:** exit مرده، forwarder مرده، certificate اشتباه و پاسخ‌های نامعتبر
   همه fail-closed با صفر query مستقیم بودند؛ recovery روی همان port loopback کار
   کرد. تفاوت مهم: وقتی forwarder مرده است، UDP timeout/TCP failure رخ می‌دهد نه
@@ -876,11 +888,13 @@ exit عمومی یا credential اجرا و پاک شدند.** verdict: `Ready f
   یا SERVFAIL relay). پنجرهٔ مستند R-25 هنگام down بودن سرویس TUN همچنان
   fail-open شناخته‌شده است، ولی restart/adopt نباید پس از آن پنجرهٔ مستقیم دیگری
   بسازد.
-- **تصمیم‌های تازه:** علاوه بر بازبینی ۱۲ تصمیم قبلی، سه موضوع اضافه شد:
+- **تصمیم‌های تازه:** علاوه بر بازبینی ۱۲ تصمیم قبلی، چهار موضوع اضافه شد:
   پوشش systemd-resolved (نیازمند بازنگری D15/D29 در صورت انتخاب)، hostname
-  resolver/DoT/DoQ، و سقف پاسخ UDP + سیاست ECS. cache از «توصیهٔ cache محدود» به
-  «بدون cache در اولین release» تغییر کرد.
+  resolver/DoT/DoQ (hostname نیازمند D31 revision)، سقف پاسخ UDP + سیاست ECS، و
+  transport تک‌تلاش DoH. cache از «توصیهٔ cache محدود» به «بدون cache در اولین
+  release» تغییر کرد. D21 برای resolver URL به‌عنوان config صریح کاربر استثنای
+  مستند دارد.
 - **محدودیت‌ها:** هیچ resolver/exit عمومی، exit واقعی VLESS/Trojan/VMess/SS/
-  hysteria2، systemd-resolved واقعی، مسیر relay/sidecar محصول یا cache اجرا
-  نشد؛ اینها گپ‌های صریح و گام‌های گیت‌شدهٔ بعدی‌اند. سورس‌های pin‌شده و
+  hysteria2، systemd-resolved daemon واقعی، مسیر relay/sidecar محصول یا cache
+  اجرا نشد؛ اینها گپ‌های صریح و گام‌های گیت‌شدهٔ بعدی‌اند. سورس‌های pin‌شده و
   reproduction در گزارش و پوشهٔ شاهد ثبت شده‌اند.

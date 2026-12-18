@@ -1,0 +1,99 @@
+systemd-resolved per-link DNS socket source pin (audit-verifiable excerpt)
+=========================================================================
+
+Upstream repository: https://github.com/systemd/systemd
+Tag: v261
+Tag object: 102d5065bc82a875cfa0f6fcae6a5bda651cbf0a
+Commit: de9dbc37ad4aa637e200ac02a0545095997055df
+Tag date: 2026-06-19
+Host installed package observed during research: systemd 261.3-0ubuntu3
+
+Raw files fetched at the pinned commit:
+https://raw.githubusercontent.com/systemd/systemd/de9dbc37ad4aa637e200ac02a0545095997055df/src/resolve/resolved-dns-scope.c
+https://raw.githubusercontent.com/systemd/systemd/de9dbc37ad4aa637e200ac02a0545095997055df/src/basic/socket-util.c
+
+--- src/resolve/resolved-dns-scope.c:486-498 ---
+        bool addr_is_nonlocal = s->link &&
+            !manager_find_link_address(s->manager, sa.sa.sa_family, sockaddr_in_addr(&sa.sa)) &&
+            in_addr_is_localhost(sa.sa.sa_family, sockaddr_in_addr(&sa.sa)) == 0;
+
+        if (addr_is_nonlocal && ifindex != 0) {
+                /* As a special exception we don't use UNICAST_IF if we notice that the specified IP address
+                 * is on the local host. Otherwise, destination addresses on the local host result in
+                 * EHOSTUNREACH, since Linux won't send the packets out of the specified interface, but
+                 * delivers them directly to the local socket. */
+                r = socket_set_unicast_if(fd, sa.sa.sa_family, ifindex);
+                if (r < 0)
+                        return r;
+        }
+
+--- src/resolve/resolved-dns-scope.c:528-556 ---
+        if (ret_socket_address)
+                *ret_socket_address = sa;
+        else {
+                bool bound = false;
+
+                /* Let's temporarily bind the socket to the specified ifindex. Older kernels only take
+                 * the SO_BINDTODEVICE/SO_BINDTOINDEX ifindex into account when making routing decisions
+                 * in connect() — and not IP_UNICAST_IF. We don't really want any of the other semantics of
+                 * SO_BINDTODEVICE/SO_BINDTOINDEX, hence we immediately unbind the socket after the fact
+                 * again.
+                 */
+                if (addr_is_nonlocal) {
+                        r = socket_bind_to_ifindex(fd, ifindex);
+                        if (r < 0)
+                                return r;
+
+                        bound = true;
+                }
+
+                r = connect(fd, &sa.sa, salen);
+                if (r < 0 && errno != EINPROGRESS)
+                        return -errno;
+
+                if (bound) {
+                        r = socket_bind_to_ifindex(fd, 0);
+                        if (r < 0)
+                                return r;
+                }
+        }
+
+--- src/basic/socket-util.c:1416-1424 ---
+int socket_bind_to_ifindex(int fd, int ifindex) {
+        assert(fd >= 0);
+
+        if (ifindex <= 0)
+                /* Drop binding */
+                return RET_NERRNO(setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, NULL, 0));
+
+        return setsockopt_int(fd, SOL_SOCKET, SO_BINDTOIFINDEX, ifindex);
+}
+
+--- src/basic/socket-util.c:1520-1540 ---
+int socket_set_unicast_if(int fd, int af, int ifi) {
+        be32_t ifindex_be = htobe32(ifi);
+
+        if (af == AF_UNSPEC) {
+                af = socket_get_family(fd);
+                if (af < 0)
+                        return af;
+        }
+
+        switch (af) {
+
+        case AF_INET:
+                return RET_NERRNO(setsockopt(fd, IPPROTO_IP, IP_UNICAST_IF, &ifindex_be, sizeof(ifindex_be)));
+
+        case AF_INET6:
+                return RET_NERRNO(setsockopt(fd, IPPROTO_IPV6, IPV6_UNICAST_IF, &ifindex_be, sizeof(ifindex_be)));
+
+        default:
+                return -EAFNOSUPPORT;
+        }
+}
+
+Simulation implemented by spike/tun/r16i2/probe.py:
+- apply_unicast_if: IP_UNICAST_IF (IPv4 option 50) / IPV6_UNICAST_IF (IPv6 option 76)
+  with ifindex in network byte order.
+- bind_to_ifindex: SO_BINDTOIFINDEX (62) with native int ifindex before connect.
+- unbind_from_ifindex: SO_BINDTODEVICE (25) with empty/NULL value after connect.

@@ -3,6 +3,8 @@
 // Subcommands:
 //   - doh: RFC 8484 DoH server over TLS (HTTP/2 or HTTP/1.1), answering with
 //     synthetic data and logging test-only query metadata.
+//   - doh-goaway: TLS/HTTP/2 listener that sends GOAWAY before answering, to
+//     test that the forwarder does not automatically retry one query.
 //   - dot: DNS-over-TLS server (RFC 7858 framing, ALPN "dot").
 //
 // Query-name labels select test behavior (nx, nodata, large, truncate,
@@ -287,6 +289,47 @@ func runDoH(l *logger, st *serverState, addr, certFile, keyFile string) error {
 	return srv.ListenAndServeTLS(certFile, keyFile)
 }
 
+func runDoHGoAway(l *logger, addr, certFile, keyFile string) error {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return err
+	}
+	ln, err := tls.Listen("tcp", addr, &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{"h2"},
+	})
+	if err != nil {
+		return err
+	}
+	l.event(map[string]any{"event": "doh_goaway_listen", "addr": addr})
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return err
+		}
+		go func(c net.Conn) {
+			defer c.Close()
+			tc, ok := c.(*tls.Conn)
+			if !ok {
+				return
+			}
+			_ = tc.SetDeadline(time.Now().Add(3 * time.Second))
+			if err := tc.Handshake(); err != nil {
+				l.event(map[string]any{"event": "doh_goaway_handshake_error", "remote": tc.RemoteAddr().String()})
+				return
+			}
+			state := tc.ConnectionState()
+			l.event(map[string]any{"event": "doh_goaway_conn", "remote": tc.RemoteAddr().String(), "alpn": state.NegotiatedProtocol})
+			// Empty server SETTINGS frame, then GOAWAY(last-stream-id=0, NO_ERROR).
+			settings := []byte{0, 0, 0, 4, 0, 0, 0, 0, 0}
+			goaway := []byte{0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+			_, _ = tc.Write(append(settings, goaway...))
+			time.Sleep(150 * time.Millisecond)
+		}(c)
+	}
+}
+
 func runDoT(l *logger, st *serverState, addr, certFile, keyFile string) error {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -355,7 +398,7 @@ func runDoT(l *logger, st *serverState, addr, certFile, keyFile string) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: fixture doh|dot [flags]")
+		log.Fatal("usage: fixture doh|doh-goaway|dot [flags]")
 	}
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -371,6 +414,8 @@ func main() {
 	switch cmd {
 	case "doh":
 		err = runDoH(l, st, *addr, *cert, *key)
+	case "doh-goaway":
+		err = runDoHGoAway(l, *addr, *cert, *key)
 	case "dot":
 		err = runDoT(l, st, *addr, *cert, *key)
 	default:

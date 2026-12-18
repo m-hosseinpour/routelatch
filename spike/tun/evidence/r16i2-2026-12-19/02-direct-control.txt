@@ -1,0 +1,27 @@
+=== direct UDP A v4 resolver ===
+{"ad": false, "answers": [{"name": "direct.canary-r16i.invalid", "ttl": 0, "type": "A", "value": "203.0.113.201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 0, "name": "direct.canary-r16i.invalid", "ok": true, "qid": 7750, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 60, "rid": 7750, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+=== direct TCP A v4 resolver ===
+{"ad": false, "answers": [{"name": "direct-tcp.canary-r16i.invalid", "ttl": 0, "type": "A", "value": "203.0.113.201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 0, "name": "direct-tcp.canary-r16i.invalid", "ok": true, "qid": 37949, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 64, "rid": 37949, "stage": "done", "tc": false, "transport": "tcp", "unicast_if": ""}
+=== direct UDP AAAA v6 resolver ===
+{"ad": false, "answers": [{"name": "direct-v6.canary-r16i.invalid", "ttl": 0, "type": "AAAA", "value": "2001:db8::201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 922, "name": "direct-v6.canary-r16i.invalid", "ok": true, "qid": 49636, "qid_matches": true, "qtype": "AAAA", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 75, "rid": 49636, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c tail\ -40\ /work/logs/direct-dns.log\;\ echo\ ---doh---\;\ cat\ /work/logs/doh.log\ 2\>/dev/null\ \|\|\ true
+Dec 18 21:15:00 dnsmasq[27]: started, version 2.92 cachesize 150
+Dec 18 21:15:00 dnsmasq[27]: compile time options: IPv6 GNU-getopt DBus no-UBus i18n IDN2 DHCP DHCPv6 no-Lua TFTP conntrack ipset nftset auth DNSSEC loop-detect inotify dumpfile
+Dec 18 21:15:00 dnsmasq[27]: warning: no upstream servers configured
+Dec 18 21:15:00 dnsmasq[27]: cleared cache
+Dec 18 21:15:05 dnsmasq[27]: query[A] direct.canary-r16i.invalid from 172.31.77.10
+Dec 18 21:15:05 dnsmasq[27]: config direct.canary-r16i.invalid is 203.0.113.201
+Dec 18 21:15:05 dnsmasq[27]: query[A] direct-tcp.canary-r16i.invalid from 172.31.77.10
+Dec 18 21:15:05 dnsmasq[27]: config direct-tcp.canary-r16i.invalid is 203.0.113.201
+Dec 18 21:15:06 dnsmasq[27]: query[AAAA] direct-v6.canary-r16i.invalid from fd00:77::10
+Dec 18 21:15:06 dnsmasq[27]: config direct-v6.canary-r16i.invalid is 2001:db8::201
+---doh---
+{"addr":":8443","event":"doh_listen","ts":"2026-12-18T21:15:00.654258969Z"}
+
+$ docker exec rl-r16i2-<run>-a sh -c ss\ -lunp\ \|\ grep\ forwarder\ \|\|\ echo\ no-forwarder-listener\;\ sha256sum\ /etc/resolv.conf
+no-forwarder-listener
+1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557  /etc/resolv.conf
+
+$ docker exec rl-r16i2-<run>-a sh -c timeout\ 3\ getent\ hosts\ direct.canary-r16i.invalid\ \|\|\ echo\ system-dns-unavailable
+system-dns-unavailable

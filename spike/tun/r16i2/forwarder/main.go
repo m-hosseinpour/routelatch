@@ -58,6 +58,10 @@ type forwarder struct {
 	log          *eventLog
 	mode         string
 	dohURL       string
+	dohAddr      string
+	dohTransport *http.Transport
+	dohMu        sync.Mutex
+	dohConn      *http.ClientConn
 	dotAddr      string
 	socksAddr    string
 	timeout      time.Duration
@@ -306,27 +310,84 @@ func (f *forwarder) exchange(ctx context.Context, query []byte) ([]byte, string)
 	}
 }
 
+func classifyDoHError(err error) string {
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return "tls_invalid"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "timeout"
+	}
+	var nerr net.Error
+	if errors.As(err, &nerr) && nerr.Timeout() {
+		return "timeout"
+	}
+	return "doh_transport"
+}
+
+// dohRoundTripOne sends one request on one explicitly managed connection.
+// It deliberately avoids http.Transport.RoundTrip, whose HTTP/2 path retries
+// certain pre-response errors (GOAWAY, REFUSED_STREAM, unusable client conn)
+// up to seven times even for a non-idempotent POST with a body.
+func (f *forwarder) dohRoundTripOne(ctx context.Context, req *http.Request) (*http.Response, error) {
+	f.dohMu.Lock()
+	conn := f.dohConn
+	if conn == nil {
+		var err error
+		conn, err = f.dohTransport.NewClientConn(ctx, "https", f.dohAddr)
+		if err != nil {
+			f.dohMu.Unlock()
+			return nil, err
+		}
+		f.dohConn = conn
+	}
+	f.dohMu.Unlock()
+
+	resp, err := conn.RoundTrip(req)
+	if err != nil {
+		f.resetDOHConn(conn)
+		return nil, err
+	}
+	return resp, nil
+}
+
+func (f *forwarder) resetDOHConn(conn *http.ClientConn) {
+	f.dohMu.Lock()
+	if f.dohConn == conn {
+		f.dohConn = nil
+	}
+	f.dohMu.Unlock()
+	_ = conn.Close()
+}
+
+func (f *forwarder) resetCurrentDOHConn() {
+	f.dohMu.Lock()
+	conn := f.dohConn
+	f.dohConn = nil
+	f.dohMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
 func (f *forwarder) exchangeDoH(ctx context.Context, query []byte) ([]byte, string) {
-	req, err := http.NewRequestWithContext(ctx, "POST", f.dohURL, bytes.NewReader(query))
+	// Use a non-recognized ReadCloser so net/http does not populate GetBody;
+	// the safe path still avoids Transport.RoundTrip's HTTP/2 retry loop.
+	req, err := http.NewRequestWithContext(ctx, "POST", f.dohURL, io.NopCloser(bytes.NewReader(query)))
 	if err != nil {
 		return nil, "request_build"
 	}
+	req.ContentLength = int64(len(query))
 	req.Header.Set("Accept", "application/dns-message")
 	req.Header.Set("Content-Type", "application/dns-message")
-	resp, err := f.client.Do(req)
+	var resp *http.Response
+	if f.useEnvProxy {
+		resp, err = f.client.Do(req)
+	} else {
+		resp, err = f.dohRoundTripOne(ctx, req)
+	}
 	if err != nil {
-		var certErr *tls.CertificateVerificationError
-		if errors.As(err, &certErr) {
-			return nil, "tls_invalid"
-		}
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil, "timeout"
-		}
-		var nerr net.Error
-		if errors.As(err, &nerr) && nerr.Timeout() {
-			return nil, "timeout"
-		}
-		return nil, "doh_transport"
+		return nil, classifyDoHError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -339,6 +400,9 @@ func (f *forwarder) exchangeDoH(ctx context.Context, query []byte) ([]byte, stri
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
 	if err != nil {
+		if !f.useEnvProxy {
+			f.resetCurrentDOHConn()
+		}
 		return nil, "body_read"
 	}
 	if len(body) > 65535 {
@@ -475,6 +539,11 @@ func main() {
 			log.Fatal("doh needs an https:// URL with a host")
 		}
 		f.dohURL = u.String()
+		port := u.Port()
+		if port == "" {
+			port = "443"
+		}
+		f.dohAddr = net.JoinHostPort(u.Hostname(), port)
 		tr := &http.Transport{
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(addr)
@@ -483,20 +552,22 @@ func main() {
 				}
 				return dialTarget(ctx, f.socksAddr, host, port)
 			},
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, ServerName: u.Hostname()},
-			ForceAttemptHTTP2:   true,
-			MaxIdleConns:        8,
-			MaxIdleConnsPerHost: 8,
-			IdleConnTimeout:     90 * time.Second,
+			TLSClientConfig:    &tls.Config{MinVersion: tls.VersionTLS12, ServerName: u.Hostname()},
+			ForceAttemptHTTP2:  true,
+			DisableCompression: true,
 		}
 		if *useEnvProxy {
+			// Risk demonstration only: HTTP/2 Transport.RoundTrip may retry and
+			// ProxyFromEnvironment can divert the query through an env proxy.
 			tr.Proxy = http.ProxyFromEnvironment
-		}
-		f.client = &http.Client{
-			Transport: tr,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+			f.client = &http.Client{
+				Transport: tr,
+				CheckRedirect: func(req *http.Request, via []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			}
+		} else {
+			f.dohTransport = tr
 		}
 	case "dot":
 		u, err := url.Parse(*urlStr)

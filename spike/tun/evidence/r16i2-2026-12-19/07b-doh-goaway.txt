@@ -1,0 +1,12 @@
+=== DoH server sends GOAWAY before response (expect SERVFAIL, one connection) ===
+{"ad": false, "answers": [], "bind_ifindex": "", "counts": {"an": 0, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 10, "name": "goaway.canary-r16i.invalid", "ok": true, "qid": 35560, "qid_matches": true, "qtype": "A", "rcode": "SERVFAIL", "rcode_num": 2, "response_bytes": 44, "rid": 35560, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"goaway_connections=\$\(grep\ -c\ \"\\\"event\\\":\\\"doh_goaway_conn\\\"\"\ /work/logs/doh-goaway.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ cat\ /work/logs/doh-goaway.log\ 2\>/dev/null\ \|\|\ true\;\ echo\ \"direct_hits=\$\(grep\ -c\ \"goaway\"\ /work/logs/direct-dns.log\ 2\>/dev/null\ \|\|\ true\)\"
+goaway_connections=1
+{"addr":":8445","event":"doh_goaway_listen","ts":"2026-12-18T21:15:00.654891454Z"}
+{"alpn":"h2","event":"doh_goaway_conn","remote":"172.31.77.20:45440","ts":"2026-12-18T21:15:19.159308318Z"}
+direct_hits=0
+
+$ docker exec rl-r16i2-<run>-a sh -c cat\ /work/a-logs/fwd-goaway.log\ 2\>/dev/null\ \|\|\ true
+{"event":"listening","mode":"doh","ts":"2026-12-18T21:15:18.478148526Z"}
+{"event":"query_fail","reason":"doh_transport","ts":"2026-12-18T21:15:19.159465176Z"}

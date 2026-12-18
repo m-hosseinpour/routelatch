@@ -1,0 +1,17 @@
+
+$ docker exec rl-r16i2-<run>-a sh -c $'\nset -e\nmkdir -p /work/a-logs /work/probe-out\nip route replace default via 172.31.77.20 dev eth0\nip -6 route replace default via fd00:77::20 dev eth0\ncp /work/ca.pem /usr/local/share/ca-certificates/r16i2.crt\nupdate-ca-certificates >/dev/null 2>&1 || true\necho "resolv.conf:"; cat /etc/resolv.conf\nsha256sum /etc/resolv.conf\necho "ip route:"; ip route\necho "ip -6 route:"; ip -6 route\n'
+resolv.conf:
+nameserver 127.0.0.1
+options timeout:1 attempts:1
+1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557  /etc/resolv.conf
+ip route:
+default via 172.31.77.20 dev eth0 
+172.31.77.0/24 dev eth0 proto kernel scope link src 172.31.77.10 
+ip -6 route:
+fd00:77::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+default via fd00:77::20 dev eth0 metric 1024 pref medium
+
+$ docker exec rl-r16i2-<run>-a sh -c ss\ -lnt\ \|\ grep\ \":19090\ \"\ \|\|\ echo\ decoy-listener-missing\;\ cat\ /work/a-logs/decoy.log\ 2\>/dev/null\ \|\|\ true
+LISTEN 0      16         127.0.0.1:19090      0.0.0.0:*   
+decoy_listening

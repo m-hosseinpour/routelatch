@@ -1,0 +1,44 @@
+=== doh UDP A ===
+{"ad": false, "answers": [{"name": "doh4.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 57, "name": "doh4.canary-r16i.invalid", "ok": true, "qid": 22402, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 58, "rid": 22402, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+=== doh UDP AAAA ===
+{"ad": false, "answers": [{"name": "doh4-v6ans.canary-r16i.invalid", "ttl": 60, "type": "AAAA", "value": "2001:db8::201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 42, "name": "doh4-v6ans.canary-r16i.invalid", "ok": true, "qid": 41724, "qid_matches": true, "qtype": "AAAA", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 76, "rid": 41724, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+=== doh TCP A ===
+{"ad": false, "answers": [{"name": "doh4-tcp.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 42, "name": "doh4-tcp.canary-r16i.invalid", "ok": true, "qid": 5521, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 62, "rid": 5521, "stage": "done", "tc": false, "transport": "tcp", "unicast_if": ""}
+=== doh UDP via IPv6 DNS destination ===
+{"ad": false, "answers": [{"name": "doh4-v6dest.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 44, "name": "doh4-v6dest.canary-r16i.invalid", "ok": true, "qid": 20539, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 65, "rid": 20539, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+=== doh TCP via IPv6 DNS destination ===
+{"ad": false, "answers": [{"name": "doh4-v6dest-tcp.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_ifindex": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 44, "name": "doh4-v6dest-tcp.canary-r16i.invalid", "ok": true, "qid": 17768, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 69, "rid": 17768, "stage": "done", "tc": false, "transport": "tcp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c tail\ -20\ /work/logs/doh.log\;\ echo\ ---socks---\;\ tail\ -20\ /work/logs/socks.log\;\ echo\ ---direct---\;\ grep\ -c\ \"doh4\"\ /work/logs/direct-dns.log\ 2\>/dev/null\ \|\|\ true\;\ tail\ -10\ /work/logs/direct-dns.log
+{"addr":":8443","event":"doh_listen","ts":"2026-12-18T21:15:00.654258969Z"}
+{"accept":"application/dns-message","behavior":"doh4","body_len":42,"content_type":"application/dns-message","event":"doh_query","method":"POST","name":"doh4.canary-r16i.invalid.","path":"/dns-query","proto":"HTTP/2.0","qclass":"ClassINET","qid":0,"qtype":"TypeA","remote":"172.31.77.20:35910","sni":"","tls_version":"TLS 1.3","ts":"2026-12-18T21:15:07.678559727Z","user_agent":"Go-http-client/2.0"}
+{"accept":"application/dns-message","behavior":"doh4-v6ans","body_len":48,"content_type":"application/dns-message","event":"doh_query","method":"POST","name":"doh4-v6ans.canary-r16i.invalid.","path":"/dns-query","proto":"HTTP/2.0","qclass":"ClassINET","qid":0,"qtype":"TypeAAAA","remote":"172.31.77.20:35910","sni":"","tls_version":"TLS 1.3","ts":"2026-12-18T21:15:07.877572231Z","user_agent":"Go-http-client/2.0"}
+{"accept":"application/dns-message","behavior":"doh4-tcp","body_len":46,"content_type":"application/dns-message","event":"doh_query","method":"POST","name":"doh4-tcp.canary-r16i.invalid.","path":"/dns-query","proto":"HTTP/2.0","qclass":"ClassINET","qid":0,"qtype":"TypeA","remote":"172.31.77.20:35910","sni":"","tls_version":"TLS 1.3","ts":"2026-12-18T21:15:08.026606354Z","user_agent":"Go-http-client/2.0"}
+{"accept":"application/dns-message","behavior":"doh4-v6dest","body_len":49,"content_type":"application/dns-message","event":"doh_query","method":"POST","name":"doh4-v6dest.canary-r16i.invalid.","path":"/dns-query","proto":"HTTP/2.0","qclass":"ClassINET","qid":0,"qtype":"TypeA","remote":"172.31.77.20:35910","sni":"","tls_version":"TLS 1.3","ts":"2026-12-18T21:15:08.181655629Z","user_agent":"Go-http-client/2.0"}
+{"accept":"application/dns-message","behavior":"doh4-v6dest-tcp","body_len":53,"content_type":"application/dns-message","event":"doh_query","method":"POST","name":"doh4-v6dest-tcp.canary-r16i.invalid.","path":"/dns-query","proto":"HTTP/2.0","qclass":"ClassINET","qid":0,"qtype":"TypeA","remote":"172.31.77.20:35910","sni":"","tls_version":"TLS 1.3","ts":"2026-12-18T21:15:08.339682561Z","user_agent":"Go-http-client/2.0"}
+---socks---
+{"addr": "0.0.0.0:1080", "event": "listening"}
+{"atyp": 1, "event": "connect", "first_ascii": "...........!..E.4....:...3....W.E.{)..T...5 ...._l..qVq....s8c'.", "first_hex": "16030105de010005da0303210b1f45ce348701b10e3a1397b7331c91d793570945967b29938b5492fda0352005af9d885f6cb9b171567107a8d5bc733863272e", "first_len": 64, "peer": "172.31.77.10:52624", "port": 8443, "target": "172.31.77.20", "ts": 1797628507.6658077}
+---direct---
+0
+Dec 18 21:15:00 dnsmasq[27]: started, version 2.92 cachesize 150
+Dec 18 21:15:00 dnsmasq[27]: compile time options: IPv6 GNU-getopt DBus no-UBus i18n IDN2 DHCP DHCPv6 no-Lua TFTP conntrack ipset nftset auth DNSSEC loop-detect inotify dumpfile
+Dec 18 21:15:00 dnsmasq[27]: warning: no upstream servers configured
+Dec 18 21:15:00 dnsmasq[27]: cleared cache
+Dec 18 21:15:05 dnsmasq[27]: query[A] direct.canary-r16i.invalid from 172.31.77.10
+Dec 18 21:15:05 dnsmasq[27]: config direct.canary-r16i.invalid is 203.0.113.201
+Dec 18 21:15:05 dnsmasq[27]: query[A] direct-tcp.canary-r16i.invalid from 172.31.77.10
+Dec 18 21:15:05 dnsmasq[27]: config direct-tcp.canary-r16i.invalid is 203.0.113.201
+Dec 18 21:15:06 dnsmasq[27]: query[AAAA] direct-v6.canary-r16i.invalid from fd00:77::10
+Dec 18 21:15:06 dnsmasq[27]: config direct-v6.canary-r16i.invalid is 2001:db8::201
+
+$ docker exec rl-r16i2-<run>-a sh -c cat\ /work/a-logs/fwd.log\;\ echo\ ---xray-log-bytes---\;\ wc\ -c\ /work/a-logs/xray.log\;\ sha256sum\ /etc/resolv.conf
+{"event":"listening","mode":"doh","ts":"2026-12-18T21:15:06.98633738Z"}
+{"bytes":58,"event":"query_ok","ts":"2026-12-18T21:15:07.720097968Z","udp":true}
+{"bytes":76,"event":"query_ok","ts":"2026-12-18T21:15:07.878300952Z","udp":true}
+{"bytes":62,"event":"query_ok","ts":"2026-12-18T21:15:08.02726826Z","udp":false}
+{"bytes":65,"event":"query_ok","ts":"2026-12-18T21:15:08.18283148Z","udp":true}
+{"bytes":69,"event":"query_ok","ts":"2026-12-18T21:15:08.340638906Z","udp":false}
+---xray-log-bytes---
+227 /work/a-logs/xray.log
+1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557  /etc/resolv.conf

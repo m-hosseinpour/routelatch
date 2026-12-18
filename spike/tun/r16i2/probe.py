@@ -107,18 +107,29 @@ def parse_answer(msg, qid):
     }
 
 
-def apply_socket_pins(sock, args, family):
+def apply_unicast_if(sock, args, family):
     if args.unicast_if:
         ifindex = socket.if_nametoindex(args.unicast_if)
-        # Both options take the ifindex in network byte order on Linux; this
-        # mirrors systemd-resolved's socket_set_unicast_if().
+        # socket_set_unicast_if(): both options take the ifindex in network byte order.
         be = struct.pack("!I", ifindex)
         if family == socket.AF_INET:
             sock.setsockopt(socket.IPPROTO_IP, 50, be)  # IP_UNICAST_IF
         else:
             sock.setsockopt(socket.IPPROTO_IPV6, 76, be)  # IPV6_UNICAST_IF
-    if args.bind_device:
-        sock.setsockopt(socket.SOL_SOCKET, 25, args.bind_device.encode() + b"\x00")
+
+
+def bind_to_ifindex(sock, name):
+    ifindex = socket.if_nametoindex(name)
+    # socket_bind_to_ifindex(): SO_BINDTOIFINDEX with a native int ifindex.
+    sock.setsockopt(socket.SOL_SOCKET, 62, struct.pack("=i", ifindex))
+
+
+def unbind_from_ifindex(sock):
+    # socket_bind_to_ifindex(fd, 0): SO_BINDTODEVICE with NULL/empty name.
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, 25, b"")
+    except OSError:
+        pass
 
 
 def tcp_query(args, packet, timeout):
@@ -126,14 +137,17 @@ def tcp_query(args, packet, timeout):
     s = socket.socket(fam, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
-        if args.unicast_if or args.bind_device:
-            # Mirror resolved's TCP behavior: bind to the interface around connect.
-            if args.bind_device:
-                s.setsockopt(socket.SOL_SOCKET, 25, args.bind_device.encode() + b"\x00")
-            elif args.unicast_if:
-                s.setsockopt(socket.SOL_SOCKET, 25, args.unicast_if.encode() + b"\x00")
-        s.connect((args.server, args.port))
+        apply_unicast_if(s, args, fam)
+        if args.bind_ifindex:
+            # Mirror resolved's TCP connect: temporarily bind ifindex around connect().
+            bind_to_ifindex(s, args.bind_ifindex)
+        try:
+            s.connect((args.server, args.port))
+        finally:
+            if args.bind_ifindex:
+                unbind_from_ifindex(s)
     except OSError as exc:
+        s.close()
         return None, f"connect: {exc}"
     try:
         s.sendall(struct.pack("!H", len(packet)) + packet)
@@ -162,11 +176,17 @@ def udp_query(args, packet, timeout):
     s = socket.socket(fam, socket.SOCK_DGRAM)
     s.settimeout(timeout)
     try:
-        apply_socket_pins(s, args, fam)
-        if args.unicast_if or args.bind_device:
-            # A connected socket lets IP_UNICAST_IF take part in the route
-            # decision, as resolved's UDP path does.
-            s.connect((args.server, args.port))
+        apply_unicast_if(s, args, fam)
+        if args.unicast_if or args.bind_ifindex:
+            # A connected socket lets IP_UNICAST_IF/SO_BINDTOIFINDEX take part in
+            # the route decision, as resolved's connected UDP path does.
+            if args.bind_ifindex:
+                bind_to_ifindex(s, args.bind_ifindex)
+            try:
+                s.connect((args.server, args.port))
+            finally:
+                if args.bind_ifindex:
+                    unbind_from_ifindex(s)
             s.send(packet)
             data = s.recv(65535)
         else:
@@ -188,7 +208,7 @@ def run_query(args):
                  else udp_query(args, packet, args.timeout))
     out = {
         "name": args.name, "qtype": args.qtype, "transport": transport,
-        "unicast_if": args.unicast_if, "bind_device": args.bind_device,
+        "unicast_if": args.unicast_if, "bind_ifindex": args.bind_ifindex,
         "qid": qid, "edns_size": args.edns_size,
     }
     if err:
@@ -227,7 +247,7 @@ def main():
     p.add_argument("--do", action="store_true")
     p.add_argument("--qid", type=int, default=None)
     p.add_argument("--unicast-if", default="")
-    p.add_argument("--bind-device", default="")
+    p.add_argument("--bind-ifindex", default="")
     args = p.parse_args()
     print(json.dumps(run_query(args), sort_keys=True))
 
