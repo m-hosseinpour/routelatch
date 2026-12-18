@@ -1,0 +1,1049 @@
+fixture sources: <repo>/spike/tun/r16i2/fixture/main.go, <repo>/spike/tun/r16i2/forwarder/main.go, <repo>/spike/tun/r16i2/probe.py
+socks fixture: <repo>/spike/tun/r16i/socks_peek.py
+xray configs:
+--- xray-direct.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:9"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-direct"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-badtls.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:48455"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-coverage.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:51974"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-dead.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:60233"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-dot.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:51522"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-host.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:57868"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-matrix.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:51411"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-proxyenv.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:51379"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-proxyunsafe.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:59628"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-v4.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:43788"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}--- xray-pool-v6.json
+{
+  "log": {
+    "logLevel": "none",
+    "access": "none",
+    "error": "none"
+  },
+  "inbounds": [
+    {
+      "tag": "rl-tun-in",
+      "protocol": "tun",
+      "settings": {
+        "name": "rl-tun0",
+        "mtu": 1500,
+        "gateway": [
+          "198.18.0.1/15",
+          "fc00::1/64"
+        ],
+        "autoSystemRoutingTable": [
+          "0.0.0.0/1",
+          "128.0.0.0/1",
+          "::/1",
+          "8000::/1"
+        ],
+        "autoOutboundsInterface": "auto",
+        "autoSystemDnsToGateway": false
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "rl-block",
+      "protocol": "blackhole"
+    },
+    {
+      "tag": "rl-dns-direct",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "rl-dns-pool",
+      "protocol": "freedom",
+      "settings": {
+        "redirect": "127.0.0.1:55725"
+      }
+    },
+    {
+      "tag": "rl-exit",
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "172.31.77.20",
+            "port": 1080
+          }
+        ]
+      }
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "port": "53",
+        "outboundTag": "rl-dns-pool"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "rl-tun-in"
+        ],
+        "network": "tcp",
+        "outboundTag": "rl-exit"
+      },
+      {
+        "type": "field",
+        "network": "udp",
+        "outboundTag": "rl-block"
+      },
+      {
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "rl-block"
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+=== safe transport ignores proxy env (expect answer) ===
+{"ad": false, "answers": [{"name": "proxyenv.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_device": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 51, "name": "proxyenv.canary-r16i.invalid", "ok": true, "qid": 38923, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 62, "rid": 38923, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-a sh -c echo\ \"decoy\ listening:\"\;\ ss\ -lnt\ \|\ grep\ \":19090\ \"\ \|\|\ echo\ none\;\ echo\ \"a_decoy_hits_after_safe=\$\(grep\ -c\ decoy_hit\ /work/a-logs/decoy.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ cat\ /work/a-logs/decoy.log\ 2\>/dev/null\ \|\|\ echo\ none
+decoy listening:
+LISTEN 0      16         127.0.0.1:19090      0.0.0.0:*   
+a_decoy_hits_after_safe=0
+decoy_listening
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"b_decoy_hits_after_safe=\$\(grep\ -c\ decoy_hit\ /work/logs/decoy-b.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ cat\ /work/logs/decoy-b.log\ 2\>/dev/null\ \|\|\ echo\ none
+b_decoy_hits_after_safe=0
+decoy_listening
+=== env-proxy transport (expect decoy hit / failure) ===
+{"ad": false, "answers": [], "bind_device": "", "counts": {"an": 0, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 2, "name": "proxyunsafe.canary-r16i.invalid", "ok": true, "qid": 52066, "qid_matches": true, "qtype": "A", "rcode": "SERVFAIL", "rcode_num": 2, "response_bytes": 49, "rid": 52066, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"b_decoy_hits_after_unsafe=\$\(grep\ -c\ decoy_hit\ /work/logs/decoy-b.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ cat\ /work/logs/decoy-b.log\ 2\>/dev/null\ \|\|\ echo\ none
+b_decoy_hits_after_unsafe=1
+decoy_listening
+decoy_hit b'CONNECT 172.31.77.20:8443 HTTP/1.1\r\nHost: 172.31.77.20:8443\r\nUse'
+
+$ docker exec rl-r16i2-<run>-a sh -c echo\ \"a_decoy_hits_after_unsafe=\$\(grep\ -c\ decoy_hit\ /work/a-logs/decoy.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ echo\ \"fwd_log:\"\;\ cat\ /work/a-logs/fwd-proxy-unsafe.log
+a_decoy_hits_after_unsafe=0
+fwd_log:
+{"event":"listening","mode":"doh","ts":"2026-12-18T19:19:11.012280382Z"}
+{"event":"query_fail","reason":"doh_transport","ts":"2026-12-18T19:19:11.691519438Z"}

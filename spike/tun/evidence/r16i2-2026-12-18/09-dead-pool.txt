@@ -1,0 +1,42 @@
+=== dead exit query (expect no answer/SERVFAIL) ===
+{"ad": false, "answers": [], "bind_device": "", "counts": {"an": 0, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 1, "name": "deadexit.canary-r16i.invalid", "ok": true, "qid": 30334, "qid_matches": true, "qtype": "A", "rcode": "SERVFAIL", "rcode_num": 2, "response_bytes": 46, "rid": 30334, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+=== dead exit TCP query ===
+{"ad": false, "answers": [], "bind_device": "", "counts": {"an": 0, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 1, "name": "deadexit-tcp.canary-r16i.invalid", "ok": true, "qid": 45373, "qid_matches": true, "qtype": "A", "rcode": "SERVFAIL", "rcode_num": 2, "response_bytes": 50, "rid": 45373, "stage": "done", "tc": false, "transport": "tcp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"direct_hits=\$\(grep\ -c\ \"deadexit\"\ /work/logs/direct-dns.log\ 2\>/dev/null\ \|\|\ true\)\"\;\ tail\ -5\ /work/logs/direct-dns.log
+direct_hits=0
+Dec 18 19:18:43 dnsmasq[20]: config direct.canary-r16i.invalid is 203.0.113.201
+Dec 18 19:18:44 dnsmasq[20]: query[A] direct-tcp.canary-r16i.invalid from 172.31.77.10
+Dec 18 19:18:44 dnsmasq[20]: config direct-tcp.canary-r16i.invalid is 203.0.113.201
+Dec 18 19:18:45 dnsmasq[20]: query[AAAA] direct-v6.canary-r16i.invalid from fd00:77::10
+Dec 18 19:18:45 dnsmasq[20]: config direct-v6.canary-r16i.invalid is 2001:db8::201
+
+$ docker exec rl-r16i2-<run>-b sh -c nohup\ python3\ /work/socks_peek.py\ --listen\ 0.0.0.0\ --port\ 1080\ --log\ /work/logs/socks.log\ \>/work/logs/socks.out\ 2\>\&1\ \&\ echo\ \"socks\ restart\ pending\"
+socks restart pending
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"socks\ listeners=\$\(ss\ -lnt\ \|\ grep\ -c\ \":1080\ \"\ \|\|\ true\)\"
+socks listeners=1
+=== recovered query (expect answer) ===
+{"ad": false, "answers": [{"name": "recovered.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_device": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 53, "name": "recovered.canary-r16i.invalid", "ok": true, "qid": 32377, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 63, "rid": 32377, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+=== dead forwarder with TUN pool rule (expect failure/timeout, no direct) ===
+{"bind_device": "", "edns_size": 0, "error": "udp: timed out", "ms": 2002, "name": "deadfwd.canary-r16i.invalid", "ok": false, "qid": 27431, "qtype": "A", "stage": "exchange", "transport": "udp", "unicast_if": ""}
+{"bind_device": "", "edns_size": 0, "error": "short length prefix", "ms": 1005, "name": "deadfwd-tcp.canary-r16i.invalid", "ok": false, "qid": 489, "qtype": "A", "stage": "exchange", "transport": "tcp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-b sh -c echo\ \"direct_hits=\$\(grep\ -c\ \"deadfwd\"\ /work/logs/direct-dns.log\ 2\>/dev/null\ \|\|\ true\)\"
+direct_hits=0
+=== recovered forwarder on same port ===
+{"ad": false, "answers": [{"name": "recovered-fwd.canary-r16i.invalid", "ttl": 60, "type": "A", "value": "203.0.113.201"}], "bind_device": "", "counts": {"an": 1, "ar": 0, "ns": 0, "qd": 1}, "edns_size": 0, "ms": 52, "name": "recovered-fwd.canary-r16i.invalid", "ok": true, "qid": 45941, "qid_matches": true, "qtype": "A", "rcode": "NOERROR", "rcode_num": 0, "response_bytes": 67, "rid": 45941, "stage": "done", "tc": false, "transport": "udp", "unicast_if": ""}
+
+$ docker exec rl-r16i2-<run>-a sh -c cat\ /work/a-logs/fwd.log\ \|\ tail\ -12
+{"event":"query_fail","reason":"http_status","ts":"2026-12-18T19:18:58.408166017Z"}
+{"event":"query_fail","reason":"content_type","ts":"2026-12-18T19:18:58.538649681Z"}
+{"event":"query_fail","reason":"http_status","ts":"2026-12-18T19:18:58.689611518Z"}
+{"event":"query_fail","reason":"timeout","ts":"2026-12-18T19:19:00.788655795Z"}
+{"bytes":59,"event":"query_ok","ts":"2026-12-18T19:19:00.95312578Z","udp":true}
+{"bytes":59,"event":"query_ok","ts":"2026-12-18T19:19:00.995715199Z","udp":true}
+{"event":"listening","mode":"doh","ts":"2026-12-18T19:19:02.603387661Z"}
+{"event":"query_fail","reason":"doh_transport","ts":"2026-12-18T19:19:03.674508104Z"}
+{"event":"query_fail","reason":"doh_transport","ts":"2026-12-18T19:19:03.778461554Z"}
+{"bytes":63,"event":"query_ok","ts":"2026-12-18T19:19:05.15780831Z","udp":true}
+{"event":"listening","mode":"doh","ts":"2026-12-18T19:19:08.788907276Z"}
+{"bytes":67,"event":"query_ok","ts":"2026-12-18T19:19:09.445700145Z","udp":true}

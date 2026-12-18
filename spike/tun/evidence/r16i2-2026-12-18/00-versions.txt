@@ -1,0 +1,26 @@
+Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)
+A unified platform for anti-censorship.
+
+$ docker exec rl-r16i2-<run>-a sh -c uname\ -a\;\ /work/xray\ version\;\ cat\ /etc/os-release\ \|\ head\ -4\;\ ip\ -V
+Linux rl-r16i2-<run>-a 7.3.0-15-generic #15-Ubuntu SMP PREEMPT_DYNAMIC Mon Nov 30 18:49:54 UTC 2026 x86_64 GNU/Linux
+Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)
+A unified platform for anti-censorship.
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+NAME="Ubuntu"
+VERSION_ID="26.04"
+VERSION="26.04.1 LTS (Resolute Raccoon)"
+ip utility, iproute2-6.19.0, libbpf 1.6.3
+
+$ docker exec rl-r16i2-<run>-b sh -c uname\ -a\;\ cat\ /etc/os-release\ \|\ head\ -4\;\ ss\ -lnt\ \|\ grep\ -E\ \":\(1080\|8443\|8444\|853\)\ \"\ \|\|\ true\;\ ss\ -lun\ \|\ grep\ -E\ \":\(53\)\ \"\ \|\|\ true
+Linux rl-r16i2-<run>-b 7.3.0-15-generic #15-Ubuntu SMP PREEMPT_DYNAMIC Mon Nov 30 18:49:54 UTC 2026 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+NAME="Ubuntu"
+VERSION_ID="26.04"
+VERSION="26.04.1 LTS (Resolute Raccoon)"
+LISTEN 0      128           0.0.0.0:1080       0.0.0.0:*   
+LISTEN 0      4096                *:8443             *:*   
+LISTEN 0      4096                *:8444             *:*   
+LISTEN 0      4096                *:853              *:*   
+UNCONN 0      0        172.31.77.20:53         0.0.0.0:*   
+UNCONN 0      0        203.0.113.53:53         0.0.0.0:*   
+UNCONN 0      0      [2001:db8::53]:53            [::]:*   

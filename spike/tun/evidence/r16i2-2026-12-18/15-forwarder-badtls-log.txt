@@ -1,0 +1,2 @@
+{"event":"listening","mode":"doh","ts":"2026-12-18T19:19:01.461030773Z"}
+{"event":"query_fail","reason":"tls_invalid","ts":"2026-12-18T19:19:02.122688019Z"}

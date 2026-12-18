@@ -1,12 +1,15 @@
 # R16-I-1 — DNS-through-pool design and contract proposal
 
-**Date:** 2026-12-07
+**Date:** 2026-12-07 (revised 2026-12-18 with R16-I-2 research findings)
 **Status:** Design-only. Pending user decisions. Not approved, not implemented.
-**Inputs:** `spike/tun/R16-I-DNS-RESEARCH.md`, D29/D30/D31, D42/D44/D58/D64/D67/D68,
+**Inputs:** `spike/tun/R16-I-DNS-RESEARCH.md` (2026-11-27 historical input),
+`spike/tun/R16-I-2-DNS-RESEARCH.md` (2026-12-18 comprehensive research),
+D29/D30/D31, D42/D44/D58/D64/D67/D68,
 `docs/contracts.md §10/§11.9`, `docs/architecture.md §3/§9`.
 **Scope of this document:** a proposal and contract sketch. It changes no product code,
-test, DNS setting, service, TUN state, firewall, or host network. No network probe was
-run for this document. The research snapshot remains the evidence source.
+test, DNS setting, service, TUN state, firewall, or host network. The 2026-12-18 runtime
+evidence in `spike/tun/evidence/r16i2-2026-12-18/` was produced only in disposable local
+containers; the document itself adds no probes or implementation claim.
 
 ## 1. Problem, goal, and coverage boundary
 
@@ -30,8 +33,13 @@ through a user-chosen resolver reached over the existing pool, while preserving:
 **“Maximum coverage” here means:** every plain DNS query that TUN can capture, over UDP
 or TCP, IPv4 or IPv6, for applications that use the machine resolver, is resolved through
 the chosen DoH resolver over the pool. It does **not** mean every lookup on the machine:
-the capability cannot see a loopback stub resolver (`127.0.0.53`), an application’s own
-DoH/DoT, a browser’s built-in resolver, or another host/VPN’s DNS.
+the capability cannot see an application’s own DoH/DoT, a browser’s built-in resolver, or
+another host/VPN’s DNS. More importantly for desktop coverage, the 2026-12-18 research
+showed that systemd-resolved’s per-link upstream sockets are pinned to the physical link
+(`IP_UNICAST_IF` / `SO_BINDTOIFINDEX`) and therefore **bypass TUN**; covering a typical
+`127.0.0.53` desktop requires a separate system-resolver integration decision (decision
+13), while connected-subnet LAN resolvers also bypass the TUN half-routes. The baseline
+D15/D31 switch must state this limitation honestly rather than imply host-wide coverage.
 
 **Out of scope for this milestone:**
 
@@ -87,8 +95,18 @@ traffic, and failure when the mapping is lost. It is deferred, not rejected fore
 
 **Notes on option (e).** DoT would require a new TLS-DNS client because the pinned Xray
 `nameserver.go` has no `tls://`/`dot` case; the current parser accepts the scheme but
-misroutes it. A product DoT client is possible but adds a second DNS trust/validation
-path. DoH already reuses the proven TCP/443 path and is the better first transport.
+misroutes it. The 2026-12-18 harness nevertheless ran a small TLS-DNS prototype through
+the local exit: ALPN `dot`, TLS 1.3, A/AAAA and zero direct queries worked. This proves
+technical feasibility, not product fit; DoT still adds a second DNS/TLS trust and
+connection path and remains deferred behind DoH/443. Plain TUN-captured TCP/53 already
+exists as the direct path, but carrying plain DNS-over-TCP through the exit exposes query
+names to the exit and is not a privacy default.
+
+**Notes on other options.** DNS-over-QUIC (DoQ) is not available through the pinned core
+(`quic` is local-only) and remains out of scope. FakeIP/domain synthesis remains deferred
+pending a separate policy, mapping-lifetime, bypass/CIDR and D21 review. systemd-resolved
+integration is analyzed in `spike/tun/R16-I-2-DNS-RESEARCH.md §4.1`; it requires a
+D15/D29 revision and is recorded as decision 13 rather than silently included.
 
 ## 4. Recommendation
 
@@ -98,8 +116,10 @@ off/stopped. Do not implement (b), (c), or (e) in this milestone.
 
 Why:
 
-1. DoH is the only transport already proven in the R16-I harness to keep query names off
-   the exit while traversing an existing TCP exit, including IPv4 and IPv6 upstreams.
+1. DoH is the only transport proven in both the 2026-11-27 and 2026-12-18 harnesses to
+   keep query names off the exit while traversing an existing TCP exit, including IPv4
+   and IPv6 upstreams, HTTP/2, TLS/IP-SAN validation, response validation and fail-closed
+   behavior. DoT is technically feasible (prototype) but deferred.
 2. It reuses the existing pool TCP transport and the pinned engine; it does not add a
    proxy transport or a second routing policy.
 3. It is independent of `udp_mode`: DNS/53 stays outside the UDP flow table and cannot be
@@ -108,44 +128,87 @@ Why:
    and `all-direct`; the resolver dial must bypass the approved-destination filter with
    an explicit, visible DNS-egress exception.
 5. Fail-closed is simple to state and test: resolver/pool failure returns a DNS error, not
-   a direct query. The research already observed zero direct queries with a dead exit.
+   a direct query; the harness observed zero direct queries with a dead exit, dead
+   forwarder, invalid SAN and rejected upstream responses.
+6. **Implementation constraint found in research:** the pinned core cannot change an
+   outbound’s static `redirect` target live through `tun.configure`. The TUN service must
+   own a small loopback relay with a fixed redirect outbound for the core’s lifetime and
+   accept a validated engine-forwarder loopback target per configure/enable call; the
+   relay target/state must persist in the TUN lease so a service restart while pool DNS is
+   desired starts fail-closed instead of briefly using direct DNS.
 
 **Proposed first-release policy:** all TUN-captured plain DNS queries go to the configured
 DoH resolver when the switch is on, independent of mode. In `targeted`, this reveals names
 of unapproved destinations to the resolver/exit; that consequence must be a visible
 warning and documented, not silently hidden. If the user requires approved-only DNS, that
 is option B in the research and a separate policy design; it couples DNS to the rule list.
+**Coverage caveat:** if the user’s desktop uses systemd-resolved with per-link upstreams,
+this D15/D31 baseline may cover little or nothing; decision 13 must be answered before
+approving the scope.
 
-**Decisions still required (not approved by this document):**
+**Decisions still required (not approved by this document; revised 2026-12-18):**
 
 1. **Capture scope:** all TUN-captured DNS (recommended, independent switch) vs
    approved-domain-only vs mode-coupled.
-2. **Resolver choice:** user-supplied IP-literal DoH URL, no built-in public default
-   (recommended), vs a public default, vs a private resolver with a user-provided CA/pin.
+2. **Resolver choice/bootstrap:** user-supplied IP-literal DoH URL, no built-in public
+   default (recommended): compare only-IP-literal (safest) vs also allowing a DNS
+   hostname resolved by the exit (never local DNS; the 2026-12-18 harness proved the
+   local-SOCKS path, per-exit acceptance remains pending). A private resolver with a
+   user-provided CA/pin is a separate trust extension, not in the first release.
 3. **Opt-in surface:** `routelatch dns on|off|status` plus `config set dns.resolver`
    (recommended text CLI), whether a tray toggle is allowed, and whether `dns on` while
-   TUN is off stores the desire or is rejected.
-4. **Fallback policy:** fail closed with SERVFAIL and no direct query (recommended), vs a
-   visible direct fallback, vs refusing the switch when the pool is currently unusable.
+   TUN is off stores the desire (recommended, with warning) or is rejected.
+4. **Fallback policy:** fail closed with SERVFAIL while the forwarder is alive and never a
+   direct query (recommended), vs a visible direct fallback, vs refusing the switch when
+   the pool is currently unusable. If the forwarder dies with TUN still up, the TUN pool
+   rule stays in place (queries time out or get connection failure; status warning), or the
+   TUN relay may synthesize SERVFAIL after a bounded wait; decide which behavior is
+   promised for the engine-crash window.
 5. **`all-direct` + switch on:** allow with an explicit warning (recommended because D30
    says the switch is independent), vs refuse it, vs force the switch off.
 6. **Per-app scope:** host-wide TUN capture only (recommended); per-app/per-UID remains
    out of scope.
-7. **Apply mechanics:** live `tun.configure` route swap (recommended, reuses R16-J-3)
-   vs require `tun off/on` and accept the measured TUN restart fail-open window.
+7. **Apply mechanics:** live `tun.configure` mode/target swap through the TUN-service
+   relay (recommended, reuses R16-J-3 atomic routing) and persist mode/target in the lease
+   so `tun enable`/TUN-service restart starts fail-closed; vs require `tun off/on` and
+   accept the measured TUN restart fail-open window. Directly pointing the outbound at an
+   engine ephemeral port is not viable with the pinned core.
 8. **Engine DNS-egress exception:** approve the engine-owned forwarder that always uses
    the pool and bypasses the destination filter for the resolver (recommended and
    required for truthfulness), vs restrict DNS-through-pool to `all-proxy`.
-9. **Local listener protection:** loopback traffic listener with a per-enable ephemeral
-   port and source/rate caps (recommended, same local trust boundary as the SOCKS
-   listener) vs a Unix-socket relay with peer-credential checks (stronger, more code).
+9. **Local listener protection:** loopback UDP+TCP forwarder with a per-enable ephemeral
+   port and source/size/concurrency/rate caps, plus a TUN-service loopback relay with the
+   same restrictions and no query-data logging (recommended; same local trust boundary as
+   the SOCKS listener). A Unix-socket relay→forwarder hop is stronger but cannot be the
+   Xray redirect target; revisit later if desired.
 10. **Status shape:** new top-level `status.dns` plus an extended `status.tun.dns` actual
-    value (recommended), vs only the new object and a pinned legacy field.
-11. **Cache:** bounded in-memory TTL cache, serve-stale off (recommended), vs no cache in
-    the first release.
+    value (recommended), vs only the new object and a pinned legacy field. `status.tun.dns`
+    must expose `direct|pool|unavailable` and no normalizer may hide a mismatch as direct.
+11. **Cache:** **no forwarder cache in the first release (recommended)** because the
+    fail-closed story is simpler and the client/upstream resolver already cache; vs a
+    bounded in-memory TTL cache with RFC 8484/2308/EDNS/ECS tests, TTL decrement, HTTP Age
+    handling, negative TTL, bounded eviction and flush on switch/resolver/exit changes
+    (memory-only, never persisted). The earlier proposal recommended a bounded cache; the
+    new research narrows the recommendation to no cache initially.
 12. **PolicyVersion:** no `PolicyVersion` bump for the DNS switch/resolver change
-    (recommended; close only DNS upstream/cache), vs treating it as a policy change and
-    applying the full D13 sweep to all connections.
+    (recommended; close/cancel only DNS upstream and in-flight queries; invalidate
+    upstream connections on resolver/selection/exit changes), vs treating it as a policy
+    change and applying the full D13 sweep to all connections.
+13. **New — systemd-resolved/desktop coverage:** keep D15/D29 unchanged for this
+    milestone and document the limitation (recommended baseline), or authorize a separate
+    D15/D29 revision to integrate with systemd-resolved (e.g. TUN DNS address plus `~.`
+    routing domain, preflight/revert, split-DNS preservation, systemd/DBus/polkit tests
+    and crash-recovery design). Do not silently change system DNS; without decision 13,
+    the feature must not claim meaningful coverage on a resolved per-link desktop.
+14. **New — hostname mode and other transports:** DoH-only first; IP-literal default;
+    allow hostname-via-exit only if per-exit acceptance is done (or defer); DoT later;
+    DoQ/plain TCP/plain UDP through the pool not in the first release; FakeIP deferred
+    pending a separate design.
+15. **New — EDNS/UDP response cap and ECS:** honor client EDNS payload size up to a safe
+    product cap (e.g. `min(client, 1232)`) and return TC on overflow (recommended), while
+    preserving the query wire options, adding no ECS, and documenting that client-supplied
+    ECS is forwarded unless a future tested rewrite strips it. (The 1865-byte UDP
+    response above the 1500 MTU worked in the container, but clamping is safer.)
 
 ## 5. Proposed contract
 
@@ -156,13 +219,17 @@ is option B in the research and a separate policy design; it couples DNS to the 
   approved list, bypass, exit selection, or TCP/UDP routing.
 - DNS/53 remains exempt from the UDP proxy in every `udp_mode`. The DNS path never opens a
   SOCKS5 UDP association.
-- The TUN service owns capture and route selection only. It receives a validated loopback
-  DNS target and a `direct|pool` mode from the engine; it never receives the resolver URL,
-  pool, exit, or a destination policy.
+- The TUN service owns capture, route selection, and a tiny loopback raw DNS relay. It
+  receives a validated loopback DNS target and a `direct|pool` mode from the engine; it
+  never receives the resolver URL, pool, exit, or a destination policy. The relay exists
+  because the pinned core’s `freedom` `redirect` target is fixed in the core document for
+  its lifetime, so live `tun.configure` cannot repoint an outbound directly at the
+  engine’s ephemeral listener.
 - The engine owns resolver validation, DoH exchange, pool dial, fail-closed classification,
-  and the in-memory cache. The resolver dial is the explicit DNS-egress exception: it does
-  not consult the approved-destination filter, but it still uses the current pool selection
-  and fails if no usable exit exists.
+  and (if approved later) the in-memory cache. The resolver dial is the explicit
+  DNS-egress exception: it does not consult the approved-destination filter, but it still
+  uses the current pool selection and fails if no usable exit exists. The pool layer owns
+  selection/fence semantics; one query never replays across exits or resolvers.
 - The resolver URL is user config, never imported from a subscription; importers must
   continue to reject routing/DNS fields from nodes.
 - The TUN service’s root-owned config (`/etc/routelatch/tun.json`) does not gain an
@@ -186,56 +253,112 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
   `tun_enabled` (no `omitempty`) so a fresh config is explicit.
 - `dns_resolver` is optional/`omitempty`; validation:
   - scheme exactly `https`; reject `http`, `tls`, `tcp`, `quic`, unknown schemes;
-  - host is an IPv4 or bracketed IPv6 **literal**; reject hostname-only bootstrap until a
-    separate pinned-mapping design exists;
-  - optional port; no userinfo, no fragment, no query string; path is allowed;
-  - TLS verification always on; no `allowInsecure`, no credential, no private CA install;
-  - resolver IP must not be loopback/link-local/unspecified/multicast in the product
-    config; the TUN service’s target is separately loopback-only.
+  - host is an IPv4 or bracketed IPv6 **literal**, or a DNS hostname only if decision 2
+    explicitly opens exit-side hostname bootstrap (never local system DNS); absent that
+    decision reject hostname-only URLs;
+  - optional port 1–65535; no userinfo, no fragment, no query string; path is allowed and
+    must start `/`;
+  - TLS verification always on, system roots only; no `allowInsecure`, no credential, no
+    private CA installation in the first release (a scoped, visible, revocable private-CA
+    or pin extension is a separate decision);
+  - resolver IP must not be loopback/link-local/unspecified/multicast/zoned in the
+    product config; the TUN service’s target is separately loopback-only. If hostname mode
+    is approved, reject unresolved local lookups and require every supported exit protocol
+    to carry the domain unresolved.
 - `state.json` gains no DNS query, cache, resolver URL, destination, or history. Desired
-  is config; actual is runtime status. The cache is memory-only, bounded, and cleared on
-  switch-off, mode `stopped`, TUN off, or resolver change.
+  is config; actual is runtime status. With the recommended **no cache** in the first
+  release, every query goes to the resolver and fail-closed is immediate. If a cache is
+  approved later, it must be memory-only, bounded, keyed by canonical qname/qtype/qclass
+  and DNSSEC/EDNS-affecting bits, respect TTL/RFC 8484 Age/RFC 2308 negative TTL, never
+  store TC/SERVFAIL/malformed/mismatched responses, and clear on switch-off, `stopped`,
+  TUN off, resolver change, and (conservatively) selected-exit change.
 - Old config/backup without the keys decodes to `false`/empty. Backup includes the user
   config as today; it does not include queries or cache. Restore preserves the switch and
   resolver setting.
 
 ### 5.3 Data path and lifecycle
 
-1. When the switch is off, the TUN document is byte-for-byte phase one: TCP/UDP 53 →
-   direct `freedom`; no DNS listener exists.
-2. When the switch is on and TUN is active, the engine starts a loopback DNS forwarder
-   (UDP and TCP) on an ephemeral port. The engine passes `dns_mode=pool` and the loopback
-   target through a validated `tun.configure` request; the TUN service swaps the DNS rule
-   to the forwarder (same route-swap/flush machinery as R16-J-3, not a full TUN restart).
-3. The forwarder accepts only loopback sources, enforces query/response size and in-flight
-   caps, and forwards DNS wire messages to the configured DoH resolver:
-   - DoH POST, `Content-Type: application/dns-message`, `Accept: application/dns-message`;
-   - TLS verification on; the certificate host is the resolver IP literal (IP SAN
-     required; no SNI is sent for an IP literal);
-   - no redirects; only HTTP 200 with the DNS media type;
-   - engine rewrites the DNS ID to `0`, validates the question section and ID on the
-     response, restores the client ID, and rejects mismatches (no cache poisoning);
-   - bounded timeout (suggest 3–4 s), one explicit attempt per query, no automatic
-     HTTP retry across connections, no cross-resolver retry, no serve-stale.
-4. DNS answers return to the application with their real A/AAAA records. Routing still
+1. When the switch is off, the TUN document is phase one: TCP/UDP 53 → direct `freedom`;
+   no DNS forwarder/relay listener exists. The core document always contains fixed
+   `rl-tun-dns-direct` and `rl-tun-dns-relay` (`freedom` with static `redirect` to the
+   TUN-service relay address), so a live switch never needs an outbound edit or core
+   restart.
+2. When the switch is on and TUN is active, the TUN service owns a loopback raw-DNS relay
+   (UDP and TCP on an ephemeral port) bound for the core’s lifetime. The engine starts its
+   loopback UDP+TCP forwarder on an ephemeral port and passes the validated loopback target
+   and `dns_mode=pool` through `tun.enable`/`tun.configure`. The TUN service atomically
+   replaces the routing table so port 53 uses `rl-tun-dns-relay` (preserving the UDP table
+   and dead-route behavior in the same swap). The relay forwards raw DNS messages only:
+   loopback-only sources, size/concurrency/rate caps, no resolver/policy knowledge, and no
+   query-data logging. If its target is missing/dead or mode is direct it drops/refuses;
+   it never sends direct. A relay is required because Xray cannot change an outbound’s
+   `redirect` settings through the routing API.
+3. The engine forwarder accepts only loopback sources, enforces query/response size,
+   concurrency, queue and rate caps, and forwards DNS wire messages to the configured DoH
+   resolver:
+   - DoH POST `/dns-query`, HTTP/2 (HTTP/1.1 tolerated only if negotiated), `Content-Type`
+     and `Accept: application/dns-message`; no cookies, credentials, URL userinfo, query
+     or fragment;
+   - a dedicated `http.Transport` with **`Proxy: nil`** (never
+     `ProxyFromEnvironment`/default client) and an explicit `DialContext` through the
+     engine’s resolver-dial exception; explicit timeouts and a connection pool bound to
+     the selected exit/resolver, invalidated when either changes;
+   - TLS verification always on with `ServerName` set to the resolver host; an IP-literal
+     resolver verifies **IP SAN** and sends no SNI; hostname mode (if approved) verifies
+     the DNS SAN and sends SNI, with resolution only at the exit (never local DNS);
+   - no redirects (`CheckRedirect` returns `http.ErrUseLastResponse`); only HTTP 200 with
+     the DNS media type; no `Idempotency-Key`, one attempt per query, no automatic HTTP
+     retry across connections, no cross-resolver/cross-exit retry, no serve-stale;
+   - engine rewrites the DNS ID to `0`, validates the complete response (ID 0, QR,
+     parseable sections, exactly one matching question on name/type/class), restores the
+     client ID, and synthesizes SERVFAIL for a valid client question on failure; never
+     caches or forwards malformed/mismatched responses.
+   - bounded timeout (suggest 3–4 s); on resolver/selected-exit/policy-selection change
+     cancel in-flight queries and close upstream connections.
+4. DNS wire semantics: preserved arbitrary qtypes/rcodes/authority/additional data; TCP
+   uses 2-byte framing with bounded message size, idle timeouts and serialized writes;
+   UDP honors client EDNS0 payload size up to the product cap (suggest 1232), returning a
+   minimal TC response when the upstream answer exceeds it so the client can retry TCP;
+   malformed/short queries follow a documented FORMERR/drop rule with caps. The query wire
+   is otherwise preserved; no ECS is added, and the document notes that client-supplied ECS
+   is forwarded unless a later tested rewrite strips it. No forwarder cache is recommended
+   in the first release (decision 11).
+5. DNS answers return to the application with their real A/AAAA records. Routing still
    sees the IP; TLS/HTTP/QUIC sniffing recovers the domain as today. DNS-through-pool does
-   not by itself preserve a domain for ECH or IP-only traffic.
-5. On `dns off`, TUN off, mode `stopped`, or Quit: stop the forwarder, swap the TUN DNS
-   rule back to direct (or remove the path), cancel in-flight queries, and clear the
-   cache. No query is replayed on another resolver or exit.
-6. On a resolver change while the switch stays on, the forwarder and the pool TUN DNS rule
-   stay in place: cancel in-flight queries, close the old upstream, clear the cache, set
+   not by itself preserve a domain for ECH or IP-only traffic; FakeIP remains a separate
+   deferred design.
+6. On `dns off`, TUN off, mode `stopped`, or Quit: stop the forwarder/relay listeners, swap
+   the TUN DNS rule back to direct (or remove the path), cancel in-flight queries, close
+   upstream connections, and clear any cache. No query is replayed on another resolver or
+   exit. If TUN disable cannot be confirmed, keep the forwarder alive and report
+   uncertainty rather than breaking a still-active pool path.
+7. On a resolver change while the switch stays on, the TUN pool rule and relay stay in
+   place: cancel in-flight queries, close the old upstream, clear any cache, set
    `dns.state=applying`, and apply the new resolver path before forwarding new queries.
-   Queries that arrive during the swap get SERVFAIL, never a direct query, and the TUN
-   DNS rule is never swapped to direct in between; if the new path cannot be applied, the
-   switch stays `error`/`unavailable` on the pool path rather than opening a direct window.
-7. On engine crash while TUN remains: the forwarder is gone; captured DNS fails with a
-   clear DNS error/status. It must not silently become direct. The TUN service may keep
-   the pool rule (fail closed) or report `unavailable`; the engine-down path is a status
-   warning, not a fallback.
-8. On switch-on while TUN is off/stopped: persist the wish, report `dns.actual=direct`
-   with `dns_pool_requires_tun`, start no listener, and do not touch system DNS. On the
-   next successful TUN enable, apply the stored wish.
+   Queries during the swap get SERVFAIL, never a direct query; failure leaves
+   `error`/`unavailable` on the pool path rather than opening a direct window. A
+   resolver/selected-exit change invalidates the upstream connection pool even without a
+   PolicyVersion bump.
+8. On engine crash while TUN remains: the lease keeps the pool DNS rule/relay target
+   installed; captured queries fail closed (timeout/connection failure; optionally the
+   relay synthesizes SERVFAIL after a bounded wait if decision 4 chooses that). It must
+   never become direct. Status reports `dns_pool_unavailable`/`actual=unavailable` while
+   the TUN rule remains fail-closed. `tun.configure` and the dead-route builder must
+   preserve the DNS mode when updating UDP dead routes.
+9. On TUN-service restart/adopt, the lease persists the desired/applied DNS mode and a
+   loopback-only relay target so the new core starts with the pool rule and relay rather
+   than phase-one direct DNS while waiting for the engine. The initial forwarder target may
+   be stale/dead and therefore fails closed until the engine reconfigures it. `tun enable`
+   carries the desired DNS mode/target on first build so turning `dns on` while TUN is off
+   and then `tun on` has no initial direct window. On D29/R-25 service-down teardown,
+   uncaptured DNS can still use the system resolver during the documented ~1.2 s fail-open
+   gap; that is an explicit limit, not counted as fail-closed.
+10. On switch-on while TUN is off/stopped: persist the wish, report `dns.actual=direct`
+    with `dns_pool_requires_tun`, start no listener, and do not touch system DNS. On the
+    next successful TUN enable, apply the stored wish. A mode change (`targeted`/
+    `all-proxy`/`all-direct`) leaves DNS desire unchanged; DNS selection uses the pool
+    selector current at query/dial time and never bumps PolicyVersion for a DNS-only change
+    under the recommended model.
 
 ### 5.4 Mode, policy, and DNS-vs-IP interactions
 
@@ -256,10 +379,18 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
   policy feature.
 - Changing `dns_via_pool`/`dns_resolver` does not bump `PolicyVersion` under the
   recommended model: existing TCP/UDP connections are not closed, because their routing
-  decision did not change. The DNS forwarder closes its own upstream connections and
-  clears its cache so no query uses the old resolver/exit after the change. If approved-only
-  DNS (option B) is chosen, rule changes do affect DNS scope and need a cache flush and a
-  separate D13 decision.
+  decision did not change. The DNS forwarder cancels its in-flight queries and closes its
+  upstream connections (and clears any future cache) so no query uses the old
+  resolver/exit after the change; selected-exit changes invalidate the upstream pool too.
+  If approved-only DNS (option B) is chosen, rule changes do affect DNS scope and need a
+  cache flush and a separate D13 decision.
+- **Capture coverage is limited to packets routed into TUN.** Ordinary queries to an
+  off-subnet resolver are captured (runtime-proven), but systemd-resolved per-link DNS
+  sockets are pinned to the physical interface and bypass TUN (source and socket-level
+  simulation evidence), connected-subnet LAN resolvers bypass the TUN half-routes, and
+  browser/application DoH/DoT, captive portals and split-horizon zones are outside this
+  capability. Unapproved destinations’ names are visible to the resolver/exit in targeted
+  mode; `bypass` does not exempt DNS. Decision 13 governs any system-resolver integration.
 - No imported node can set `dns_via_pool`, `dns_resolver`, or a DNS server field. The
   import sanitizer continues to drop routing/DNS fields.
 
@@ -331,19 +462,19 @@ Proposed additive status object:
 | Pool empty/dead | SERVFAIL; no direct query | `dns_pool_unavailable` | No |
 | Query timeout | SERVFAIL; one bounded attempt only | `dns_pool_unavailable` | No |
 | NXDOMAIN / NODATA | Pass through unchanged; normal negative answer | No failure warning | No |
-| Malformed answer / ID or question mismatch | Reject, SERVFAIL, do not cache | `dns_pool_unavailable` (or fixed protocol reason) | No |
+| Malformed answer / ID or question mismatch | Reject, SERVFAIL, never cache/forward | `dns_pool_unavailable` (or fixed protocol reason) | No |
 | TLS certificate invalid / wrong IP SAN | Reject before query exchange; SERVFAIL | `dns_resolver_tls_invalid` | No |
 | IPv6-only resolver or AAAA | IPv6 DoH and AAAA pass; A may be NODATA as the resolver decides | No special warning | No |
 | Exit lacks IPv6 | SERVFAIL for IPv6 resolver path; no fallback to another transport | `dns_pool_unavailable` | No |
-| Cached answer valid | Return from memory until TTL; status may still show pool degraded | `dns_pool_unavailable` if upstream is failing | No (cache is a prior pool answer) |
-| Expired cache / serve-stale | No stale answer; query the resolver or fail | `dns_pool_unavailable` | No |
-| Mode switch | New queries use the new mode’s exit; DNS desire unchanged | `dns_pool_all_direct` for all-direct | No |
-| Resolver change | Forwarder and pool TUN rule stay; close old upstream, clear cache, cancel in-flight; queries during the swap get SERVFAIL, never direct | `dns.state=applying` during swap | No |
-| Engine crash/restart, TUN remains | Forwarder is gone or rebuilt; TUN DNS rule stays pool, so captured queries fail | `dns_pool_unavailable` | No |
-| TUN service crash/restart (D29/R-25) | TUN and its routes are torn down and recreated; during the documented fail-open window (~1.2 s: 22 ms teardown + 1147 ms systemd restart, `contracts.md:3096` R-25) plain DNS is uncaptured and may go direct via the system resolver; the pool path is reapplied after restart | `dns_pool_unavailable`/`dns_pool_mode_mismatch` while down | Documented R-25 fail-open window: uncaptured plain DNS may go direct while the service is down |
-| Service version skew | `dns on` returns `unsupported`; do not claim pool; never silently direct | `dns_pool_unsupported` | No (switch rejected) |
-| Engine down, TUN remains | SERVFAIL; TUN DNS rule stays pool/fails closed | `dns_pool_unavailable` | No |
-| `all-direct` + switch on | Pool DNS with warning, if the user allows it | `dns_pool_all_direct` | No |
+| No cache (recommended first release) | Every query asks the resolver; no stale/prior-answer window; a failed pool fails closed | `dns_pool_unavailable` if upstream fails | No |
+| Cache valid/expired (only if later approved) | Return memory answer until TTL, no serve-stale; fresh query or fail after expiry; clear on switch/resolver/selection changes | `dns_pool_unavailable` if upstream fails | No (cache is a prior pool answer) |
+| Mode switch | New queries use the new mode’s exit; DNS desire and pool DNS rule unchanged | `dns_pool_all_direct` for all-direct | No |
+| Resolver change | Forwarder and pool TUN rule stay; close old upstream, clear any cache, cancel in-flight; queries during the swap get SERVFAIL, never direct | `dns.state=applying` during swap | No |
+| Engine crash/restart, TUN remains | Forwarder is gone or rebuilt; TUN pool rule stays, captured queries time out/fail (or relay SERVFAIL if chosen); never direct | `dns_pool_unavailable` | No |
+| TUN service crash/restart (D29/R-25) | TUN and its routes are torn down/recreated; during the documented ~1.2 s service-down window (22 ms teardown + 1147 ms systemd restart, `contracts.md:3096` R-25) plain DNS is uncaptured and may go direct via the system resolver; after restart the lease starts the core on the pool rule and relay rather than direct | `dns_pool_unavailable`/`dns_pool_mode_mismatch` while down | Documented R-25 fail-open window while the service is down; after adopt, fail-closed until engine target is ready |
+| Service version skew | New engine with old TUN helper returns `unsupported`; never claim pool or silently direct. Old engine cannot operate the new DNS path; switch off before rollback | `dns_pool_unsupported` | No direct path while new engine enforces pool; downgrade requires explicit `dns off` |
+| `all-direct` + switch on | Pool DNS with warning, if the user allows it; requires usable pool | `dns_pool_all_direct`; `dns_pool_unavailable` if none | No |
+| systemd-resolved per-link DNS / LAN resolver / app DoH | Not captured by TUN; remains direct/outside this capability (no system DNS change); browser DoH/DoT also outside | Coverage warning/documentation; decision 13 for any system-resolver integration | Yes (outside the DNS switch; must be documented honestly) |
 
 ### 5.7 Proposed acceptance criteria (working name `A-DNS`; not approved)
 
@@ -354,88 +485,136 @@ These are proposed under the working name `A-DNS` (not an assigned acceptance nu
 2. On + valid IP-literal DoH resolver: TUN-captured UDP and TCP DNS, A and AAAA, IPv4 and
    IPv6, resolve through the pool; the direct resolver sees zero canary queries; the exit
    sees a TLS connection to the resolver, not the query name.
-3. Dead pool/exit: SERVFAIL or fixed DNS error, zero direct canary queries, no silent
-   fallback; cached answers may serve only until TTL; no serve-stale.
-4. NXDOMAIN/NODATA, malformed response, ID/question mismatch, and timeout are classified
-   correctly and never poison the cache.
-5. Invalid certificate/IP SAN fails closed; no plaintext DNS, DoT, or direct fallback.
+3. Dead pool/exit: SERVFAIL or fixed fail-closed error, zero direct canary queries, no
+   silent fallback; with no cache (recommended) no stale/prior-answer window; if cache is
+   later approved it may serve only until TTL with no serve-stale.
+4. NXDOMAIN/NODATA, malformed/mismatched response, ID/question mismatch, redirects, bad
+   media type/status, timeout and EDNS truncation/TCP retry are classified correctly and
+   never poison state/cache; malformed-query handling is pinned by tests.
+5. Invalid certificate/IP SAN fails closed; no plaintext DNS, DoT, or direct fallback;
+   `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` from the environment do not divert the
+   dedicated DoH transport (a decoy proxy must see zero hits).
 6. `targeted`/`all-proxy`/`all-direct`/`stopped`: DNS switch independent of mode; stopped
    and TUN off close the path; all-direct warning is visible.
 7. TUN off/on, mode switch, and resolver change reapply the path or fail closed (SERVFAIL
-   during the swap) and never replay a query to another resolver/exit. An engine crash
-   with TUN up stays fail-closed (SERVFAIL, TUN DNS rule unchanged). A TUN-service
-   crash/restart is checked for reappliance after restart only: its documented D29/R-25
-   fail-open window (~1.2 s, `contracts.md:3096`) lets uncaptured plain DNS go direct and
-   is recorded as a known limit, not counted as a fail-closed pass.
+   during the swap) and never replay a query to another resolver/exit. The TUN-service
+   relay and fixed redirect outbound are exercised; `tun enable` and lease adoption while
+   pool DNS is desired start on the pool/fail-closed rule with no initial direct window. An
+   engine crash with TUN up stays fail-closed; a dead TUN-service target fails closed. A
+   TUN-service service-down window (~1.2 s, D29/R-25) is recorded as a known limit, not a
+   fail-closed pass, while post-restart adoption must not introduce another direct window.
 8. D21 canary: no qname, answer, resolver URL, or exit in logs, state, backup, status,
-   tray, or helper output; cache is memory-only and bounded.
+   tray, relay or helper output; no cache is persisted (memory-only if later approved).
 9. D13: switch/resolver change closes DNS upstream and cancels in-flight queries; no old
    resolver/exit is used after the change; existing non-DNS connections are untouched
    under the recommended no-PolicyVersion-bump model.
-10. Loopback listener: only loopback sources accepted; caps/rate limits enforced; no
-    non-loopback recursion; errors contain no destination.
+10. Loopback listeners: only loopback sources accepted; size/concurrency/queue/rate caps
+    enforced; no non-loopback recursion; relay has no query-data logging; errors contain no
+    destination.
 11. CLI/status shape: old config decodes `false`; JSON/text status, warnings, exit codes,
-    backup/restore, and downgrade behaviour conform to the contract.
-12. Real public resolver/exit sample is a separate gated step with explicit authorization;
+    backup/restore, and downgrade behaviour conform to the contract; `status.tun.dns` shows
+    `direct|pool|unavailable` and never hides an unknown state as direct.
+12. If hostname mode is approved, exit-side resolution works for every supported exit
+    protocol without local DNS; otherwise an IP-literal URL is the only accepted form and
+    hostname URLs fail validation. ECS is not added; client-supplied EDNS/ECS and the UDP
+    response cap behave as pinned.
+13. Coverage acceptance honestly records systemd-resolved per-link/LAN resolver and
+    browser/application DoH as not captured under D15/D31; decision 13 must be settled
+    before claiming desktop coverage.
+14. Real public resolver/exit sample is a separate gated step with explicit authorization;
     it is not part of this design document.
 
 ### 5.8 Migration, rollback, and compatibility
 
 - **Migration:** additive config only; schema stays `2` (no bump); old files/backups
-  ignore the new keys and decode `false`/empty. No state migration. Import sanitization
-  is unchanged.
-- **Rollback:** `routelatch dns off` swaps DNS back to direct, stops the forwarder, clears
-  the cache, and leaves system DNS untouched. Removing `dns_resolver` is optional. A
-  schema-2 build without the capability ignores the new keys and runs direct DNS.
+  ignore the new keys and decode `false`/empty. No state migration. TUN lease gains
+  validated DNS mode and loopback target fields with a capability/version check. Import
+  sanitization is unchanged.
+- **Rollback:** `routelatch dns off` swaps DNS back to direct, stops the forwarder/relay,
+  clears any cache, and leaves system DNS untouched. Removing `dns_resolver` is optional.
 - **Backup/restore:** the config file carries the switch and resolver as today; no cache
-  or query history is included. Restoring an older backup restores direct DNS.
-- **Downgrade:** a schema-2 build without this capability ignores the new keys (unknown
-  fields dropped) and runs direct DNS. A build older than schema 2 rejects the whole
-  config as written by a newer version (`contracts.md §4.5`: no downgrade), so crossing
-  the schema-2 boundary fails closed rather than silently going direct. The new build
-  must detect service capability before claiming pool; version skew is
-  `dns_pool_unsupported`, not a silent direct path.
+  or query history is included. Restoring an older backup restores direct DNS only after
+  the normal TUN configure ordering; the lease does not carry query data.
+- **Downgrade:** a schema-2 build without the capability ignores the new keys (unknown
+  fields dropped) and runs direct DNS, so downgrade is **not** fail-closed while
+  `dns_via_pool=true`. Users must `dns off` (or downgrade only after verifying no pool
+  wish) before replacing the binary. A build older than schema 2 rejects the whole config
+  as written by a newer version (`contracts.md §4.5`), which fails closed rather than
+  silently going direct. The new engine must detect TUN-helper capability before claiming
+  pool; version skew is `dns_pool_unsupported`, not a silent direct path. A new helper
+  adopting a pool-DNS lease must fail closed if the engine cannot configure it; an old
+  helper must not silently reinterpret a pool lease as direct.
 - **No root/system changes:** no unit, tmpfiles, firewall, `/etc/resolv.conf`, or root-CA
-  change is added by this capability. The existing TUN helper contract only gains a
-  validated loopback DNS target through `tun.configure`, if the live-switch option is
-  chosen.
+  change is added by this capability. The TUN helper contract gains a validated loopback
+  DNS mode/target (and lease fields) through `tun.enable`/`tun.configure`; the relay is an
+  unprivileged loopback listener owned by the existing TUN service UID.
 
 ## 6. Evidence and limits
 
-**Source-inspected from the pinned engine and this repository (prior research):**
+**Source-inspected (pinned engine, repository, Go, systemd-resolved):**
 
 - Pinned Xray supports remote DoH (`https://`) through the routing dispatcher and
   DNS-over-TCP (`tcp://`), but has no native `tls://`/DoT client; `tls://` is accepted by
-  the parser and misrouted at runtime.
+  the parser and misrouted at runtime. Its `app/dns` is an A/AAAA lookup client, not a
+  general wire-format forwarder; its info logs can include query names, so it is not
+  reused. `quic` is local-only.
+- `freedom` applies `settings.redirect` (`DestinationOverride`) to TCP and UDP, while
+  Xray’s TUN `autoOutboundsInterface` skips loopback destinations; outbound settings are
+  static after core creation, whereas routing rules are replaceable live. This is why the
+  TUN-owned relay is required and the engine forwarder target cannot be placed directly in
+  an outbound.
 - The TUN service currently sends TCP/UDP 53 to a direct `freedom` outbound bound to the
   physical interface; the engine’s `targeted` router would send an unapproved resolver
   direct, which is why the engine-owned DNS-egress exception is required.
+- Go `net/http` uses `ProxyFromEnvironment` on `DefaultTransport`, follows redirects by
+  default, and treats POST without an idempotency header as non-replayable; TLS verifies
+  IP SAN and omits SNI for IP literals. A dedicated transport with `Proxy:nil`, a
+  `CheckRedirect` reject and explicit `ServerName` is required.
 - The SOCKS frontend refuses UDP ASSOCIATE in `off` and the UDP path is governed by
   `udp_mode` (R16-J), so plain DNS over the UDP path would couple DNS to UDP policy.
+- systemd-resolved source (`resolved-dns-scope.c`, `socket-util.c`) pins per-link DNS
+  sockets with `IP_UNICAST_IF` (network byte order, IPv4/IPv6) and temporary
+  `SO_BINDTOIFINDEX` around connect; global-scope servers follow the routing table. This
+  was checked against source and socket-level simulation, not a live resolved daemon.
 
-**Runtime-proven in the 2026-11-27 research (local/disposable, not the product path):**
+**Runtime-proven in the 2026-11-27 and 2026-12-18 research (local/disposable, not the
+product path):**
 
-- DoH through a local SOCKS exit carried A/AAAA and IPv4/IPv6 upstreams; the exit saw a
-  TLS ClientHello and the direct resolver saw zero canary queries.
-- A dead exit produced a timeout with zero direct fallback and recovery after restart.
-- `/etc/resolv.conf` was unchanged; the shipped `logLevel: none` configuration produced
-  zero D21 canary matches.
+- The 2026-11-27 harness proved DoH through a local SOCKS exit with A/AAAA and IPv4/IPv6
+  upstreams, exit seeing a TLS ClientHello, zero direct canary queries, dead-exit timeout
+  with recovery, unchanged `/etc/resolv.conf`, and zero D21 canary matches at
+  `logLevel: none`.
+- The 2026-12-18 harness (`spike/tun/R16-I-2-DNS-RESEARCH.md`, evidence
+  `spike/tun/evidence/r16i2-2026-12-18/`) proved with local fixtures: TUN-captured UDP/TCP
+  DNS IPv4/IPv6 to a loopback forwarder and DoH over the pool; HTTP/2 over TLS 1.3;
+  IP-SAN/no-SNI verification and wrong-SAN fail-closed with zero HTTP queries; A/AAAA and
+  NXDOMAIN/NODATA pass-through; EDNS large/medium truncation and TCP retry; same-ID
+  concurrency; redirect/bad-media-type/HTTP-500/timeout rejection; dead exit and dead
+  forwarder fail-closed with zero direct queries; hostname bootstrap resolved only at the
+  exit; DoT prototype with ALPN `dot`; `Proxy:nil` isolation versus an env-proxy decoy hit
+  in the unsafe transport; and systemd-resolved-style interface pinning / connected-subnet
+  LAN resolver bypass of TUN. D21 canary scan of product-like container A surfaces was 0;
+  `/etc/resolv.conf` hash stayed unchanged.
+- The 2026-12-18 harness reused only local SOCKS5/DoH/DoT/direct-DNS fixtures in
+  disposable containers; no public resolver, public exit, private credential, host service
+  or host network was used. A pre-existing live host `rl-tun0` was left untouched.
 
 **Not proven / explicitly open:**
 
 - The product engine’s real `targeted` router with a live pool exit and the DNS-egress
-  exception; the 2026-11-27 harness used a local SOCKS fixture.
-- Public/private resolver certificates, IP SANs, ECS/retention, and reachability through
-  real VLESS/Trojan/hysteria2/SS/VMess exits.
-- Hostname-based resolver bootstrap; only IP-literal DoH was tested.
-- Cache expiry, negative cache, stale handling, retry budgets, and latency at scale.
-- systemd-resolved/`127.0.0.53`, captive portals, split-horizon zones, browser DoH, and
-  applications with their own resolver.
-- Status/CLI/tray changes, local-listener abuse resistance, and service version skew.
-- D21 at debug log levels: stock Xray can log destinations/queries at info/debug; the
-  shipped `none` level is the tested configuration, and any future debug path needs a
-  separate redaction decision.
+  exception, the TUN-service relay/live `tun.configure` swap, and lease-adopt behavior;
+  both harnesses used fixtures and a static redirect prototype.
+- Public/private resolver certificates, IP-SAN/ECS/retention behavior, and reachability
+  through real VLESS/Trojan/hysteria2/SS/VMess exits. Hostname mode was proven only with
+  the local SOCKS exit; per-exit/protocol acceptance is pending if decision 2 opens it.
+- A live systemd-resolved daemon, captive portals, split-horizon/private zones, browser
+  DoH/DoT, and applications with their own resolver; resolved coverage is source plus
+  socket-simulation evidence only.
+- Cache behavior (deliberately none in the prototype), real latency at scale, actual
+  product listener abuse resistance, and service version skew/rollback.
+- Real public-resolver or real-exit samples require explicit authorization and a separate
+  gated step.
 
-**This document adds no runtime evidence and no implementation claim.** The design is
-source- and prior-evidence-based; implementation, tests, DNS/system changes, and any
-public-resolver or real-exit probe require a separate approved milestone.
+**This document adds no implementation claim.** Product code, tests, DNS/system changes
+and any public-resolver or real-exit probe require a separate approved milestone and the
+user decisions above.
