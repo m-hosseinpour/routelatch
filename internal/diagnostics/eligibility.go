@@ -53,9 +53,14 @@ const (
 	// exit, and sending the exit address through the pool can loop or make the
 	// provider path depend on the pool it configures.
 	ReasonPoolEndpoint = "pool_endpoint"
-	ReasonDisabled     = "diagnostics_disabled"
-	ReasonCooldown     = "probe_cooldown"
-	ReasonNoProber     = "prober_unavailable"
+	// ReasonIPLiteral refuses automatic proposals for IP-literal destinations
+	// (D79). Without a recovered domain the address alone is shared and
+	// unstable, so the user has no durable destination identity to approve.
+	// Manual diagnose/recheck remain available for an explicit address probe.
+	ReasonIPLiteral = "ip_literal"
+	ReasonDisabled  = "diagnostics_disabled"
+	ReasonCooldown  = "probe_cooldown"
+	ReasonNoProber  = "prober_unavailable"
 )
 
 // EligibleKind maps a failure kind to the evidence it may produce. Only the
@@ -158,6 +163,9 @@ func (m *Manager) evaluate(ctx context.Context, ev FailureEvent) (bool, string) 
 	}
 	if m.isPoolEndpoint(dst) {
 		return false, ReasonPoolEndpoint
+	}
+	if dst.Kind == contract.DestIP {
+		return false, ReasonIPLiteral
 	}
 	return true, ""
 }

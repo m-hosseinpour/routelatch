@@ -516,17 +516,67 @@ func TestEndToEnd(t *testing.T) {
 		r.pass("A05", "a refused direct public destination fails the user request (HTTP %d) without leaking request material", resp.StatusCode)
 	}
 
-	proposal := waitProposal(t, svc, "2001:db8::60", dstPort, 10*time.Second)
-	if proposal != nil {
-		r.pass("A05", "the eligible direct failure created a proposal for exactly that destination")
+	// A domain destination still becomes an automatic proposal; the IP-literal
+	// refusal must not disable name-based diagnosis. Waiting for this domain
+	// proposal is also a deterministic barrier: the single diagnostics worker
+	// would have recorded any erroneously queued IP job before it.
+	autoHost := "auto.rl.test"
+	autoReq := fmt.Sprintf("GET http://%s:%d/%s?q=%s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
+		autoHost, dstPort, nonce, nonce, autoHost, dstPort)
+	resp, _, err = httpForwardThroughProxy(t, svc.httpAddr, autoReq, 15*time.Second)
+	if err != nil || (resp != nil && !isDirectError(resp.StatusCode)) || resp == nil {
+		if resp != nil {
+			r.fail("A05", "refused direct domain response=%d err=%v, want a pre-reply direct error", resp.StatusCode, err)
+		} else {
+			r.fail("A05", "refused direct domain destination: %v", err)
+		}
 	} else {
-		r.fail("A05", "no proposal appeared for 2001:db8::60:%d", dstPort)
+		r.pass("A05", "a refused direct domain destination fails the request and still becomes an automatic proposal candidate")
 	}
-	rulesNow := svc.mustOK("rules", "list").list(t, "rules")
-	if !hasRuleAddr(rulesNow, "2001:db8::60") {
-		r.pass("A05", "no rule exists before the user approves the proposal")
+	// The single diagnostics worker may still be finishing the earlier
+	// automatic domain probe from the A02 boundary request, and a direct probe
+	// is bounded by the configured 20s probe timeout. Allow two bounded probes
+	// plus margin before treating the barrier as missing.
+	var domainProposal map[string]any
+	deadline := time.Now().Add(45 * time.Second)
+	for domainProposal == nil && time.Now().Before(deadline) {
+		for _, item := range svc.mustOK("proposals", "list").list(t, "proposals") {
+			dest, _ := item["destination"].(map[string]any)
+			if str(dest["host"]) == autoHost && num(dest["port"]) == dstPort && str(item["status"]) == "pending" {
+				domainProposal = item
+				break
+			}
+		}
+		if domainProposal == nil {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if domainProposal != nil {
+		r.pass("A05", "the eligible direct domain failure created a proposal for exactly that destination")
 	} else {
-		r.fail("A05", "a rule for 2001:db8::60 exists without approval")
+		r.fail("A05", "no proposal appeared for %s:%d", autoHost, dstPort)
+	}
+
+	ipProposalPresent := false
+	for _, item := range svc.mustOK("proposals", "list").list(t, "proposals") {
+		dest, _ := item["destination"].(map[string]any)
+		if str(dest["addr"]) == "2001:db8::60" && num(dest["port"]) == dstPort {
+			ipProposalPresent = true
+		}
+	}
+	statusAfter := svc.mustOK("status").mapData(t)
+	diagAfter, _ := statusAfter["diagnostics"].(map[string]any)
+	if !ipProposalPresent && num(diagAfter["queued"]) == 0 {
+		r.pass("A05", "automatic diagnostics refused the IP-literal destination: no proposal after the domain-probe barrier and queue 0")
+	} else {
+		r.fail("A05", "automatic IP-literal destination still produced proposal=%v queue=%v", ipProposalPresent, diagAfter["queued"])
+	}
+
+	rulesNow := svc.mustOK("rules", "list").list(t, "rules")
+	if !hasRuleAddr(rulesNow, "2001:db8::60") && !rulesNameDestination(rulesNow, autoHost) {
+		r.pass("A05", "no rule exists for the refused address or automatic proposal before user approval")
+	} else {
+		r.fail("A05", "a rule for 2001:db8::60 or %s exists without approval", autoHost)
 	}
 	proposalsOut := svc.mustOK("proposals", "list")
 	if !strings.Contains(proposalsOut.stdout, nonce) && !outputsContain(svc, nonce) {
@@ -613,7 +663,7 @@ func TestEndToEnd(t *testing.T) {
 	statusOff := svc.mustOK("status").mapData(t)
 	diagOff, _ := statusOff["diagnostics"].(map[string]any)
 	proposalsBefore := len(svc.mustOK("proposals", "list").list(t, "proposals"))
-	c, _, _, _ = connectHTTP(t, svc.httpAddr, fmt.Sprintf("[2001:db8::64]:%d", dstPort))
+	c, _, _, _ = connectHTTP(t, svc.httpAddr, fmt.Sprintf("disabled.rl.test:%d", dstPort))
 	if c != nil {
 		_ = c.Close()
 	}

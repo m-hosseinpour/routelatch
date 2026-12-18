@@ -452,6 +452,77 @@ func TestPoolEndpointIsNeverEligible(t *testing.T) {
 	}
 }
 
+func TestAutomaticIPLiteralIsRefusedButManualStillWorks(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		return contract.ProbeResult{
+			Kind: req.Kind, Destination: req.Destination, StartedAt: time.Now(),
+			Outcome: contract.OutcomeRefused, Failure: contract.ConnectRefused, Eligible: true,
+		}, nil
+	}
+
+	if ok, reason := h.m.Evaluate(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, hostPort(t, "auto.example.com:443"))}); !ok {
+		t.Fatalf("automatic domain candidate refused: %s", reason)
+	}
+
+	for _, raw := range []string{"203.0.113.7:443", "[2001:db8::7]:5228"} {
+		dst := hostPort(t, raw)
+		if dst.Kind != contract.DestIP {
+			t.Fatalf("fixture %q did not normalize to an IP literal: %+v", raw, dst)
+		}
+		ok, reason := h.m.Evaluate(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, dst)})
+		if ok || reason != ReasonIPLiteral {
+			t.Fatalf("automatic IP candidate %s = %t %q, want false %q", raw, ok, reason, ReasonIPLiteral)
+		}
+		res, err := h.m.Submit(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, dst)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Accepted || res.Reason != ReasonIPLiteral {
+			t.Fatalf("automatic IP submit %s = %#v, want refused with %q", raw, res, ReasonIPLiteral)
+		}
+	}
+	if got := h.prober.callCount(); got != 0 {
+		t.Fatalf("automatic IP-literal candidates started %d probes", got)
+	}
+	if got := h.store.count(); got != 0 {
+		t.Fatalf("automatic IP-literal candidates recorded %d proposals", got)
+	}
+
+	poolIP := hostPort(t, "[2001:db8::9]:443")
+	h.m.opts.IsPoolEndpoint = func(dst contract.Destination) bool { return dst == poolIP }
+	if ok, reason := h.m.Evaluate(ctx, FailureEvent{Failure: failure(contract.ConnectRefused, poolIP)}); ok || reason != ReasonPoolEndpoint {
+		t.Fatalf("pool endpoint IP evaluate = %t %q, want false %q", ok, reason, ReasonPoolEndpoint)
+	}
+
+	manualDst := hostPort(t, "[2001:db8::8]:443")
+	diag, err := h.m.Diagnose(ctx, manualDst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !diag.Eligible || diag.ProposalID == "" || h.store.count() != 1 {
+		t.Fatalf("manual IP diagnose = %#v store=%d, want an eligible proposal", diag, h.store.count())
+	}
+	if got := h.prober.callCount(); got != 1 {
+		t.Fatalf("manual IP diagnose ran %d probes, want 1 TCP probe", got)
+	}
+
+	reDst := hostPort(t, "203.0.113.10:443")
+	reID := fakeID(reDst)
+	h.store.byID[reID] = contract.Proposal{
+		ID: reID, Destination: reDst, Status: contract.ProposalPending,
+		CreatedAt: h.clock.now(), ExpiresAt: h.clock.now().Add(contract.ProposalRetention),
+	}
+	recheck, err := h.m.Recheck(ctx, reID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !recheck.Eligible || !recheck.EvidenceAdded {
+		t.Fatalf("manual IP recheck = %#v, want fresh evidence", recheck)
+	}
+}
+
 func TestPoolEndpointImportedDuringProbeStillProducesNoProposal(t *testing.T) {
 	h := newHarness(t)
 	var endpoint atomic.Bool
@@ -546,10 +617,13 @@ func TestIPEvidenceIsTCPStageOnly(t *testing.T) {
 			Outcome: contract.OutcomeRefused, Failure: contract.ConnectRefused, Eligible: true,
 		}, nil
 	}
-	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.ConnectRefused, dst)}); err != nil {
+	diag, err := h.m.Diagnose(context.Background(), dst)
+	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "proposal", func() bool { return h.store.count() == 1 })
+	if !diag.Eligible || diag.ProposalID == "" {
+		t.Fatalf("manual IP diagnose = %#v, want an eligible proposal", diag)
+	}
 	p := h.store.all()[0]
 	if p.Evidence[0].ProbeKind != contract.ProbeDirectTCP || !strings.Contains(p.Note, "TCP stage only") {
 		t.Fatalf("IP evidence is not labelled as TCP-only: %#v note=%q", p.Evidence[0], p.Note)

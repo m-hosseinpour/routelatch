@@ -711,6 +711,7 @@ probe استفاده شد.
 | `timeout` در handshake TLS روی direct، پس از TCP موفق | بله — وقتی probe مستقل TLS همین سکوت را بازتولید کند (D61) |
 | `dns_failure` روی direct | بله |
 | مقصدی که دقیقاً با `server` یکی از رکوردهای pool برابر است | نه — `pool_endpoint` (D65) |
+| مقصد IP-literal در مسیر خودکار (IPv4/IPv6، هر پورت) | نه — `ip_literal` (D79)؛ فقط `diagnose`/`recheck` دستی |
 | هر خطای pool (همهٔ kindهای pool) | نه |
 | `tls_failure` (alert/گواهی/handshake نامعتبر یا ردشده) | نه |
 | HTTP status (۴۰۳/۴۵۱/۵۰۳…)، CAPTCHA، rate-limit، بدنه | نه — این‌ها اصلاً وارد تاکسونومی نمی‌شوند؛ forwarder آن‌ها را بایت‌به‌بایت عبور می‌دهد |
@@ -721,6 +722,9 @@ probe استفاده شد.
 سرویس زنده می‌ماند؛ پرچم در `prober` از همین جدول محاسبه می‌شود. پذیرش یک پیشنهاد
 `route` یک `Rule` با `Origin=user` می‌سازد و پذیرش یک پیشنهاد `unroute` همان قانون
 نام‌برده‌شده را پس از تأیید صریح حذف می‌کند؛ هیچ‌کدام بدون تصمیم کاربر رخ نمی‌دهد.
+مسیر خودکار همچنین مقصد `DestIP` را پیش از صف/پروب با `reason=ip_literal` رد
+می‌کند (D79)؛ `diagnose` دستی روی `ip:port` و `proposals recheck` پیشنهاد IP
+موجود همچنان از مسیر دستی probe و evidence می‌سازند.
 
 **آدرس exitهای pool پیشنهاد نمی‌شوند (D65/D77).** اگر `Destination` دقیقاً با
 `server` یکی از رکوردهای pool برابر باشد — دامنه case-insensitive، IP پس از
@@ -756,6 +760,16 @@ hintها را از `contract.TunDNSHintSource` (وقتی runtime این قابل
 دارد؛ Accept همچنان قانون IP ذخیره‌شده می‌سازد و hint هیچ‌جا persist نمی‌شود.
 مشاهدهٔ hint در TUN (§۱۰.۹) passive روی plain DNS موجود است و مسیر DNS، D15/D31،
 سیاست targeted/pool و canary سابقهٔ مقصد D21 را تغییر نمی‌دهد.
+
+**رد پیشنهاد خودکار IP-literal (D79).** مسیر خودکار تشخیص (`Evaluate`/`Submit`
+و worker) مقصد `DestIP` را — IPv4 یا IPv6، هر پورت — پیش از صف/پروب با
+`reason=ip_literal` رد می‌کند تا از آدرس مشترک/چرخشی بدون هویت دامنه پیشنهاد
+مبهم ساخته نشود؛ گارد `pool_endpoint` (D65) اولویت دارد و پیشنهاد خودکار
+دامنه‌ها بدون تغییر است. `diagnose` دستی روی `ip:port` و `proposals recheck`
+پیشنهاد IP موجود همچنان کار می‌کنند و برچسب‌های D78 فقط برای همان پیشنهادهای IP
+دستی/موجود در دسترس‌اند. این تغییر پیشنهادهای IP موجود در حافظه را تغییر نمی‌دهد
+(با restart سرویس از بین می‌روند)؛ routing، پذیرش، retention، D21 و کلید config
+بدون تغییرند.
 
 **trigger روشن‌بودن TLS، شاهد نیست (D61).** یک تونل direct برای هاست‌نامهٔ پورت ۴۴۳
 که ۳ بایت اول streamش (حتی اگر بین چند write تقسیم شده باشد) یک TLS record باشد و تا
@@ -3880,6 +3894,7 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 | A08/A09/A12 | DNS سیستم بدون تغییر؛ hostname تا exit؛ loopback-only؛ socket/lease `0600`؛ UDP غیرDNS در `off` `0x07`/بدون سوکت، در `on-block` ناسازگاری/engine-down blackhole، و در `on-fallback` فقط مسیر directِ اعلام‌شده (`udp_direct*`) |
 | A15 | `run` readiness و tray؛ stop/restart/Quit با TUN؛ crash/teardown بدون orphan TUN |
 | A23 | D78 hintها: مشاهدهٔ passive پاسخ UDP/TCP DNS روی `buf.Writer` با حفظ metadata/framing/error؛ A/AAAA کلاس INET پس از CNAME با TTL حداقل زنجیره و clamp ۶۰s..۱h، نام lowercase معتبر بدون arpa معکوس، آخرین نام برنده، سقف ۱۲۸/expiry/eviction و پاک‌شدن disable/stop؛ frame TCP تا ۶۵۵۳۷ و سقف پاسخ کلاینت ۱۲۸ KiB؛ `dns_hints` خصوصی/UID-checked و `contract.TunDNSHint`/`TunDNSHintSource`؛ عدم حضور hint در status/log/state/backup/lease؛ `ProposalView` additive و برچسب‌های `domain (ip:port)`/`ip:port (IP only)` فقط IP-literal غیر-redacted در CLI/menu/tray با sanitize و timeout بی‌اثر؛ redacted/domain/CIDR بدون hint؛ Accept قانون IP و D21 canary بدون تغییر |
+| A24 | D79 رد خودکار IP-literal: `Evaluate`/`Submit` خودکار برای DestIP (IPv4/IPv6، هر پورت) `false` و `reason=ip_literal` و صفر probe/صف/پیشنهاد؛ دامنه خودکار و اولویت `pool_endpoint` حفظ شوند؛ `diagnose` دستی IP و `proposals recheck` IP موجود eligible/evidence/proposal بسازند؛ برچسب‌های D78، Accept، retention و D21 بدون تغییر؛ check: `TestAutomaticIPLiteralIsRefusedButManualStillWorks`، `TestIPEvidenceIsTCPStageOnly`، A05 acceptance flow/wire/D21 |
 
 DNS-through-pool و پوشش UDP در D30/R16-I/J تعریف شده‌اند و **بخشی از این
 قرارداد فاز اول نیستند**؛ DNS یک switch مستقل خواهد داشت (جدا از `udp_mode`) و
@@ -3962,7 +3977,9 @@ v1.2.0 (release `460485888`) آن را opt-in اضافه کرد.
   کلاینتی که upstream آن TUN را دور می‌زند و خطاهای پیش از دیدن DNS/SNI hint
   ندارند. hint شاهد تشخیص/سلامت/انتخاب exit نیست، سیاست targeted/pool، مسیریابی،
   eligibility، پذیرش یا canary سابقهٔ مقصد D21 را تغییر نمی‌دهد و با
-  disable/stop از بین می‌رود.
+  disable/stop از بین می‌رود. پیشنهاد خودکار IP-literal ساخته نمی‌شود (D79)؛
+  hintها فقط برای پیشنهاد IP حاصل از `diagnose`/`recheck` دستی یا پیشنهاد
+  موجود نمایش داده می‌شوند.
 
 ## ۱۱. Pilot UDP/QUIC (D32/D42/D43/D44؛ قرارداد R16-J-1 — ۲۰۲۶-۱۱-۲۹)
 

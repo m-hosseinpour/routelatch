@@ -416,6 +416,42 @@ draft/prerelease منتشر شد. tarball amd64 از طریق asset API دانل
 runtime گیت‌شدهٔ DNS از TUN در محیط مجاز همچنان به‌عنوان محدودیت مستند باقی
 می‌ماند.
 
+**رد پیشنهاد خودکار IP-literal (D79؛ ۲۰۲۶-۱۲-۱۸؛ درخواست کاربر؛ پیاده/تست/بازبینی؛ آمادهٔ انتشار).**
+کاربر پس از دیدن چند پیشنهاد IP-only (از جمله اتصال‌های پس‌زمینهٔ پورت ۵۲۲۸
+گوگل و `IP:443` کلادفلر) گفت اگر دامنه‌ای برای تصمیم‌گیری قابل استخراج نیست،
+این نوع پیشنهاد اصلاً ساخته نشود. تصمیم **D79/A24**: مسیر خودکار تشخیص
+(`Evaluate`/`Submit` و بازبینی worker) هر مقصد `DestIP` (IPv4 یا IPv6، هر پورت)
+را پیش از صف/پروب با `reason=ip_literal` رد می‌کند و هیچ probe/صف/پیشنهادی
+نمی‌سازد؛ گارد `pool_endpoint` (D65) اولویت خود را حفظ می‌کند و پیشنهاد خودکار
+دامنه‌ها بدون تغییر است. `diagnose` دستی روی `ip:port` و `proposals recheck`
+پیشنهاد IP موجود همچنان کار می‌کنند؛ برچسب‌های D78، Accept، retention، D21،
+routing و کلید config بدون تغییرند و پیشنهادهای IP موجود فقط در حافظه‌اند و با
+restart سرویس از بین می‌روند. کد در `internal/diagnostics/eligibility.go` است.
+
+تست‌ها: `TestAutomaticIPLiteralIsRefusedButManualStillWorks` و
+`TestIPEvidenceIsTCPStageOnly` در `internal/diagnostics` (IPv4/IPv6،
+`Evaluate`/`Submit`، اولویت `pool_endpoint`، diagnose/recheck دستی)؛ به‌روزرسانی
+A05 در `internal/acceptance/flow_test.go` (رد IP-literal، پیشنهاد خودکار دامنه
+به‌عنوان barrier قطعی worker، diagnose/accept/recheck دستی، disabled diagnostics
+با دامنه) و `a05_wire_test.go` (نبود پیشنهاد IP پس از barrier دامنه). مستندات:
+`requirements.md` (D79/A24)، `contracts.md` (§۳.۵، D79، §۱۰.۹، A24)،
+`architecture.md`، `security.md`، `usage.md`، `README.md` و
+`internal/acceptance/README.md`.
+
+**checkهای اجراشده:** `gofmt` روی فایل‌های تغییریافته تمیز؛ `git diff --check`
+تمیز؛ overlay `go build ./...` و `go vet ./...` سبز؛ overlay
+`go test -count=1 ./internal/diagnostics ./internal/control ./internal/frontend ./internal/proposals ./cmd/routelatch`
+سبز؛ overlay `-race -count=1 ./internal/diagnostics ./internal/control` سبز؛
+overlay acceptance full سبز (۱۳۱٫۷۶۲s) و پس از سخت‌ترکردن assertionها یک اجرای
+میانی full suite در A05 به‌خاطر کندی موقت resolver شکست خورد؛ انتظار barrier
+به سقف دو probe کران‌دار (۴۵s در flow و ۲۵s در wire) اصلاح شد و اجرای نهایی
+overlay full suite با `-count=1 -p 1 -timeout=15m ./...` سبز شد (acceptance
+۱۳۶٫۹۷۱s). **بازبینی مستقل:** verdict `Ready with findings` با دو یافتهٔ
+Important (ضعف assertion پذیرش برای پیشنهاد IP با تأخیر؛ نبود همین entry پلن) که
+با barrier قطعی دامنه/queue 0 و این entry رفع شدند؛ بازبینی متمرکزِ همان بازبین
+دو یافته را `Closed` و verdict `Ready` داد. **قدم بعد:** commit/push، CI سبز،
+tag/انتشار patch `v1.28.1` طبق گیت‌های `AGENTS.md` و ثبت انتشار در همین بخش.
+
 **پایدارسازی workflow CI (۲۰۲۶-۱۲-۰۸؛ انجام‌شده؛ CI سبز).**
 در ۲۳۱ اجرای workflow «CI»، ۳۵ اجرا ناموفق بود و ۳۴ مورد در step «Test» (شامل
 commitهای فقط‌مستندات) شکست خورد. علت‌ها: تست UDP sweep پیش از ثبت handle

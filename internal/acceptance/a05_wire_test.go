@@ -46,8 +46,9 @@ func TestA05WireNoReplay(t *testing.T) {
 		r.pass("A05", "one client request is forwarded to the origin exactly once (origin saw 1 request, same method/path)")
 	}
 
-	// An eligible direct failure with the *same* nonce in path, query and a
-	// header must not reach the origin or appear in any evidence/output.
+	// A failed direct request to an IP-literal destination (automatically
+	// refused as a proposal under D79) with the *same* nonce in path, query and
+	// a header must not reach the origin or appear in any evidence/output.
 	before := origin.count()
 	exitDials := fx.socks.dialCount()
 	bad := fmt.Sprintf("GET http://[2001:db8::77]:%d/fail-%s?q=%s HTTP/1.1\r\nHost: [2001:db8::77]:%d\r\nCookie: rl=%s\r\nX-Trace: %s\r\nConnection: close\r\n\r\n",
@@ -85,7 +86,51 @@ func TestA05WireNoReplay(t *testing.T) {
 	if hasRuleAddr(svc.mustOK("rules", "list").list(t, "rules"), "2001:db8::77") {
 		r.fail("A05", "a rule was created without approval")
 	}
-	r.note("A05", "an eligible direct failure is pre-reply by definition, so no origin can receive that request: wire-level 'no replay' is not observable here. Proven: exactly one forward on a successful request, no request material in evidence/state/output, and no pool dial from the failure or its diagnosis")
+	r.note("A05", "a failed direct request is pre-reply by definition, so no origin can receive that request: wire-level 'no replay' is not observable here. Proven: exactly one forward on a successful request, no request material in evidence/state/output, and no pool dial from the failure or its diagnosis")
+
+	// A later automatic domain proposal is a deterministic barrier for the
+	// single diagnostics worker: an erroneously queued IP-literal job from the
+	// failed request above would have been recorded before this proposal.
+	wireAutoHost := "wire-auto.rl.test"
+	wireAutoReq := fmt.Sprintf("GET http://%s:%d/ HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
+		wireAutoHost, origin.port(), wireAutoHost, origin.port())
+	wireResp, _, _ := httpForwardMethod(t, svc.httpAddr, wireAutoReq, "GET", 15*time.Second)
+	if wireResp != nil && isDirectError(wireResp.StatusCode) {
+		r.pass("A05", "the domain barrier request fails direct with a pre-reply error (HTTP %d)", wireResp.StatusCode)
+	} else {
+		r.fail("A05", "domain barrier request status=%v", wireResp)
+	}
+	// A direct probe is bounded by the configured 20s probe timeout; allow
+	// that bounded probe plus margin for its proposal to appear.
+	var barrierProposal map[string]any
+	deadline := time.Now().Add(25 * time.Second)
+	for barrierProposal == nil && time.Now().Before(deadline) {
+		for _, item := range svc.mustOK("proposals", "list").list(t, "proposals") {
+			dest, _ := item["destination"].(map[string]any)
+			if str(dest["host"]) == wireAutoHost && num(dest["port"]) == int(origin.port()) {
+				barrierProposal = item
+				break
+			}
+		}
+		if barrierProposal == nil {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if barrierProposal == nil {
+		r.fail("A05", "no automatic domain proposal appeared for the wire barrier %s:%d", wireAutoHost, origin.port())
+	}
+	ipProposalPresent := false
+	for _, item := range svc.mustOK("proposals", "list").list(t, "proposals") {
+		dest, _ := item["destination"].(map[string]any)
+		if str(dest["addr"]) == "2001:db8::77" && num(dest["port"]) == int(origin.port()) {
+			ipProposalPresent = true
+		}
+	}
+	if barrierProposal != nil && !ipProposalPresent {
+		r.pass("A05", "the failed direct 2001:db8::77 request created no IP-literal proposal after the queue barrier")
+	} else {
+		r.fail("A05", "IP-literal proposal present=%v after failed direct request (barrier=%v)", ipProposalPresent, barrierProposal != nil)
+	}
 
 	// Accept moves the rule set by exactly one; the accepted rule names exactly
 	// the proposed destination.

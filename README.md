@@ -40,9 +40,11 @@ version-by-version detail.
 - Import from share links, link files, subscription URLs and v2rayN exports.
   Records that fail validation stay quarantined and are never dialed.
 - Diagnostics that write **proposals** only; adding or removing a route needs
-  your confirmation, and a failed request is never replayed. IP-literal
-  proposals can show a passive TUN DNS display hint such as
-  `example.com (203.0.113.5:443)` or `203.0.113.5:443 (IP only)`; hints are
+  your confirmation, and a failed request is never replayed. Automatic proposals
+  skip IP-literal destinations (`ip_literal`) because an address alone has no
+  durable identity; an explicit `diagnose ip:port` can still create an IP
+  proposal, which can show a passive TUN DNS display hint such as
+  `example.com (203.0.113.5:443)` or `203.0.113.5:443 (IP only)`. Hints are
   ephemeral, never persisted, not evidence, and accepting still approves the IP.
 - Optional GNOME/KDE desktop-proxy integration and a managed proxy environment
   for new processes (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, with

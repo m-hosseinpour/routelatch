@@ -60,7 +60,11 @@ connection, and no hidden fallback listener exists.
   `reason: pool_endpoint`; a stale proposal for that destination cannot be
   accepted, and a suffix acceptance that would cover an exit server is refused
   while the exact acceptance stays available. Proposal acceptance therefore
-  never targets pool infrastructure.
+  never targets pool infrastructure. Automatic diagnosis also refuses IP-literal
+  destinations (IPv4 or IPv6, any port) with `reason: ip_literal` before any
+  probe or proposal, because an address alone has no durable destination
+  identity; an explicit `diagnose ip:port` and `proposals recheck` remain
+  available for addresses and can still create IP proposals.
 
 RouteLatch cannot make you anonymous, and it cannot protect traffic that never
 reaches its listeners or log data produced by your OS, resolver, firewall or

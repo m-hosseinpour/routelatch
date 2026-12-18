@@ -175,17 +175,23 @@ RouteLatch never silently falls back to direct for approved traffic.
   proposals run only in `targeted` mode. A destination that is exactly one of
   the pool's exit server addresses is never proposed: `diagnose` reports
   `reason: pool_endpoint`, and exit health stays with `pool test` and the health
-  alerts. `proposals clear --all` discards every proposal, including pending
+  alerts. Automatic diagnostics also never propose an IP-literal destination
+  (IPv4 or IPv6, any port): the automatic path refuses it with
+  `reason: ip_literal` before queueing a probe, while domain destinations still
+  propose automatically. An explicit `diagnose ip:port` and `proposals recheck`
+  remain available for addresses and can create IP proposals.
+  `proposals clear --all` discards every proposal, including pending
   ones, without touching approved rules or routing. With TUN active, an
-  IP-literal proposal can show a passive DNS display hint as
-  `domain (ip:port)` (for example `example.com (203.0.113.5:443)`) or
-  `ip:port (IP only)` when no name is known. Hints come only from plain DNS
-  replies observed on the existing direct port-53 TUN path (not DoH/DoT,
-  clients whose upstream bypasses TUN, or failures before DNS/SNI); they expire,
-  are cleared when TUN stops, are never persisted or included in status/logs,
-  are not diagnostic evidence, and do not change routing or acceptance —
-  accepting still creates the stored IP rule. An existing IP proposal picks up
-  a name at display time if the same IP is queried later.
+  IP-literal proposal from explicit diagnose/recheck can show a passive DNS
+  display hint as `domain (ip:port)` (for example
+  `example.com (203.0.113.5:443)`) or `ip:port (IP only)` when no name is known.
+  Hints come only from plain DNS replies observed on the existing direct
+  port-53 TUN path (not DoH/DoT, clients whose upstream bypasses TUN, or failures
+  before DNS/SNI); they expire, are cleared when TUN stops, are never persisted
+  or included in status/logs, are not diagnostic evidence, and do not change
+  routing or acceptance — accepting still creates the stored IP rule. An
+  existing IP proposal picks up a name at display time if the same IP is queried
+  later.
 - A direct **bypass** list for destinations that must never use the pool:
   exact domains, domain suffixes, IPs and CIDRs. A bypass wins over an approved
   rule and applies in `targeted` and `all-proxy`, including traffic captured by
@@ -724,7 +730,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. Switching to all-proxy while no exit has proven connectivity first shows a cancelable Confirm/Cancel pair; routing is unchanged until Confirm. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | TUN | `TUN: <state> · desired <on\|off>`, helper/interface status and fixed warnings, plus one `TUN mode (system-wide)` checkbox: unchecked enables TUN, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
-| Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
+| Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. Add an entry from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/all usable/first 20, and remove. Imports stay in the Terminal menu. |
@@ -915,9 +921,11 @@ Prerequisites and scope:
 - Plain DNS (port 53) is sent **directly**, not through the pool. Those direct
   DNS replies are observed passively to keep short-lived display-only name hints
   for IP proposals (`domain (ip:port)` or `ip:port (IP only)`, see
-  [Proposals](#features)); hints are in TUN service memory only, cleared when
-  TUN stops, never persisted or logged, and are not evidence or a DNS routing
-  change. DoH/DoT and clients whose upstream bypasses TUN produce no hints.
+  [Proposals](#features)); automatic diagnostics do not create IP-literal
+  proposals (D79), so these hints apply to explicit `diagnose`/`recheck`
+  proposals. Hints are in TUN service memory only, cleared when TUN stops, never
+  persisted or logged, and are not evidence or a DNS routing change. DoH/DoT and
+  clients whose upstream bypasses TUN produce no hints.
   Non-DNS
   UDP/QUIC captured by TUN follows `udp_mode`: `on-block` (the default) sends it
   through the loopback engine and drops it when the pool/exit/payload path
