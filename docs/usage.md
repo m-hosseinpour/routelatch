@@ -973,6 +973,12 @@ unit/config/tmpfiles entry that RouteLatch did not create; it never replaces a
 symlink, a non-root-owned file or an active foreign unit, and setup never runs a
 user-writable binary with `CAP_NET_ADMIN`.
 
+Upgrading the RouteLatch binary or package does not replace the root-owned
+helper copy under `/usr/libexec/routelatch/tun-service`. After upgrading,
+re-run `sudo routelatch tun setup` so the helper matches the new binary (then
+restart or toggle TUN if coverage was on). When a release changes the helper,
+its note lists this command under `Post-install / migration commands`.
+
 If the engine is not running, `tun off` cannot reach the helper. The independent
 recovery path is:
 

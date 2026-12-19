@@ -30,10 +30,11 @@ through a user-chosen resolver reached over the existing pool, while preserving:
   is up; the documented D29/R-25 TUN-service restart window is the one exception (§5.6);
 - IPv4 and IPv6;
 - D21: no observed query name, answer, destination, or exit name in logs, state, backups,
-  status, tray labels, or notifications. The resolver URL is explicit user config (like the
+  status, tray labels, notifications, `diagnose`/`doctor` output, or helper diagnostics
+  output. The resolver URL is explicit user config (like the
   user's approved/bypass lists), not observed traffic: it is stored in **Config** only
   (State backup/restore does not include Config and leaves it untouched; §5.2/§5.8) and is
-  never shown in status/tray/logs/state/lease;
+  never shown in status/tray/logs/state/lease/diagnostics;
 - clear separation from TUN capture and from the UDP/QUIC policy (`udp_mode`).
 
 **“Maximum coverage” here means:** every plain DNS query that TUN can capture, over UDP
@@ -255,7 +256,11 @@ inherits that exclusion) are also part of the implementation contract (`contract
   because the current helper’s fixed core document gives the `freedom` `redirect` target
   for the core’s lifetime and only routing rules are replaced live, so `tun.configure`
   does not repoint an outbound directly at the engine’s ephemeral listener (Xray’s
-  outbound mutation RPCs are not used).
+  outbound mutation RPCs are not used). The core always carries both fixed outbounds
+  (`rl-tun-dns-direct` and `rl-tun-dns-relay`); the service binds its loopback UDP+TCP
+  relay sockets on ephemeral ports for the core lifetime and records that target in the
+  lease. When DNS is off, port 53 points to the direct outbound and the relay is inert
+  (drops/refuses without parsing, forwarding, or logging).
 - The engine owns resolver validation, DoH exchange, pool dial, fail-closed classification,
   and (if approved later) the in-memory cache. The resolver dial is the explicit
   DNS-egress exception: it does not consult the approved-destination filter, but it still
@@ -269,9 +274,11 @@ inherits that exclusion) are also part of the implementation contract (`contract
   TUN and inherits that constraint (unavailable / `dns_pool_unsupported` while external
   engine is active).
 - The current TUN lease has no DNS mode/target and old-helper `readLease` ignores unknown
-  JSON fields; implementation must make lease/helper compatibility fail closed so an
-  old/incompatible helper never adopts a pool-DNS lease as phase-one direct DNS after a
-  same-boot service restart.
+  JSON fields (it only accepts `desired` values `on|off`); implementation must make
+  lease/helper compatibility fail closed so an old/incompatible helper never adopts a
+  pool-DNS lease as phase-one direct DNS after a same-boot service restart. The concrete
+  mechanism is a pool-lease `desired` token outside `on|off` (for example `on-pool`) that
+  the old helper rejects, while phase-one leases keep `desired=on` (§5.3.9/§5.8).
 
 ### 5.2 Config, state, and schema
 
@@ -294,17 +301,24 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
   - host is an IPv4 or bracketed IPv6 **literal** only; DNS hostname URLs are rejected in
     this milestone (decision 2/14 approved IP-literal only; no hostname-via-exit, no D31
     revision);
-  - optional port 1–65535; no userinfo, no fragment, no query string; path is allowed and
-    must start `/`;
+  - optional port 1–65535; no userinfo, no fragment, no query string (a query string is
+    rejected even when empty); path is allowed and must start `/`; an empty path or `/`
+    defaults to `/dns-query`, and any other path is used verbatim for the DoH POST;
   - TLS verification always on, system roots only; no `allowInsecure`, no credential, no
     private CA installation in the first release (a scoped, visible, revocable private-CA
     or pin extension is a separate decision);
-  - resolver IP must not be loopback/link-local/unspecified/multicast/zoned in the
-    product config; the TUN service’s target is separately loopback-only.
+  - resolver IP is normalized/unmapped before IPv4 rules so IPv4-mapped IPv6
+    (`::ffff:a.b.c.d`) is judged as its IPv4 address; loopback/link-local/unspecified
+    (`0.0.0.0/8`, `::`)/multicast/zoned are rejected in the product config; the TUN
+    service’s target is separately loopback-only.
+- The store loads the persisted config and does not reject the file because the resolver
+  is missing or invalid. `config set dns.resolver` and `dns on` reject invalid input with
+  a clear error; an invalid/missing persisted resolver with pool desired follows §5.6.
 - **D21 config exception:** the resolver URL is explicit user config (like the approved/
   bypass lists) and is stored in **Config** only; it is not observed traffic, query data,
-  or history. It never appears in status, tray, logs, state, lease, diagnostics, or query
-  metadata. **Backup limitation:** the current backup (`internal/store/backup.go`) backs
+  or history. It never appears in status, tray, logs, state, lease, diagnostics,
+  `diagnose`/`doctor` output, helper diagnostics output, or query metadata.
+  **Backup limitation:** the current backup (`internal/store/backup.go`) backs
   up `State` only, not `Config`; `dns_resolver`/`dns_via_pool` are therefore not part of
   State backup/restore and restoring a backup leaves live Config untouched. Document this
   honestly; do not invent a config-backup feature.
@@ -321,28 +335,37 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
 
 ### 5.3 Data path and lifecycle
 
-1. When the switch is off, the TUN document is phase one: TCP/UDP 53 → direct `freedom`;
-   no DNS forwarder/relay listener exists. The core document always contains fixed
-   `rl-tun-dns-direct` and `rl-tun-dns-relay` (`freedom` with static `redirect` to the
-   TUN-service relay address), so a live switch never needs an outbound edit or core
-   restart.
-2. When the switch is on and TUN is active, the TUN service owns a loopback raw-DNS relay
-   (UDP and TCP on an ephemeral port) bound for the core’s lifetime. The engine starts its
-   loopback UDP+TCP forwarder on an ephemeral port and passes the validated loopback target
-   and `dns_mode=pool` through `tun.enable`/`tun.configure`. The TUN service atomically
+1. When the switch is off, the TUN document routes port 53 to `rl-tun-dns-direct`
+   (`freedom` direct on the physical interface); no DNS forwarder/listening service
+   exists. The core document always contains both fixed `rl-tun-dns-direct` and
+   `rl-tun-dns-relay` (`freedom` with static `redirect` to the TUN-service relay loopback
+   target), so a live switch never needs an outbound edit or core restart. While the core
+   runs, the service binds its loopback raw-DNS relay UDP+TCP sockets on ephemeral ports
+   (held for the core lifetime) and records that target in the lease. When DNS mode is off
+   the relay never parses, forwards, or logs: it drops/refuses, so “no forwarding/listening
+   DNS service while off” replaces any claim that the socket is absent. If binding the
+   relay fails during enable/adopt, the core/TUN is not started, enable fails, and adopt
+   does not bring coverage up; there is no fallback to `rl-tun-dns-direct` or direct DNS.
+2. When the switch is on and TUN is active, the engine starts its loopback UDP+TCP
+   forwarder on an ephemeral port and passes the validated loopback target and
+   `dns_mode=pool` through `tun.enable`/`tun.configure`. The TUN service atomically
    replaces the routing table so port 53 uses `rl-tun-dns-relay` (preserving the UDP table
-   and dead-route behavior in the same swap). The relay forwards raw DNS messages only:
-   loopback-only sources, size/concurrency/rate caps, no resolver/policy knowledge, and no
-   query-data logging. If its target is missing/dead or mode is direct it drops/refuses;
-   it never sends direct. A relay is required because the current fixed-document helper
-   has no in-place outbound `redirect` edit through the routing API (outbound mutation
-   RPCs are not used).
+   and dead-route behavior in the same swap); when DNS mode is off the same swap points
+   port 53 back to `rl-tun-dns-direct`. On every core/adopt start new relay sockets are
+   bound and the lease target is updated; if pool DNS is desired the rule is installed to
+   the relay immediately and a stale/dead engine target gives timeout/connection failure,
+   never direct. The relay forwards raw DNS messages only: loopback-only sources,
+   size/concurrency/rate caps, no resolver/policy knowledge, and no query-data logging.
+   If its target is missing/dead or mode is direct it drops/refuses; it never sends direct.
+   A relay is required because the current fixed-document helper has no in-place outbound
+   `redirect` edit through the routing API (outbound mutation RPCs are not used).
 3. The engine forwarder accepts only loopback sources, enforces query/response size,
    concurrency, queue and rate caps, and forwards DNS wire messages to the configured DoH
    resolver:
-   - DoH POST `/dns-query`, HTTP/2 (HTTP/1.1 tolerated only if negotiated), `Content-Type`
-     and `Accept: application/dns-message`; no cookies, credentials, URL userinfo, query
-     or fragment;
+   - DoH POST to the configured resolver URL path, HTTP/2 (HTTP/1.1 tolerated only if
+     negotiated), `Content-Type` and `Accept: application/dns-message`; no cookies,
+     credentials, URL userinfo, query or fragment (empty/`/` path defaults to
+     `/dns-query`; §5.2);
    - a dedicated `http.Transport` with **`Proxy: nil`** (never
      `ProxyFromEnvironment`/default client) and an explicit `DialContext` through the
      engine’s resolver-dial exception; use Go 1.27 `Transport.NewClientConn` +
@@ -376,11 +399,13 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
    sees the IP; TLS/HTTP/QUIC sniffing recovers the domain as today. DNS-through-pool does
    not by itself preserve a domain for ECH or IP-only traffic; FakeIP remains a separate
    deferred design.
-6. On `dns off`, TUN off, mode `stopped`, or Quit: stop the forwarder/relay listeners, swap
-   the TUN DNS rule back to direct (or remove the path), cancel in-flight queries, close
-   upstream connections, and clear any cache. No query is replayed on another resolver or
-   exit. If TUN disable cannot be confirmed, keep the forwarder alive and report
-   uncertainty rather than breaking a still-active pool path.
+6. On `dns off`: stop the forwarder, swap the TUN DNS rule back to direct, keep the relay
+   sockets bound for the core lifetime but inert (drop/refuse without parse/forward/log),
+   cancel in-flight queries, close upstream connections, and clear any cache. On TUN off,
+   mode `stopped`, or Quit: also close the forwarder/relay listeners, remove the path,
+   cancel in-flight queries, close upstream connections, and clear any cache. No query is
+   replayed on another resolver or exit. If TUN disable cannot be confirmed, keep the
+   forwarder alive and report uncertainty rather than breaking a still-active pool path.
 7. On a resolver change while the switch stays on, the TUN pool rule and relay stay in
    place: cancel in-flight queries, close the old upstream, clear any cache, set
    `dns.state=applying`, and apply the new resolver path before forwarding new queries.
@@ -398,23 +423,27 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
    reports `dns_pool_unavailable`/`actual=unavailable` while the TUN rule remains
    fail-closed. `tun.configure` and the dead-route builder must preserve the DNS mode when
    updating UDP dead routes.
-9. On TUN-service restart/adopt, the lease persists the desired/applied DNS mode and a
-   loopback-only relay target so the new core starts with the pool rule and relay rather
-   than phase-one direct DNS while waiting for the engine. The initial forwarder target may
-   be stale/dead and therefore fails closed until the engine reconfigures it. `tun enable`
-   carries the desired DNS mode/target on first build so turning `dns on` while TUN is off
-   and then `tun on` has no initial direct window. On D29/R-25 service-down teardown,
-   uncaptured DNS can still use the system resolver during the documented ~1.2 s fail-open
-   gap; that is an explicit limit, not counted as fail-closed. **Lease/helper compatibility
+9. On TUN-service restart/adopt, the lease persists the desired/applied DNS mode, the
+   loopback relay-service target (updated on each fresh bind), and the loopback engine
+   forwarder target so the new core starts with the pool rule and relay rather than
+   phase-one direct DNS while waiting for the engine. New relay sockets are bound on
+   core/adopt start and the lease target is updated; if pool DNS is desired the rule is
+   installed to the relay immediately. The initial forwarder target may be stale/dead and
+   therefore fails closed until the engine reconfigures it. `tun enable` carries the
+   desired DNS mode/target on first build so turning `dns on` while TUN is off and then
+   `tun on` has no initial direct window. On D29/R-25 service-down teardown, uncaptured DNS
+   can still use the system resolver during the documented ~1.2 s fail-open gap; that is
+   an explicit limit, not counted as fail-closed. **Lease/helper compatibility
    requirement:** the current lease (`internal/tun/lease.go`) has no DNS mode/target and
-   old-helper `readLease` ignores unknown JSON fields, so an old helper could adopt a new
-   “DNS on” lease as phase-one direct DNS after a same-boot service restart; the
-   implementation must make lease/helper compatibility fail closed so an old/incompatible
-   helper never starts direct DNS when the lease requires DNS-through-pool. This is not
-   runtime-proven yet.
+   old-helper `readLease` ignores unknown JSON fields while accepting only `desired=on|off`;
+   a lease that requires pool DNS therefore writes a `desired` token outside `on|off` (for
+   example `on-pool`) so the old helper rejects/discards it instead of adopting phase-one
+   direct DNS. Phase-one leases keep `desired=on` for compatibility. New helpers treat
+   omitted DNS control fields as legacy phase one only when the lease/desire has no pool
+   requirement (§5.8). This is not runtime-proven yet.
 10. On switch-on while TUN is off/stopped: persist the wish, report `dns.actual=direct`
-    with `dns_pool_requires_tun`, start no listener, and do not touch system DNS. On the
-    next successful TUN enable, apply the stored wish. A mode change (`targeted`/
+    and `dns.state=off` with `dns_pool_requires_tun`, start no listener, and do not touch
+    system DNS. On the next successful TUN enable, apply the stored wish. A mode change (`targeted`/
     `all-proxy`/`all-direct`) leaves DNS desire unchanged; DNS selection uses the pool
     selector current at query/dial time and never bumps PolicyVersion for a DNS-only change
     under the approved model (decision 12).
@@ -455,8 +484,9 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
 - No imported node can set `dns_via_pool`, `dns_resolver`, or a DNS server field. The
   import sanitizer continues to drop routing/DNS fields.
 - TUN cannot run with `engine.external` (existing exclusion); DNS-through-pool inherits
-  that constraint and is unavailable (`dns_pool_unsupported`/switch off) while external
-  engine is active.
+  that constraint: `dns on` is refused and a saved/manual `desired=pool` reports
+  `actual=unavailable`, `state=error`, warning `dns_pool_unsupported`, with no
+  TUN/capture/listener and system DNS untouched.
 
 ### 5.5 CLI, tray, status, and warnings
 
@@ -472,7 +502,8 @@ routelatch config get
 ```
 
 - `dns on` validates the resolver and TUN/service capability before committing; missing
-  or invalid resolver is an `invalid`/usage error, not a silent direct result.
+  or invalid resolver is an `invalid`/usage error, not a silent direct result; an active
+  external engine refuses with `unsupported`/`dns_pool_unsupported`.
 - `dns off` always succeeds and restores phase-one direct DNS.
 - `config get` may show the user-supplied resolver because it is explicit user config;
   status/tray never show the URL.
@@ -490,14 +521,23 @@ Approved additive status object:
     "state": "off|applied|applying|mismatch|error",
     "resolver": "configured|missing|invalid",
     "since": "2026-12-07T12:00:00Z",
-    "last_error": "dns_pool_unavailable",
-    "warnings": ["dns_pool_unavailable"]
+    "last_error": "dns_pool_unavailable"
   }
 }
 ```
 
 - `desired` is config; `actual` is the known path; `state` distinguishes a pending/mismatch
-  switch from a false claim. `resolver` is a fixed enum, never the URL.
+  switch from a false claim. `resolver` is a fixed enum, never the URL. `status.dns` has no
+  `warnings` field: DNS warnings live only in top-level `status.warnings` (authoritative),
+  with `dns status` returning `{dns, warnings}` like `tun status`, and doctor reading the
+  same conditions.
+- Pinned `state` mapping: `desired=direct` → `actual=direct, state=off`; `desired=pool`
+  with TUN off or mode `stopped` → `actual=direct, state=off` (warning
+  `dns_pool_requires_tun`); `desired=pool` with active `engine.external` →
+  `actual=unavailable, state=error` (warning `dns_pool_unsupported`); `desired=pool` with
+  TUN on: swap → `applying`, healthy pool path → `applied`, mismatch → `mismatch`,
+  failure/invalid path → `error`. A persisted missing/invalid resolver with pool desired
+  on active TUN is `actual=unavailable, state=error`.
 - `status.tun` keeps its existing fields. `status.tun.dns` is today a pinned value:
   `contracts.md §10.2` fixes it to `direct`, `normalizeTunStatus` forces it back
   (`internal/control/ops_tun.go:211-215`), and `tun_dns_direct` is emitted whenever
@@ -521,8 +561,8 @@ Approved additive status object:
 
 | Condition | Behaviour | Status/warning | Direct leak? |
 | --- | --- | --- | --- |
-| Switch off / TUN off / stopped | Phase-one direct DNS; no listener | `actual=direct`; `dns_pool_requires_tun` only if desired pool | No (explicit off) |
-| Missing/invalid resolver, switch on | Queries fail with SERVFAIL; switch cannot be enabled via CLI | `dns_resolver_missing`/`dns_resolver_invalid`; `actual=unavailable` | No |
+| Switch off / TUN off / stopped | Phase-one direct DNS; no forwarding/listening DNS service (relay sockets are inert while off: drop/refuse without parse/forward/log) | `actual=direct`, `state=off`; `dns_pool_requires_tun` only if desired pool | No (explicit off) |
+| Missing/invalid resolver persisted with pool desired (manual edit/stale config) | Store loads the file; `config set dns.resolver`/`dns on` reject invalid input; TUN installs the pool/relay rule, forwarder returns SERVFAIL for every query | `dns_resolver_missing`/`dns_resolver_invalid`; `actual=unavailable`; active TUN `state=error` | No |
 | Resolver unreachable / exit failure | SERVFAIL after bounded timeout; no alternate resolver | `dns_pool_unavailable`; `actual=unavailable` | No |
 | Pool empty/dead | SERVFAIL; no direct query | `dns_pool_unavailable` | No |
 | Query timeout | SERVFAIL; one bounded attempt only | `dns_pool_unavailable` | No |
@@ -536,9 +576,9 @@ Approved additive status object:
 | Mode switch | New queries use the new mode’s exit; DNS desire and pool DNS rule unchanged | `dns_pool_all_direct` for all-direct | No |
 | Resolver change | Forwarder and pool TUN rule stay; close old upstream, clear any cache, cancel in-flight; queries during the swap get SERVFAIL, never direct; `config set dns.resolver` uses an explicit apply/invalidation path | `dns.state=applying` during swap | No |
 | Engine crash/restart, TUN remains | Forwarder is gone or rebuilt; TUN pool rule stays, captured queries time out/fail (relay does not synthesize SERVFAIL); never direct | `dns_pool_unavailable` | No |
-| TUN service crash/restart (D29/R-25) | TUN and its routes are torn down/recreated; during the documented ~1.2 s service-down window (22 ms teardown + 1147 ms systemd restart, `contracts.md:3096` R-25) plain DNS is uncaptured and may go direct via the system resolver; after restart the lease starts the core on the pool rule and relay rather than direct; old/incompatible helper must not adopt a pool-DNS lease as direct | `dns_pool_unavailable`/`dns_pool_mode_mismatch` while down | Documented R-25 fail-open window while the service is down; after adopt, fail-closed until engine target is ready |
-| Service version skew | New engine with old TUN helper returns `unsupported`; never claim pool or silently direct. Old engine cannot operate the new DNS path; switch off before rollback; old helper must not start direct DNS for a pool-DNS lease | `dns_pool_unsupported` | No direct path while new engine enforces pool; downgrade requires explicit `dns off` |
-| `engine.external` | TUN cannot run with external engine; DNS-through-pool inherits the exclusion | `dns_pool_unsupported` / switch off | No (not available with external; no direct DNS switch) |
+| TUN service crash/restart (D29/R-25) | TUN and its routes are torn down/recreated; during the documented ~1.2 s service-down window (22 ms teardown + 1147 ms systemd restart, `contracts.md:3096` R-25) plain DNS is uncaptured and may go direct via the system resolver; after restart fresh relay sockets are bound and the lease starts the core on the pool rule and relay rather than direct; old/incompatible helper must not adopt a pool-DNS lease as direct | `dns_pool_unavailable`/`dns_pool_mode_mismatch` while down | Documented R-25 fail-open window while the service is down; after adopt, fail-closed until engine target is ready |
+| Service version skew | New control omits DNS fields when DNS is off so the old helper keeps phase-one TUN working; old helper returns `bad_request` for new fields, mapped to `unsupported`/`dns_pool_unsupported`; new helper treats omitted fields as legacy phase one only when no pool requirement exists; a pool lease uses a `desired` token outside `on|off` so the old helper does not adopt it | `dns_pool_unsupported` | No direct path while new engine enforces pool; downgrade requires explicit `dns off` |
+| `engine.external` | TUN cannot run with external engine; `dns on` refused; saved pool desire creates no TUN/capture/listener | desired=pool → `actual=unavailable`, `state=error`, `dns_pool_unsupported` | No (not available with external; system DNS untouched) |
 | `all-direct` + switch on | Pool DNS with warning (approved allowed); requires usable pool and fails closed if none | `dns_pool_all_direct`; `dns_pool_unavailable` if none | No |
 | systemd-resolved per-link DNS / LAN resolver / app DoH | Source-faithful simulation: IPv4 UDP bypasses TUN directly, IPv6 UDP is recaptured via DoH, TCP fails; LAN resolver bypasses; app/browser DoH outside; no system DNS change | Coverage warning/documentation; decision 13 resolved to keep D15/D29 unchanged (no system-resolver integration) | Yes for the IPv4 UDP/LAN bypass cases (outside the DNS switch; must be documented honestly) |
 
@@ -547,8 +587,9 @@ Approved additive status object:
 These are approved as A25/`A-DNS` and recorded normatively in `requirements.md` and
 `contracts.md §12.7`.
 
-1. Default off: no new listener, no system DNS change, TCP/UDP 53 direct exactly as
-   phase one; `/etc/resolv.conf` hash unchanged.
+1. Default off: no forwarding/listening DNS service (relay sockets inert and
+   drop/refuse without parse/forward/log), no system DNS change, TCP/UDP 53 direct
+   exactly as phase one; `/etc/resolv.conf` hash unchanged.
 2. On + valid IP-literal DoH resolver: TUN-captured UDP and TCP DNS, A and AAAA, IPv4 and
    IPv6, resolve through the pool; the direct resolver sees zero canary queries; the exit
    sees a TLS connection to the resolver, not the query name.
@@ -567,7 +608,8 @@ These are approved as A25/`A-DNS` and recorded normatively in `requirements.md` 
    and TUN off close the path; all-direct warning is visible.
 7. TUN off/on, mode switch, and resolver change reapply the path or fail closed (SERVFAIL
    during the swap) and never replay a query to another resolver/exit. The TUN-service
-   relay and fixed redirect outbound are exercised (they do not exist yet in production
+   relay and fixed redirect outbound are exercised, and a relay bind failure aborts TUN
+   start with no direct fallback (they do not exist yet in production
    code and must be proven with local fixtures in the implementation milestone);
    `tun enable` and lease adoption while pool DNS is desired start on the pool/fail-closed
    rule with no initial direct window; old/incompatible helper must not adopt a new
@@ -576,21 +618,26 @@ These are approved as A25/`A-DNS` and recorded normatively in `requirements.md` 
    is recorded as a known limit, not a fail-closed pass, while post-restart adoption must
    not introduce another direct window.
 8. D21 canary: no qname, answer, resolver URL, or exit in logs, state, backup, status,
-   tray, relay or helper output; no cache is persisted (memory-only if later approved).
+   tray, relay, `diagnose`/`doctor` output, or helper diagnostics output; no cache is
+   persisted (memory-only if later approved).
 9. D13: switch/resolver change closes DNS upstream and cancels in-flight queries; no old
    resolver/exit is used after the change; existing non-DNS connections are untouched
    under the approved no-PolicyVersion-bump model.
 10. Loopback listeners: only loopback sources accepted; size/concurrency/queue/rate caps
     enforced; no non-loopback recursion; relay has no query-data logging; errors contain no
     destination.
-11. CLI/status shape: old config decodes `false`; JSON/text status, warnings, exit codes,
-    backup/restore, and downgrade behaviour conform to the contract; `status.tun.dns` shows
+11. CLI/status shape: old config decodes `false`; JSON/text status, warnings (only in
+    top-level `status.warnings`, not `status.dns.warnings`), exit codes, backup/restore,
+    and downgrade behaviour conform to the contract; `status.tun.dns` shows
     `direct|pool|unavailable` and never hides an unknown state as direct. State backup does
     not include Config, so `dns_resolver`/`dns_via_pool` are not restored by backup/restore
     and live Config is left untouched (documented limitation; no config-backup feature).
 12. IP-literal URL is the only accepted form and hostname URLs fail validation (hostname
-    mode is not approved in this milestone). ECS is not added; client-supplied EDNS/ECS
-    and the UDP response cap (`min(client, 1232)`, TC on overflow) behave as pinned.
+    mode is not approved in this milestone); empty/`/` path defaults to `/dns-query` and a
+    query string is rejected; resolver IPs are unmapped/normalized before IPv4 rules
+    (`::ffff:127.0.0.1` rejected) and `0.0.0.0/8`/loopback/link-local/multicast/zoned are
+    rejected. ECS is not added; client-supplied EDNS/ECS and the UDP response cap
+    (`min(client, 1232)`, TC on overflow) behave as pinned.
 13. Coverage acceptance honestly records the source-faithful systemd-resolved per-link
     simulation (IPv4 UDP direct bypass, IPv6 UDP recapture, TCP failure), LAN resolver
     bypass, and browser/application DoH outside capture under D15/D29; decision 13 is
@@ -603,12 +650,13 @@ These are approved as A25/`A-DNS` and recorded normatively in `requirements.md` 
 
 - **Migration:** additive config only; schema stays `2` (no bump); old config files
   ignore the new keys and decode `false`/empty. No state migration. TUN lease gains
-  validated DNS mode and loopback target fields with a capability/version check. Import
-  sanitization is unchanged. **Lease compatibility constraint:** the current lease has no
-  DNS mode/target and old-helper `readLease` ignores unknown JSON fields, so an old helper
-  could adopt a new “DNS on” lease as phase-one direct DNS after a same-boot restart;
-  implementation must design and prove fail-closed compatibility so this cannot happen.
-- **Rollback:** `routelatch dns off` swaps DNS back to direct, stops the forwarder/relay,
+  validated DNS mode, relay-service and forwarder loopback targets, and the fail-closed
+  `desired` token with a capability/version check: a pool-DNS lease writes `desired`
+  outside `on|off` (for example `on-pool`) so the old helper’s `readLease` rejects/discards
+  it instead of adopting direct DNS; phase-one leases keep `desired=on`. Import
+  sanitization is unchanged.
+- **Rollback:** `routelatch dns off` swaps DNS back to direct and stops the forwarder;
+  relay sockets stay bound for the core lifetime but inert (or close with TUN off/Quit),
   clears any cache, and leaves system DNS untouched. Removing `dns_resolver` is optional.
 - **Backup/restore:** the current backup (`internal/store/backup.go`) backs up `State`
   only, not `Config`; `dns_via_pool`/`dns_resolver` therefore live in Config and are not
@@ -620,16 +668,24 @@ These are approved as A25/`A-DNS` and recorded normatively in `requirements.md` 
   `dns_via_pool=true`. Users must `dns off` (or downgrade only after verifying no pool
   wish) before replacing the binary. A build older than schema 2 rejects the whole config
   as written by a newer version (`contracts.md §4.5`), which fails closed rather than
-  silently going direct. The new engine must detect TUN-helper capability before claiming
-  pool; version skew is `dns_pool_unsupported`, not a silent direct path. A new helper
-  adopting a pool-DNS lease must fail closed if the engine cannot configure it; an old
-  helper must not silently reinterpret a pool lease as direct (the current `readLease`
-  ignores unknown fields and must be covered by this fail-closed design). TUN cannot run
-  with `engine.external`; DNS-through-pool inherits that exclusion.
-- **No root/system changes:** no unit, tmpfiles, firewall, `/etc/resolv.conf`, or root-CA
-  change is added by this capability. The TUN helper contract gains a validated loopback
-  DNS mode/target (and lease fields) through `tun.enable`/`tun.configure`; the relay is an
-  unprivileged loopback listener owned by the existing TUN service UID.
+  silently going direct. New control omits DNS fields when DNS is off so an old helper
+  keeps phase-one TUN working; the old helper returns `bad_request` for new fields, which
+  the new engine maps to `unsupported`/`dns_pool_unsupported`. The new helper treats
+  omitted fields as legacy phase one only when the lease/desire has no pool requirement.
+  The new engine detects TUN-helper capability before claiming pool; version skew is
+  `dns_pool_unsupported`, not a silent direct path. An old helper rejects the pool-lease
+  `desired` token and never adopts it as direct; a new helper with an old engine fails
+  closed if a pool requirement cannot be configured. TUN cannot run with
+  `engine.external`; DNS-through-pool inherits that exclusion (saved `desired=pool` reports
+  `actual=unavailable`/`state=error`/`dns_pool_unsupported`).
+- **No new root/system files (helper copy refresh):** no new unit, tmpfiles, firewall,
+  `/etc/resolv.conf`, or root-CA is added by this capability. The TUN helper contract
+  gains a validated loopback DNS mode/target (and lease fields) through
+  `tun.enable`/`tun.configure`; the relay is an unprivileged loopback listener owned by
+  the existing TUN service UID. Because the root-owned `/usr/libexec/routelatch/` helper
+  copy is not replaced by an upgrade, existing TUN users must re-run
+  `sudo routelatch tun setup` after upgrading; the release note carries the D60
+  `## Post-install / migration commands` section with that command.
 
 ## 6. Evidence and limits
 

@@ -3434,7 +3434,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-41 | DNS-through-pool (D80) فقط کوئری‌هایی را می‌گیرد که وارد TUN شده‌اند؛ systemd-resolved per-link (شبیه‌سازی source-faithful: IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، resolver روی subnet متصل، DoH/DoT برنامه/مرورگر، captive portal و split-horizon بیرون از پوشش‌اند. D15/D29 برای این milestone تغییر نمی‌کنند و integration با systemd-resolved مجاز نیست | §۱۲.۴؛ limitation در docs/status؛ هر integration تصمیم جدا D15/D29 می‌خواهد |
 | R-42 | طراحی D80 تأیید شده ولی پیاده‌سازی نشده است؛ relay لوپ‌بک سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt در کد محصول وجود ندارند و هنوز runtime-proven نیستند و باید در milestone پیاده‌سازی با fixture محلی اثبات شوند؛ verification آن milestone فقط fixture محلی/container لوپ‌بک است و resolver عمومی/real-exit probe مجوز و بخشی از آن نیست. lease/helper compatibility برای DNS mode نیز باید fail-closed طراحی/اثبات شود | §۱۲.۳/§۱۲.۷؛ گیت‌های runtime پیاده‌سازی؛ پلهٔ real-exit گیت‌شده و جدا |
 | R-43 | backup فعلی فقط `State` را می‌گیرد (`internal/store/backup.go`)، نه `Config`؛ پس `dns_via_pool`/`dns_resolver` در backup نیستند و restore، config زنده را دست نمی‌زند. هیچ قابلیت config-backup تازه‌ای در این milestone ساخته نمی‌شود | §۱۲.۲/§۱۲.۸؛ مستندسازی limitation؛ حفاظت resolver/switch با config خود کاربر است |
-| R-44 | TUN با `engine.external` اجرا نمی‌شود؛ DNS-through-pool که به TUN وابسته است این exclusion را به ارث می‌برد و با external فعال در دسترس نیست | exclusion موجود engine/TUN؛ §۱۲.۴؛ `dns_pool_unsupported`/switch خاموش؛ docs |
+| R-44 | TUN با `engine.external` اجرا نمی‌شود؛ DNS-through-pool که به TUN وابسته است این exclusion را به ارث می‌برد و با external فعال در دسترس نیست | exclusion موجود engine/TUN؛ §۱۲.۴؛ `dns on` رد؛ desired=pool ذخیره‌شده `actual=unavailable`/`state=error` با `dns_pool_unsupported`؛ docs |
 
 **تصمیم‌های باز برای کاربر:** فقط مجوز انتشار (remote/push/tag/release) و بستن
 باقی‌مانده‌های A14؛ `D20` با Apache-2.0 بسته شده و ممیزی باینری انجام شده است
@@ -3582,6 +3582,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 | `tun.disable` | — | `tun.state=off`؛ یا `unavailable`/`tun_conflict` وقتی helper ناشنوا/`unavailable` است و disable موفق نمی‌شود؛ یا `state=on` با `desired=false` و `tun_conflict` وقتی پوشش زندهٔ engine دیگر است | `internal`, `state_locked` |
 | `tun.configure` | `udp_mode` معتبر (`off\|on-block\|on-fallback`) | `tun.udp`/`udp_desired`/`udp_state=applied` و `flushed_flows` | `unsupported`, `state_locked`, `internal` |
 
+> **§۱۲ supersedes (R16-I-1/D80):** از پیاده‌سازی R16-I-1D، ورودی `tun.enable`/`tun.configure` علاوه بر `udp_mode` فیلدهای `dns_mode=direct|pool` و target لوپ‌بک معتبر را هم می‌پذیرد؛ وقتی DNS خاموش است کنترل جدید این فیلدها را حذف می‌کند تا helper قدیمی فاز اول کار کند و helper قدیمی برای فیلدهای جدید `bad_request` می‌دهد (§۱۲.۳.۹/§۱۲.۸). هم‌ترازی متن پیاده‌شدهٔ این بخش بخشی از R16-I-1D است.
+
 - `tun.enable` ورودی دلخواه (interface/route/domain) ندارد؛ listener هدف و
   `udp_mode` از config همان instance گرفته می‌شوند و سرویس TUN فقط
   `127.0.0.1:port` یا `[::1]:port` و enum معتبر UDP را می‌پذیرد. اگر
@@ -3676,6 +3678,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   مورد با lifecycle کامل R16-C/D بسته می‌شود و در R16-B تعمداً تغییر نکرده است.
 
 ### ۱۰.۴ قرارداد helper و unit (R16-C/G)
+
+> **§۱۲ supersedes (R16-I-1/D80):** از R16-I-1D، control socket علاوه بر `udp_mode` فیلدهای DNS mode و target لوپ‌بک را برای `enable|configure` می‌پذیرد (فیلد ناشناخته همچنان `bad_request` است) و lease علاوه بر فیلدهای فعلی DNS mode/target relay و target forwarder و توکن `desired` سازگار fail-closed (§۱۲.۳.۹/§۱۲.۸) را نگه می‌دارد. کپی root-owned helper با upgrade بسته جایگزین نمی‌شود؛ کاربران TUN موجود پس از ارتقا باید `sudo routelatch tun setup` را دوباره اجرا کنند (D60؛ §۱۲.۸). هم‌ترازی متن پیاده‌شدهٔ این بخش بخشی از R16-I-1D است.
 
 - `tun setup` باید uid کاربر فراخوان (`SUDO_UID`/real uid) را ثبت کند، نه uid
   روت؛ اجرای مستقیم با root بدون کاربر هدف مجاز نیست. این فایل‌های root-owned
@@ -3811,6 +3815,14 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
      `autoOutboundsInterface=auto` به interface فیزیکی (DNS مستقیم، بدون proxy؛
      این معادل در R16-A آزموده شد و peer منبع را eth0 دید؛ bind صریح
      `sockopt.interface` در سرویس غیرroot timeout داد و استفاده نمی‌شود).
+     **§۱۲ supersedes (R16-I-1/D80):** از R16-I-1D core همیشه هر دو outbound
+     ثابت `rl-tun-dns-direct` و `rl-tun-dns-relay` (`freedom` با `redirect`
+     ثابت به relay loopback سرویس TUN) را دارد؛ قاعدهٔ پورت 53 در DNS mode
+     خاموش به `rl-tun-dns-direct` و در pool به `rl-tun-dns-relay` با swap
+     اتمیک می‌رود. سرویس هنگام اجرای core سوکت‌های relay loopback UDP+TCP را
+     روی port موقت bind و target را در lease ثبت می‌کند؛ در حالت خاموش relay
+     بی‌اثر است (drop/refuse بدون parse/forward/log). جزئیات و رفتار شکست bind
+     در §۱۲.۳ و هم‌ترازی متن این بخش در R16-I-1D است.
   3. UDP غیر 53 بر اساس `udp_mode` (بدون سیاست مقصد در سرویس؛ از R16-J-3
      پیاده‌شده و با `tun.configure` زنده عوض می‌شود):
      `off` → `rl-tun-udp-direct` (freedom، interface فیزیکی)؛
@@ -4848,20 +4860,27 @@ systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرو�
 - فیلدهای additive `contract.Config`: `"dns_via_pool": false` (بدون `omitempty` مثل
   `tun_enabled`) و `"dns_resolver": "https://<ip>[:port]/<path>"` (`omitempty`).
   `schema_version` روی `2` می‌ماند؛ فایل قدیمی صفر/خالی decode می‌کند و build
-  قدیمی schema-2 فیلد ناشناخته را نادیده می‌گیرد.
+  قدیمی schema-2 فیلد ناشناخته را نادیده می‌گیرد. store همیشه config ذخیره‌شده را
+  decode/load می‌کند و به‌خاطر resolver غایب/نامعتبر فایل را رد نمی‌کند؛
+  `config set dns.resolver` و `dns on` ورودی نامعتبر را با خطای روشن رد می‌کنند و
+  resolver غایب/نامعتبر persistشده با `desired=pool` طبق §۱۲.۶ fail-closed است.
 - `dns_resolver` فقط **DoH با IP-literal** است (D80 تصمیم ۲/۱۴): scheme دقیقاً
   `https`؛ host باید IPv4 یا IPv6 bracket‌شده باشد؛ URL با hostname DNS رد می‌شود
   (حالت hostname-via-exit در این milestone باز نیست و D31 revision لازم ندارد).
-  port اختیاری ۱–۶۵۵۳۵؛ userinfo/fragment/query ممنوع؛ path مجاز و باید با `/`
-  شروع شود؛ port صفر/نامعتبر و متن آزاد رد می‌شوند. certificate verification همیشه
+  port اختیاری ۱–۶۵۵۳۵؛ userinfo/fragment/query ممنوع است (query string حتی خالی
+  رد می‌شود)؛ path مجاز و باید با `/` شروع شود؛ path خالی یا `/` برای DoH به
+  `/dns-query` defaults می‌شود و هر path دیگر عیناً استفاده می‌شود (§۱۲.۳.۳)؛
+  port صفر/نامعتبر و متن آزاد رد می‌شوند. certificate verification همیشه
   با system roots و `ServerName` میزبان است؛ برای IP-literal **IP SAN** بررسی و
   SNI فرستاده نمی‌شود؛ `allowInsecure`، credential، CA/pin خصوصی یا کاهش TLS مجاز
-  نیست. IP resolver نباید loopback/link-local/unspecified/multicast/zoned باشد؛
+  نیست. IP resolver پیش از اعمال قوانین IPv4 باید با `Unmap`/normalize شود تا
+  `::ffff:a.b.c.d` مثل IPv4 خود ارزیابی شود؛ سپس loopback، link-local،
+  unspecified (`0.0.0.0/8` و `::`)، multicast و zoned رد می‌شوند؛
   target سرویس TUN جداگانه loopback-only است. resolver URL فقط در **config** نگه
   داشته می‌شود (**استثنای config صریح D21** مثل approved/bypass)، در backup
   State نیست (بکاپ فعلی فقط `State` را می‌گیرد و restore، config زنده را دست
-  نمی‌زند؛ R-43) و در status/tray/log/state/lease/diagnostics/query metadata
-  هرگز نمی‌آید.
+  نمی‌زند؛ R-43) و در status/tray/log/state/lease/diagnostics/`diagnose`/
+  `doctor`/helper diagnostics output/query metadata هرگز نمی‌آید.
 - `state.json` هیچ query، cache، resolver URL، مقصد یا تاریخچهٔ DNS نمی‌گیرد.
   اولین release **بدون cache** است (D80 تصمیم ۱۱): هر query به resolver می‌رود و
   fail-closed فوری است. cache کران‌دار TTL (حافظه‌فقط، bounded، بدون serve-stale،
@@ -4875,21 +4894,34 @@ systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرو�
 
 ### ۱۲.۳ مسیر داده و lifecycle
 
-1. **خاموش:** سند TUN فاز اول است (TCP/UDP 53 → `freedom` مستقیم)؛ هیچ listener
-   forwarder/relay وجود ندارد. سند core همیشه دو outbound ثابت `rl-tun-dns-direct`
+1. **خاموش:** سند TUN فاز اول است: قاعدهٔ port 53 به `rl-tun-dns-direct`
+   (`freedom` مستقیم با interface فیزیکی) می‌رود؛ هیچ forwarder یا listener
+   خدمت‌دهندهٔ DNS وجود ندارد. سند core همیشه دو outbound ثابت `rl-tun-dns-direct`
    و `rl-tun-dns-relay` (`freedom` با `redirect` ثابت به آدرس relay سرویس TUN) را
-   دارد تا سوئیچ زنده بدون ویرایش outbound یا restart core ممکن شود.
-2. **روشن و TUN فعال:** سرویس TUN یک relay حلقهٔ loopback UDP+TCP خام روی port
-   موقت برای عمر core دارد. engine یک forwarder loopback UDP+TCP روی port موقت
+   دارد تا سوئیچ زنده بدون ویرایش outbound یا restart core ممکن شود. سرویس تا وقتی
+   core اجرا می‌شود سوکت‌های relay خام loopback UDP+TCP را روی port موقت bind
+   نگه می‌دارد (برای عمر core) و target آن‌ها را در lease ثبت می‌کند؛ در DNS mode
+   خاموش relay هیچ parse/forward/log نمی‌کند و فقط drop/refuse می‌کند — پس در حالت
+   خاموش «هیچ سرویس forwarder/listening DNS» وجود ندارد، نه ادعای نبودن سوکت.
+   اگر bind relay در enable/adopt شکست بخورد، core/TUN شروع نمی‌شود، enable خطا
+   می‌دهد و adopt پوشش را بالا نمی‌آورد؛ هیچ fallback به `rl-tun-dns-direct` یا
+   DNS مستقیم ساخته نمی‌شود.
+2. **روشن و TUN فعال:** سرویس TUN همان relay حلقهٔ loopback UDP+TCP خام روی port
+   موقت برای عمر core را دارد. engine یک forwarder loopback UDP+TCP روی port موقت
    بالا می‌آورد و target معتبر loopback و `dns_mode=pool` را از طریق
    `tun.enable`/`tun.configure` می‌فرستد. سرویس TUN جدول routing را اتمیک طوری
    جایگزین می‌کند که port 53 به `rl-tun-dns-relay` برود (با حفظ جدول UDP و
-   dead-route موجود در همان swap). relay فقط پیام DNS خام را حمل می‌کند: فقط
-   source loopback، سقف size/concurrency/rate، بدون دانش resolver/policy و بدون
-   log/parse دادهٔ query. اگر target غایب/مرده باشد یا mode=direct باشد drop/refuse
-   می‌کند و هرگز مستقیم نمی‌فرستد.
+   dead-route موجود در همان swap)؛ در DNS mode خاموش همان swap قاعده را به
+   `rl-tun-dns-direct` برمی‌گرداند. هرگاه core/adopt شروع شود سوکت‌های relay تازه
+   bind و target آن در lease به‌روزرسانی می‌شود؛ اگر DNS مطلوب pool باشد قاعده
+   همان ابتدا به `rl-tun-dns-relay` نصب می‌شود و target engine کهنه/مرده تا
+   reconfig فقط timeout/connection failure می‌دهد، هرگز direct. relay فقط پیام DNS
+   خام را حمل می‌کند: فقط source loopback، سقف size/concurrency/rate، بدون دانش
+   resolver/policy و بدون log/parse دادهٔ query. اگر target غایب/مرده باشد یا
+   mode=direct باشد drop/refuse می‌کند و هرگز مستقیم نمی‌فرستد.
 3. **forwarder engine → DoH:** تنها DoH (بدون DoT/DoQ/plain DNS/TCP از pool).
-   درخواست `POST /dns-query`، HTTP/2 (HTTP/1.1 فقط اگر negotiate شود)،
+   درخواست `POST` به path پیکربندی‌شدهٔ resolver (طبق §۱۲.۲: خالی/`/` یعنی
+   `/dns-query`، query string رد)، HTTP/2 (HTTP/1.1 فقط اگر negotiate شود)،
    `Content-Type` و `Accept: application/dns-message`؛ بدون
    cookies/credential/userinfo/query/fragment. `http.Transport` اختصاصی با
    **`Proxy: nil`** (هرگز `ProxyFromEnvironment`/client پیش‌فرض)، `DialContext`
@@ -4918,12 +4950,13 @@ systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرو�
 5. پاسخ با رکوردهای واقعی A/AAAA برمی‌گردد؛ routing همچنان IP را می‌بیند و sniffing
    TLS/HTTP/QUIC دامنه را مثل قبل بازیابی می‌کند. DNS-through-pool به‌تنهایی دامنه
    را برای ECH/IP-only حفظ نمی‌کند؛ FakeIP طراحی جدا و تعویق‌شده است.
-6. **خاموش/توقف:** با `dns off`، TUN off، mode `stopped` یا Quit، listenerهای
-   forwarder/relay متوقف، قاعدهٔ DNS به direct برگردانده یا مسیر حذف، queryهای
-   in-flight cancel، اتصال‌های upstream بسته و cache (در صورت وجود آینده) پاک
-   می‌شود. هیچ query روی resolver/exit دیگر replay نمی‌شود. اگر disable شدن TUN
-   تأیید نشود، forwarder زنده می‌ماند و عدم‌قطعیت گزارش می‌شود، نه شکستن مسیر pool
-   فعال.
+6. **خاموش/توقف:** با `dns off`، forwarder متوقف و قاعده به `rl-tun-dns-direct`
+   برمی‌گردد در حالی که سوکت‌های relay برای عمر core باقی و inert (drop/refuse
+   بدون parse/forward/log) می‌مانند؛ با TUN off، mode `stopped` یا Quit،
+   listenerهای forwarder/relay بسته، قاعده/مسیر حذف، queryهای in-flight cancel،
+   اتصال‌های upstream بسته و cache (در صورت وجود آینده) پاک می‌شود. هیچ query روی
+   resolver/exit دیگر replay نمی‌شود. اگر disable شدن TUN تأیید نشود، forwarder
+   زنده می‌ماند و عدم‌قطعیت گزارش می‌شود، نه شکستن مسیر pool فعال.
 7. **تغییر resolver:** قاعدهٔ pool و relay می‌مانند؛ queryهای in-flight cancel،
    upstream قدیمی بسته، cache پاک، `dns.state=applying` و مسیر جدید پیش از
    forwarding queryهای تازه اعمال می‌شود. query در طول swap SERVFAIL می‌گیرد و هرگز
@@ -4939,23 +4972,25 @@ systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرو�
    نمی‌سازد؛ D80 تصمیم ۴) و هرگز direct نمی‌شوند. status `dns_pool_unavailable`/
    `actual=unavailable` می‌دهد در حالی که قاعدهٔ TUN fail-closed است. `tun.configure`
    و dead-route builder DNS mode را هنگام به‌روزرسانی UDP dead routes حفظ می‌کنند.
-9. **restart/adopt سرویس TUN:** lease DNS mode مطلوب/اعمال‌شده و target loopback-only
-   relay را ذخیره می‌کند تا core جدید با قاعدهٔ pool/relay به جای DNS مستقیم فاز اول
-   بالا بیاید. target اولیه ممکن است کهنه/مرده باشد و تا reconfiguration توسط engine
-   fail-closed می‌ماند. `tun enable` در اولین build DNS mode/target مطلوب را حمل
-   می‌کند تا `dns on` با TUN خاموش و سپس `tun on` پنجرهٔ direct اولیه نداشته باشد.
+9. **restart/adopt سرویس TUN:** lease DNS mode مطلوب/اعمال‌شده، target loopback
+   سرویس relay (با هر bind تازه) و target loopback forwarder engine را ذخیره
+   می‌کند؛ با شروع core/adopt سوکت‌های relay تازه bind و target سرویس در lease
+   به‌روزرسانی می‌شود تا core جدید با قاعدهٔ pool/relay به جای DNS مستقیم فاز اول
+   بالا بیاید و اگر DNS مطلوب pool باشد قاعده همان ابتدا به relay نصب شود. target
+   engine اولیه ممکن است کهنه/مرده باشد و تا reconfiguration توسط engine fail-closed
+   می‌ماند. `tun enable` در اولین build DNS mode/target مطلوب را حمل می‌کند تا
+   `dns on` با TUN خاموش و سپس `tun on` پنجرهٔ direct اولیه نداشته باشد.
    در teardown سرویس طبق D29/R-25، DNS uncaptured می‌تواند در پنجرهٔ مستند ~۱٫۲
    ثانیه‌ای سرویس‌پایین direct برود؛ این limit صریح است، نه fail-closed.
-   **الزام سازگاری lease/helper:** lease فعلی (`internal/tun/lease.go`) هیچ DNS
-   mode/target ندارد و `readLease` helper قدیمی فیلدهای ناشناخته را نادیده
-   می‌گیرد؛ بنابراین helper قدیمی می‌تواند lease جدید «DNS on» را پس از restart
-   همان boot به‌صورت DNS مستقیم فاز اول adopt کند. پیاده‌سازی باید سازگاری
-   lease/helper را طوری طراحی و اثبات کند که helper قدیمی/ناسازگار هرگز وقتی lease
-   DNS-through-pool می‌خواهد DNS مستقیم راه نیندازد (fail-closed)؛ این مورد هنوز
-   runtime-proven نیست.
-10. **روشن‌کردن با TUN خاموش/stopped:** wish ذخیره می‌شود، `dns.actual=direct` با
-    `dns_pool_requires_tun` گزارش می‌شود، listenerی ساخته نمی‌شود و DNS سیستم دست
-    نمی‌خورد؛ در اولین `tun enable` موفق اعمال می‌شود. تغییر mode
+   **الزام سازگاری lease/helper:** `readLease` helper قدیمی
+   (`internal/tun/lease.go`) فقط `desired` برابر `on|off` را می‌پذیرد و
+   فیلدهای ناشناخته را نادیده می‌گیرد؛ بنابراین lease که DNS pool می‌خواهد باید
+   توکن `desired` خارج از `on|off` (مثلاً `on-pool`) بنویسد تا helper قدیمی آن را
+   رد/رها کند و هرگز DNS مستقیم فاز اول را adopt نکند؛ lease فاز اول با
+   `desired=on` سازگار می‌ماند (§۱۲.۸). این مورد هنوز runtime-proven نیست.
+10. **روشن‌کردن با TUN خاموش/stopped:** wish ذخیره می‌شود، `dns.actual=direct` و
+    `dns.state=off` با `dns_pool_requires_tun` گزارش می‌شود، listenerی ساخته
+    نمی‌شود و DNS سیستم دست نمی‌خورد؛ در اولین `tun enable` موفق اعمال می‌شود. تغییر mode
     (`targeted`/`all-proxy`/`all-direct`) wish را تغییر نمی‌دهد؛ selection در زمان
     query/dial ملاک است و سوئیچ DNS-only `PolicyVersion` را بالا نمی‌برد.
 
@@ -4986,8 +5021,10 @@ systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرو�
 - هیچ node واردشده نمی‌تواند `dns_via_pool`، `dns_resolver` یا فیلد DNS server
   تنظیم کند؛ sanitizer import همان رد کردن routing/DNS را حفظ می‌کند.
 - TUN با `engine.external` اجرا نمی‌شود (exclusion موجود)؛ DNS-through-pool این
-  محدودیت را به ارث می‌برد و با external فعال قابل استفاده نیست (switch
-  `dns_pool_unsupported`/خاموش است؛ R-44).
+  محدودیت را به ارث می‌برد و با external فعال قابل استفاده نیست: `dns on` رد
+  می‌شود و desired=pool ذخیره‌شده/دستی `actual=unavailable`/`state=error` با
+  warning `dns_pool_unsupported` نشان می‌دهد؛ هیچ TUN/capture/listener ساخته
+  نمی‌شود و DNS سیستم دست نمی‌خورد (R-44).
 
 ### ۱۲.۵ CLI، tray، status و warningها
 
@@ -4999,23 +5036,33 @@ routelatch config get
 ```
 
 - `dns on` resolver و capability سرویس TUN را پیش از commit اعتبارسنجی می‌کند؛
-  resolver غایب/نامعتبر `invalid`/usage error است، نه نتیجهٔ direct بی‌صدا. `dns off`
-  همیشه موفق است و DNS مستقیم فاز اول را برمی‌گرداند. `config get` می‌تواند resolver
-  را نشان دهد (config صریح کاربر)؛ status/tray هرگز URL را نشان نمی‌دهند. tray فقط
-  خط وضعیت (`DNS: Direct`، `DNS: Pool (DoH)`، `DNS: Pool unavailable`) و checkbox
-  تک‌کلیکی (D33) دارد و URL/query/domain/destination/exit نشان نمی‌دهد؛ ویرایش متنی
-  resolver در CLI/`Terminal menu…` می‌ماند.
+  resolver غایب/نامعتبر `invalid`/usage error است، نه نتیجهٔ direct بی‌صدا؛ external
+  فعال `unsupported`/`dns_pool_unsupported` می‌دهد. `dns off` همیشه موفق است و DNS
+  مستقیم فاز اول را برمی‌گرداند. `config get` می‌تواند resolver را نشان دهد (config
+  صریح کاربر)؛ status/tray هرگز URL را نشان نمی‌دهند. tray فقط خط وضعیت
+  (`DNS: Direct`، `DNS: Pool (DoH)`، `DNS: Pool unavailable`) و checkbox تک‌کلیکی
+  (D33) دارد و URL/query/domain/destination/exit نشان نمی‌دهد؛ ویرایش متنی resolver
+  در CLI/`Terminal menu…` می‌ماند.
 - شیء additive `status.dns` (authoritative): `desired` (`direct|pool`)، `actual`
   (`direct|pool|unavailable`)، `state` (`off|applied|applying|mismatch|error`)،
-  `resolver` (`configured|missing|invalid`)، `since`، `last_error` و `warnings`
-  (فقط warningهای ثابت زیر). `resolver` enum ثابت است، نه URL؛ `since` زمان شروع
-  runtime است و زمان صفر ساختگی serialize نمی‌شود.
+  `resolver` (`configured|missing|invalid`)، `since` و `last_error`. `status.dns`
+  فیلد `warnings` ندارد؛ warningهای DNS فقط در `status.warnings` سطح بالا (مرجع
+  authoritative) می‌آیند و `dns status` نیز مانند `tun status` آن‌ها را در
+  `{dns, warnings}` برمی‌گرداند و doctor همان شرایط را می‌خواند. `resolver` enum
+  ثابت است، نه URL؛ `since` زمان شروع runtime است و زمان صفر ساختگی serialize
+  نمی‌شود. نگاشت pin‌شدهٔ `state`: `desired=direct` → `actual=direct, state=off`؛
+  `desired=pool` با TUN off یا mode `stopped` → `actual=direct, state=off` (warning
+  `dns_pool_requires_tun`)؛ `desired=pool` با `engine.external` فعال →
+  `actual=unavailable, state=error` (warning `dns_pool_unsupported`)؛ `desired=pool`
+  روی TUN فعال: swap → `applying`، مسیر سالم pool → `applied`، عدم تطابق →
+  `mismatch`، شکست/مسیر نامعتبر → `error`. resolver غایب/نامعتبر persistشده با
+  desired=pool و TUN فعال `actual=unavailable, state=error` است.
 - **بازنگری `status.tun.dns` (D80 تصمیم ۱۰):** enum pin‌شدهٔ `direct` در §۱۰.۲ با
   پیاده‌سازی این بخش به `direct|pool|unavailable` گسترش می‌یابد؛
   `normalizeTunStatus` enum ثابت جدید را pin می‌کند (نه `direct`) و `tun_dns_direct`
   فقط وقتی emit می‌شود که مسیر واقعی direct باشد؛ tray و doctor مقدار واقعی را
   mirror می‌کنند. مقدار ناشناخته هرگز به `direct` نرمال نمی‌شود.
-- warningهای ثابت (بدون مقصد/URL/query): `dns_pool_requires_tun`،
+- warningهای ثابت (بدون مقصد/URL/query، فقط در `status.warnings` سطح بالا): `dns_pool_requires_tun`،
   `dns_pool_unavailable`، `dns_pool_unsupported`، `dns_resolver_missing`،
   `dns_resolver_invalid`، `dns_resolver_tls_invalid`،
   `dns_pool_unapproved_visible`، `dns_pool_all_direct`، `dns_pool_mode_mismatch`.
@@ -5026,8 +5073,8 @@ routelatch config get
 
 | شرط | رفتار | status/warning | نشت direct؟ |
 | --- | --- | --- | --- |
-| خاموش / TUN off / stopped | DNS مستقیم فاز اول؛ بدون listener | `actual=direct`؛ `dns_pool_requires_tun` فقط اگر desired=pool | نه (off صریح) |
-| resolver غایب/نامعتبر با سوئیچ روشن | queryها SERVFAIL؛ CLI سوئیچ را فعال نمی‌کند | `dns_resolver_missing`/`dns_resolver_invalid`؛ `actual=unavailable` | نه |
+| خاموش / TUN off / stopped | DNS مستقیم فاز اول؛ بدون سرویس forwarder/listener DNS (سوکت relay فقط در حالت خاموش/bound برای عمر core بی‌اثر است: drop/refuse بدون parse/forward/log) | `actual=direct`؛ `dns_pool_requires_tun` فقط اگر desired=pool؛ `state=off` | نه (off صریح) |
+| resolver غایب/نامعتبر persistشده با desired=pool (ویرایش دستی/config کهنه) | store فایل را رد نمی‌کند؛ `config set dns.resolver`/`dns on` ورودی نامعتبر را با خطای روشن رد می‌کنند؛ TUN قاعدهٔ pool/relay را نصب می‌کند و forwarder برای هر query SERVFAIL می‌دهد | `dns_resolver_missing`/`dns_resolver_invalid`؛ `actual=unavailable`؛ روی TUN فعال `state=error` | نه |
 | resolver/exit ناپایدار یا pool خالی/مرده | SERVFAIL پس از timeout کران‌دار؛ بدون resolver جایگزین | `dns_pool_unavailable`؛ `actual=unavailable` | نه |
 | NXDOMAIN/NODATA | بدون تغییر pass-through | بدون warning شکست | نه |
 | پاسخ malformed / ID یا question mismatch | رد، SERVFAIL، هرگز cache/forward | `dns_pool_unavailable` یا دلیل پروتکل ثابت | نه |
@@ -5038,8 +5085,8 @@ routelatch config get
 | تغییر mode | query جدید از exit mode جدید؛ DNS desire/rule بدون تغییر | `dns_pool_all_direct` در all-direct | نه |
 | تغییر resolver | rule/relay می‌مانند؛ upstream بسته، in-flight cancel؛ query در swap SERVFAIL | `dns.state=applying` در swap | نه |
 | crash engine با TUN روشن | forwarder رفته/بازسازی؛ قاعدهٔ pool می‌ماند؛ query timeout/connection failure (بدون SERVFAIL ساختگی relay) | `dns_pool_unavailable`؛ `actual=unavailable` | نه |
-| crash/restart سرویس TUN (D29/R-25) | teardown/بازسازی TUN؛ در پنجرهٔ ~۱٫۲s مستند DNS uncaptured ممکن است از resolver سیستم direct برود؛ پس از restart lease با قاعدهٔ pool/relay بالا می‌آید و تا target engine fail-closed است | `dns_pool_unavailable`/`dns_pool_mode_mismatch` در downtime | پنجرهٔ مستند R-25؛ پس از adopt تا آماده‌شدن engine fail-closed |
-| version skew helper/engine | helper قدیمی `unsupported`؛ helper جدید با engine قدیمی fail-closed؛ هرگز pool جعلی یا direct بی‌صدا | `dns_pool_unsupported` | نه (downgrade نیازمند `dns off` صریح از قبل) |
+| crash/restart سرویس TUN (D29/R-25) | teardown/بازسازی TUN؛ در پنجرهٔ ~۱٫۲s مستند DNS uncaptured ممکن است از resolver سیستم direct برود؛ پس از restart سوکت‌های relay تازه bind و lease با قاعدهٔ pool/relay بالا می‌آید و تا target engine fail-closed است | `dns_pool_unavailable`/`dns_pool_mode_mismatch` در downtime | پنجرهٔ مستند R-25؛ پس از adopt تا آماده‌شدن engine fail-closed |
+| version skew helper/engine | کنترل جدید با DNS خاموش فیلدهای DNS را حذف می‌کند تا helper قدیمی فاز اول کار کند؛ helper قدیمی برای فیلدهای جدید `bad_request` می‌دهد و engine آن را `unsupported`/`dns_pool_unsupported` می‌کند؛ helper جدید فیلدهای حذف‌شده را فقط وقتی فاز اول می‌پذیرد که lease/desire نیاز pool نداشته باشد؛ lease pool با توکن `desired` خارج از `on\|off` نوشته می‌شود تا helper قدیمی آن را adopt نکند (fail-closed؛ §۱۲.۸) | `dns_pool_unsupported` | نه (downgrade نیازمند `dns off` صریح از قبل) |
 | `all-direct` + سوئیچ روشن | pool DNS با warning اگر exit قابل‌استفاده باشد؛ در نبود آن fail-closed | `dns_pool_all_direct`؛ `dns_pool_unavailable` در نبود pool | نه |
 | systemd-resolved per-link / LAN resolver / app DoH | شبیه‌سازی source-faithful: IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure؛ LAN bypass؛ app/browser DoH بیرون؛ DNS سیستم تغییر نمی‌کند | warning/مستندات پوشش؛ R-41 | برای IPv4 UDP/LAN بیرون از سوئیچ؛ باید صادقانه مستند شود |
 
@@ -5047,18 +5094,18 @@ routelatch config get
 
 | # | check حداقلی |
 | --- | --- |
-| 1 | پیش‌فرض خاموش: بدون listener جدید، بدون تغییر DNS سیستم، TCP/UDP 53 مستقیم مثل فاز اول؛ hash فایل `/etc/resolv.conf` بدون تغییر |
+| 1 | پیش‌فرض خاموش: بدون forwarder/listener خدمت‌دهندهٔ DNS (سوکت relay در حالت خاموش فقط inert و drop/refuse بدون parse/forward/log)، بدون تغییر DNS سیستم، TCP/UDP 53 مستقیم مثل فاز اول؛ hash فایل `/etc/resolv.conf` بدون تغییر |
 | 2 | روشن + resolver معتبر IP-literal DoH: DNS ضبط‌شدهٔ UDP/TCP، A/AAAA، IPv4/IPv6 از pool حل می‌شود؛ resolver مستقیم صفر query canary می‌بیند؛ exit فقط TLS به resolver می‌بیند نه نام query |
 | 3 | pool/exit مرده: SERVFAIL یا خطای fail-closed ثابت، صفر canary مستقیم، بدون fallback بی‌صدا؛ بدون cache هیچ پنجرهٔ پاسخ کهنه/قبلی نیست |
 | 4 | NXDOMAIN/NODATA، پاسخ malformed/mismatched، ID/question mismatch، redirect، status/media-type بد، timeout و EDNS/truncation+TCP retry درست دسته‌بندی می‌شوند و state/cache را مسموم نمی‌کنند؛ رفتار query malformed با تست pin می‌شود |
 | 5 | certificate/IP SAN نامعتبر fail-closed؛ بدون plaintext DNS/DoT/direct fallback؛ `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` transport اختصاصی DoH را منحرف نمی‌کنند (decoy proxy صفر hit)؛ تزریق GOAWAY/REFUSED_STREAM یک تلاش/اتصال و SERVFAIL نشان می‌دهد بدون replay خودکار HTTP/2 |
 | 6 | `targeted`/`all-proxy`/`all-direct`/`stopped`: سوئیچ DNS مستقل از mode؛ stopped/TUN off مسیر را می‌بندند؛ warning `dns_pool_all_direct` دیده می‌شود |
-| 7 | TUN off/on، تغییر mode و تغییر resolver مسیر را دوباره اعمال یا fail-closed می‌کنند (SERVFAIL در swap) و query را به resolver/exit دیگر replay نمی‌کنند؛ relay سرویس TUN و redirect outbound ثابت exercise می‌شوند؛ `tun enable` و lease adopt با pool DNS مطلوب روی قاعدهٔ pool/fail-closed و بدون پنجرهٔ direct اولیه شروع می‌کنند؛ crash engine با TUN بالا fail-closed است؛ target مردهٔ TUN fail-closed است؛ پنجرهٔ ~۱٫۲s سرویس‌پایین طبق D29/R-25 limit ثبت‌شده است نه PASS fail-closed، و adopt پس از restart نباید پنجرهٔ direct تازه بسازد |
-| 8 | D21 canary: هیچ qname/answer/resolver URL/exit در log/state/backup/status/tray/relay/helper output نیست؛ cache persist نمی‌شود (در صورت تصویب آینده فقط حافظه) |
+| 7 | TUN off/on، تغییر mode و تغییر resolver مسیر را دوباره اعمال یا fail-closed می‌کنند (SERVFAIL در swap) و query را به resolver/exit دیگر replay نمی‌کنند؛ relay سرویس TUN و redirect outbound ثابت exercise می‌شوند و شکست bind relay (عدم شروع TUN/هیچ fallback direct) fail-closed است؛ `tun enable` و lease adopt با pool DNS مطلوب روی قاعدهٔ pool/fail-closed و بدون پنجرهٔ direct اولیه شروع می‌کنند؛ crash engine با TUN بالا fail-closed است؛ target مردهٔ TUN fail-closed است؛ پنجرهٔ ~۱٫۲s سرویس‌پایین طبق D29/R-25 limit ثبت‌شده است نه PASS fail-closed، و adopt پس از restart نباید پنجرهٔ direct تازه بسازد |
+| 8 | D21 canary: هیچ qname/answer/resolver URL/exit در log/state/backup/status/tray/relay/`diagnose`/`doctor`/helper diagnostics output نیست؛ cache persist نمی‌شود (در صورت تصویب آینده فقط حافظه) |
 | 9 | D13: تغییر switch/resolver اتصال upstream DNS را می‌بندد و query in-flight را cancel می‌کند؛ بعد از تغییر resolver/exit قدیمی استفاده نمی‌شود؛ اتصال‌های غیرDNS تحت مدل بدون bump `PolicyVersion` دست‌نخورده می‌مانند |
 | 10 | listenerهای loopback فقط source loopback را می‌پذیرند؛ سقف size/concurrency/queue/rate اعمال می‌شود؛ recursion غیرloopback نیست؛ relay log دادهٔ query ندارد؛ خطاها مقصد ندارند |
-| 11 | CLI/status: config قدیمی `false` decode می‌کند؛ JSON/text status، warningها، exit codeها و downgrade مطابق قرارداد؛ backup/restore فقط `State` را پوشش می‌دهد و Config (شامل resolver/switch) را تغییر نمی‌دهد؛ `status.tun.dns` برابر `direct\|pool\|unavailable` است و هرگز state ناشناخته را direct پنهان نمی‌کند |
-| 12 | URL با hostname رد می‌شود (حالت hostname در این milestone پذیرفته نشده) و IP-literal تنها شکل پذیرفته است؛ ECS اضافه نمی‌شود؛ EDNS/ECS کلاینت و سقف پاسخ UDP (`min(client,1232)`/TC) طبق pin رفتار می‌کنند |
+| 11 | CLI/status: config قدیمی `false` decode می‌کند؛ JSON/text status، warningها (فقط در `status.warnings` سطح بالا و نه `status.dns.warnings`)، exit codeها و downgrade مطابق قرارداد؛ backup/restore فقط `State` را پوشش می‌دهد و Config (شامل resolver/switch) را تغییر نمی‌دهد؛ `status.tun.dns` برابر `direct\|pool\|unavailable` است و هرگز state ناشناخته را direct پنهان نمی‌کند |
+| 12 | URL با hostname رد می‌شود (حالت hostname در این milestone پذیرفته نشده) و IP-literal تنها شکل پذیرفته است؛ path خالی/`/` = `/dns-query` و query string رد؛ IP پیش از قوانین IPv4 `Unmap`/normalize می‌شود (IPv4-mapped مثل `::ffff:127.0.0.1` رد) و `0.0.0.0/8`/loopback/link-local/multicast/zoned رد؛ ECS اضافه نمی‌شود؛ EDNS/ECS کلاینت و سقف پاسخ UDP (`min(client,1232)`/TC) طبق pin رفتار می‌کنند |
 | 13 | پوشش صادقانه: شبیه‌سازی source-faithful systemd-resolved per-link (IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، LAN resolver bypass و DoH برنامه/مرورگر بیرون از capture تحت D15/D29 ثبت می‌شود؛ integration با systemd-resolved در این milestone انجام نمی‌شود |
 | 14 | verification این milestone فقط با fixture محلی/container loopback است و هیچ resolver عمومی یا real-exit probe ندارد؛ آن نمونه پلهٔ گیت‌شدهٔ جدا با مجوز صریح است. relay سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt باید در همین پیاده‌سازی runtime-proven شوند |
 
@@ -5066,27 +5113,41 @@ routelatch config get
 
 - **مهاجرت:** فقط config additive؛ schema روی `2` (بدون bump)؛ فایل config قدیمی
   کلیدهای جدید را نادیده می‌گیرد و `false`/خالی decode می‌کند. state migration ندارد.
-  lease سرویس TUN فیلدهای DNS mode معتبر و target loopback را با capability/version
-  check می‌گیرد. sanitizer import بدون تغییر.
-- **Rollback:** `routelatch dns off` DNS را به direct برمی‌گرداند، forwarder/relay را
-  می‌بندد، cache آینده را پاک می‌کند و DNS سیستم را دست نمی‌زند؛ حذف `dns_resolver`
-  اختیاری است.
+  lease سرویس TUN فیلدهای DNS mode معتبر، target loopback سرویس relay، target
+  loopback forwarder engine و توکن `desired` سازگار fail-closed را با
+  capability/version check می‌گیرد: وقتی DNS pool مطلوب است `desired` خارج از
+  `on|off` (مثلاً `on-pool`) نوشته می‌شود تا helper قدیمی که فقط `on|off` را
+  می‌پذیرد آن را adopt نکند؛ lease فاز اول `desired=on` می‌ماند. sanitizer import
+  بدون تغییر.
+- **Rollback:** `routelatch dns off` DNS را به direct برمی‌گرداند، forwarder را
+  متوقف می‌کند و سوکت‌های relay را برای عمر core inert نگه می‌دارد (یا با TUN
+  off/Quit می‌بندد)، cache آینده را پاک می‌کند و DNS سیستم را دست نمی‌زند؛ حذف
+  `dns_resolver` اختیاری است.
 - **Backup/restore:** backup فعلی فقط `State` را می‌گیرد، نه `Config`؛ پس
   `dns_via_pool`/`dns_resolver` در backup نیستند و restore، config زنده را دست
   نمی‌زند. هیچ cache/query history در backup نیست. این محدودیت صادقانه مستند
   می‌شود و قابلیت config-backup تازه‌ای اضافه نمی‌شود (R-43).
-- **Downgrade:** build قدیمی schema-2 بدون این قابلیت کلیدهای جدید را نادیده می‌گیرد
-  و DNS مستقیم اجرا می‌کند، پس downgrade با `dns_via_pool=true` **fail-closed نیست**؛
-  کاربر باید پیش از تعویض باینری `dns off` کند یا مطمئن شود wish pool ندارد. build
-  قدیمی‌تر از schema 2 کل config جدید را رد می‌کند (`§۴.۵`) و fail-closed می‌ماند.
-  engine جدید باید capability helper را پیش از ادعای pool بسنجد و version skew را
-  `dns_pool_unsupported` بدهد نه direct بی‌صدا. helper جدیدی که lease با pool DNS را
-  adopt می‌کند اگر engine نتواند configure کند باید fail-closed بماند؛ helper قدیمی
-  نباید lease pool را direct تفسیر کند (الزام سازگاری lease/helper در §۱۲.۳؛
-  `readLease` فعلی فیلدهای ناشناخته را نادیده می‌گیرد و باید برای این حالت
-  fail-closed شود).
-- **بدون تغییر root/system:** این قابلیت هیچ
-  unit/tmpfiles/firewall/`/etc/resolv.conf`/root-CA اضافه نمی‌کند. قرارداد helper
-  TUN یک DNS mode/target معتبر loopback (و فیلدهای lease) از طریق
+- **Downgrade/version skew:** build قدیمی schema-2 بدون این قابلیت کلیدهای جدید را
+  نادیده می‌گیرد و DNS مستقیم اجرا می‌کند، پس downgrade با `dns_via_pool=true`
+  **fail-closed نیست**؛ کاربر باید پیش از تعویض باینری `dns off` کند یا مطمئن شود
+  wish pool ندارد. build قدیمی‌تر از schema 2 کل config جدید را رد می‌کند (`§۴.۵`)
+  و fail-closed می‌ماند. کنترل جدید برای DNS خاموش فیلدهای DNS را از
+  `tun.enable`/`tun.configure` حذف می‌کند تا helper قدیمی (که برای فیلد جدید با
+  `DisallowUnknownFields` پاسخ `bad_request` می‌دهد) TUN فاز اول را ادامه دهد؛
+  engine پاسخ `bad_request` helper قدیمی به فیلد DNS جدید را
+  `unsupported`/`dns_pool_unsupported` می‌کند، نه direct. helper جدید فیلدهای DNS
+  حذف‌شده را فقط وقتی legacy/فاز اول تفسیر می‌کند که lease/desire نیاز pool نداشته
+  باشد؛ در غیر این صورت fail-closed می‌ماند. helper قدیمی نمی‌تواند lease pool را
+  adopt کند چون `readLease` فقط `desired=on|off` را می‌پذیرد و lease pool از توکن
+  خارج از این مجموعه (`on-pool`) استفاده می‌کند (§۱۲.۳.۹). engine جدید
+  capability helper را پیش از ادعای pool می‌سنجد و version skew را
+  `dns_pool_unsupported` می‌دهد.
+- **بدون تغییر root/system (به‌جز تازه‌سازی helper):** این قابلیت هیچ
+  unit/tmpfiles/firewall/`/etc/resolv.conf`/root-CA جدیدی اضافه نمی‌کند. قرارداد
+  helper TUN یک DNS mode/target معتبر loopback (و فیلدهای lease) از طریق
   `tun.enable`/`tun.configure` می‌گیرد؛ relay یک listener loopback غیرprivileged
-  متعلق به همان UID سرویس TUN است.
+  متعلق به همان UID سرویس TUN است. چون کپی root-owned helper در
+  `/usr/libexec/routelatch/` با upgrade جایگزین نمی‌شود، کاربران TUN موجود باید
+  پس از ارتقا `sudo routelatch tun setup` را دوباره اجرا کنند و یادداشت انتشار
+  این batch طبق D60 باید بخش `## Post-install / migration commands` را با همین
+  دستور برای حالت TUN (یوزر فراخوان/دادهٔ همان نصب) داشته باشد.

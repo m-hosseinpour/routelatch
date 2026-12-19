@@ -31,7 +31,9 @@ connection, and no hidden fallback listener exists.
   sent through the pool is resolved at the exit (only the exit server's own name
   is resolved locally), so the exit and its resolver see that name.
 - **No access log.** Destinations carried through the app are not written to the
-  log, state, config, backups or a proposal history. What is stored is the
+  log, state, config, backups or a proposal history. The same redaction applies
+  to `diagnose`/`doctor` output and helper diagnostics output: they expose fixed
+  identifiers, not destinations, resolver URLs or query data. What is stored is the
   approved list, pool records (including credentials), health summaries and
   configuration, in private `0600` files. Proposals live only in the running
   process's memory and disappear on restart.
