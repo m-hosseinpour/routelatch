@@ -395,8 +395,15 @@ func TestEngineDownRingLeaseRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "127.0.0.1") {
-		t.Fatalf("lease exposed the loopback target: %s", raw)
+	// The lease now records only validated loopback relay/forwarder targets
+	// (contracts §12.3.9); no resolver URL, query or destination may appear.
+	for _, banned := range []string{"canary", "example.", "https://", "203.0.113."} {
+		if strings.Contains(string(raw), banned) {
+			t.Fatalf("lease exposed %q: %s", banned, raw)
+		}
+	}
+	if normalized, ok := contract.NormalizeLoopbackTarget(rec.DNSRelayTarget); !ok || normalized != rec.DNSRelayTarget {
+		t.Fatalf("lease relay target=%q, want a loopback listener", rec.DNSRelayTarget)
 	}
 
 	// A restarted service in the same boot keeps the open window.

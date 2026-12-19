@@ -3583,15 +3583,19 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 | op | ورودی | نتیجه | خطاهای مجاز |
 | --- | --- | --- | --- |
 | `tun.status` | — | `{tun, warnings (همان زیرمجموعهٔ TUN مثل `tun.warnings`), udp_counters}`؛ `tun` هرگز counters ندارد | `internal` |
-| `tun.enable` | — | `tun.state=starting\|on` | `stopped`, `unsupported`, `state_locked`, `internal` |
+| `tun.enable` | اختیاری `dns_mode=direct\|pool` و `dns_target` لوپ‌بک (`ip:port`؛ برای pool لازم) | `tun.state=starting\|on` | `stopped`, `unsupported`, `state_locked`, `internal` |
 | `tun.disable` | — | `tun.state=off`؛ یا `unavailable`/`tun_conflict` وقتی helper ناشنوا/`unavailable` است و disable موفق نمی‌شود؛ یا `state=on` با `desired=false` و `tun_conflict` وقتی پوشش زندهٔ engine دیگر است | `internal`, `state_locked` |
-| `tun.configure` | `udp_mode` معتبر (`off\|on-block\|on-fallback`) | `tun.udp`/`udp_desired`/`udp_state=applied` و `flushed_flows` | `unsupported`, `state_locked`, `internal` |
+| `tun.configure` | `udp_mode` معتبر (`off\|on-block\|on-fallback`) و اختیاری `dns_mode=direct\|pool`/`dns_target` لوپ‌بک | `tun.udp`/`udp_desired`/`udp_state=applied`، `dns` واقعی و `flushed_flows` | `unsupported`, `state_locked`, `internal` |
 
-> **§۱۲ supersedes (R16-I-1/D80):** از پیاده‌سازی R16-I-1D، ورودی `tun.enable`/`tun.configure` علاوه بر `udp_mode` فیلدهای `dns_mode=direct|pool` و target لوپ‌بک معتبر را هم می‌پذیرد؛ وقتی DNS خاموش است کنترل جدید این فیلدها را حذف می‌کند تا helper قدیمی فاز اول کار کند و helper قدیمی برای فیلدهای جدید `bad_request` می‌دهد (§۱۲.۳.۹/§۱۲.۸). هم‌ترازی متن پیاده‌شدهٔ این بخش بخشی از R16-I-1D است.
+> **§۱۲ supersedes (R16-I-1D، پیاده‌شده):** ورودی `tun.enable`/`tun.configure` علاوه بر `udp_mode` فیلدهای `dns_mode=direct|pool` و `dns_target` لوپ‌بک معتبر را می‌پذیرد (`DisallowUnknownFields`)؛ کنترل جدید با DNS خاموش این فیلدها را حذف می‌کند تا helper قدیمی فاز اول کار کند و helper قدیمی برای فیلدهای جدید `bad_request` می‌دهد (§۱۲.۳.۹/§۱۲.۸).
 
-- `tun.enable` ورودی دلخواه (interface/route/domain) ندارد؛ listener هدف و
-  `udp_mode` از config همان instance گرفته می‌شوند و سرویس TUN فقط
-  `127.0.0.1:port` یا `[::1]:port` و enum معتبر UDP را می‌پذیرد. اگر
+- `tun.enable` ورودی دلخواه interface/route/domain ندارد؛ listener هدف و
+  `udp_mode` از config همان instance گرفته می‌شوند و سرویس TUN فقط target
+  لوپ‌بک (`127.0.0.1:port` یا `[::1]:port`) و enum معتبر UDP/DNS را می‌پذیرد.
+  `tun.enable` همچنین DNS مطلوب (`dns_mode`/`dns_target`) را در اولین build و
+  lease حمل می‌کند تا `dns on` با TUN خاموش و سپس `tun on` پنجرهٔ direct اولیه
+  نداشته باشد؛ relay سرویس پیش از build/bind core روی port موقت UDP+TCP bind
+  می‌شود و شکست bind کل enable را fail می‌کند (بدون fallback direct). اگر
   `engine.external` پیکربندی یا همین process در mode خارجی فعال باشد،
   `tun.enable` با `unsupported`/`7` و پیام روشن رد می‌شود (بدون تغییر state یا
   route): موتور خارجی TCP-only است و TUN+direct UDP میتوانست UDP تأییدشده را
@@ -3601,8 +3605,11 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   بازهٔ آن `udp_state=applying` و `tun.udp` همان مسیر شناخته‌شدهٔ فعلی است (نه
   `blocked` ساختگی). در صورت موفقیت rollback مقدار/route قبلی برمی‌گردد؛ وگرنه
   `mismatch` + `udp_direct_unexpected` (اگر route خام direct است) می‌ماند. `tun off/on` فقط مسیر صریح و کند است، نه جایگزین
-  بی‌صدای `configure`. `tun.configure` فقط route/UDP mode را عوض
-  می‌کند و هیچ سیاست مقصد/interface/دامنه نمی‌پذیرد.
+  بی‌صدای `configure`. `tun.configure` route/UDP mode و قاعدهٔ پورت 53/DNS
+  mode را در همان swap اتمیک (با حفظ dead-route و rollback/flush موجود) عوض
+  می‌کند و هیچ سیاست مقصد/interface/دامنه/resolver نمی‌پذیرد؛ `dns off` صریح
+  کمک می‌کند قاعده به `rl-tun-dns-direct` برگردد و relay برای عمر core بی‌اثر
+  بماند.
 - tray (R16-F) فقط همین دو op را از زیرمنوی TUN با کلیک صریح صدا
   می‌زند (D33)؛ enable با mode stopped/helper ناموجود یا ناسازگار/state فعال یا
   درحال‌گذار disabled است و disable (کاهش پوشش) در هر mode از جمله stopped
@@ -3684,7 +3691,7 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 
 ### ۱۰.۴ قرارداد helper و unit (R16-C/G)
 
-> **§۱۲ supersedes (R16-I-1/D80):** از R16-I-1D، control socket علاوه بر `udp_mode` فیلدهای DNS mode و target لوپ‌بک را برای `enable|configure` می‌پذیرد (فیلد ناشناخته همچنان `bad_request` است) و lease علاوه بر فیلدهای فعلی DNS mode/target relay و target forwarder و توکن `desired` سازگار fail-closed (§۱۲.۳.۹/§۱۲.۸) را نگه می‌دارد. کپی root-owned helper با upgrade بسته جایگزین نمی‌شود؛ کاربران TUN موجود پس از ارتقا باید `sudo routelatch tun setup` را دوباره اجرا کنند (D60؛ §۱۲.۸). هم‌ترازی متن پیاده‌شدهٔ این بخش بخشی از R16-I-1D است.
+> **§۱۲ supersedes (R16-I-1D، پیاده‌شده):** control socket علاوه بر `udp_mode` فیلدهای `dns_mode`/`dns_target` لوپ‌بک را برای `enable|configure` می‌پذیرد (فیلد ناشناخته همچنان `bad_request` است) و پاسخ خصوصی capability `dns-v1` را برمی‌گرداند؛ lease علاوه بر فیلدهای فعلی DNS mode، target لوپ‌بک relay سرویس، target لوپ‌بک forwarder engine و توکن `desired` خارج از `on|off` (مثل `on-pool`) را با capability/version check fail-closed نگه می‌دارد (§۱۲.۳.۹/§۱۲.۸). کپی root-owned helper با upgrade بسته جایگزین نمی‌شود؛ کاربران TUN موجود پس از ارتقا باید `sudo routelatch tun setup` را دوباره اجرا کنند (D60؛ §۱۲.۸).
 
 - `tun setup` باید uid کاربر فراخوان (`SUDO_UID`/real uid) را ثبت کند، نه uid
   روت؛ اجرای مستقیم با root بدون کاربر هدف مجاز نیست. این فایل‌های root-owned
@@ -3739,9 +3746,12 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   `fc00::1/64`، `/run/routelatch-tun/{control.sock,lease.json}`)؛ فیلد ناشناخته
   config رد می‌شود و هیچ interface/route/domain/log-level از آن پذیرفته نیست.
 - control socket `0600`، peer credential برابر uid مجاز، ورودی فقط listener
-  لوپ‌بک، `udp_mode` معتبر (`off|on-block|on-fallback`) و
+  لوپ‌بک، `udp_mode` معتبر (`off|on-block|on-fallback`)، فیلدهای اختیاری
+  `dns_mode=direct|pool`/`dns_target` لوپ‌بک برای `enable|configure` (فقط
+  enum و target لوپ‌بک معتبر؛ هرگز resolver URL/pool/exit/destination) و
   `enable|disable|status|configure|dns_hints` (بقیهٔ دستورها/فیلدها رد می‌شوند).
-  `udp_mode` فقط انتخاب مسیر ثابت UDP است، نه سیاست مقصد؛ `dns_hints` (D78)
+  `udp_mode` فقط انتخاب مسیر ثابت UDP است، نه سیاست مقصد؛ پاسخ خصوصی
+  capability `dns-v1` را دارد و helper قدیمی آن را حذف/صفر می‌دهد؛ `dns_hints` (D78)
   فقط snapshot در حافظهٔ hintهای DNS را برمی‌گرداند و هیچ ورودی/دامنه/آدرس
   نمی‌پذیرد. پاسخ‌های کلاینت سقف ۱۲۸ KiB دارند و helper قدیمی که `configure` یا
   `dns_hints` را نمی‌شناسد `unsupported` می‌دهد، نه نتیجهٔ خالی موفق. هر
@@ -3751,7 +3761,11 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   با مالکیت uid می‌سازد؛ `DirectoryMode` فقط fallback قابل‌عبور است)؛ service در
   disable با exit 0 خارج می‌شود و socket برای enable بعدی باقی می‌ماند.
 - lease `/run/routelatch-tun/lease.json` فقط برای بازسازی fail-closed پس از
-  restart سرویس در همان boot است و `boot_id` دارد؛ mismatch/discard. آخرین
+  restart سرویس در همان boot است و `boot_id` دارد؛ mismatch/discard. علاوه بر
+  فیلدهای UDP، DNS mode مطلوب/اعمال‌شده، target لوپ‌بک relay سرویس (با هر
+  bind تازه) و target لوپ‌بک forwarder engine را با capability `dns-v1` نگه
+  می‌دارد؛ lease نیازمند pool توکن `desired=on-pool` (خارج از `on|off`) دارد
+  تا helper قدیمی آن را رد کند، و lease فاز اول `desired=on` می‌ماند. آخرین
   `udp_mode` معتبر (enum، بدون مقصد)، `udp_last{route,since,switches}` و
   `engine_down{since,until?,route,count}` (بدون مقصد/datagram) هم در lease نگه داشته
   می‌شوند تا restart سرویس/engine مسیر و پنجرهٔ engine-down را از دست ندهد
@@ -3826,8 +3840,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
      `rl-tun-dns-direct` و در pool به `rl-tun-dns-relay` با swap اتمیک می‌رود.
      سرویس هنگام اجرای core سوکت‌های relay loopback UDP+TCP را روی port موقت
      bind و target را در lease ثبت می‌کند؛ در حالت خاموش relay بی‌اثر است
-     (drop/refuse بدون parse/forward/log). جزئیات و رفتار شکست bind در §۱۲.۳ و
-     هم‌ترازی متن پیاده‌شدهٔ این بخش در R16-I-1D است.
+     (drop/refuse بدون parse/forward/log). جزئیات و رفتار شکست bind در §۱۲.۳
+     آمده است.
   3. UDP غیر 53 بر اساس `udp_mode` (بدون سیاست مقصد در سرویس؛ از R16-J-3
      پیاده‌شده و با `tun.configure` زنده عوض می‌شود):
      `off` → `rl-tun-udp-direct` (freedom، interface فیزیکی)؛

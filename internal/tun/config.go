@@ -46,7 +46,8 @@ const (
 
 	inboundTag   = "rl-tun-in"
 	socksTag     = "rl-tun-socks"
-	dnsTag       = "rl-tun-dns"
+	dnsDirectTag = "rl-tun-dns-direct"
+	dnsRelayTag  = "rl-tun-dns-relay"
 	udpDirectTag = "rl-tun-udp-direct"
 	blockTag     = "rl-block"
 )

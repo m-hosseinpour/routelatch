@@ -28,33 +28,57 @@ type Client struct {
 
 var _ contract.TunRuntime = (*Client)(nil)
 var _ contract.TunConfigurer = (*Client)(nil)
+var _ contract.TunDNSControl = (*Client)(nil)
 var _ contract.TunDNSHintSource = (*Client)(nil)
 
 func (c *Client) Status(ctx context.Context) (contract.TunStatus, error) {
-	return c.call(ctx, "status", "")
+	resp, err := c.exchange(ctx, "status", "", nil)
+	return resp.Status, err
 }
 
+// Enable omits DNS fields so a phase-one helper keeps working.
 func (c *Client) Enable(ctx context.Context) error {
-	_, err := c.call(ctx, "enable", "")
+	return c.EnableWithDNS(ctx, nil)
+}
+
+// EnableWithDNS enables coverage with optional validated DNS fields. A nil
+// dns omits the fields for old-helper phase-one compatibility; any response
+// bad_request to a DNS-bearing request maps to unsupported, never direct.
+func (c *Client) EnableWithDNS(ctx context.Context, dns *contract.TunDNSSettings) error {
+	if dns != nil && !dns.Valid() {
+		return &contract.TunError{Kind: contract.Internal}
+	}
+	_, err := c.exchange(ctx, "enable", "", dns)
 	return err
 }
 
 func (c *Client) Disable(ctx context.Context) error {
-	_, err := c.call(ctx, "disable", "")
+	_, err := c.exchange(ctx, "disable", "", nil)
 	return err
 }
 
-// Configure performs one live UDP route switch. An old helper that does not
-// know the command answers unknown_command or bad_request; both become the
-// documented unsupported error, never a claimed apply (R-38).
+// Configure performs one live UDP route switch, omitting DNS fields (legacy
+// phase-one compatibility).
 func (c *Client) Configure(ctx context.Context, mode contract.UDPMode) (contract.TunUDPView, error) {
+	return c.ConfigureWithDNS(ctx, mode, nil)
+}
+
+// ConfigureWithDNS performs one live UDP route switch with optional validated
+// DNS mode/target. An old helper that does not know the command or field
+// answers unknown_command/bad_request; both become the documented unsupported
+// error, never a claimed apply (R-38, §12.8).
+func (c *Client) ConfigureWithDNS(ctx context.Context, mode contract.UDPMode, dns *contract.TunDNSSettings) (contract.TunUDPView, error) {
 	if !mode.Valid() {
 		return contract.TunUDPView{}, &contract.TunError{Kind: contract.Internal}
 	}
-	st, err := c.call(ctx, "configure", mode)
+	if dns != nil && !dns.Valid() {
+		return contract.TunUDPView{}, &contract.TunError{Kind: contract.Internal}
+	}
+	resp, err := c.exchange(ctx, "configure", mode, dns)
 	if err != nil {
 		return contract.TunUDPView{}, err
 	}
+	st := resp.Status
 	if st.UDPView == nil {
 		// A helper that answered without a route view cannot prove what it
 		// applied. Stay unsupported rather than inferring a route.
@@ -65,19 +89,14 @@ func (c *Client) Configure(ctx context.Context, mode contract.UDPMode) (contract
 
 // DNSHints reads passive DNS hints over the private control socket.
 func (c *Client) DNSHints(ctx context.Context) ([]contract.TunDNSHint, error) {
-	resp, err := c.exchange(ctx, "dns_hints", "")
+	resp, err := c.exchange(ctx, "dns_hints", "", nil)
 	if err != nil {
 		return nil, err
 	}
 	return resp.DNSHints, nil
 }
 
-func (c *Client) call(ctx context.Context, cmd string, mode contract.UDPMode) (contract.TunStatus, error) {
-	resp, err := c.exchange(ctx, cmd, mode)
-	return resp.Status, err
-}
-
-func (c *Client) exchange(ctx context.Context, cmd string, mode contract.UDPMode) (controlResponse, error) {
+func (c *Client) exchange(ctx context.Context, cmd string, mode contract.UDPMode, dns *contract.TunDNSSettings) (controlResponse, error) {
 	if c.Path == "" {
 		return controlResponse{}, &contract.TunError{Kind: contract.Internal}
 	}
@@ -119,7 +138,16 @@ func (c *Client) exchange(ctx context.Context, cmd string, mode contract.UDPMode
 		}
 	}()
 
-	req, err := json.Marshal(controlRequest{Cmd: cmd, UDPMode: string(mode)})
+	request := controlRequest{Cmd: cmd, UDPMode: string(mode)}
+	if dns != nil {
+		modeText := string(dns.Mode)
+		request.DNSMode = &modeText
+		if dns.Target != "" {
+			target := dns.Target
+			request.DNSTarget = &target
+		}
+	}
+	req, err := json.Marshal(request)
 	if err != nil {
 		return controlResponse{}, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
@@ -135,12 +163,17 @@ func (c *Client) exchange(ctx context.Context, cmd string, mode contract.UDPMode
 		resp.Status.SocksAddress = resp.SocksAddress
 	}
 	resp.Status.UDPView = resp.UDP
+	if resp.DNSCapability == contract.TunHelperCapabilityDNSV1 {
+		resp.Status.DNSCapability = resp.DNSCapability
+	}
 	if !resp.OK {
 		// An older helper rejects the configure or dns_hints command (unknown
 		// command) or a new field (bad_request). Both are incompatibility, not
 		// a failed route: report unsupported so the caller never mistakes it
 		// for a successful empty result.
-		if (cmd == "configure" || cmd == "dns_hints") && (resp.Error == "unknown_command" || resp.Error == "bad_request") {
+		oldHelperRejection := (resp.Error == "unknown_command" || resp.Error == "bad_request") &&
+			(cmd == "configure" || cmd == "dns_hints" || (cmd == "enable" && dns != nil))
+		if oldHelperRejection {
 			return resp, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
 		}
 		return resp, serviceFailure(resp.Error, resp.Reason)

@@ -222,6 +222,7 @@ func (s *Service) applyEngineDown(down bool) {
 		return
 	}
 	mode := s.udpMode
+	dnsMode := s.dnsMode
 	target := contract.TunUDPRouteForMode(mode)
 	if down {
 		target = deadRouteForMode(mode)
@@ -249,9 +250,9 @@ func (s *Service) applyEngineDown(down bool) {
 
 	var err error
 	if down {
-		err = core.(UDPDeadRouteController).ReplaceUDPDeadRoute(mode)
+		err = core.(UDPDeadRouteController).ReplaceUDPDeadRoute(mode, dnsMode)
 	} else {
-		err = core.(UDPRouteController).ReplaceUDPRoute(mode)
+		err = core.(UDPRouteController).ReplaceUDPRoute(mode, dnsMode)
 	}
 	if err != nil {
 		s.log.Printf("udp engine-down route switch failed")

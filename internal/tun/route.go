@@ -15,21 +15,25 @@ import (
 const UDPFlushBound = 500 * time.Millisecond
 
 // UDPRouteController is the part of a started core the service needs for a
-// live UDP route switch. The pinned core implements it with the router's
-// atomic replace-all and the overlay's source-keyed flow flush. A core that
-// does not implement it cannot honour the bounded switch, so configure is
-// `unsupported` instead of a fake apply (R-38).
+// live route switch. The pinned core implements it with the router's atomic
+// replace-all and the overlay's source-keyed flow flush. The DNS mode is part
+// of the same atomic rule replacement so port 53 can swap between direct and
+// relay without a core restart or a half-built table. A core that does not
+// implement it cannot honour the bounded switch, so configure is
+// `unsupported` instead of a fake apply (R-38, §12.3).
 type UDPRouteController interface {
-	ReplaceUDPRoute(mode contract.UDPMode) error
+	ReplaceUDPRoute(mode contract.UDPMode, dnsMode contract.DNSMode) error
 	FlushUDPFlows() (int, error)
 }
 
 // UDPDeadRouteController is the optional engine-down switch. It installs the
 // fixed dead route for the mode through the same atomic replace-all: direct
-// for on-fallback, rl-block for on-block. A core without it keeps the known
-// route and reports it honestly instead of switching to direct silently.
+// for on-fallback, rl-block for on-block. It preserves the DNS mode so an
+// engine-down switch never turns pool DNS into direct DNS. A core without it
+// keeps the known route and reports it honestly instead of switching to direct
+// silently.
 type UDPDeadRouteController interface {
-	ReplaceUDPDeadRoute(mode contract.UDPMode) error
+	ReplaceUDPDeadRoute(mode contract.UDPMode, dnsMode contract.DNSMode) error
 }
 
 var errFlushTimeout = errors.New("the TUN UDP flow flush exceeded its bound")
@@ -78,28 +82,41 @@ func (s *Service) countLateFlush(pending <-chan flushResult) {
 	}()
 }
 
-// Configure applies one live UDP mode to a running TUN core. The rule swap is
-// first, then the source-keyed flow flush under UDPFlushBound, then the lease
-// update. A flush failure rolls the route back and fails the configure; a
-// failed rollback stays mismatch instead of claiming success
-// (docs/contracts.md §11.2 guarantee 3).
+// Configure applies one live UDP mode to a running TUN core. It omits DNS
+// fields (legacy phase one) and delegates to ConfigureWithDNS.
 func (s *Service) Configure(ctx context.Context, mode contract.UDPMode) (contract.TunUDPView, error) {
+	return s.ConfigureWithDNS(ctx, mode, nil)
+}
+
+// ConfigureWithDNS applies one live UDP mode and optional DNS mode/target to a
+// running TUN core. The rule swap (including port-53 direct/relay) is first,
+// then the source-keyed flow flush under UDPFlushBound, then the lease update.
+// A flush failure rolls the route and DNS state back and fails the configure;
+// a failed rollback stays mismatch instead of claiming success
+// (docs/contracts.md §11.2, §12.3).
+func (s *Service) ConfigureWithDNS(ctx context.Context, mode contract.UDPMode, dns *contract.TunDNSSettings) (contract.TunUDPView, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
-	return s.configure(ctx, mode)
+	return s.configure(ctx, mode, dns)
 }
 
 // configure holds opMu (serializing it with enable/disable) but releases mu
 // before the flush. A concurrent Status can therefore observe
 // udp_state=applying with the route that was just installed, while the flush
 // is bounded. No other lifecycle mutation can stop the core during that gap.
-func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contract.TunUDPView, error) {
+func (s *Service) configure(ctx context.Context, mode contract.UDPMode, dns *contract.TunDNSSettings) (contract.TunUDPView, error) {
 	if mode == "" {
 		// An older engine does not send a mode. Defaulting to the safe on-block
 		// route means it can never claim or receive direct UDP (R-38).
 		mode = contract.DefaultUDPMode
 	}
 	if !mode.Valid() {
+		s.mu.Lock()
+		view := s.udpViewLocked()
+		s.mu.Unlock()
+		return view, &contract.TunError{Kind: contract.Internal}
+	}
+	if dns != nil && !dns.Valid() {
 		s.mu.Lock()
 		view := s.udpViewLocked()
 		s.mu.Unlock()
@@ -122,6 +139,17 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 		s.mu.Unlock()
 		return view, &contract.TunError{Kind: contract.Unsupported, Reason: contract.TunReasonHelperUnavailable}
 	}
+	nextDNSMode, nextDNSForwarder, nextDNSFresh, err := s.resolveDNSSettingsLocked(dns)
+	if err != nil {
+		view := s.udpViewLocked()
+		s.mu.Unlock()
+		return view, err
+	}
+	if s.relay == nil {
+		view := s.udpViewLocked()
+		s.mu.Unlock()
+		return view, &contract.TunError{Kind: contract.Internal}
+	}
 	// An open engine-down window is the only truthful route until the probe
 	// recovers. Configure must install the dead route for the new mode rather
 	// than put UDP back on the dead path. off is the exception: it has no dead
@@ -131,7 +159,12 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 	if dead {
 		nextRoute = deadRouteForMode(mode)
 	}
-	if s.udpState == contract.TunUDPStateApplied && s.udpMode == mode && s.udpRoute == nextRoute {
+	dnsChanged := nextDNSMode != s.dnsMode || nextDNSForwarder != s.forwarderTarget
+	// A configure from the engine is positive proof the forwarder target is
+	// configured. Even an unchanged target must retry when the relay is still
+	// marked unhealthy (for example after adoption or an engine restart).
+	dnsNeedsRefresh := nextDNSMode == contract.DNSModePool && !s.relay.Healthy()
+	if s.udpState == contract.TunUDPStateApplied && s.udpMode == mode && s.udpRoute == nextRoute && !dnsChanged && !dnsNeedsRefresh {
 		view := s.udpViewLocked()
 		s.mu.Unlock()
 		return view, nil
@@ -154,25 +187,33 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 	prevLast := s.udpLast
 	prevDead := s.udpDead
 	prevRing := append([]contract.TunEngineDown(nil), s.engineDown...)
+	prevDNSMode, prevDNSForwarder := s.dnsMode, s.forwarderTarget
+	prevRelayHealthy := s.relay.Healthy()
 	changed := mode != prevMode || nextRoute != prevRoute
 
+	// Prepare the relay for the requested DNS mode before pointing the rule at
+	// it. Pool queries must find a forwarding listener; direct makes it inert.
+	s.relay.Update(nextDNSMode, nextDNSForwarder, nextDNSMode == contract.DNSModePool && nextDNSFresh)
 	s.setUDPState(contract.TunUDPStateApplying)
-	var err error
 	if dead {
-		err = deadCore.ReplaceUDPDeadRoute(mode)
+		err = deadCore.ReplaceUDPDeadRoute(mode, nextDNSMode)
 	} else {
-		err = rc.ReplaceUDPRoute(mode)
+		err = rc.ReplaceUDPRoute(mode, nextDNSMode)
 	}
 	if err != nil {
 		// AddRule builds and publishes atomically, so a failed swap left the
-		// old table in place.
+		// old table in place. Restore the relay to the old configuration.
+		s.relay.Update(prevDNSMode, prevDNSForwarder, prevRelayHealthy)
 		s.setUDPState(prevState)
 		view := s.udpViewLocked()
 		s.mu.Unlock()
 		return view, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
-	// The rule table now uses the new route even while old flows are closing.
+	// The rule table now uses the new route and DNS mode even while old flows
+	// are closing.
 	s.udpRoute = nextRoute
+	s.dnsMode = nextDNSMode
+	s.forwarderTarget = nextDNSForwarder
 	s.mu.Unlock()
 
 	res, pending := flushUDPFlowsBounded(rc, s.flushBound)
@@ -181,12 +222,14 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 	defer s.mu.Unlock()
 	s.flushedFlows += uint64(res.flushed)
 	if res.err != nil {
-		return s.failConfigureLocked(rc, prevMode, prevRoute, prevState, prevLast, nextRoute, changed, res, pending)
+		return s.failConfigureLocked(rc, prevMode, prevRoute, prevState, prevLast,
+			prevDNSMode, prevDNSForwarder, prevRelayHealthy, nextRoute, changed, res, pending)
 	}
 
 	s.udpMode = mode
 	s.udpRoute = nextRoute
 	s.udpState = contract.TunUDPStateApplied
+	s.dnsFresh = true
 	if changed {
 		s.udpLast.Route = nextRoute
 		s.udpLast.Since = s.now()
@@ -210,7 +253,7 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 	if err := s.writeLease(s.leaseDesired()); err != nil {
 		// Keep the lease, config value and live route together: undo the
 		// swap rather than leaving a route the engine will not persist.
-		if rollbackErr := s.replaceUDPRouteAs(rc, prevMode, prevDead); rollbackErr != nil {
+		if rollbackErr := s.replaceUDPRouteAs(rc, prevMode, prevDNSMode, prevDead); rollbackErr != nil {
 			s.udpRoute = nextRoute
 			s.udpState = contract.TunUDPStateMismatch
 			if changed {
@@ -218,11 +261,18 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 				s.udpLast.Since = s.now()
 				s.udpLast.Switches++
 			}
+			if nextDNSMode == contract.DNSModePool && s.relay != nil {
+				s.relay.Update(nextDNSMode, nextDNSForwarder, false)
+			}
 			_ = s.writeLease(s.leaseDesired())
 			s.notifyUDPState(contract.TunUDPStateMismatch)
 			return s.udpViewLocked(), &contract.TunError{Kind: contract.Internal, Err: err}
 		}
 		s.udpMode, s.udpRoute, s.udpState = prevMode, prevRoute, prevState
+		s.dnsMode, s.forwarderTarget = prevDNSMode, prevDNSForwarder
+		if s.relay != nil {
+			s.relay.Update(prevDNSMode, prevDNSForwarder, prevRelayHealthy)
+		}
 		s.udpLast = prevLast
 		s.udpDead, s.engineDown = prevDead, prevRing
 		s.notifyUDPState(prevState)
@@ -232,17 +282,22 @@ func (s *Service) configure(ctx context.Context, mode contract.UDPMode) (contrac
 	return s.udpViewLocked(), nil
 }
 
-// failConfigureLocked handles a flush error or timeout. The route is rolled
-// back; only a failed rollback leaves mismatch, and then the remaining flows
-// are force-closed and counted (docs/contracts.md §11.2 guarantee 3).
-func (s *Service) failConfigureLocked(rc UDPRouteController, prevMode contract.UDPMode, prevRoute contract.TunUDPRoute, prevState contract.TunUDPState, prevLast contract.TunUDPLast, nextRoute contract.TunUDPRoute, changed bool, res flushResult, pending <-chan flushResult) (contract.TunUDPView, error) {
-	if rollbackErr := s.replaceUDPRouteLocked(rc, prevMode); rollbackErr != nil {
+// failConfigureLocked handles a flush error or timeout. The route and DNS
+// state are rolled back; only a failed rollback leaves mismatch, and then the
+// remaining flows are force-closed and counted (docs/contracts.md §11.2
+// guarantee 3, §12.3).
+func (s *Service) failConfigureLocked(rc UDPRouteController, prevMode contract.UDPMode, prevRoute contract.TunUDPRoute, prevState contract.TunUDPState, prevLast contract.TunUDPLast, prevDNSMode contract.DNSMode, prevDNSForwarder string, prevRelayHealthy bool, nextRoute contract.TunUDPRoute, changed bool, res flushResult, pending <-chan flushResult) (contract.TunUDPView, error) {
+	nextDNSMode, nextDNSForwarder := s.dnsMode, s.forwarderTarget
+	if rollbackErr := s.replaceUDPRouteAs(rc, prevMode, prevDNSMode, s.udpDead); rollbackErr != nil {
 		s.udpRoute = nextRoute
 		s.udpState = contract.TunUDPStateMismatch
 		if changed {
 			s.udpLast.Route = nextRoute
 			s.udpLast.Since = s.now()
 			s.udpLast.Switches++
+		}
+		if nextDNSMode == contract.DNSModePool && s.relay != nil {
+			s.relay.Update(nextDNSMode, nextDNSForwarder, false)
 		}
 		if res.err == errFlushTimeout {
 			s.countLateFlush(pending)
@@ -257,25 +312,25 @@ func (s *Service) failConfigureLocked(rc UDPRouteController, prevMode contract.U
 	// finish in the background; count it then without changing the state.
 	s.countLateFlush(pending)
 	s.udpMode, s.udpRoute, s.udpState = prevMode, prevRoute, prevState
+	s.dnsMode, s.forwarderTarget = prevDNSMode, prevDNSForwarder
+	if s.relay != nil {
+		s.relay.Update(prevDNSMode, prevDNSForwarder, prevRelayHealthy)
+	}
 	s.udpLast = prevLast
 	s.notifyUDPState(prevState)
 	return s.udpViewLocked(), &contract.TunError{Kind: contract.Internal, Err: res.err}
 }
 
-// replaceUDPRouteLocked restores or installs the route that belongs to mode.
-// While the engine-down window is open, the dead route is the only truthful
-// one, so a rollback must not put traffic back on the dead path.
-func (s *Service) replaceUDPRouteLocked(rc UDPRouteController, mode contract.UDPMode) error {
-	return s.replaceUDPRouteAs(rc, mode, s.udpDead)
-}
-
-func (s *Service) replaceUDPRouteAs(rc UDPRouteController, mode contract.UDPMode, dead bool) error {
+// replaceUDPRouteAs restores or installs the route that belongs to mode and
+// dnsMode. While the engine-down window is open, the dead route is the only
+// truthful one, so a rollback must not put traffic back on the dead path.
+func (s *Service) replaceUDPRouteAs(rc UDPRouteController, mode contract.UDPMode, dnsMode contract.DNSMode, dead bool) error {
 	if dead && mode != contract.UDPModeOff {
 		if controller, ok := s.core.(UDPDeadRouteController); ok {
-			return controller.ReplaceUDPDeadRoute(mode)
+			return controller.ReplaceUDPDeadRoute(mode, dnsMode)
 		}
 	}
-	return rc.ReplaceUDPRoute(mode)
+	return rc.ReplaceUDPRoute(mode, dnsMode)
 }
 
 func (s *Service) udpViewLocked() contract.TunUDPView {
@@ -304,11 +359,20 @@ func (s *Service) udpViewLocked() contract.TunUDPView {
 	return view
 }
 
-func (s *Service) leaseDesired() string {
-	if s.desired {
-		return "on"
+func (s *Service) leaseDesiredToken(on bool) string {
+	if !on {
+		return "off"
 	}
-	return "off"
+	if s.dnsMode == contract.DNSModePool {
+		// Outside on|off so an old helper's readLease rejects a pool-required
+		// lease instead of adopting it as phase-one direct DNS (§12.3.9).
+		return "on-pool"
+	}
+	return "on"
+}
+
+func (s *Service) leaseDesired() string {
+	return s.leaseDesiredToken(s.desired)
 }
 
 func (s *Service) setUDPState(state contract.TunUDPState) {

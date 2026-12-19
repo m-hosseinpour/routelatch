@@ -24,11 +24,12 @@ type Core interface {
 	Stop(context.Context) error
 }
 
-// CoreFactory builds a stopped core for one loopback SOCKS target and one
-// initial UDP mode. The real implementation parses the fixed document and
-// starts the pinned Xray core.
+// CoreFactory builds a stopped core for one loopback SOCKS target, one
+// initial UDP mode, one DNS mode and the TUN-service loopback relay target
+// baked into the fixed rl-tun-dns-relay redirect outbound. The real
+// implementation parses the fixed document and starts the pinned Xray core.
 type CoreFactory interface {
-	New(socksAddress string, mode contract.UDPMode) (Core, error)
+	New(socksAddress string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error)
 }
 
 // Network owns the link and route verification/cleanup around the core. The
@@ -68,6 +69,9 @@ type Options struct {
 	// It is a small observability seam for tests and U3; it never receives a
 	// destination or route text.
 	OnUDPState func(contract.TunUDPState)
+	// RelayFactory binds the loopback DNS relay for one core. Nil uses the
+	// production loopback UDP+TCP relay; tests inject a failing or fake one.
+	RelayFactory DNSRelayFactory
 	// Probe checks the engine's UDP path (TCP + SOCKS5 UDP ASSOCIATE). Nil
 	// uses probeSocksUDP; tests inject a fake that needs no listener.
 	Probe LivenessProbe
@@ -122,8 +126,18 @@ type Service struct {
 	onUDPState   func(contract.TunUDPState)
 	// udpDead is the engine path judgement; engineDown is the bounded lease
 	// ring of episodes. probe* are the liveness loop seams and counters.
-	udpDead               bool
-	engineDown            []contract.TunEngineDown
+	udpDead    bool
+	engineDown []contract.TunEngineDown
+	// DNS mode and loopback targets for the running service. relay is bound
+	// before core creation for the core lifetime; forwarderTarget is the
+	// validated engine loopback target supplied through enable/configure or
+	// adopted from the lease. No resolver URL or query ever enters here.
+	dnsMode               contract.DNSMode
+	relayTarget           string
+	forwarderTarget       string
+	dnsFresh              bool
+	relay                 DNSRelay
+	relayFactory          DNSRelayFactory
 	probe                 LivenessProbe
 	probeInterval         time.Duration
 	probeTimeout          time.Duration
@@ -136,6 +150,10 @@ type Service struct {
 	exitOnce sync.Once
 	exitErr  error
 }
+
+var _ contract.TunRuntime = (*Service)(nil)
+var _ contract.TunConfigurer = (*Service)(nil)
+var _ contract.TunDNSControl = (*Service)(nil)
 
 // NewService validates its dependencies. It does not touch the network and does
 // not adopt a lease; Serve does that before accepting requests.
@@ -165,6 +183,10 @@ func NewService(opts Options) (*Service, error) {
 	probe := opts.Probe
 	if probe == nil {
 		probe = probeSocksUDP
+	}
+	relayFactory := opts.RelayFactory
+	if relayFactory == nil {
+		relayFactory = listenDNSRelay
 	}
 	probeInterval := opts.ProbeInterval
 	if probeInterval <= 0 {
@@ -198,6 +220,9 @@ func NewService(opts Options) (*Service, error) {
 		udpLast:               contract.TunUDPLast{Route: contract.TunUDPRouteProxied},
 		flushBound:            flushBound,
 		onUDPState:            opts.OnUDPState,
+		dnsMode:               contract.DNSModeDirect,
+		dnsFresh:              true,
+		relayFactory:          relayFactory,
 		probe:                 probe,
 		probeInterval:         probeInterval,
 		probeTimeout:          probeTimeout,
@@ -220,7 +245,7 @@ func (s *Service) statusLocked() contract.TunStatus {
 		Desired:   s.desired,
 		State:     s.state,
 		Interface: InterfaceName,
-		DNS:       contract.TunDNSDirect,
+		DNS:       s.statusDNSLocked(),
 		UDP:       contract.TunUDPBlocked,
 		IPv6:      true,
 		Helper:    contract.TunHelperInstalled,
@@ -229,6 +254,9 @@ func (s *Service) statusLocked() contract.TunStatus {
 		// The loopback target is reported so the engine can detect a stale
 		// listener instead of silently retargeting live flows (§10.6).
 		SocksAddress: s.cfg.SocksAddress,
+		// The private service-socket capability is never public status JSON;
+		// the engine checks it before claiming a pool DNS path (§12.8).
+		DNSCapability: contract.TunHelperCapabilityDNSV1,
 	}
 	view := s.udpViewLocked()
 	st.UDPView = &view
@@ -236,6 +264,30 @@ func (s *Service) statusLocked() contract.TunStatus {
 		st.Since = s.since
 	}
 	return st
+}
+
+// statusDNSLocked reports the real DNS path without hiding a pool request as
+// direct. Pool requires an installed relay route with a loopback forwarder
+// target that has not failed; anything else pool-related is unavailable.
+func (s *Service) statusDNSLocked() contract.TunDNSMode {
+	if s.dnsMode != contract.DNSModePool {
+		return contract.TunDNSDirect
+	}
+	if s.state != contract.TunOn || s.relay == nil || s.relayTarget == "" || s.forwarderTarget == "" {
+		return contract.TunDNSUnavailable
+	}
+	if !s.relay.Healthy() {
+		return contract.TunDNSUnavailable
+	}
+	return contract.TunDNSPool
+}
+
+func (s *Service) closeRelayLocked() {
+	if s.relay != nil {
+		_ = s.relay.Close()
+		s.relay = nil
+	}
+	s.relayTarget = ""
 }
 
 type localDNSHintSource interface {
@@ -258,13 +310,68 @@ func (s *Service) dnsHints() []contract.TunDNSHint {
 
 // Enable is idempotent while coverage is on. It creates a fresh core, which
 // creates the TUN link, addresses and half routes; the service then verifies
-// them before reporting on.
+// them before reporting on. It omits DNS fields (legacy phase one).
 func (s *Service) Enable(ctx context.Context) error {
+	return s.EnableWithDNS(ctx, nil)
+}
+
+// EnableWithDNS is Enable with the optional DNS control settings. A nil dns is
+// omitted on the request (phase one); when the helper already has a pool DNS
+// requirement an omitted value fails closed instead of switching to direct.
+func (s *Service) EnableWithDNS(ctx context.Context, dns *contract.TunDNSSettings) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.enableLocked(ctx)
+	return s.enableWithDNSLocked(ctx, dns)
+}
+
+func (s *Service) enableWithDNSLocked(ctx context.Context, dns *contract.TunDNSSettings) error {
+	mode, target, fresh, err := s.resolveDNSSettingsLocked(dns)
+	if err != nil {
+		return err
+	}
+	if s.state == contract.TunOn {
+		return nil
+	}
+	prevMode, prevTarget, prevFresh := s.dnsMode, s.forwarderTarget, s.dnsFresh
+	s.dnsMode, s.forwarderTarget, s.dnsFresh = mode, target, fresh
+	if err := s.enableLocked(ctx); err != nil {
+		// Failures keep the requested DNS mode so status reports unavailable,
+		// never direct, until a successful reconfigure.
+		if s.state == contract.TunOn {
+			s.dnsMode, s.forwarderTarget, s.dnsFresh = prevMode, prevTarget, prevFresh
+		}
+		return err
+	}
+	return nil
+}
+
+// resolveDNSSettingsLocked validates optional DNS control settings. Omitted
+// fields are legacy phase-one direct only when the helper has no pool
+// requirement; otherwise the request fails closed. Explicit direct is always
+// accepted (and is how a new engine turns a pool path off).
+func (s *Service) resolveDNSSettingsLocked(dns *contract.TunDNSSettings) (contract.DNSMode, string, bool, error) {
+	if dns == nil {
+		if s.dnsMode == contract.DNSModePool {
+			return s.dnsMode, s.forwarderTarget, s.dnsFresh, &contract.TunError{
+				Kind:   contract.Unsupported,
+				Reason: contract.TunReasonHelperUnavailable,
+			}
+		}
+		return contract.DNSModeDirect, "", true, nil
+	}
+	if !dns.Valid() {
+		return s.dnsMode, s.forwarderTarget, s.dnsFresh, &contract.TunError{Kind: contract.Internal}
+	}
+	if dns.Mode == contract.DNSModePool {
+		return contract.DNSModePool, dns.Target, true, nil
+	}
+	target := ""
+	if dns.Target != "" {
+		target = dns.Target
+	}
+	return contract.DNSModeDirect, target, true, nil
 }
 
 func (s *Service) enableLocked(ctx context.Context) error {
@@ -307,8 +414,21 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	s.lastErr = ""
 	s.detail = ""
 
-	core, err := s.factory.New(s.cfg.SocksAddress, s.udpMode)
+	relay, err := s.relayFactory()
 	if err != nil {
+		// No relay means no safe pool path. Never fall back to direct DNS or
+		// start the core/TUN without the relay (docs/contracts.md §12.3.1).
+		s.failLocked(err, "the TUN DNS relay could not be bound")
+		s.log.Printf("enable failed: DNS relay bind")
+		return &contract.TunError{Kind: contract.Internal, Err: err}
+	}
+	s.relay = relay
+	s.relayTarget = relay.Target()
+	relay.Update(s.dnsMode, s.forwarderTarget, s.dnsFresh)
+
+	core, err := s.factory.New(s.cfg.SocksAddress, s.udpMode, s.dnsMode, s.relayTarget)
+	if err != nil {
+		s.closeRelayLocked()
 		s.failLocked(err, "the TUN core could not be created")
 		s.log.Printf("enable failed: core creation")
 		return classifyCoreError(err)
@@ -319,6 +439,7 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	if err := core.Start(ctx); err != nil {
 		stopErr := core.Stop(context.Background())
 		s.core = nil
+		s.closeRelayLocked()
 		detail := "the TUN interface could not be started"
 		if cleanupErr := s.net.Remove(context.Background(), InterfaceName); cleanupErr != nil {
 			detail = "the TUN interface could not be removed"
@@ -338,6 +459,7 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	if err := s.net.CheckUp(InterfaceName, Gateways, HalfRoutes); err != nil {
 		stopErr := core.Stop(context.Background())
 		s.core = nil
+		s.closeRelayLocked()
 		detail := "TUN did not come up with the fixed gateways and routes"
 		if cleanupErr := s.net.Remove(context.Background(), InterfaceName); cleanupErr != nil {
 			detail = "the TUN interface could not be removed"
@@ -361,9 +483,10 @@ func (s *Service) enableLocked(ctx context.Context) error {
 		// before reporting coverage: the probe loop can then restore the
 		// proxied route after the engine is back.
 		if dead, ok := s.core.(UDPDeadRouteController); ok {
-			if err := dead.ReplaceUDPDeadRoute(s.udpMode); err != nil {
+			if err := dead.ReplaceUDPDeadRoute(s.udpMode, s.dnsMode); err != nil {
 				stopErr := core.Stop(context.Background())
 				s.core = nil
+				s.closeRelayLocked()
 				detail := "the engine-down UDP route could not be installed"
 				if cleanupErr := s.net.Remove(context.Background(), InterfaceName); cleanupErr != nil {
 					detail = "the TUN interface could not be removed"
@@ -397,9 +520,10 @@ func (s *Service) enableLocked(ctx context.Context) error {
 	if s.udpLast.Since.IsZero() {
 		s.udpLast.Since = s.now()
 	}
-	if err := s.writeLease("on"); err != nil {
+	if err := s.writeLease(s.leaseDesiredToken(true)); err != nil {
 		stopErr := core.Stop(context.Background())
 		s.core = nil
+		s.closeRelayLocked()
 		detail := "the restart lease could not be written"
 		if cleanupErr := s.net.Remove(context.Background(), InterfaceName); cleanupErr != nil {
 			detail = "the TUN interface could not be removed"
@@ -456,6 +580,10 @@ func (s *Service) disableLocked(ctx context.Context) error {
 		s.since = time.Time{}
 		s.lastErr = ""
 		s.detail = ""
+		s.closeRelayLocked()
+		s.dnsMode = contract.DNSModeDirect
+		s.forwarderTarget = ""
+		s.dnsFresh = true
 		if err := s.writeLease("off"); err != nil {
 			s.state = contract.TunStateError
 			s.detail = "the restart lease could not be written"
@@ -482,6 +610,10 @@ func (s *Service) disableLocked(ctx context.Context) error {
 	} else {
 		s.ownsLink = false
 	}
+	s.closeRelayLocked()
+	s.dnsMode = contract.DNSModeDirect
+	s.forwarderTarget = ""
+	s.dnsFresh = true
 	if err := s.writeLease("off"); err != nil {
 		errs = append(errs, err)
 	}
@@ -519,6 +651,10 @@ func (s *Service) adopt(ctx context.Context) {
 		// container, so discard it instead of rebuilding stale coverage. The
 		// switch count also resets with the lease (§11.2).
 		s.resetUDPLocked()
+		s.dnsMode = contract.DNSModeDirect
+		s.forwarderTarget = ""
+		s.relayTarget = ""
+		s.dnsFresh = true
 		_ = s.writeLease("off")
 		s.log.Printf("stale restart lease discarded")
 		return
@@ -526,7 +662,8 @@ func (s *Service) adopt(ctx context.Context) {
 	// The UDP mode/route/switch count survive a service restart in the same
 	// boot even when coverage is currently off, so the count is not reset.
 	s.loadLeaseUDP(rec)
-	if rec.Desired != "on" {
+	s.loadLeaseDNS(rec)
+	if rec.Desired == "off" {
 		return
 	}
 	s.desired = true
@@ -560,6 +697,7 @@ func (s *Service) shutdown(ctx context.Context) error {
 		}
 		s.core = nil
 	}
+	s.closeRelayLocked()
 	if err := s.net.Remove(ctx, InterfaceName); err != nil {
 		errs = append(errs, err)
 	} else {

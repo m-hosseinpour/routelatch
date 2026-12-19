@@ -45,14 +45,14 @@ func TestBuildXrayRoutingPerMode(t *testing.T) {
 		{contract.UDPModeOnFallback, socksTag},
 	}
 	for _, tc := range cases {
-		doc, err := buildXrayRouting(tc.mode)
+		doc, err := buildXrayRouting(tc.mode, contract.DNSModeDirect)
 		if err != nil {
 			t.Fatalf("mode %q: %v", tc.mode, err)
 		}
 		if len(doc.Rules) != 4 {
 			t.Fatalf("mode %q: rules=%d", tc.mode, len(doc.Rules))
 		}
-		if doc.Rules[0].Port != "53" || doc.Rules[0].OutboundTag != dnsTag ||
+		if doc.Rules[0].Port != "53" || doc.Rules[0].OutboundTag != dnsDirectTag ||
 			doc.Rules[0].Network != "tcp,udp" {
 			t.Fatalf("mode %q: DNS rule changed: %+v", tc.mode, doc.Rules[0])
 		}
@@ -67,8 +67,11 @@ func TestBuildXrayRoutingPerMode(t *testing.T) {
 			t.Fatalf("mode %q: final rule changed: %+v", tc.mode, doc.Rules[3])
 		}
 	}
-	if _, err := buildXrayRouting(contract.UDPMode("direct")); err == nil {
+	if _, err := buildXrayRouting(contract.UDPMode("direct"), contract.DNSModeDirect); err == nil {
 		t.Fatal("invalid mode produced a routing table")
+	}
+	if _, err := buildXrayRouting(contract.UDPModeOff, contract.DNSMode("bogus")); err == nil {
+		t.Fatal("invalid DNS mode produced a routing table")
 	}
 }
 
@@ -77,7 +80,7 @@ func TestBuildXrayConfigCarriesDirectOutbound(t *testing.T) {
 	// direct freedom handler exists from core start and the UDP rule only
 	// references it for the modes that need it.
 	for _, mode := range contract.UDPModes() {
-		raw, err := buildXrayConfig("127.0.0.1:1080", mode)
+		raw, err := buildXrayConfig("127.0.0.1:1080", mode, contract.DNSModeDirect, testRelayTarget)
 		if err != nil {
 			t.Fatalf("mode %q: %v", mode, err)
 		}
@@ -314,7 +317,9 @@ func (plainCore) Stop(context.Context) error  { return nil }
 
 type plainFactory struct{}
 
-func (plainFactory) New(string, contract.UDPMode) (Core, error) { return plainCore{}, nil }
+func (plainFactory) New(string, contract.UDPMode, contract.DNSMode, string) (Core, error) {
+	return plainCore{}, nil
+}
 
 func TestConfigureOnOldCoreIsUnsupported(t *testing.T) {
 	dir := t.TempDir()
@@ -391,7 +396,7 @@ func TestLeaseSwitchCountSurvivesServiceRestart(t *testing.T) {
 }
 
 func TestReplaceUDPRouteAcceptsFixedRulesOnPinnedCore(t *testing.T) {
-	raw, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock)
+	raw, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock, contract.DNSModeDirect, testRelayTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,8 +411,13 @@ func TestReplaceUDPRouteAcceptsFixedRulesOnPinnedCore(t *testing.T) {
 	defer func() { _ = inst.Close() }()
 	c := &xrayCore{inst: inst}
 	for _, mode := range contract.UDPModes() {
-		if err := c.ReplaceUDPRoute(mode); err != nil {
-			t.Fatalf("mode %q: the pinned router rejected the fixed rules: %v", mode, err)
+		for _, dnsMode := range contract.DNSModes() {
+			if err := c.ReplaceUDPRoute(mode, dnsMode); err != nil {
+				t.Fatalf("mode %q dns %q: the pinned router rejected the fixed rules: %v", mode, dnsMode, err)
+			}
+			if err := c.ReplaceUDPDeadRoute(mode, dnsMode); err != nil {
+				t.Fatalf("dead mode %q dns %q: the pinned router rejected the fixed rules: %v", mode, dnsMode, err)
+			}
 		}
 	}
 }

@@ -22,15 +22,26 @@ import (
 // §11.2). udp_mismatch is set only when a rollback failed, so a restarted
 // service does not hide a live/config disagreement.
 type leaseRecord struct {
-	Desired     string       `json:"desired"` // "on" | "off"
-	BootID      string       `json:"boot_id"`
-	PID         int          `json:"pid"`
-	Interface   string       `json:"interface"`
-	Since       string       `json:"since"`
-	UDPMode     string       `json:"udp_mode,omitempty"`
-	UDPRoute    string       `json:"udp_route,omitempty"`
-	UDPLast     leaseUDPLast `json:"udp_last"`
-	UDPMismatch bool         `json:"udp_mismatch,omitempty"`
+	// Desired is "on" or "off" for phase-one coverage. A lease that requires
+	// pool DNS writes a token outside that set ("on-pool") so an old helper's
+	// readLease rejects it instead of adopting pool DNS as direct
+	// (docs/contracts.md §12.3.9, §12.8).
+	Desired string `json:"desired"`
+	// DNSMode, DNSRelayTarget, DNSForwarderTarget and DNSCapability carry the
+	// validated DNS state. Targets are loopback "ip:port" listeners only; no
+	// resolver URL, query, destination or exit is ever stored here.
+	DNSMode            string                       `json:"dns_mode,omitempty"`
+	DNSRelayTarget     string                       `json:"dns_relay_target,omitempty"`
+	DNSForwarderTarget string                       `json:"dns_forwarder_target,omitempty"`
+	DNSCapability      contract.TunHelperCapability `json:"dns_capability,omitempty"`
+	BootID             string                       `json:"boot_id"`
+	PID                int                          `json:"pid"`
+	Interface          string                       `json:"interface"`
+	Since              string                       `json:"since"`
+	UDPMode            string                       `json:"udp_mode,omitempty"`
+	UDPRoute           string                       `json:"udp_route,omitempty"`
+	UDPLast            leaseUDPLast                 `json:"udp_last"`
+	UDPMismatch        bool                         `json:"udp_mismatch,omitempty"`
 	// UDPEngineDown is the bounded engine-down ring. It lets the first status
 	// after an engine or service restart keep the recent direct/blocked window
 	// without persisting any destination or flow (docs/contracts.md §11.2,
@@ -66,6 +77,14 @@ func readBootID() string {
 	return strings.TrimSpace(string(b))
 }
 
+func validLeaseLoopbackTarget(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	normalized, ok := contract.NormalizeLoopbackTarget(raw)
+	return ok && normalized == raw
+}
+
 func (s *Service) readLease() (leaseRecord, bool) {
 	b, err := os.ReadFile(s.leasePath)
 	if err != nil {
@@ -75,10 +94,56 @@ func (s *Service) readLease() (leaseRecord, bool) {
 	if err := json.Unmarshal(b, &rec); err != nil {
 		return leaseRecord{}, false
 	}
-	if rec.Desired != "on" && rec.Desired != "off" {
+	if rec.DNSCapability != "" && rec.DNSCapability != contract.TunHelperCapabilityDNSV1 {
 		return leaseRecord{}, false
 	}
-	return rec, true
+	if !validLeaseLoopbackTarget(rec.DNSRelayTarget) || !validLeaseLoopbackTarget(rec.DNSForwarderTarget) {
+		return leaseRecord{}, false
+	}
+	switch rec.Desired {
+	case "off":
+		// Old helpers also accept this; it never rebuilds coverage. Only a
+		// direct/empty DNS mode is consistent with a first-phase lease.
+		if rec.DNSMode != "" && rec.DNSMode != string(contract.DNSModeDirect) {
+			return leaseRecord{}, false
+		}
+		return rec, true
+	case "on":
+		// Phase-one/direct lease. A pool requirement must use "on-pool"; a
+		// mismatched combination is not adopted.
+		if rec.DNSMode != "" && rec.DNSMode != string(contract.DNSModeDirect) {
+			return leaseRecord{}, false
+		}
+		return rec, true
+	case "on-pool":
+		if rec.DNSMode != string(contract.DNSModePool) ||
+			rec.DNSCapability != contract.TunHelperCapabilityDNSV1 {
+			return leaseRecord{}, false
+		}
+		if rec.DNSRelayTarget == "" || rec.DNSForwarderTarget == "" {
+			return leaseRecord{}, false
+		}
+		return rec, true
+	default:
+		return leaseRecord{}, false
+	}
+}
+
+func (s *Service) loadLeaseDNS(rec leaseRecord) {
+	if rec.Desired == "on-pool" {
+		s.dnsMode = contract.DNSModePool
+		s.relayTarget = rec.DNSRelayTarget
+		s.forwarderTarget = rec.DNSForwarderTarget
+		// A restarted helper recorded the engine target but cannot prove that
+		// forwarder is still alive; stay fail-closed until it answers or the
+		// engine reconfigures it.
+		s.dnsFresh = false
+		return
+	}
+	s.dnsMode = contract.DNSModeDirect
+	s.forwarderTarget = ""
+	s.relayTarget = ""
+	s.dnsFresh = true
 }
 
 // loadLeaseUDP restores the last applied UDP mode/route and switch count from a
@@ -221,14 +286,28 @@ func (s *Service) writeLease(desired string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create the TUN runtime directory: %w", err)
 	}
+	dnsMode := s.dnsMode
+	if !dnsMode.Valid() {
+		dnsMode = contract.DNSModeDirect
+	}
+	if !validLeaseLoopbackTarget(s.relayTarget) || !validLeaseLoopbackTarget(s.forwarderTarget) {
+		return fmt.Errorf("the TUN lease DNS targets must be loopback listeners")
+	}
+	if dnsMode == contract.DNSModePool && (s.relayTarget == "" || s.forwarderTarget == "") {
+		return fmt.Errorf("a pool DNS lease requires loopback relay and forwarder targets")
+	}
 	rec := leaseRecord{
-		Desired:   desired,
-		BootID:    s.bootID(),
-		PID:       os.Getpid(),
-		Interface: InterfaceName,
-		Since:     s.now().UTC().Format(time.RFC3339Nano),
-		UDPMode:   string(s.udpMode),
-		UDPRoute:  string(s.udpRoute),
+		Desired:            desired,
+		DNSMode:            string(dnsMode),
+		DNSRelayTarget:     s.relayTarget,
+		DNSForwarderTarget: s.forwarderTarget,
+		DNSCapability:      contract.TunHelperCapabilityDNSV1,
+		BootID:             s.bootID(),
+		PID:                os.Getpid(),
+		Interface:          InterfaceName,
+		Since:              s.now().UTC().Format(time.RFC3339Nano),
+		UDPMode:            string(s.udpMode),
+		UDPRoute:           string(s.udpRoute),
 		UDPLast: leaseUDPLast{
 			Route:    string(s.udpLast.Route),
 			Switches: s.udpLast.Switches,

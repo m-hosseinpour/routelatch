@@ -56,7 +56,8 @@ type xrayOutbound struct {
 }
 
 type xrayOutboundSettings struct {
-	Servers []xraySocksServer `json:"servers"`
+	Servers  []xraySocksServer `json:"servers,omitempty"`
+	Redirect string            `json:"redirect,omitempty"`
 }
 
 type xraySocksServer struct {
@@ -77,21 +78,31 @@ type xrayRule struct {
 	OutboundTag string   `json:"outboundTag"`
 }
 
-// buildXrayRouting renders the fixed four-rule routing table for one UDP mode.
-// Only the non-DNS UDP rule changes: DNS/53 stays direct, TCP keeps going to
-// the engine's loopback SOCKS listener, and the final rule stays a hard block.
-// This is the one place the mode is translated into a rule
-// (docs/contracts.md §11.4).
-func buildXrayRouting(mode contract.UDPMode) (xrayRouting, error) {
-	return buildXrayRoutingFor(mode, false)
+// buildXrayRouting renders the fixed four-rule routing table for one UDP mode
+// and one DNS mode. Only the non-DNS UDP rule depends on udp_mode and only the
+// DNS/53 rule depends on dns_mode: direct selects the fixed freedom direct
+// outbound and pool selects the fixed freedom redirect outbound. TCP keeps
+// going to the engine's loopback SOCKS listener and the final rule stays a hard
+// block. This is the one place the modes are translated into rules
+// (docs/contracts.md §12.3, §10.5).
+func buildXrayRouting(mode contract.UDPMode, dnsMode contract.DNSMode) (xrayRouting, error) {
+	return buildXrayRoutingFor(mode, dnsMode, false)
 }
 
 // buildXrayRoutingFor is buildXrayRouting with the engine-down path. dead only
 // changes the non-DNS UDP rule: on-fallback stays direct, on-block moves to
-// rl-block. Everything else, including the final catch-all block, is identical.
-func buildXrayRoutingFor(mode contract.UDPMode, dead bool) (xrayRouting, error) {
+// rl-block. The DNS mode (and therefore the port-53 rule) is preserved so an
+// engine-down switch never turns pool DNS into direct DNS.
+func buildXrayRoutingFor(mode contract.UDPMode, dnsMode contract.DNSMode, dead bool) (xrayRouting, error) {
 	if !mode.Valid() {
 		return xrayRouting{}, fmt.Errorf("unknown udp_mode")
+	}
+	if !dnsMode.Valid() {
+		return xrayRouting{}, fmt.Errorf("unknown dns_mode")
+	}
+	dnsOutbound := dnsDirectTag
+	if dnsMode == contract.DNSModePool {
+		dnsOutbound = dnsRelayTag
 	}
 	udpTag := socksTag
 	switch {
@@ -107,9 +118,10 @@ func buildXrayRoutingFor(mode contract.UDPMode, dead bool) (xrayRouting, error) 
 	return xrayRouting{
 		DomainStrategy: "AsIs",
 		Rules: []xrayRule{
-			// Plain DNS on TCP or UDP is sent directly by the freedom
-			// outbound; autoOutboundsInterface keeps it off the TUN.
-			{Type: "field", Network: "tcp,udp", Port: "53", OutboundTag: dnsTag},
+			// Plain DNS on TCP or UDP follows the DNS mode: the direct
+			// freedom outbound stays on the physical interface, while the
+			// relay outbound statically redirects to the TUN relay.
+			{Type: "field", Network: "tcp,udp", Port: "53", OutboundTag: dnsOutbound},
 			// Everything else TCP goes to the engine's loopback SOCKS
 			// listener, which owns policy, pool and registry.
 			{Type: "field", InboundTag: []string{inboundTag}, Network: "tcp", OutboundTag: socksTag},
@@ -141,12 +153,16 @@ func buildXrayRoutingFor(mode contract.UDPMode, dead bool) (xrayRouting, error) 
 // tested way to keep this freedom outbound on the physical interface (§10.5-
 // §10.6); an explicit sockopt.interface is not used because it timed out on
 // the non-root service in R16-A.
-func buildXrayConfig(socksAddress string, mode contract.UDPMode) ([]byte, error) {
+func buildXrayConfig(socksAddress string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) ([]byte, error) {
 	host, port, err := ParseSocksAddress(socksAddress)
 	if err != nil {
 		return nil, err
 	}
-	routing, err := buildXrayRouting(mode)
+	relay, ok := contract.NormalizeLoopbackTarget(relayTarget)
+	if !ok || relay != relayTarget {
+		return nil, fmt.Errorf("the DNS relay target must be a loopback IP literal")
+	}
+	routing, err := buildXrayRouting(mode, dnsMode)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +187,12 @@ func buildXrayConfig(socksAddress string, mode contract.UDPMode) ([]byte, error)
 		}},
 		Outbounds: []xrayOutbound{
 			{Tag: blockTag, Protocol: "blackhole"},
-			{Tag: dnsTag, Protocol: "freedom"},
+			{Tag: dnsDirectTag, Protocol: "freedom"},
+			{
+				Tag:      dnsRelayTag,
+				Protocol: "freedom",
+				Settings: &xrayOutboundSettings{Redirect: relay},
+			},
 			{
 				Tag:      socksTag,
 				Protocol: "socks",

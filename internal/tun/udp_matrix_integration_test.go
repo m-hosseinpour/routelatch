@@ -1183,7 +1183,7 @@ func TestTunEngineUDPMatrix(t *testing.T) {
 		}
 		// Off mode's non-DNS UDP rule must reference the fixed direct outbound;
 		// the proxied tag would be on-block's route, not this one.
-		routing, err := buildXrayRouting(contract.UDPModeOff)
+		routing, err := buildXrayRouting(contract.UDPModeOff, contract.DNSModeDirect)
 		if err != nil {
 			t.Fatalf("off routing table: %v", err)
 		}

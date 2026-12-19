@@ -24,7 +24,9 @@ type fakeCore struct {
 	onStart  func()
 
 	replaces        []contract.UDPMode
+	dnsReplaces     []contract.DNSMode
 	deadReplaces    []contract.UDPMode
+	deadDNSReplaces []contract.DNSMode
 	replaceErr      error
 	deadReplaceErr  error
 	failReplaceFrom int // 1-based call number that fails; 0 never
@@ -62,10 +64,11 @@ func (c *fakeCore) Stop(context.Context) error {
 	return c.stopErr
 }
 
-func (c *fakeCore) ReplaceUDPRoute(mode contract.UDPMode) error {
+func (c *fakeCore) ReplaceUDPRoute(mode contract.UDPMode, dnsMode contract.DNSMode) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.replaces = append(c.replaces, mode)
+	c.dnsReplaces = append(c.dnsReplaces, dnsMode)
 	if c.calls != nil {
 		*c.calls = append(*c.calls, "route."+string(mode))
 	}
@@ -78,10 +81,11 @@ func (c *fakeCore) ReplaceUDPRoute(mode contract.UDPMode) error {
 	return nil
 }
 
-func (c *fakeCore) ReplaceUDPDeadRoute(mode contract.UDPMode) error {
+func (c *fakeCore) ReplaceUDPDeadRoute(mode contract.UDPMode, dnsMode contract.DNSMode) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deadReplaces = append(c.deadReplaces, mode)
+	c.deadDNSReplaces = append(c.deadDNSReplaces, dnsMode)
 	if c.calls != nil {
 		*c.calls = append(*c.calls, "route.dead."+string(mode))
 	}
@@ -138,18 +142,24 @@ func (c *fakeCore) FlushUDPFlows() (int, error) {
 }
 
 type fakeFactory struct {
-	mu      sync.Mutex
-	cores   []*fakeCore
-	newErr  error
-	socks   []string
-	calls   *[]string
-	onStart func()
+	mu           sync.Mutex
+	cores        []*fakeCore
+	newErr       error
+	socks        []string
+	modes        []contract.UDPMode
+	dnsModes     []contract.DNSMode
+	relayTargets []string
+	calls        *[]string
+	onStart      func()
 }
 
-func (f *fakeFactory) New(socks string, mode contract.UDPMode) (Core, error) {
+func (f *fakeFactory) New(socks string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.socks = append(f.socks, socks)
+	f.modes = append(f.modes, mode)
+	f.dnsModes = append(f.dnsModes, dnsMode)
+	f.relayTargets = append(f.relayTargets, relayTarget)
 	if f.newErr != nil {
 		return nil, f.newErr
 	}
@@ -359,8 +369,8 @@ type errorStartFactory struct {
 	core  *fakeCore
 }
 
-func (f *errorStartFactory) New(socks string, mode contract.UDPMode) (Core, error) {
-	c, err := f.inner.New(socks, mode)
+func (f *errorStartFactory) New(socks string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error) {
+	c, err := f.inner.New(socks, mode, dnsMode, relayTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -376,8 +386,8 @@ type startStopFailFactory struct {
 	core  *fakeCore
 }
 
-func (f *startStopFailFactory) New(socks string, mode contract.UDPMode) (Core, error) {
-	c, err := f.inner.New(socks, mode)
+func (f *startStopFailFactory) New(socks string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error) {
+	c, err := f.inner.New(socks, mode, dnsMode, relayTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -394,8 +404,8 @@ type failFirstStartFactory struct {
 	failed bool
 }
 
-func (f *failFirstStartFactory) New(socks string, mode contract.UDPMode) (Core, error) {
-	c, err := f.inner.New(socks, mode)
+func (f *failFirstStartFactory) New(socks string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error) {
+	c, err := f.inner.New(socks, mode, dnsMode, relayTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -524,8 +534,8 @@ type stopFailFactory struct {
 	core  *fakeCore
 }
 
-func (f *stopFailFactory) New(socks string, mode contract.UDPMode) (Core, error) {
-	c, err := f.inner.New(socks, mode)
+func (f *stopFailFactory) New(socks string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error) {
+	c, err := f.inner.New(socks, mode, dnsMode, relayTarget)
 	if err != nil {
 		return nil, err
 	}

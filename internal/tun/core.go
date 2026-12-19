@@ -25,14 +25,15 @@ import (
 )
 
 // xrayCoreFactory builds the pinned core from the generated document. It
-// exposes no config input: the only variable is the engine's loopback SOCKS
-// target from the root-owned service config.
+// exposes no config input: the only variables are the engine's loopback SOCKS
+// target from the root-owned service config, the initial UDP/DNS modes and the
+// TUN-service loopback relay target bound for this core's lifetime.
 type xrayCoreFactory struct{}
 
 // NewXrayCoreFactory returns the production core factory.
 func NewXrayCoreFactory() CoreFactory { return xrayCoreFactory{} }
 
-func (xrayCoreFactory) New(socksAddress string, mode contract.UDPMode) (Core, error) {
+func (xrayCoreFactory) New(socksAddress string, mode contract.UDPMode, dnsMode contract.DNSMode, relayTarget string) (Core, error) {
 	if !hasCapNetAdmin() {
 		return nil, &contract.TunError{
 			Kind:   contract.Unsupported,
@@ -46,7 +47,7 @@ func (xrayCoreFactory) New(socksAddress string, mode contract.UDPMode) (Core, er
 			Err:    err,
 		}
 	}
-	raw, err := buildXrayConfig(socksAddress, mode)
+	raw, err := buildXrayConfig(socksAddress, mode, dnsMode, relayTarget)
 	if err != nil {
 		return nil, &contract.TunError{Kind: contract.Internal, Err: err}
 	}
@@ -154,8 +155,8 @@ var _ UDPDeadRouteController = (*xrayCore)(nil)
 // pinned router builds the new rules first and publishes them under its mutex,
 // so a packet never observes a half-built table. No core restart, second core
 // or manual route edit is involved (docs/contracts.md §11.2, §11.4).
-func (c *xrayCore) ReplaceUDPRoute(mode contract.UDPMode) error {
-	doc, err := buildXrayRouting(mode)
+func (c *xrayCore) ReplaceUDPRoute(mode contract.UDPMode, dnsMode contract.DNSMode) error {
+	doc, err := buildXrayRouting(mode, dnsMode)
 	if err != nil {
 		return err
 	}
@@ -166,8 +167,8 @@ func (c *xrayCore) ReplaceUDPRoute(mode contract.UDPMode) error {
 // the same atomic replace-all. on-block points the UDP rule at rl-block; that
 // drops and counts instead of leaking direct (docs/contracts.md §11.4, §11.9
 // row 20).
-func (c *xrayCore) ReplaceUDPDeadRoute(mode contract.UDPMode) error {
-	doc, err := buildXrayRoutingFor(mode, true)
+func (c *xrayCore) ReplaceUDPDeadRoute(mode contract.UDPMode, dnsMode contract.DNSMode) error {
+	doc, err := buildXrayRoutingFor(mode, dnsMode, true)
 	if err != nil {
 		return err
 	}

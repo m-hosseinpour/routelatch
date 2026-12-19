@@ -12,6 +12,8 @@ import (
 	"routelatch/internal/contract"
 )
 
+const testRelayTarget = "127.0.0.1:5353"
+
 func decodeXray(t *testing.T, socks string) map[string]any {
 	t.Helper()
 	return decodeXrayMode(t, socks, contract.DefaultUDPMode)
@@ -19,7 +21,7 @@ func decodeXray(t *testing.T, socks string) map[string]any {
 
 func decodeXrayMode(t *testing.T, socks string, mode contract.UDPMode) map[string]any {
 	t.Helper()
-	raw, err := buildXrayConfig(socks, mode)
+	raw, err := buildXrayConfig(socks, mode, contract.DNSModeDirect, testRelayTarget)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -83,7 +85,7 @@ func TestXrayConfigShape(t *testing.T) {
 	}
 
 	outbounds := doc["outbounds"].([]any)
-	if len(outbounds) != 4 {
+	if len(outbounds) != 5 {
 		t.Fatalf("outbounds=%d", len(outbounds))
 	}
 	byTag := map[string]map[string]any{}
@@ -91,8 +93,19 @@ func TestXrayConfigShape(t *testing.T) {
 		o := item.(map[string]any)
 		byTag[o["tag"].(string)] = o
 	}
-	if byTag[blockTag]["protocol"] != "blackhole" || byTag[dnsTag]["protocol"] != "freedom" {
+	if byTag[blockTag]["protocol"] != "blackhole" || byTag[dnsDirectTag]["protocol"] != "freedom" {
 		t.Fatalf("outbounds=%v", outbounds)
+	}
+	if byTag[dnsDirectTag]["settings"] != nil {
+		t.Fatalf("dns-direct outbound carries settings=%v", byTag[dnsDirectTag]["settings"])
+	}
+	relayOutbound := byTag[dnsRelayTag]
+	if relayOutbound["protocol"] != "freedom" {
+		t.Fatalf("dns-relay outbound=%v", relayOutbound)
+	}
+	relaySettings := relayOutbound["settings"].(map[string]any)
+	if relaySettings["redirect"] != testRelayTarget || len(relaySettings) != 1 {
+		t.Fatalf("dns-relay settings=%v", relaySettings)
 	}
 	if byTag[udpDirectTag]["protocol"] != "freedom" {
 		t.Fatalf("udp-direct outbound=%v", byTag[udpDirectTag])
@@ -130,7 +143,7 @@ func TestXrayConfigShape(t *testing.T) {
 			t.Fatalf("rule %d outbound=%v", i, r["outboundTag"])
 		}
 	}
-	check(0, "tcp,udp", "53", dnsTag)
+	check(0, "tcp,udp", "53", dnsDirectTag)
 	check(1, "tcp", "", socksTag)
 	check(2, "udp", "", socksTag)
 	check(3, "tcp,udp", "", blockTag)
@@ -143,11 +156,11 @@ func TestXrayConfigShape(t *testing.T) {
 }
 
 func TestXrayConfigIsAcceptedAndDeterministic(t *testing.T) {
-	a, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock)
+	a, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock, contract.DNSModeDirect, testRelayTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock)
+	b, err := buildXrayConfig("127.0.0.1:1080", contract.UDPModeOnBlock, contract.DNSModeDirect, testRelayTarget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +199,7 @@ func TestXrayConfigIPv6SocksTarget(t *testing.T) {
 }
 
 func TestXrayConfigHasNoDestinationCanary(t *testing.T) {
-	raw, err := buildXrayConfig("127.0.0.1:1080", contract.DefaultUDPMode)
+	raw, err := buildXrayConfig("127.0.0.1:1080", contract.DefaultUDPMode, contract.DNSModeDirect, testRelayTarget)
 	if err != nil {
 		t.Fatal(err)
 	}

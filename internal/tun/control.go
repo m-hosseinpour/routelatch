@@ -31,6 +31,45 @@ type controlRequest struct {
 	// on-block, never direct: an older engine that does not send a mode cannot
 	// turn UDP into an unproxied path.
 	UDPMode string `json:"udp_mode,omitempty"`
+	// DNSMode and DNSTarget are the optional validated DNS-through-pool
+	// control fields for enable/configure: direct|pool and a canonical loopback
+	// "ip:port" forwarder target (required for pool). They are never a resolver
+	// URL, pool, exit or destination. Omission is legacy phase-one only when
+	// the helper/lease has no pool requirement (docs/contracts.md §12.3.9).
+	DNSMode   *string `json:"dns_mode,omitempty"`
+	DNSTarget *string `json:"dns_target,omitempty"`
+}
+
+func (r controlRequest) hasDNSFields() bool {
+	return r.DNSMode != nil || r.DNSTarget != nil
+}
+
+func (r controlRequest) dnsSettings() (*contract.TunDNSSettings, error) {
+	if !r.hasDNSFields() {
+		return nil, nil
+	}
+	if r.DNSMode == nil {
+		return nil, errInvalidDNS
+	}
+	mode, ok := contract.ParseDNSMode(*r.DNSMode)
+	if !ok {
+		return nil, errInvalidDNS
+	}
+	target := ""
+	if r.DNSTarget != nil {
+		target = *r.DNSTarget
+	}
+	dns := &contract.TunDNSSettings{Mode: mode, Target: target}
+	if dns.Target != "" {
+		normalized, ok := contract.NormalizeLoopbackTarget(dns.Target)
+		if !ok || normalized != dns.Target {
+			return nil, errInvalidDNS
+		}
+	}
+	if !dns.Valid() {
+		return nil, errInvalidDNS
+	}
+	return dns, nil
 }
 
 type controlResponse struct {
@@ -51,6 +90,9 @@ type controlResponse struct {
 	// DNSHints carries passive DNS hints only on the private socket for the
 	// dns_hints command. It is never part of public status.
 	DNSHints []contract.TunDNSHint `json:"dns_hints,omitempty"`
+	// DNSCapability is private to the service<->engine socket; an old helper
+	// omits it and the engine treats absence as no pool-DNS support (§12.8).
+	DNSCapability contract.TunHelperCapability `json:"dns_capability,omitempty"`
 }
 
 func (s *Service) handle(conn net.Conn) {
@@ -68,7 +110,7 @@ func (s *Service) handle(conn net.Conn) {
 	if uid != s.cfg.AllowedUID {
 		// The rejection is reported by code only; the peer uid is not a
 		// destination and never reaches status.
-		_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: "peer_uid_rejected", Status: s.currentStatus(), SocksAddress: s.cfg.SocksAddress})
+		_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: "peer_uid_rejected", Status: s.currentStatus(), SocksAddress: s.cfg.SocksAddress, DNSCapability: contract.TunHelperCapabilityDNSV1})
 		return
 	}
 
@@ -76,7 +118,7 @@ func (s *Service) handle(conn net.Conn) {
 	dec := json.NewDecoder(io.LimitReader(conn, maxControlRequest))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: "bad_request", Status: s.currentStatus(), SocksAddress: s.cfg.SocksAddress})
+		_ = json.NewEncoder(conn).Encode(controlResponse{OK: false, Error: "bad_request", Status: s.currentStatus(), SocksAddress: s.cfg.SocksAddress, DNSCapability: contract.TunHelperCapabilityDNSV1})
 		return
 	}
 
@@ -89,7 +131,14 @@ func (s *Service) handle(conn net.Conn) {
 	case "status":
 		// Status takes only mu so a concurrent configure flush stays visible
 		// as udp_state=applying.
+		if req.hasDNSFields() {
+			opErr = errInvalidDNS
+		}
 	case "dns_hints":
+		if req.hasDNSFields() {
+			opErr = errInvalidDNS
+			break
+		}
 		dnsHints = s.dnsHints()
 	case "configure":
 		mode := contract.DefaultUDPMode
@@ -101,14 +150,28 @@ func (s *Service) handle(conn net.Conn) {
 				break
 			}
 		}
-		_, opErr = s.Configure(opCtx, mode)
+		dns, err := req.dnsSettings()
+		if err != nil {
+			opErr = err
+			break
+		}
+		_, opErr = s.ConfigureWithDNS(opCtx, mode, dns)
 	default:
 		s.opMu.Lock()
 		s.mu.Lock()
 		switch req.Cmd {
 		case "enable":
-			opErr = s.enableLocked(opCtx)
+			dns, err := req.dnsSettings()
+			if err != nil {
+				opErr = err
+				break
+			}
+			opErr = s.enableWithDNSLocked(opCtx, dns)
 		case "disable":
+			if req.hasDNSFields() {
+				opErr = errInvalidDNS
+				break
+			}
 			opErr = s.disableLocked(opCtx)
 		default:
 			opErr = errUnknownCommand
@@ -123,11 +186,11 @@ func (s *Service) handle(conn net.Conn) {
 		flushed = udp.FlushedFlows
 	}
 
-	resp := controlResponse{OK: opErr == nil, Status: st, SocksAddress: s.cfg.SocksAddress, UDP: udp, FlushedFlows: flushed, DNSHints: dnsHints}
+	resp := controlResponse{OK: opErr == nil, Status: st, SocksAddress: s.cfg.SocksAddress, UDP: udp, FlushedFlows: flushed, DNSHints: dnsHints, DNSCapability: contract.TunHelperCapabilityDNSV1}
 	if opErr != nil {
 		if errors.Is(opErr, errUnknownCommand) {
 			resp.Error = "unknown_command"
-		} else if errors.Is(opErr, errInvalidMode) {
+		} else if errors.Is(opErr, errInvalidMode) || errors.Is(opErr, errInvalidDNS) {
 			resp.Error = "bad_request"
 		} else {
 			resp.Error, resp.Reason = serviceErrorCode(opErr)
@@ -146,6 +209,7 @@ func (s *Service) handle(conn net.Conn) {
 var (
 	errUnknownCommand = errors.New("unknown TUN control command")
 	errInvalidMode    = errors.New("invalid udp_mode")
+	errInvalidDNS     = errors.New("invalid dns_mode or loopback dns_target")
 )
 
 func (s *Service) currentStatus() contract.TunStatus {
