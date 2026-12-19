@@ -112,6 +112,11 @@ embedded است و این حالت جای آن را فقط وقتی می‌گی�
 - مشاهدهٔ passive پاسخ‌های plain DNS روی مسیر مستقیم TUN فقط نشانهٔ نمایشی
   IP→نام تولید می‌کند (D78، §۱۱)؛ مسیر DNS، resolver، سیاست مقصد و D15/D31
   تغییر نمی‌کنند و hint شاهد تشخیص یا ورودی مسیریابی نیست.
+- سوئیچ جدا و opt-in **DNS-through-pool** (D80/R16-I-1) در ۲۰۲۶-۱۲-۱۹ برای
+  پیاده‌سازی تأیید شد ولی هنوز پیاده نشده است و DNS پیش‌فرض مستقیم می‌ماند؛
+  مرز فنی آن (relay سرویس TUN و exception DNS-egress متعلق به engine/control)
+  در §۹ آمده و قرارداد در `contracts.md §۱۲` است. D15/D29 برای این milestone
+  تغییر نمی‌کنند (بدون integration با systemd-resolved).
 - تشخیص خودکار مقصد IP-literal را پیش از صف/پروب با `ip_literal` رد می‌کند
   تا از آدرس مشترک/چرخشی پیشنهاد مبهم ساخته نشود (D79، §۱۱)؛ `diagnose` و
   `proposals recheck` دستی برای IP همچنان کار می‌کنند.
@@ -464,7 +469,7 @@ unit/tmpfiles/helper ندارد و TUN-active واقعی روی یک هاست Pl
 helper و رویدادهای D-Bus منوی tray تأیید شد (کلیک فیزیکی pointer/panel و
 Wayland/GNOME آزمون‌نشده‌اند؛ `spike/tun/H-TRAY-HOST.md`).
 
-## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل)
+## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل؛ R16-I-1 DNS-through-pool: D80/A25 تأییدشده برای پیاده‌سازی ۲۰۲۶-۱۲-۱۹، پیاده‌سازی‌نشده)
 
 **مرز.** TUN یک **حالت پنجم نیست**؛ یک لایهٔ پوشش روی `targeted`/`all-proxy`/
 `all-direct` است. جدول تصمیم §۳، فهرست تأییدشده، انتخاب exit، registry، D11 و
@@ -530,8 +535,11 @@ unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. 
   `unsupported`/خطاست، نه dial بدون bind.
 - sidecar sing-box با `route.default_interface`/`auto_detect_interface` به همان
   interface bind می‌شود؛ این فیلد از کانفیگ تولیدی ما می‌آید، نه از لینک import.
-- خود سرویس TUN فقط به loopback SOCKS و برای DNS به interface فیزیکی dial
-  می‌کند؛ بنابراین مسیرش وارد TUN نمی‌شود.
+- در مسیر فاز اول خود سرویس TUN فقط به loopback SOCKS و برای DNS به interface
+  فیزیکی dial می‌کند؛ بنابراین مسیرش وارد TUN نمی‌شود. در طراحی تأییدشدهٔ D80
+  (پیاده‌نشده) سرویس TUN برای DNS-through-pool یک relay کوچک loopback خام
+  (بدون دانش resolver/policy) هم دارد و dial به resolver با exception صریح
+  DNS-egress از سمت engine/control انجام می‌شود (پایین، «مرز DNS-through-pool»).
 
 **DNS و UDP.** DNS سیستم تغییر نمی‌کند (D15). کوئری plain DNS (TCP/UDP پورت 53)
 توسط Xray TUN دریافت و از طریق `freedom` bind‌شده به interface فیزیکی مستقیم
@@ -541,8 +549,33 @@ unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. 
 پیشنهاد IP بسازند (D78، §۱۱)؛ پیشنهاد خودکار IP-literal ساخته نمی‌شود و این
 برچسب برای پیشنهاد IP حاصل از `diagnose`/`recheck` دستی یا پیشنهاد موجود است
 (D79). هیچ کوئری/پاسخ اضافه، مسیر DNS تازه، DNS-through-pool یا فیلد عمومی
-status ساخته نمی‌شود و با disable/stop پاک می‌شود. DoH/DoT روی TCP
-مسیر عادی SOCKS/pool را طی می‌کنند. **سه‌حالت UDP
+status در این مسیر ساخته نمی‌شود و با disable/stop پاک می‌شود. DoH/DoT روی TCP
+مسیر عادی SOCKS/pool را طی می‌کنند.
+
+**مرز DNS-through-pool (D80/R16-I-1؛ تأییدشده برای پیاده‌سازی ۲۰۲۶-۱۲-۱۹؛
+پیاده‌سازی‌نشده).** این یک سوئیچ opt-in و مستقل از mode/`udp_mode` است و DNS
+سیستم را تغییر نمی‌دهد؛ پیش‌فرض خاموش و رفتار off/TUN-off/stopped همان فاز اول
+است. مالکیت بین دو جزء تقسیم می‌شود: **سرویس TUN** مالک capture، route و یک
+relay کوچک loopback برای DNS خام است، چون `redirect` outbound در سند ثابت core
+فقط برای عمر core ثابت است؛ سرویس TUN از engine فقط target معتبر loopback و
+`dns_mode=direct|pool` می‌گیرد، هرگز resolver URL/pool/exit/سیاست مقصدی
+نمی‌گیرد، و DNS mode/target را در lease نگه می‌دارد تا restart/adopt
+fail-closed باشد. **engine/control** مالک اعتبارسنجی resolver، forwarder
+loopback، exchange DoH و fail-closed است؛ dial resolver یک **exception صریح
+DNS-egress** است که فقط از فیلتر approved-destination عبور می‌کند ولی همان
+pool selector فعلی را به کار می‌برد، health/انتخاب را تغییر نمی‌دهد و query را
+روی exit/resolver دیگر replay نمی‌کند (برای truthful بودن `targeted` و
+`all-direct` واجب است). resolver URL فقط تنظیم صریح کاربر در config است (نه
+import)، در State/backup نیست و در status/tray/log/lease ظاهر نمی‌شود.
+پوشش فقط بسته‌های واردشده به TUN است؛ D15/D29 برای این milestone بدون تغییرند
+و محدودیت systemd-resolved per-link صادقانه مستند می‌شود (بدون integration).
+TUN با `engine.external` اجرا نمی‌شود و DNS-through-pool این exclusion را به
+ارث می‌برد. relay سرویس TUN، swap زندهٔ `tun.configure`، lease-adopt و
+سازگاری fail-closed با helper قدیمی هنوز در کد محصول وجود ندارند و runtime-proven
+نیستند و باید در milestone پیاده‌سازی با fixture محلی اثبات شوند؛ قرارداد
+نرمال در `contracts.md §۱۲` و پذیرش A25 (A-DNS) است.
+
+**سه‌حالت UDP
 (D44/`contracts.md §۱۱`):** `on-block` پیش‌فرض است؛ UDP غیرDNS همان ماتریس
 mode/rule TCP را دنبال می‌کند و هر محدودیت pool/exit/pin/payload را block/drop
 می‌کند. `on-fallback` همان ماتریس را دنبال می‌کند و محدودیت‌ها را مستقیم
@@ -677,11 +710,13 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 توجیه هر hunk در `patches/xray-core/README.md` و تعهد مجوز در
 `docs/licensing.md`/`THIRD-PARTY-NOTICES.md` است.
 
-**مسیر بعدی DNS/UDP (D30/D31/D32/D42).** DNS-through-pool و پوشش UDP در فاز اول
-نیستند و هر کدام یک task جدا دارند. DNS یک switch مستقل خواهد داشت که فقط
-مسیر DNS را از pool/مستقیم عوض می‌کند، جدا از mode و سایر ترافیک؛ تا verdict
-آن، DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به pilot جداگانهٔ
-opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش را نوشت.
+**مسیر DNS/UDP (D30/D31/D32/D42/D80).** DNS-through-pool و پوشش UDP در فاز اول
+نبودند و هر کدام یک task جدا گرفتند. طرح DNS-through-pool در ۲۰۲۶-۱۲-۱۹ با
+D80/A25 برای پیاده‌سازی تأیید شد؛ تا پیاده‌سازی آن DNS مستقیم می‌ماند و
+relay/live configure/lease-adopt باید در همان پیاده‌سازی با fixture محلی اثبات
+شوند (بدون resolver عمومی/real-exit). UDP در R16-J تحقیق شد و D32 آن را به
+pilot جداگانهٔ opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش
+را نوشت.
 R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4
 transport/exit + ماتریس runtime را پیاده کردند؛ J-5 نمونهٔ واقعی pool را اجرا
 کرد ولی شاهد عبور UDP نداد (۰/۱۰) و R16-J-6 ماتریس A18 را ۲۰/۲۰ PASS با

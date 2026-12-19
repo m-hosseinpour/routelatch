@@ -43,7 +43,9 @@ Plasma/X11 با نصب/حذف helper و رویدادهای D-Bus منوی tray P
 عمومی، Wayland/GNOME، Login/autostart و runtime arm64 آزمون‌نشده‌اند (شاهد:
 `spike/tun/H-TRAY-HOST.md`). DNS-through-pool و UDP (D30/R16-I/J): تحقیق هر دو انجام شد و
 verdict هر دو `Ready for decision` بود؛ D31 مسیر DNS را «design/contract اول،
-بدون کد» تعیین کرد. D32 UDP را به «pilot جداگانهٔ opt-in با قرارداد/پذیرش
+بدون کد» تعیین کرد و D80 در ۲۰۲۶-۱۲-۱۹ طرح و هر ۱۶ تصمیم آن را برای پیاده‌سازی
+تأیید کرد (پیاده‌نشده؛ relay/live configure/lease باید با fixture محلی در
+milestone پیاده‌سازی اثبات شوند). D32 UDP را به «pilot جداگانهٔ opt-in با قرارداد/پذیرش
 جدید» برد و D42 در ۲۰۲۶-۱۱-۲۸ دامنهٔ pilot را با پاسخ‌های کاربر ثبت کرد:
 `udp_mode` سه‌حالتی با پیش‌فرض `on-block`، هم‌ارزی کامل با ماتریس TCP، پوشش حداکثری transport
 (hysteria2/VLESS/XUDP/Vision-udp443/Trojan/SOCKS5)، QUIC sniff در engine با guard ECH،
@@ -110,8 +112,8 @@ Initialهای coalesced/تقسیم‌شده، ECH قدیمی) و `v1.23.0` (mino
 restart دستی مشاهده‌شده پس از ready) و `v1.26.0` (minor؛ هشدار/نگهبان
 `healthy==0`، تأیید لغوپذیر all-proxy و شمارش جداگانهٔ usable/healthy) منتشر شدند
 و `v1.26.0` آخرین ریلیز عمومی است. R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷
-پیشنهاد design/contract گرفت (`r16-i-1-dns-through-pool.md`) و همچنان
-design-only/pending تصمیم است؛ DNS مستقیم می‌ماند.
+پیشنهاد design/contract گرفت (`r16-i-1-dns-through-pool.md`) و در ۲۰۲۶-۱۲-۱۹
+با D80/A25 برای پیاده‌سازی تأیید شد؛ هنوز پیاده نشده و DNS مستقیم می‌ماند.
 
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و
@@ -178,7 +180,7 @@ probeی که همین بودجه قطعش کند canceled/بدون شاهد اس
 | [نیازمندی‌ها](requirements.md) | تصمیم‌های کاربر، رفتار محصول و معیارهای پذیرش |
 | [معماری](architecture.md) | مرز اجزا، امنیت و «چرا»ی تصمیم‌ها |
 | [قراردادها](contracts.md) | مدل مقصد، ماتریس مسیر، تاکسونومی خطا، state، pool/import، probe، CLI و `internal/contract` |
-| [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طراحی/قرارداد پیشنهادی R16-I-1؛ design-only و تأییدنشده، بدون تغییر رفتار |
+| [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طرح/قرارداد R16-I-1؛ در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأییدشده برای پیاده‌سازی، هنوز بدون تغییر رفتار |
 | [شواهد](research.md) | قابلیت‌های بررسی‌شده، منابع، نسخه‌ها و محدودیت تحقیق |
 | [مجوز و ممیزی](licensing.md) | تصمیم Apache-2.0، روش ممیزی باینری، تعهد MPL/LGPL و مجوزهای ثالث |
 | [آمادگی انتشار](release-readiness.md) | اسکن تاریخچه، بستهٔ release و checksum، بررسی نام، و تصمیم‌های باز پیش از انتشار |
