@@ -49,6 +49,19 @@ type Config struct {
 	// udp_mode=off. It is a mode, not a fallback: a record is served by the
 	// separate process or refused, never dialed by the embedded core.
 	EngineExternal bool `json:"engine_external"`
+	// DNSViaPool is the persisted DNS-through-pool wish (D80). It is additive:
+	// an older config without the key decodes to false and schema_version does
+	// not change. The field is always emitted, like tun_enabled; it is a wish,
+	// not proof that captured DNS uses the pool (docs/contracts.md §12.2).
+	DNSViaPool bool `json:"dns_via_pool"`
+	// DNSResolver is the optional user-supplied IP-literal DoH resolver URL.
+	// It is additive and omitted when empty; schema_version does not change.
+	// The store loads it verbatim and never rejects a persisted missing or
+	// invalid value; config set and dns on validate at their boundaries. This
+	// explicit user config is the only stored resolver location and never
+	// appears in status, state, backup, logs, diagnostics or queries
+	// (docs/contracts.md §12.2).
+	DNSResolver string `json:"dns_resolver,omitempty"`
 	// Updates holds the opt-in release-check preference. It is additive: an
 	// older config without the key decodes to the DefaultConfig value (check
 	// on, auto-install off), and schema_version does not change.

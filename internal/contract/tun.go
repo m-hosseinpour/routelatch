@@ -2,6 +2,9 @@ package contract
 
 import (
 	"context"
+	"net"
+	"net/netip"
+	"strconv"
 	"time"
 )
 
@@ -28,11 +31,62 @@ const (
 	TunHelperIncompatible TunHelper = "incompatible"
 )
 
-// TunDNSMode is the first-phase DNS behavior. Plain DNS is sent directly, never
-// through the pool (docs/contracts.md §10.5, D30).
+// TunDNSMode is the real known DNS path reported by status.tun.dns: direct,
+// pool or unavailable. It mirrors status.dns.actual (docs/contracts.md §12.5,
+// D80 decision 10); an unknown or absent value is never normalized to direct.
 type TunDNSMode string
 
-const TunDNSDirect TunDNSMode = "direct"
+const (
+	TunDNSDirect      TunDNSMode = "direct"
+	TunDNSPool        TunDNSMode = "pool"
+	TunDNSUnavailable TunDNSMode = "unavailable"
+)
+
+// Valid reports whether m is one of the documented actual DNS paths.
+func (m TunDNSMode) Valid() bool {
+	switch m {
+	case TunDNSDirect, TunDNSPool, TunDNSUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParseTunDNSMode resolves a runtime or status value. Unknown or empty input
+// becomes unavailable, never direct: absence of proof is not a direct path.
+func ParseTunDNSMode(raw string) (TunDNSMode, bool) {
+	switch TunDNSMode(raw) {
+	case TunDNSDirect:
+		return TunDNSDirect, true
+	case TunDNSPool:
+		return TunDNSPool, true
+	case TunDNSUnavailable:
+		return TunDNSUnavailable, true
+	default:
+		return TunDNSUnavailable, false
+	}
+}
+
+// TunDNSModeForActual mirrors status.dns.actual into status.tun.dns. Any
+// unknown actual value becomes unavailable, never direct.
+func TunDNSModeForActual(actual DNSActual) TunDNSMode {
+	switch actual {
+	case DNSActualDirect:
+		return TunDNSDirect
+	case DNSActualPool:
+		return TunDNSPool
+	default:
+		return TunDNSUnavailable
+	}
+}
+
+// NormalizeTunDNSMode pins a runtime value to direct|pool|unavailable.
+func NormalizeTunDNSMode(mode TunDNSMode) TunDNSMode {
+	if mode.Valid() {
+		return mode
+	}
+	return TunDNSUnavailable
+}
 
 // TunUDPMode is the known non-DNS UDP path reported by status. It is always
 // derived from the route the service actually installed, never from the
@@ -167,6 +221,86 @@ type TunConfigurer interface {
 	Configure(ctx context.Context, mode UDPMode) (TunUDPView, error)
 }
 
+// TunHelperCapability identifies the control/lease contract a TUN helper
+// advertises. A helper that predates DNS-through-pool omits it; absence is
+// never proof of support and pool DNS must fail closed as
+// dns_pool_unsupported instead of assuming a direct path (docs/contracts.md
+// §12.3.9, §12.8).
+type TunHelperCapability string
+
+const (
+	// TunHelperCapabilityNone is the zero value: a phase-one helper or an
+	// unproven response without DNS-through-pool control/lease support.
+	TunHelperCapabilityNone TunHelperCapability = ""
+	// TunHelperCapabilityDNSV1 accepts validated loopback DNS mode/target on
+	// enable/configure, keeps the fixed direct and relay outbounds, binds the
+	// relay for the core lifetime, and persists the validated lease fields.
+	TunHelperCapabilityDNSV1 TunHelperCapability = "dns-v1"
+)
+
+// SupportsDNSThroughPool reports whether the helper explicitly advertised the
+// DNS-through-pool control/lease contract.
+func (c TunHelperCapability) SupportsDNSThroughPool() bool {
+	return c == TunHelperCapabilityDNSV1
+}
+
+// TunDNSSettings is the engine-supplied DNS-through-pool control input for
+// tun.enable/tun.configure. It carries only a direct|pool mode and the engine
+// forwarder's loopback "ip:port" target; it never carries a resolver URL,
+// pool, exit or destination policy (docs/contracts.md §12.1, §12.3.2). A nil
+// *TunDNSSettings in a DNS-aware call means "omit the DNS fields" for old
+// helper phase-one compatibility (§12.8).
+type TunDNSSettings struct {
+	Mode   DNSMode `json:"dns_mode,omitempty"`
+	Target string  `json:"dns_target,omitempty"`
+}
+
+// Valid reports whether s is a documented DNS control input: direct|pool mode,
+// and a loopback target whenever one is present (required for pool).
+func (s TunDNSSettings) Valid() bool {
+	if !s.Mode.Valid() {
+		return false
+	}
+	if s.Target == "" {
+		return s.Mode == DNSModeDirect
+	}
+	normalized, ok := NormalizeLoopbackTarget(s.Target)
+	return ok && normalized == s.Target
+}
+
+// TunDNSControl is the optional helper capability that accepts validated
+// DNS-through-pool fields on enable and live configure. A runtime that does
+// not implement it is a legacy phase-one helper: control must omit DNS fields
+// for it and refuse to claim pool DNS with dns_pool_unsupported (§12.8).
+type TunDNSControl interface {
+	EnableWithDNS(ctx context.Context, dns *TunDNSSettings) error
+	ConfigureWithDNS(ctx context.Context, mode UDPMode, dns *TunDNSSettings) (TunUDPView, error)
+}
+
+// NormalizeLoopbackTarget validates a loopback-only "ip:port" listener target
+// (IPv4 127.0.0.0/8 or IPv6 ::1, port 1..65535) and returns the canonical
+// form. It is shared by the TUN control/lease and engine forwarder/relay
+// seams; a hostname, zone, non-loopback address, empty/missing port or
+// IPv4-mapped form is rejected (docs/contracts.md §12.1–12.2).
+func NormalizeLoopbackTarget(raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	host, portText, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", false
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.IsValid() || addr.Is4In6() || addr.Zone() != "" || !addr.IsLoopback() {
+		return "", false
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return "", false
+	}
+	return net.JoinHostPort(addr.String(), strconv.FormatUint(port, 10)), true
+}
+
 // TunReasons returns the stable reasons allowed in TunStatus.LastError and in
 // error.detail.reason. Warning identifiers have their own TunWarning type; a
 // new reason must be added here in the same change (docs/contracts.md §10.2–10.3).
@@ -242,6 +376,10 @@ type TunStatus struct {
 	// these values into the documented status.tun fields (docs/contracts.md
 	// §11.2).
 	UDPView *TunUDPView `json:"-"`
+	// DNSCapability is the helper's advertised DNS control/lease contract. It
+	// travels only on the private service socket and is never public status
+	// JSON; empty means a legacy helper or unproven support (§12.8).
+	DNSCapability TunHelperCapability `json:"-"`
 }
 
 // TunError is a safe, typed failure returned by a TunRuntime. Kind stays inside

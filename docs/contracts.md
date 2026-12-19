@@ -3514,7 +3514,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   `tun_enabled` و وضعیت runtime فقط در config و status می‌مانند.
 - `status` یک شیء additive به نام `tun` می‌دهد:
   `desired` (bool)، `state` (`off|starting|on|stopping|error|unavailable`)،
-  `interface` (مثلاً `rl-tun0`)، `since`، `dns` (`direct`)، `udp`
+  `interface` (مثلاً `rl-tun0`)، `since`، `dns` (`direct|pool|unavailable`؛
+  مسیر واقعی شناخته‌شدهٔ DNS و mirror مقدار `status.dns.actual` طبق §۱۲.۵)، `udp`
   (`direct|proxied|blocked`؛ مسیر واقعی شناخته‌شده طبق §۱۱.۲)، `udp_desired`،
   `udp_state` (`applied|applying|mismatch`)، `udp_applied_route`
   (`direct|proxied|blocked|unknown`؛ خام سرویس)، `udp_last{route,since,switches}`،
@@ -3526,10 +3527,11 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   شیء `tun` در هر دو فرمان یک شکل دارد.
   target SOCKSِ سرویس در status عمومی منتشر نمی‌شود؛ R16-D آن را فقط روی socket
   خصوصی سرویس می‌خواند تا target کهنه را تشخیص دهد (بدون مقصد/دامنه).
-- `dns`/`udp` مقادیر pin‌شده دارند: تا پیش از پیاده‌سازی §۱۲ (D80) مقدار `dns`
-  همیشه `direct` است؛ پس از آن طبق §۱۲ به `direct|pool|unavailable` گسترش
-  می‌یابد و **مسیر واقعی شناخته‌شده** است (نه desired) و هرگز مقدار ناشناخته را
-  به `direct` نرمال نمی‌کند. `udp` فقط
+- `dns`/`udp` مقادیر pin‌شده دارند: `dns` طبق §۱۲.۵ (D80) برابر
+  `direct|pool|unavailable` است، مقدار authoritative آن `status.dns.actual` را
+  mirror می‌کند، **مسیر واقعی شناخته‌شده** است (نه desired) و هرگز مقدار ناشناخته
+  را به `direct` نرمال نمی‌کند؛ `tun_dns_direct` فقط وقتی emit می‌شود که مسیر
+  واقعی direct باشد. `udp` فقط
   `direct|proxied|blocked` طبق §۱۱.۲ است و **مسیر واقعی شناخته‌شده** را نشان
   می‌دهد، نه desired. **اولویت TUN خاموش:** TUN off همیشه `blocked` است، حتی با
   `udp_mode=off` (پوششی نیست). وگرنه `direct` برای مسیر اعمال‌شدهٔ direct (شامل
@@ -3570,8 +3572,11 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   `udp_unapproved_direct` و `udp_ech_ip_only` (فقط در `on-*`؛ §۱۱.۲)،
   `udp_direct`/`udp_direct_fallback`/`udp_direct_engine_down`/`udp_blocked`،
   `tun_udp_mode_mismatch` و `udp_mode_invalid`/`udp_mode_migrated`.
+  warningهای DNS-through-pool همچنان فقط از شناسه‌های ثابت §۱۲.۵ در
+  `status.warnings` سطح بالا هستند و `status.dns` فیلد `warnings` ندارد.
   هر warning فقط وقتی صادر می‌شود که برای وضعیت گزارش‌شده صادق باشد (مثلاً
-  `tun_dns_direct`/`tun_udp_blocked` فقط با `state=on` و در mode متوقف هیچ‌کدام).
+  `tun_dns_direct`/`tun_udp_blocked` فقط با `state=on` و در mode متوقف هیچ‌کدام؛
+  `tun_dns_direct` فقط وقتی `dns=direct` است).
 
 ### ۱۰.۳ opها و فرمان‌ها
 
@@ -3811,18 +3816,18 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   در این core نیست.
 - routing داخل سرویس TUN:
   1. TCP همه → outbound `rl-tun-socks` به SOCKS لوپ‌بک engine.
-  2. UDP/TCP پورت 53 → outbound `rl-tun-dns` از نوع freedom، با
-     `autoOutboundsInterface=auto` به interface فیزیکی (DNS مستقیم، بدون proxy؛
-     این معادل در R16-A آزموده شد و peer منبع را eth0 دید؛ bind صریح
-     `sockopt.interface` در سرویس غیرroot timeout داد و استفاده نمی‌شود).
-     **§۱۲ supersedes (R16-I-1/D80):** از R16-I-1D core همیشه هر دو outbound
-     ثابت `rl-tun-dns-direct` و `rl-tun-dns-relay` (`freedom` با `redirect`
-     ثابت به relay loopback سرویس TUN) را دارد؛ قاعدهٔ پورت 53 در DNS mode
-     خاموش به `rl-tun-dns-direct` و در pool به `rl-tun-dns-relay` با swap
-     اتمیک می‌رود. سرویس هنگام اجرای core سوکت‌های relay loopback UDP+TCP را
-     روی port موقت bind و target را در lease ثبت می‌کند؛ در حالت خاموش relay
-     بی‌اثر است (drop/refuse بدون parse/forward/log). جزئیات و رفتار شکست bind
-     در §۱۲.۳ و هم‌ترازی متن این بخش در R16-I-1D است.
+  2. UDP/TCP پورت 53 → طبق §۱۲.۳ (R16-I-1/D80) و mirror وضعیت
+     `direct|pool|unavailable` در §۱۲.۵: core همیشه هر دو outbound ثابت
+     `rl-tun-dns-direct` (`freedom` مستقیم با `autoOutboundsInterface=auto` به
+     interface فیزیکی؛ این معادل در R16-A آزموده شد و peer منبع را eth0 دید؛
+     bind صریح `sockopt.interface` در سرویس غیرroot timeout داد و استفاده
+     نمی‌شود) و `rl-tun-dns-relay` (`freedom` با `redirect` ثابت به relay
+     loopback سرویس TUN) را دارد؛ قاعدهٔ پورت 53 در DNS mode خاموش به
+     `rl-tun-dns-direct` و در pool به `rl-tun-dns-relay` با swap اتمیک می‌رود.
+     سرویس هنگام اجرای core سوکت‌های relay loopback UDP+TCP را روی port موقت
+     bind و target را در lease ثبت می‌کند؛ در حالت خاموش relay بی‌اثر است
+     (drop/refuse بدون parse/forward/log). جزئیات و رفتار شکست bind در §۱۲.۳ و
+     هم‌ترازی متن پیاده‌شدهٔ این بخش در R16-I-1D است.
   3. UDP غیر 53 بر اساس `udp_mode` (بدون سیاست مقصد در سرویس؛ از R16-J-3
      پیاده‌شده و با `tun.configure` زنده عوض می‌شود):
      `off` → `rl-tun-udp-direct` (freedom، interface فیزیکی)؛
