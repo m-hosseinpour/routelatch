@@ -3,6 +3,7 @@ package imports
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -437,6 +438,62 @@ func TestV2rayNMaliciousFixtures(t *testing.T) {
 	if _, err := im.Import(context.Background(), testSource(contract.SourceV2rayN, "v.json"), []byte(appConfig)); err == nil {
 		t.Fatal("application configuration must be refused")
 	}
+}
+
+// TestImportSanitizerDNSPoolFields pins that neither a subscription link nor a
+// v2rayN node can carry the config-level dns_via_pool/dns_resolver fields into
+// an imported record; link query attempts are dropped and counted.
+func TestImportSanitizerDNSPoolFields(t *testing.T) {
+	im := newTestImporter()
+	resolver := "https://203.0.113.10/dns-query"
+	banned := []string{"dns_via_pool", "dns_resolver", resolver}
+	checkRecord := func(t *testing.T, label string, rec contract.Record, base contract.Record) {
+		t.Helper()
+		if rec.Status != base.Status || rec.DedupeKey != base.DedupeKey || rec.ID != base.ID {
+			t.Fatalf("%s changed the imported record identity/status: %+v", label, rec)
+		}
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range banned {
+			if strings.Contains(string(raw), want) {
+				t.Fatalf("%s leaked %q into record JSON: %s", label, want, raw)
+			}
+		}
+	}
+
+	profile := func(extra string) string {
+		return `[{"configType":5,"address":"a.example.com","port":443,"id":"` + testUUID +
+			`","streamSecurity":"tls","sni":"a.example.com"` + extra + `}]`
+	}
+	nodeSrc := testSource(contract.SourceV2rayN, "node.json")
+	baseNodes, err := im.Import(context.Background(), nodeSrc, []byte(profile("")))
+	if err != nil || len(baseNodes) != 1 {
+		t.Fatalf("baseline node records=%v err=%v", baseNodes, err)
+	}
+	smuggledNodes, err := im.Import(context.Background(), nodeSrc,
+		[]byte(profile(`,"dns_via_pool":true,"dns_resolver":"`+resolver+`"`)))
+	if err != nil || len(smuggledNodes) != 1 {
+		t.Fatalf("smuggled node records=%v err=%v", smuggledNodes, err)
+	}
+	checkRecord(t, "v2rayN node", smuggledNodes[0], baseNodes[0])
+
+	query := "vless://" + testUUID + "@a.example.com:443?security=tls&sni=a.example.com"
+	subSrc := testSource(contract.SourceSubscription, "https://sub.example/list")
+	baseLinks, err := im.Import(context.Background(), subSrc, []byte(query+"#node"))
+	if err != nil || len(baseLinks) != 1 {
+		t.Fatalf("baseline link records=%v err=%v", baseLinks, err)
+	}
+	smuggledLink := query + "&dns_via_pool=true&dns_resolver=https%3A%2F%2F203.0.113.10%2Fdns-query#node"
+	smuggledLinks, audit, err := im.ImportWithAudit(context.Background(), subSrc, []byte(smuggledLink))
+	if err != nil || len(smuggledLinks) != 1 {
+		t.Fatalf("smuggled link records=%v err=%v", smuggledLinks, err)
+	}
+	if audit.DroppedKeys != 2 {
+		t.Fatalf("subscription DNS field keys dropped=%d, want 2", audit.DroppedKeys)
+	}
+	checkRecord(t, "subscription link", smuggledLinks[0], baseLinks[0])
 }
 
 // TestV2rayNRealityAccepted covers the v2rayN profile shape: the reality

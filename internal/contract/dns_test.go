@@ -3,6 +3,7 @@ package contract_test
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +172,17 @@ func TestParseDNSResolverRejectsInvalid(t *testing.T) {
 		"https://224.0.0.1/dns-query",
 		"https://239.1.2.3/dns-query",
 		"https://[ff02::1]/dns-query",
+		"https://[fec0::1]/dns-query",
+		"https://[fec0:0:0:1::1]/dns-query",
+		"https://[::127.0.0.1]/dns-query",
+		"https://[::192.0.2.1]/dns-query",
+		"https://[::ffff:0:1]/dns-query",
+		"https://[64:ff9b::203.0.113.10]/dns-query",
+		"https://[64:ff9b:1::1]/dns-query",
+		"https://[100::1]/dns-query",
+		"https://[2001::1]/dns-query",
+		"https://[2002::1]/dns-query",
+		"https://[5f00::1]/dns-query",
 		"https://240.0.0.1/dns-query",
 		"https://255.255.255.255/dns-query",
 		"https://[::ffff:240.0.0.1]/dns-query",
@@ -211,6 +223,55 @@ func TestParseDNSResolverRejectsInvalid(t *testing.T) {
 	bad := contract.DNSResolver{Addr: zero.Addr, Port: 443, Path: "/dns-query"}
 	if bad.Valid() {
 		t.Fatal("DNSResolver with an invalid address was Valid")
+	}
+}
+
+func TestDNSResolverHandConstructedValidation(t *testing.T) {
+	addr := netip.MustParseAddr("203.0.113.10")
+	valid := contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns-query"}
+	if !valid.Valid() || valid.HostPort() != "203.0.113.10:443" {
+		t.Fatalf("valid hand-constructed resolver = Valid:%v HostPort:%q", valid.Valid(), valid.HostPort())
+	}
+	validExplicit := contract.DNSResolver{Addr: addr, Port: 8443, PortExplicit: true, Path: "/custom%2Dpath"}
+	if !validExplicit.Valid() || validExplicit.HostPort() != "203.0.113.10:8443" ||
+		validExplicit.String() != "https://203.0.113.10:8443/custom%2Dpath" {
+		t.Fatalf("valid explicit resolver = Valid:%v HostPort:%q String:%q",
+			validExplicit.Valid(), validExplicit.HostPort(), validExplicit.String())
+	}
+
+	invalid := []struct {
+		name string
+		r    contract.DNSResolver
+	}{
+		{"zero", contract.DNSResolver{}},
+		{"path empty", contract.DNSResolver{Addr: addr, Port: 443, Path: ""}},
+		{"path slash only", contract.DNSResolver{Addr: addr, Port: 443, Path: "/"}},
+		{"path no slash", contract.DNSResolver{Addr: addr, Port: 443, Path: "dns-query"}},
+		{"path space", contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns query"}},
+		{"path unicode space", contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns\u00a0query"}},
+		{"path control", contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns\nquery"}},
+		{"path backslash", contract.DNSResolver{Addr: addr, Port: 443, Path: `/dns\query`}},
+		{"path query", contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns?x=1"}},
+		{"path fragment", contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns#frag"}},
+		{"path bad escape", contract.DNSResolver{Addr: addr, Port: 443, Path: "/dns%zz"}},
+		{"port zero", contract.DNSResolver{Addr: addr, Port: 0, Path: "/dns-query"}},
+		{"port without explicit flag", contract.DNSResolver{Addr: addr, Port: 8443, Path: "/dns-query"}},
+		{"loopback host", contract.DNSResolver{Addr: netip.MustParseAddr("127.0.0.1"), Port: 443, Path: "/dns-query"}},
+		{"mapped host", contract.DNSResolver{Addr: netip.MustParseAddr("::ffff:203.0.113.10"), Port: 443, Path: "/dns-query"}},
+		{"site-local host", contract.DNSResolver{Addr: netip.MustParseAddr("fec0::1"), Port: 443, Path: "/dns-query"}},
+		{"ipv4-compatible host", contract.DNSResolver{Addr: netip.MustParseAddr("::127.0.0.1"), Port: 443, Path: "/dns-query"}},
+		{"zoned host", contract.DNSResolver{Addr: netip.MustParseAddr("fe80::1%eth0"), Port: 443, Path: "/dns-query"}},
+	}
+	for _, tc := range invalid {
+		if tc.r.Valid() {
+			t.Fatalf("%s: hand-constructed resolver was Valid: %+v", tc.name, tc.r)
+		}
+		if got := tc.r.String(); got != "" {
+			t.Fatalf("%s: String() = %q, want empty", tc.name, got)
+		}
+		if got := tc.r.HostPort(); got != "" {
+			t.Fatalf("%s: HostPort() = %q, want empty (must not mask invalid)", tc.name, got)
+		}
 	}
 }
 

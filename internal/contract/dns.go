@@ -188,26 +188,23 @@ func (r DNSResolver) Valid() bool {
 	if !r.Addr.IsValid() || r.Addr.Zone() != "" || !validDNSResolverAddr(r.Addr) {
 		return false
 	}
-	if r.Port == 0 {
+	if r.Port == 0 || (!r.PortExplicit && r.Port != DefaultDNSResolverPort) {
 		return false
 	}
-	if r.Path == "" || !strings.HasPrefix(r.Path, "/") || strings.ContainsAny(r.Path, "?#") {
+	if !validDNSResolverPath(r.Path) {
 		return false
 	}
 	return true
 }
 
 // HostPort returns the canonical dial address for the resolver (IP literal and
-// explicit or default port).
+// explicit or default port). It returns "" for an invalid value rather than
+// substituting a port and masking the validation failure.
 func (r DNSResolver) HostPort() string {
-	if !r.Addr.IsValid() {
+	if !r.Valid() {
 		return ""
 	}
-	port := r.Port
-	if port == 0 {
-		port = DefaultDNSResolverPort
-	}
-	return net.JoinHostPort(r.Addr.String(), strconv.FormatUint(uint64(port), 10))
+	return net.JoinHostPort(r.Addr.String(), strconv.FormatUint(uint64(r.Port), 10))
 }
 
 // String reconstructs the normalized resolver URL. It returns "" for an
@@ -356,6 +353,20 @@ func parseDNSResolverPort(text string) (uint16, bool, error) {
 	return uint16(n), true, nil
 }
 
+// dnsResolverSpecialUseIPv6 are non-global IANA special-purpose IPv6 ranges
+// that netip.Addr.IsGlobalUnicast still reports as unicast. Documentation
+// ranges (2001:db8::/32, 3fff::/20) and private ULA space remain accepted.
+var dnsResolverSpecialUseIPv6 = []netip.Prefix{
+	netip.MustParsePrefix("::/96"),          // IPv4-compatible (deprecated)
+	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 well-known prefix
+	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use prefix
+	netip.MustParsePrefix("100::/64"),       // discard-only
+	netip.MustParsePrefix("2001::/23"),      // IETF protocol assignments
+	netip.MustParsePrefix("2002::/16"),      // 6to4 (deprecated)
+	netip.MustParsePrefix("5f00::/16"),      // SRv6 SIDs
+	netip.MustParsePrefix("fec0::/10"),      // site-local (deprecated)
+}
+
 func validDNSResolverAddr(addr netip.Addr) bool {
 	if !addr.IsValid() || addr.Is4In6() || addr.Zone() != "" {
 		return false
@@ -379,7 +390,40 @@ func validDNSResolverAddr(addr netip.Addr) bool {
 		addr.IsInterfaceLocalMulticast() {
 		return false
 	}
-	return addr.IsGlobalUnicast()
+	if !addr.IsGlobalUnicast() {
+		return false
+	}
+	for _, prefix := range dnsResolverSpecialUseIPv6 {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
+func validDNSResolverPath(path string) bool {
+	if path == "" || path == "/" || !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#\\") {
+		return false
+	}
+	for _, r := range path {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] != '%' {
+			continue
+		}
+		if i+2 >= len(path) || !isHexDigit(path[i+1]) || !isHexDigit(path[i+2]) {
+			return false
+		}
+		i += 2
+	}
+	return true
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // DNSWarning is the fixed warning identifier vocabulary for DNS-through-pool

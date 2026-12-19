@@ -4880,7 +4880,9 @@ systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرو�
   SNI فرستاده نمی‌شود؛ `allowInsecure`، credential، CA/pin خصوصی یا کاهش TLS مجاز
   نیست. IP resolver پیش از اعمال قوانین IPv4 باید با `Unmap`/normalize شود تا
   `::ffff:a.b.c.d` مثل IPv4 خود ارزیابی شود؛ سپس loopback، link-local،
-  unspecified (`0.0.0.0/8` و `::`)، multicast و zoned رد می‌شوند؛
+  unspecified (`0.0.0.0/8` و `::`)، multicast، zoned و بازه‌های special-use
+  IPv6 (از جمله site-local منسوخ `fec0::/10` و IPv4-compatible `::/96`؛ بازه‌های
+  documentation مثل `2001:db8::/32` پذیرفته می‌مانند) رد می‌شوند؛
   target سرویس TUN جداگانه loopback-only است. resolver URL فقط در **config** نگه
   داشته می‌شود (**استثنای config صریح D21** مثل approved/bypass)، در backup
   State نیست (بکاپ فعلی فقط `State` را می‌گیرد و restore، config زنده را دست
@@ -5110,7 +5112,7 @@ routelatch config get
 | 9 | D13: تغییر switch/resolver اتصال upstream DNS را می‌بندد و query in-flight را cancel می‌کند؛ بعد از تغییر resolver/exit قدیمی استفاده نمی‌شود؛ اتصال‌های غیرDNS تحت مدل بدون bump `PolicyVersion` دست‌نخورده می‌مانند |
 | 10 | listenerهای loopback فقط source loopback را می‌پذیرند؛ سقف size/concurrency/queue/rate اعمال می‌شود؛ recursion غیرloopback نیست؛ relay log دادهٔ query ندارد؛ خطاها مقصد ندارند |
 | 11 | CLI/status: config قدیمی `false` decode می‌کند؛ JSON/text status، warningها (فقط در `status.warnings` سطح بالا و نه `status.dns.warnings`)، exit codeها و downgrade مطابق قرارداد؛ backup/restore فقط `State` را پوشش می‌دهد و Config (شامل resolver/switch) را تغییر نمی‌دهد؛ `status.tun.dns` برابر `direct\|pool\|unavailable` است و هرگز state ناشناخته را direct پنهان نمی‌کند |
-| 12 | URL با hostname رد می‌شود (حالت hostname در این milestone پذیرفته نشده) و IP-literal تنها شکل پذیرفته است؛ path خالی/`/` = `/dns-query` و query string رد؛ IP پیش از قوانین IPv4 `Unmap`/normalize می‌شود (IPv4-mapped مثل `::ffff:127.0.0.1` رد) و `0.0.0.0/8`/loopback/link-local/multicast/zoned رد؛ ECS اضافه نمی‌شود؛ EDNS/ECS کلاینت و سقف پاسخ UDP (`min(client,1232)`/TC) طبق pin رفتار می‌کنند |
+| 12 | URL با hostname رد می‌شود (حالت hostname در این milestone پذیرفته نشده) و IP-literal تنها شکل پذیرفته است؛ path خالی/`/` = `/dns-query` و query string رد؛ IP پیش از قوانین IPv4 `Unmap`/normalize می‌شود (IPv4-mapped مثل `::ffff:127.0.0.1` رد) و `0.0.0.0/8`/loopback/link-local/multicast/zoned و site-local `fec0::/10`/IPv4-compatible `::/96` رد؛ ECS اضافه نمی‌شود؛ EDNS/ECS کلاینت و سقف پاسخ UDP (`min(client,1232)`/TC) طبق pin رفتار می‌کنند |
 | 13 | پوشش صادقانه: شبیه‌سازی source-faithful systemd-resolved per-link (IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، LAN resolver bypass و DoH برنامه/مرورگر بیرون از capture تحت D15/D29 ثبت می‌شود؛ integration با systemd-resolved در این milestone انجام نمی‌شود |
 | 14 | verification این milestone فقط با fixture محلی/container loopback است و هیچ resolver عمومی یا real-exit probe ندارد؛ آن نمونه پلهٔ گیت‌شدهٔ جدا با مجوز صریح است. relay سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt باید در همین پیاده‌سازی runtime-proven شوند |
 
