@@ -197,10 +197,20 @@ resolve محلی به exit داده می‌شود. پیکربندی پیش‌ف�
 اهلیت فقط از سه شاهد مستقیم می‌آید: refused، timeout و DNS failure. HTTP status،
 CAPTCHA، rate-limit، گواهی نامعتبر، لغو، تغییر حالت، EOF و هر خطای مسیر pool شاهد
 نیستند. یک `timeout` در handshake TLS پس از TCP موفق هم شاهد `timeout` است، وقتی
-probe مستقل همان سکوت را بازتولید کند؛ trigger آن یک observer بدون deadline روی
+probe مستقل همین
+سکوت را بازتولید کند؛ trigger آن یک observer بدون deadline روی
 تونل direct هاست‌نامهٔ HTTPS است که تا ۱۰ ثانیه بایت مقصد نبیند و تونل را نمی‌بندد
-(D61). این جدول در `contracts.md §۳.۵` است و `ProbeResult.Eligible` تنها دروازهٔ
-ساخت پیشنهاد است. تشخیص خودکار و دستی فقط در targeted معنا دارد: در all-proxy
+(D61). برای timeoutهای متناوبی که probe مستقل بازتولید نمی‌کند (D81)، job خودکار تا
+۳ دور probe مستقل را با فاصلهٔ ۱ ثانیه تکرار می‌کند و در اولین شاهد بازتولیدشده
+متوقف می‌شود؛ اگر همهٔ دورها clean بودند، دو مشاهدهٔ `timeout` مجزا (coalescing هر
+۵ ثانیه، پنجرهٔ ۱۰ دقیقه) پس از یک probe clean و نبود probe در جریان، evidence با
+kind `observed_direct_timeout` می‌سازد که `probe_kind` خالی و `outcome=timeout` دارد
+و note آن صریح می‌گوید probe مستقل شکست را بازتولید نکرد. ledger مشاهده‌ها فقط در
+حافظه است (سقف ۶۴ ورودی، پاک‌شدن با disable/stop/close)، و در all-proxy/all-direct/
+stopped، `diagnostics.enabled=false`، `pool_endpoint` و `ip_literal` هیچ مشاهده‌ای
+evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و `ProbeResult.Eligible` تنها دروازهٔ
+ساخت پیشنهاد probe-based است؛ پیشنهاد observation-based فقط از مسیر D81 (timeout
+تکراری واجد شرایط + probe مستقل clean) می‌آید و `probe_kind` خالی دارد. تشخیص خودکار و دستی فقط در targeted معنا دارد: در all-proxy
 مقایسهٔ مستقیم/پروکسی پنهان می‌شد و all-direct صریحاً حالت بدون پیشنهاد است، پس
 هر دو از eligibility و `diagnose`/`recheck` با `PolicyDenied` رد می‌شوند و هیچ
 پیشنهادی نمی‌سازند (D37). D21 با همین گیت و تست رگرسیون حالت‌های غیر targeted

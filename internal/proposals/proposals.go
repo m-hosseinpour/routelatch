@@ -127,6 +127,8 @@ func validEvidence(ev contract.Evidence) bool {
 		if ev.Outcome != contract.OutcomeDNSFailure {
 			return false
 		}
+	case contract.EvidenceObservedDirectTimeout:
+		return ev.Outcome == contract.OutcomeTimeout && ev.ProbeKind == ""
 	default:
 		return false
 	}

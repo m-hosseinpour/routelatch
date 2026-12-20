@@ -681,6 +681,9 @@ timeout یا لغو وجود داشته باشد، kind خودش (`exit_unreacha
 | `ConnectReplayBufferBytes` | ۶۴KiB | سقف بایت‌های کلاینت برای replay؛ رسیدن به سقف پنجره را می‌بندد و exit جاری را commit می‌کند |
 | `DirectDialDeadline` | ۱۰s | dial مستقیم |
 | `DirectTLSStallWindow` | ۱۰s | فقط مشاهدهٔ D61 برای تونل direct هاست‌نامهٔ HTTPS؛ بدون read/write deadline، بدون بستن یا buffer کردن تونل |
+| `DiagnosticProbeAttempts` / `DiagnosticProbeRetryDelay` | ۳ دور / ۱s | سقف retry خودکار probe مستقل برای job تشخیصی triggerشده (D81) |
+| `ObservedFailureCoalesce` / `ObservedFailureWindow` / `ObservedFailureThreshold` | ۵s / ۱۰ دقیقه / ۲ | تبدیل timeoutهای تکراری مشاهده‌شده به evidence `observed_direct_timeout` (D81) |
+| `ObservedFailureMaxEntries` | ۶۴ | سقف حافظهٔ ledger مشاهده‌ها (D81؛ D21) |
 | `ProbeTimeout` | ۲۰s | dial از exit ≤۱۰s + انتظار اولین بایت ≤۸s |
 | `ProbeFirstByte` | ۸s | فقط برای egress probe |
 | بستن سمت ما (`LocalCloseDeadline`) | **p99 ≤ ۵۰ms** | اندازه‌گیری ۲٫۴–۳٫۰ms |
@@ -709,6 +712,7 @@ probe استفاده شد.
 | `connect_refused` روی direct | بله |
 | `timeout` روی direct (dial) | بله |
 | `timeout` در handshake TLS روی direct، پس از TCP موفق | بله — وقتی probe مستقل TLS همین سکوت را بازتولید کند (D61) |
+| `timeout`های تکراری مشاهده‌شده (dial یا TLS stall) که probe‌های مستقل بازتولید نکردند | بله — evidence با kind `observed_direct_timeout`، `probe_kind` خالی و `outcome=timeout` (D81؛ نه شاهد probe) |
 | `dns_failure` روی direct | بله |
 | مقصدی که دقیقاً با `server` یکی از رکوردهای pool برابر است | نه — `pool_endpoint` (D65) |
 | مقصد IP-literal در مسیر خودکار (IPv4/IPv6، هر پورت) | نه — `ip_literal` (D79)؛ فقط `diagnose`/`recheck` دستی |
@@ -718,8 +722,10 @@ probe استفاده شد.
 | `canceled`، تغییر mode، `stopped`، EOF عادی | نه |
 | `internal`، و هر kind محلی/عملیاتی (`invalid_destination`، `policy_denied`، `source_fetch`، `import_invalid`، `state_*`، `peer_rejected`) | نه |
 
-پیشنهاد فقط از `ProbeResult.Eligible == true` ساخته می‌شود و فقط در حافظهٔ registry
-سرویس زنده می‌ماند؛ پرچم در `prober` از همین جدول محاسبه می‌شود. پذیرش یک پیشنهاد
+پیشنهاد probe-based فقط از `ProbeResult.Eligible == true` ساخته می‌شود؛ evidence
+مشاهده‌ای D81 مسیر جداگانه‌ای دارد (timeout تکراری واجد شرایط + probe مستقل clean)
+و `probe_kind` خالی می‌گذارد تا خود را probe جا نزند. همهٔ پیشنهادها فقط در حافظهٔ registry
+سرویس زنده می‌مانند؛ پرچم `Eligible` در `prober` از همین جدول محاسبه می‌شود. پذیرش یک پیشنهاد
 `route` یک `Rule` با `Origin=user` می‌سازد و پذیرش یک پیشنهاد `unroute` همان قانون
 نام‌برده‌شده را پس از تأیید صریح حذف می‌کند؛ هیچ‌کدام بدون تصمیم کاربر رخ نمی‌دهد.
 مسیر خودکار همچنین مقصد `DestIP` را پیش از صف/پروب با `reason=ip_literal` رد
@@ -775,7 +781,18 @@ hintها را از `contract.TunDNSHintSource` (وقتی runtime این قابل
 که ۳ بایت اول streamش (حتی اگر بین چند write تقسیم شده باشد) یک TLS record باشد و تا
 `DirectTLSStallWindow` هیچ بایتی از مقصد نگیرد، فقط یک candidate تشخیصی submit
 می‌کند؛ شاهد همان probe مستقل بعدی است (TCP، سپس TLS با SNI و verification کامل) و
-اگر probe پاسخ بگیرد هیچ پیشنهادی ساخته نمی‌شود. این trigger تونل را نمی‌بندد/عقب
+اگر probe پاسخ بگیرد، یک observation به‌تنهایی پیشنهادی نمی‌سازد؛ ولی طبق D81
+timeoutهای تکراری مشاهده‌شده (از جمله همین TLS stall) پس از ۲ مشاهدهٔ مجزا در ۱۰
+دقیقه و با probe مستقلِ clean، evidence `observed_direct_timeout` می‌سازند. job
+خودکار failure-triggered تا `DiagnosticProbeAttempts` (۳) دور probe مستقل را با
+فاصلهٔ `DiagnosticProbeRetryDelay` (۱s) تکرار می‌کند و در اولین شاهد بازتولیدشده
+متوقف می‌شود؛ این دورها فقط برای direct probe با trigger `failure` از cooldown
+per-kind مقصد معاف‌اند، در حالی که cooldown بین jobها و `diagnose`/`recheck` دستی
+دست‌نخورده است. mode/rule change یا disable/cancel دورهای بعدی را متوقف می‌کند.
+ledger مشاهده‌ها در حافظه و bounded (۶۴ مقصد) است، با coalescing هر ۵ ثانیه و
+پنجرهٔ ۱۰ دقیقه، با disable/stop پاک می‌شود و هیچ‌جا persist/log/status نمی‌شود
+(D21)؛ evidence مشاهده‌ای `probe_kind` خالی و `outcome=timeout` دارد و note آن
+می‌گوید probe مستقل شکست را بازتولید نکرد. این trigger تونل را نمی‌بندد/عقب
 نمی‌اندازد، هیچ payload کاربر را buffer یا replay نمی‌کند و فقط همان ۳ بایت امضای
 record را نگه می‌دارد. تشخیص دستی `diagnose` هم با همین قاعده یک timeout در handshake
 را eligible می‌بیند؛ IP literal و پورت غیر ۴۴۳ شاهد TLS-stage ندارند و خارج می‌مانند.
@@ -954,7 +971,10 @@ CLI/JSON/لاگ بازتولید نمی‌شوند. `status` فهرست همیش
 
 `state.json` هیچ فیلد `proposals` ندارد: پیشنهادها و شواهدشان فقط در حافظهٔ registry
 سرویس زنده‌اند و با restart از بین می‌روند (D21). `proposals list` نمای همان حافظه است،
-نه تاریخ، و TTL ۳۰ روزه فقط یک سقف حافظه است. نوشتن‌های این build در
+نه تاریخ، و TTL ۳۰ روزه فقط یک سقف حافظه است. ledger مشاهده‌های timeout (D81) هم
+فقط در حافظهٔ manager تشخیص است: سقف ۶۴ مقصد، coalescing ۵ ثانیه و پنجرهٔ ۱۰ دقیقه،
+پاک‌شدن با disable/stop/close، و هیچ فیلد یا خروجی در state/config/backup/log/status
+ندارد. نوشتن‌های این build در
 state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه نمی‌دارند. state قدیمی‌تر که فیلد
 `proposals` دارد تا اولین write روی دیسک می‌ماند؛ در decode نادیده گرفته می‌شود، نوشتن
 بعدی حذفش می‌کند و `.bak` هنگام کپی از آن پاک می‌شود.
@@ -1715,6 +1735,14 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
 probe از همان `core.Instance` فعال با tag صریح استفاده می‌کند؛ ساختن core دوم در همان
 process به‌خاطر وضعیت سراسری مجاز نیست.
 
+**retry محدود probe خودکار (D81).** job تشخیصی خودکارِ triggerشده تا
+`DiagnosticProbeAttempts` (۳) دور plan مستقل (TCP، سپس TLS در پورت ۴۴۳) را با فاصلهٔ
+`DiagnosticProbeRetryDelay` (۱s) تکرار می‌کند و در اولین شاهد بازتولیدشده متوقف
+می‌شود. mode/rule change بین دورها، disable، close یا cancel دورهای بعدی را متوقف
+می‌کند. فقط direct probe با `Trigger=TriggerFailure` از cooldown مقصد per-kind معاف
+است؛ `diagnose`/`recheck` دستی و probeهای زمان‌بندی‌شده cooldown را نگه می‌دارند و
+cooldown بین jobهای خودکار هم برقرار است.
+
 **هدف‌های egress (D41).** سه شکل پذیرفته می‌شود: `host:port` و `tcp://host:port`
 منتظر اولین بایت downlink می‌مانند (رفتار قبلی)، و `tls://host:port` یک handshake
 کامل TLS با SNI=host و rootهای سیستم انجام می‌دهد؛ در این حالت هیچ درخواست HTTP،
@@ -1848,7 +1876,8 @@ hysteria2 باشند و targetی داده نشده باشد، پیام صریح 
 endpoint TCP ندارد و باید با egress target تست شود (`pool test <host:port>`)؛ پیام
 «no usable exit» فقط وقتی می‌آید که مجموعهٔ usable واقعاً خالی باشد.
 
-خاموش‌کردن `diagnostics.enabled` صف را لغو می‌کند (`CancelQueued`)، پیشنهاد جدید نمی‌سازد،
+خاموش‌کردن `diagnostics.enabled` صف را لغو می‌کند (`CancelQueued`)، ledger مشاهده‌های timeout
+(D81) را پاک می‌کند، پیشنهاد جدید نمی‌سازد،
 probe مقصد جدید را متوقف می‌کند؛ health pool و فرمان دستی مستقل می‌مانند (D09).
 
 ### ۶.۴ اعداد انتخاب
@@ -1879,6 +1908,8 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | هم‌زمانی probe | health ۲، diagnostic ۱، صف ۳۲ | سقف منابع |
 | نمونه/نگهداری | ۲۰۰ نمونه، ۷ روز (ring حافظه‌ای) | — |
 | پیشنهاد | ۳۰ روز (TTL حافظه؛ persist نمی‌شود) | — |
+| retry خودکار probe تشخیصی (D81) | تا ۳ دور، فاصلهٔ ۱s | فقط trigger=`failure`؛ اولین شاهد متوقف می‌کند؛ cooldown دستی/بین‌job حفظ می‌شود |
+| مشاهدهٔ timeout برای evidence مشاهده‌ای (D81) | ۲ مشاهده در ۱۰m؛ coalescing ۵s؛ سقف ۶۴ مقصد | فقط timeout واجد شرایط پس از probe clean؛ ledger فقط حافظه (D21) |
 
 **نگهداری نمونه.** تاریخ نمونه‌ها (۲۰۰ نمونه و ۷ روز برای هر exit) یک ring حافظه‌ای
 محدود در prober است و هرگز در `state.json` نوشته نمی‌شود. آنچه persist می‌شود خلاصهٔ

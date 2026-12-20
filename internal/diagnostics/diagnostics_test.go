@@ -291,6 +291,7 @@ func newHarness(t *testing.T) *harness {
 		Mode:          func() contract.Mode { return *h.mode },
 		Clock:         h.clock.now,
 		PolicyVersion: func() contract.PolicyVersion { return 1 },
+		RetryWait:     func(context.Context, time.Duration) bool { return true },
 	})
 	t.Cleanup(func() { h.m.Close(context.Background()) })
 	return h
@@ -1095,5 +1096,261 @@ func TestModeChangeDropsQueuedCandidateBeforeProbe(t *testing.T) {
 	waitFor(t, "idle", func() bool { s := h.m.Stats(); return s.Queued == 0 && s.InFlight == 0 })
 	if got := h.prober.callCount(); got != 1 {
 		t.Fatalf("queued candidate probed after mode change: %d calls", got)
+	}
+}
+
+// TestAutomaticRetryReproducesIntermittentTimeout covers D81: an automatic
+// failure-triggered job retries the bounded independent probe rounds and stops
+// at the first reproduced failure.
+func TestAutomaticRetryReproducesIntermittentTimeout(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "slow.example:443")
+	var tlsCalls int32
+	var waits int
+	h.m.opts.RetryWait = func(_ context.Context, d time.Duration) bool {
+		if d != contract.DiagnosticProbeRetryDelay {
+			t.Errorf("retry delay = %s, want %s", d, contract.DiagnosticProbeRetryDelay)
+		}
+		waits++
+		return true
+	}
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS && atomic.AddInt32(&tlsCalls, 1) == 2 {
+			res.Outcome = contract.OutcomeTimeout
+			res.Failure = contract.Timeout
+			res.Eligible = true
+		}
+		return res, nil
+	}
+	res, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)})
+	if err != nil || !res.Accepted {
+		t.Fatalf("submit = %#v err=%v", res, err)
+	}
+	waitFor(t, "proposal", func() bool { return h.store.count() == 1 })
+	waitFor(t, "idle", func() bool { s := h.m.Stats(); return s.Queued == 0 && s.InFlight == 0 })
+	if waits != 1 {
+		t.Fatalf("retry waits = %d, want 1", waits)
+	}
+	reqs := h.prober.requests()
+	if len(reqs) != 4 {
+		t.Fatalf("probe calls = %d, want 2 rounds x TCP+TLS", len(reqs))
+	}
+	for _, req := range reqs {
+		if req.Trigger != contract.TriggerFailure {
+			t.Fatalf("automatic probe trigger = %s, want failure", req.Trigger)
+		}
+	}
+	p := h.store.all()[0]
+	if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceDirectTimeout ||
+		p.Evidence[0].ProbeKind != contract.ProbeDirectTLS {
+		t.Fatalf("evidence = %#v, want reproduced direct TLS timeout", p.Evidence)
+	}
+}
+
+// TestRepeatedObservedTimeoutsCreateObservedProposal covers D81 when the
+// bounded probe retries succeed: two coalesced timeout observations within the
+// window become observation evidence, not fabricated probe evidence.
+func TestRepeatedObservedTimeoutsCreateObservedProposal(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "slow.example:443")
+	var waits int
+	h.m.opts.RetryWait = func(context.Context, time.Duration) bool { waits++; return true }
+
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "clean probe rounds", func() bool {
+		return h.prober.callCount() == 6 && h.m.Stats().Queued == 0 && h.m.Stats().InFlight == 0
+	})
+	if waits != 2 {
+		t.Fatalf("retry waits = %d, want 2 for one 3-round job", waits)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("first observation produced %d proposals", h.store.count())
+	}
+
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	res, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Accepted || res.Reason != ReasonCooldown {
+		t.Fatalf("second submit = %#v, want cooldown refusal after observation", res)
+	}
+	if h.prober.callCount() != 6 {
+		t.Fatalf("second observation ran %d probes, want no new probe inside cooldown", h.prober.callCount())
+	}
+	if h.store.count() != 1 {
+		t.Fatalf("observed timeout proposals = %d, want 1", h.store.count())
+	}
+	p := h.store.all()[0]
+	if len(p.Evidence) != 1 {
+		t.Fatalf("evidence = %#v", p.Evidence)
+	}
+	ev := p.Evidence[0]
+	if ev.Kind != contract.EvidenceObservedDirectTimeout || ev.ProbeKind != "" ||
+		ev.Outcome != contract.OutcomeTimeout || ev.Address != "slow.example:443" {
+		t.Fatalf("observed evidence = %#v", ev)
+	}
+	if !strings.Contains(p.Note, "repeated observed direct timeout") ||
+		!strings.Contains(p.Note, "did not reproduce") {
+		t.Fatalf("observed note = %q", p.Note)
+	}
+	raw, err := json.Marshal(h.store.all())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"http", "token", "Cookie", "secret", "?q=", "/path"} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Fatalf("serialized observed evidence contains %q: %s", forbidden, raw)
+		}
+	}
+}
+
+func TestObservedTimeoutCoalescesBurstsWithinWindow(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "burst.example:443")
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first clean job", func() bool {
+		return h.prober.callCount() == 6 && h.m.Stats().InFlight == 0 && h.m.Stats().Queued == 0
+	})
+	h.clock.advance(contract.ObservedFailureCoalesce - time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("coalesced trigger created a proposal: %d", h.store.count())
+	}
+	h.clock.advance(2 * time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 1 {
+		t.Fatalf("second uncoalesced observation proposals = %d, want 1", h.store.count())
+	}
+}
+
+func TestObservedTimeoutThresholdDeferredUntilProbeFinishes(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "pending.example:443")
+	release := make(chan struct{})
+	var started int32
+	h.prober.fn = func(ctx context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		if atomic.AddInt32(&started, 1) == 1 {
+			select {
+			case <-ctx.Done():
+				return contract.ProbeResult{}, ctx.Err()
+			case <-release:
+			}
+		}
+		return contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}, nil
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "in-flight", func() bool { return h.m.Stats().InFlight == 1 })
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if res, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil || !res.Duplicate {
+		t.Fatalf("duplicate submit = %#v err=%v", res, err)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("observed evidence recorded before probe finished: %d", h.store.count())
+	}
+	close(release)
+	waitFor(t, "observed proposal", func() bool { return h.store.count() == 1 })
+	waitFor(t, "idle", func() bool { s := h.m.Stats(); return s.Queued == 0 && s.InFlight == 0 })
+	p := h.store.all()[0]
+	if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceObservedDirectTimeout {
+		t.Fatalf("evidence = %#v, want one observation evidence", p.Evidence)
+	}
+}
+
+func TestObservedTimeoutWindowExpiresAndDisableClearsState(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "window.example:443")
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first job", func() bool {
+		return h.prober.callCount() == 6 && h.m.Stats().InFlight == 0
+	})
+
+	h.clock.advance(contract.ObservedFailureWindow + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "second job", func() bool {
+		return h.prober.callCount() == 12 && h.m.Stats().InFlight == 0
+	})
+	if h.store.count() != 0 {
+		t.Fatalf("expired observation produced %d proposals", h.store.count())
+	}
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 1 {
+		t.Fatalf("fresh second observation proposals = %d, want 1", h.store.count())
+	}
+
+	// Disable clears the in-memory ledger so a single post-enable observation
+	// cannot combine with pre-disable ones.
+	h.m.Disable(context.Background())
+	h.m.Enable()
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 1 {
+		t.Fatalf("post-disable observation appended evidence: %d", h.store.count())
+	}
+}
+
+func TestObservedTimeoutKeepsEligibilityMatrix(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ipDst := hostPort(t, "192.0.2.20:443")
+	for _, ev := range []FailureEvent{
+		{Failure: failure(contract.Timeout, ipDst)},
+		{Failure: failure(contract.Timeout, hostPort(t, "blocked.example:443")), HTTPStatus: 503},
+		{Failure: failure(contract.Timeout, hostPort(t, "challenge.example:443")), Challenge: true},
+		{Failure: failure(contract.Timeout, hostPort(t, "limited.example:443")), RateLimited: true},
+	} {
+		res, err := h.m.Submit(ctx, ev)
+		if err != nil || res.Accepted {
+			t.Fatalf("ineligible observation accepted: %#v err=%v reason=%q", res, err, res.Reason)
+		}
+	}
+	if h.store.count() != 0 || h.prober.callCount() != 0 {
+		t.Fatalf("ineligible observations produced proposals=%d probes=%d", h.store.count(), h.prober.callCount())
+	}
+}
+
+func TestObservedTimeoutMaxEntriesIsBounded(t *testing.T) {
+	h := newHarness(t)
+	h.prober.started = make(chan contract.ProbeRequest, 1024)
+	h.prober.finished = make(chan contract.ProbeRequest, 1024)
+	ctx := context.Background()
+	for i := 0; i < contract.ObservedFailureMaxEntries+16; i++ {
+		dst := hostPort(t, "bounded-"+strconv.Itoa(i)+".example:443")
+		if _, err := h.m.Submit(ctx, FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "idle", func() bool { s := h.m.Stats(); return s.Queued == 0 && s.InFlight == 0 })
+	h.m.mu.Lock()
+	entries := len(h.m.observations)
+	h.m.mu.Unlock()
+	if entries > contract.ObservedFailureMaxEntries {
+		t.Fatalf("observation entries = %d, want <= %d", entries, contract.ObservedFailureMaxEntries)
 	}
 }

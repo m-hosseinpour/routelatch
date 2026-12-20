@@ -55,7 +55,13 @@ connection, and no hidden fallback listener exists.
   through the TLS handshake for 10 seconds is submitted for the same independent
   check without touching the running tunnel; when the probe reproduces the
   silence, a proposal is created, while certificate, TLS-alert, HTTP-status and
-  EOF outcomes stay non-evidence. Diagnosis and proposals exist only in
+  EOF outcomes stay non-evidence. For intermittent timeouts the independent
+  probe does not reproduce (D81), the automatic job retries up to three probe
+  rounds one second apart; when every round stays clean, two separate observed
+  timeouts for the same destination within ten minutes (each burst coalesced to
+  five seconds) create a proposal whose evidence is explicitly
+  `observed_direct_timeout` (no probe kind, outcome timeout) and notes that the
+  independent probe did not reproduce the failure. Diagnose and proposals exist only in
   `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject
   `diagnose`/`recheck` with `policy_denied`. A destination that exactly matches
   a pool exit's `server` address (hostname or IP, any port) is rejected with

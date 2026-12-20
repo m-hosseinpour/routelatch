@@ -105,6 +105,8 @@ func evidenceFor(dst contract.Destination, r contract.ProbeResult, clock func() 
 func noteFor(dst contract.Destination, ev contract.Evidence) string {
 	var note string
 	switch {
+	case ev.Kind == contract.EvidenceObservedDirectTimeout:
+		note = "repeated observed direct timeout; independent probe did not reproduce the failure"
 	case ev.ProbeKind == contract.ProbeDirectTLS && ev.Kind == contract.EvidenceDirectTimeout:
 		note = "direct TLS probe (SNI, full certificate verification) did not complete within the probe deadline"
 	case ev.ProbeKind == contract.ProbeDirectTLS:

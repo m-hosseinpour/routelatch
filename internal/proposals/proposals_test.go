@@ -214,6 +214,35 @@ func TestEvidenceValidationRejectsRequestMaterial(t *testing.T) {
 	}
 }
 
+// TestObservedTimeoutEvidenceValidation pins D81's observation evidence: it
+// carries no probe kind because no probe produced it, and it requires timeout.
+func TestObservedTimeoutEvidenceValidation(t *testing.T) {
+	r, c := newTestRegistry()
+	dst := domain("example.com", 443)
+	good := contract.Evidence{
+		Kind: contract.EvidenceObservedDirectTimeout, At: c.t,
+		Address: "example.com:443", Outcome: contract.OutcomeTimeout,
+	}
+	p, created, err := r.Upsert(dst, good, "repeated observed direct timeout; independent probe did not reproduce the failure")
+	if err != nil || !created {
+		t.Fatalf("observed evidence upsert = created=%v err=%v", created, err)
+	}
+	if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceObservedDirectTimeout ||
+		p.Evidence[0].ProbeKind != "" {
+		t.Fatalf("stored observed evidence = %#v", p.Evidence)
+	}
+	withProbe := good
+	withProbe.ProbeKind = contract.ProbeDirectTLS
+	if _, _, err := r.Upsert(domain("wrong-probe.example", 443), withProbe, ""); !errors.Is(err, ErrInvalidEvidence) {
+		t.Fatalf("observed evidence with probe kind error = %v, want ErrInvalidEvidence", err)
+	}
+	wrongOutcome := good
+	wrongOutcome.Outcome = contract.OutcomeRefused
+	if _, _, err := r.Upsert(domain("wrong-outcome.example", 443), wrongOutcome, ""); !errors.Is(err, ErrInvalidEvidence) {
+		t.Fatalf("observed evidence with refused outcome error = %v, want ErrInvalidEvidence", err)
+	}
+}
+
 func TestSerializedProposalHasNoRequestMaterial(t *testing.T) {
 	r, c := newTestRegistry()
 	dst := domain("example.com", 443)

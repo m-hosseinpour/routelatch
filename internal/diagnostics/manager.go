@@ -47,6 +47,10 @@ type Options struct {
 	// user traffic to an exit through the pool, never repair the exit.
 	IsPoolEndpoint func(contract.Destination) bool
 	Clock          func() time.Time
+	// RetryWait pauses between bounded automatic diagnostic retry rounds. Nil
+	// uses a context-aware timer; tests may replace it to avoid wall-clock
+	// sleeps (D81).
+	RetryWait func(context.Context, time.Duration) bool
 }
 
 // Errors exposed to the control layer. They are command outcomes, not routing
@@ -122,20 +126,30 @@ type job struct {
 	cancel context.CancelFunc
 }
 
+// observedFailures is the bounded in-memory ledger for one destination's
+// repeated user-observed timeouts (D81). It is never persisted, logged or
+// exposed in status (D21).
+type observedFailures struct {
+	stamps      []time.Time // counted observations inside ObservedFailureWindow
+	lastCounted time.Time   // coalesces a burst into one observation
+	cleanAt     time.Time   // last independent probe that produced no evidence
+}
+
 // Manager owns the bounded candidate queue, diagnostic probe budget and
 // cancel-on-disable behaviour. Health management is independent and never
 // reaches this queue.
 type Manager struct {
 	opts Options
 
-	mu        sync.Mutex
-	cond      *sync.Cond
-	wg        sync.WaitGroup
-	queue     []*job
-	inflight  map[string]*job
-	lastProbe map[string]time.Time
-	closed    bool
-	disabled  bool
+	mu           sync.Mutex
+	cond         *sync.Cond
+	wg           sync.WaitGroup
+	queue        []*job
+	inflight     map[string]*job
+	lastProbe    map[string]time.Time
+	observations map[string]*observedFailures
+	closed       bool
+	disabled     bool
 }
 
 // New starts the diagnostic worker. Call Close when the service stops.
@@ -144,9 +158,10 @@ func New(opts Options) *Manager {
 		opts.Clock = time.Now
 	}
 	m := &Manager{
-		opts:      opts,
-		inflight:  make(map[string]*job),
-		lastProbe: make(map[string]time.Time),
+		opts:         opts,
+		inflight:     make(map[string]*job),
+		lastProbe:    make(map[string]time.Time),
+		observations: make(map[string]*observedFailures),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// §6.4 fixes the diagnostic budget at one concurrent probe: the manager
@@ -227,6 +242,9 @@ func (m *Manager) Submit(ctx context.Context, ev FailureEvent) (SubmitResult, er
 	if !m.enabledLocked() {
 		return SubmitResult{Reason: ReasonDisabled}, nil
 	}
+	if f.Kind == contract.Timeout {
+		m.observeTimeoutLocked(dst, key, now)
+	}
 	for _, q := range m.queue {
 		if q.key == key {
 			return SubmitResult{Accepted: true, Duplicate: true}, nil
@@ -257,6 +275,122 @@ func (m *Manager) Submit(ctx context.Context, ev FailureEvent) (SubmitResult, er
 // SubmitFailure is the common path for a typed direct failure.
 func (m *Manager) SubmitFailure(ctx context.Context, f *contract.Failure) (SubmitResult, error) {
 	return m.Submit(ctx, FailureEvent{Failure: f})
+}
+
+// observeTimeoutLocked records one eligible user-observed direct timeout and
+// promotes it to observation evidence once the threshold is reached and a
+// clean independent probe is on record (D81). The caller holds m.mu and has
+// already passed the eligibility matrix.
+func (m *Manager) observeTimeoutLocked(dst contract.Destination, key string, now time.Time) {
+	if m.closed || !m.enabledLocked() {
+		return
+	}
+	m.pruneObservationsLocked(now)
+	obs := m.observations[key]
+	if obs == nil {
+		if len(m.observations) >= contract.ObservedFailureMaxEntries {
+			m.evictOldestObservationLocked()
+		}
+		obs = &observedFailures{}
+		m.observations[key] = obs
+	}
+	if !obs.lastCounted.IsZero() && now.Sub(obs.lastCounted) < contract.ObservedFailureCoalesce {
+		return
+	}
+	cutoff := now.Add(-contract.ObservedFailureWindow)
+	kept := obs.stamps[:0]
+	for _, at := range obs.stamps {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	obs.stamps = append(kept, now)
+	if len(obs.stamps) > contract.ObservedFailureThreshold {
+		obs.stamps = obs.stamps[len(obs.stamps)-contract.ObservedFailureThreshold:]
+	}
+	obs.lastCounted = now
+	m.maybeRecordObservedLocked(dst, key, now)
+}
+
+func (m *Manager) pruneObservationsLocked(now time.Time) {
+	cutoff := now.Add(-contract.ObservedFailureWindow)
+	for key, obs := range m.observations {
+		if obs.lastCounted.Before(cutoff) {
+			delete(m.observations, key)
+		}
+	}
+}
+
+func (m *Manager) evictOldestObservationLocked() {
+	var oldestKey string
+	var oldest time.Time
+	for key, obs := range m.observations {
+		if oldestKey == "" || obs.lastCounted.Before(oldest) {
+			oldestKey, oldest = key, obs.lastCounted
+		}
+	}
+	if oldestKey != "" {
+		delete(m.observations, oldestKey)
+	}
+}
+
+func (m *Manager) hasPendingProbeLocked(key string) bool {
+	if _, busy := m.inflight[key]; busy {
+		return true
+	}
+	for _, q := range m.queue {
+		if q.key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// maybeRecordObservedLocked appends one observation evidence when repeated
+// observed timeouts crossed the threshold, the last independent probe was
+// clean, no probe for this destination is still pending and the destination
+// stayed eligible. The caller holds m.mu.
+func (m *Manager) maybeRecordObservedLocked(dst contract.Destination, key string, now time.Time) {
+	obs := m.observations[key]
+	if obs == nil || len(obs.stamps) < contract.ObservedFailureThreshold {
+		return
+	}
+	if obs.cleanAt.IsZero() || now.Sub(obs.cleanAt) > contract.ObservedFailureWindow {
+		return
+	}
+	if m.hasPendingProbeLocked(key) {
+		return
+	}
+	if m.opts.Store == nil || m.isPoolEndpoint(dst) {
+		return
+	}
+	ev := contract.Evidence{
+		Kind:    contract.EvidenceObservedDirectTimeout,
+		At:      now.UTC(),
+		Address: address(dst),
+		Outcome: contract.OutcomeTimeout,
+	}
+	_, _ = m.record(dst, ev)
+	obs.stamps = nil
+}
+
+// retryWait pauses between bounded automatic probe rounds. A cancelled context
+// ends the wait early so Disable/Close cannot leave a retry sleeping.
+func (m *Manager) retryWait(ctx context.Context, d time.Duration) bool {
+	if m.opts.RetryWait != nil {
+		return m.opts.RetryWait(ctx, d)
+	}
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // Stats reports the bounded queue and in-flight count for status.
@@ -290,6 +424,7 @@ func (m *Manager) Disable(ctx context.Context) (queued int, inflight int) {
 		j.cancel()
 		delete(m.inflight, key)
 	}
+	m.observations = make(map[string]*observedFailures)
 	m.mu.Unlock()
 	if m.opts.Prober != nil {
 		_, _ = m.opts.Prober.CancelQueued(ctx)
@@ -320,6 +455,7 @@ func (m *Manager) Close(ctx context.Context) {
 	for _, j := range m.inflight {
 		j.cancel()
 	}
+	m.observations = make(map[string]*observedFailures)
 	m.cond.Broadcast()
 	m.mu.Unlock()
 	m.wg.Wait()
@@ -558,7 +694,35 @@ func (m *Manager) worker() {
 		m.inflight[j.key] = j
 		m.mu.Unlock()
 
-		_, ev, err := m.probePlan(j.ctx, j.dst, contract.TriggerFailure)
+		var ev *contract.Evidence
+		var err error
+		for attempt := 1; attempt <= contract.DiagnosticProbeAttempts; attempt++ {
+			_, ev, err = m.probePlan(j.ctx, j.dst, contract.TriggerFailure)
+			if err != nil || ev != nil || attempt == contract.DiagnosticProbeAttempts {
+				break
+			}
+			// A mode or rule change while the probe ran stops further retry
+			// rounds exactly as it prevents a queued candidate from starting.
+			if ok, _ := m.evaluate(context.Background(), FailureEvent{Failure: &contract.Failure{
+				Kind: j.kind, Path: contract.PathDirect, Destination: j.dst,
+			}}); !ok {
+				break
+			}
+			if !m.retryWait(j.ctx, contract.DiagnosticProbeRetryDelay) {
+				break
+			}
+		}
+		// Observation evidence is only recorded for a destination that is
+		// still eligible after the independent probe rounds; evaluate reads
+		// the current mode and rules without dialing.
+		stillEligible := false
+		if err == nil && ev == nil && j.ctx.Err() == nil {
+			ok, _ := m.evaluate(context.Background(), FailureEvent{Failure: &contract.Failure{
+				Kind: contract.Timeout, Path: contract.PathDirect, Destination: j.dst,
+			}})
+			stillEligible = ok
+		}
+		now = m.now()
 		m.mu.Lock()
 		if m.inflight[j.key] == j {
 			delete(m.inflight, j.key)
@@ -567,6 +731,7 @@ func (m *Manager) worker() {
 		if canceled || !m.enabledLocked() {
 			delete(m.lastProbe, j.key)
 		}
+		m.pruneObservationsLocked(now)
 		// Record while holding the lock so Disable cannot return before an
 		// already-finishing probe has either been canceled or kept out of the
 		// store. The pool-endpoint check is repeated here because a pool source
@@ -574,6 +739,12 @@ func (m *Manager) worker() {
 		// in-memory proposal registry, not disk.
 		if err == nil && ev != nil && !canceled && m.enabledLocked() && !m.isPoolEndpoint(j.dst) {
 			_, _ = m.record(j.dst, *ev)
+			delete(m.observations, j.key)
+		} else if err == nil && ev == nil && !canceled && stillEligible && m.enabledLocked() && !m.isPoolEndpoint(j.dst) {
+			if obs := m.observations[j.key]; obs != nil {
+				obs.cleanAt = now
+				m.maybeRecordObservedLocked(j.dst, j.key, now)
+			}
 		}
 		m.mu.Unlock()
 		j.cancel()

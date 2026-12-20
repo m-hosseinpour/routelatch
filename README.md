@@ -196,6 +196,33 @@ routelatch tun off                 # needs a running engine
 Prerequisites, the recovery path, unit limits and the full UDP/TUN interaction
 are in [TUN mode](docs/usage.md#optional-tun-coverage-post-v1-source-revision).
 
+## Intermittent timeouts (D81)
+
+An intermittent direct timeout (for example a page that fails with
+`ERR_TIMED_OUT` in the browser while a single probe succeeds) is detected in
+two steps:
+
+1. The automatic diagnostic job repeats its bounded independent probe (TCP,
+   then verified TLS on port 443) up to **3 rounds**, 1 second apart, and stops
+   at the first reproduced evidence. Mode or rule changes, disabling
+   diagnostics, and stopping cancel the remaining rounds. Only these automatic
+   failure-triggered rounds skip the per-destination probe cooldown; manual
+   `diagnose` and scheduled probes keep it.
+2. Repeated eligible direct `timeout` triggers (dial timeouts and the 10-second
+   TLS stall of D61) are counted in memory per destination: a burst is
+   coalesced into one observation every **5 seconds**, and **2** separate
+   observations within **10 minutes** become an `observed_direct_timeout`
+   evidence once the last independent probe was clean. That evidence carries no
+   probe kind and its note says the independent probe did not reproduce the
+   failure. The in-memory ledger is bounded (64 destinations) and is cleared
+   when diagnostics are disabled or the service stops.
+
+Nothing is written to state or logs, the failed request is never replayed, and
+the proposal still needs your explicit confirmation before a rule is created.
+Pool exit endpoints (`pool_endpoint`), automatic IP-literal destinations
+(`ip_literal`), non-targeted modes, and HTTP/CAPTCHA/rate-limit or certificate
+failures remain non-evidence.
+
 ## Keeping engines updated
 
 RouteLatch checks GitHub for newer Xray-core and sing-box releases. Checks are on

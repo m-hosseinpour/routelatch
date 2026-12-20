@@ -320,7 +320,11 @@ func (e *Engine) admit(req contract.ProbeRequest) (string, error) {
 	if e.inflight[key] {
 		return "", ErrProbeInFlight
 	}
-	if isDestinationProbe(req) {
+	// A destination has at most one probe per cooldown window and one probe in
+	// flight regardless of trigger. Direct failure triggers may run the
+	// bounded automatic diagnostic retry rounds of D81 within one diagnostics
+	// job; manual and scheduled probes keep the per-kind destination cooldown.
+	if isDestinationProbe(req) && req.Trigger != contract.TriggerFailure {
 		if last, ok := e.lastProbe[key]; ok && now.Sub(last) < contract.ProbeCooldownBase {
 			return "", ErrProbeCooldown
 		}

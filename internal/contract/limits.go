@@ -44,6 +44,23 @@ const (
 	// closes, delays or writes to the user's tunnel (docs/contracts.md §2.2,
 	// §3.5, D61).
 	DirectTLSStallWindow = 10 * time.Second
+	// DiagnosticProbeAttempts bounds the independent probe rounds one
+	// automatic failure-triggered diagnostic job may run before deciding the
+	// trigger was not reproduced (D81).
+	DiagnosticProbeAttempts = 3
+	// DiagnosticProbeRetryDelay is the pause between those bounded rounds.
+	DiagnosticProbeRetryDelay = 1 * time.Second
+	// ObservedFailureCoalesce merges a burst of user-observed direct timeouts
+	// for one destination into one observation (D81).
+	ObservedFailureCoalesce = 5 * time.Second
+	// ObservedFailureWindow is the rolling window for repeated observations.
+	ObservedFailureWindow = 10 * time.Minute
+	// ObservedFailureThreshold is the number of separate observed timeout
+	// episodes that becomes observation evidence when independent probes do
+	// not reproduce the failure (D81).
+	ObservedFailureThreshold = 2
+	// ObservedFailureMaxEntries bounds the in-memory observation table (D21).
+	ObservedFailureMaxEntries = 64
 	// LocalCloseDeadline is the acceptance bound for our own side of a mode
 	// switch: client conn closed, upstream conn closed, dial context canceled.
 	// Measured 2.4–3.0ms; the bound leaves an order of magnitude of headroom.

@@ -113,7 +113,10 @@ type ProbeResult struct {
 //     bounded by QueueLimit and a full queue drops the oldest diagnostic
 //     request, never a health sample.
 //   - A destination has at most one probe per cooldown window, and one probe in
-//     flight regardless of trigger.
+//     flight regardless of trigger. Bounded automatic diagnostic retry rounds
+//     (TriggerFailure direct probes within one diagnostics job, D81) are the
+//     only per-kind destination-cooldown exception; manual and scheduled
+//     probes keep the cooldown.
 //   - CancelQueued cancels queued diagnostic probes and is called when
 //     Diagnostics.Enabled becomes false, when the mode changes and when the
 //     service stops; it never cancels a probe that is already reporting a
@@ -148,6 +151,11 @@ const (
 	EvidenceDirectRefused EvidenceKind = "direct_refused"
 	EvidenceDirectTimeout EvidenceKind = "direct_timeout"
 	EvidenceDirectDNS     EvidenceKind = "direct_dns_failure"
+	// EvidenceObservedDirectTimeout is repeated direct timeout observations
+	// (including D61 TLS stalls) that the bounded independent probe retries
+	// did not reproduce (D81). ProbeKind is empty because no probe produced
+	// this evidence; Outcome is timeout.
+	EvidenceObservedDirectTimeout EvidenceKind = "observed_direct_timeout"
 )
 
 // ProposalKind selects what a proposal suggests changing: approving one
@@ -190,6 +198,8 @@ type ProposalID string
 // Evidence is one in-memory failure with its provenance for a live proposal.
 // It keeps the address and port that were tried, the probe kind, and the time;
 // nothing else. It is never written to state, config, a backup or a log (D21).
+// Observation evidence (D81) has an empty ProbeKind because no probe produced
+// it; every probe-reproduced kind carries ProbeDirectTCP or ProbeDirectTLS.
 type Evidence struct {
 	Kind      EvidenceKind `json:"kind"`
 	At        time.Time    `json:"at"`

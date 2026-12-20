@@ -180,6 +180,13 @@ RouteLatch never silently falls back to direct for approved traffic.
   `reason: ip_literal` before queueing a probe, while domain destinations still
   propose automatically. An explicit `diagnose ip:port` and `proposals recheck`
   remain available for addresses and can create IP proposals.
+  Intermittent timeouts that a single independent probe cannot reproduce are
+  retried up to 3 rounds, 1 second apart; if every round succeeds, 2 separate
+  observed timeout episodes within 10 minutes (bursts within 5 seconds count
+  once) create a proposal with `observed_direct_timeout` evidence whose note
+  says the independent probe did not reproduce the failure. Observations are
+  kept only in memory (at most 64 destinations) and are cleared when
+  diagnostics are disabled or the service stops.
   `proposals clear --all` discards every proposal, including pending
   ones, without touching approved rules or routing. With TUN active, an
   IP-literal proposal from explicit diagnose/recheck can show a passive DNS

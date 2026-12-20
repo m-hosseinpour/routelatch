@@ -1019,6 +1019,16 @@ func TestProbeCooldownAndInflight(t *testing.T) {
 	if _, err := e.RunMeasurement(context.Background(), req); !errors.Is(err, ErrProbeCooldown) {
 		t.Fatalf("cooldown: %v", err)
 	}
+	// D81: failure-triggered direct probes may run the bounded automatic retry
+	// rounds immediately; the diagnostics manager bounds the job instead.
+	retry := req
+	retry.Trigger = contract.TriggerFailure
+	if _, err := e.RunMeasurement(context.Background(), retry); err != nil {
+		t.Fatalf("failure-triggered direct retry: %v", err)
+	}
+	if _, err := e.RunMeasurement(context.Background(), req); !errors.Is(err, ErrProbeCooldown) {
+		t.Fatalf("manual cooldown after failure retry: %v", err)
+	}
 }
 
 func TestRunRecordsRetention(t *testing.T) {
