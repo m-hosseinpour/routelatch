@@ -700,8 +700,9 @@ func (s *Service) poolRefresh(ctx context.Context, req Request) (imports.Refresh
 		// Publish that state (records and policy are unchanged) so `pool
 		// sources` reports the breakage without another mutation.
 		s.pubMu.Lock()
+		prev := s.Snapshot()
 		if after, loadErr := s.store.Load(ctx); loadErr == nil {
-			s.snap.Store(&after)
+			s.publishStateSnapshot(prev, after)
 		}
 		s.pubMu.Unlock()
 		return result, &contract.Failure{
@@ -958,6 +959,7 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 	}
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()
+	prev := s.Snapshot()
 	now := s.now().UTC()
 	after, err := s.store.Mutate(ctx, func(st *contract.State) error {
 		for _, m := range measurements {
@@ -969,7 +971,7 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 	if err != nil {
 		return PoolTestData{Results: results, Truncated: truncated}, err
 	}
-	s.snap.Store(&after)
+	s.publishStateSnapshot(prev, after)
 	s.logger.Logf(levelInfo, "pool.test", "results=%d truncated=%t", len(results), truncated)
 	return PoolTestData{Results: results, Truncated: truncated}, nil
 }
@@ -1112,6 +1114,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()
+	prev := s.Snapshot()
 	now := s.now().UTC()
 	after, err := s.store.Mutate(ctx, func(st *contract.State) error {
 		for _, m := range measurements {
@@ -1123,7 +1126,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 	if err != nil {
 		return PoolScanData{Tested: tested, Skipped: skipped, Total: total, Next: -1, Results: results}, err
 	}
-	s.snap.Store(&after)
+	s.publishStateSnapshot(prev, after)
 	next := end
 	if next >= total {
 		next = -1

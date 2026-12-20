@@ -63,6 +63,16 @@ func (d *Dialer) Current() contract.ExitID {
 	return d.selector.Current()
 }
 
+// SetSelectionChangedHook registers a callback invoked when an automatic
+// selection changes the current exit. The callback runs outside selector
+// locks and does not bump the policy version or touch health.
+func (d *Dialer) SetSelectionChangedHook(fn func()) {
+	if d == nil || d.selector == nil {
+		return
+	}
+	d.selector.SetOnChange(fn)
+}
+
 // DialPool implements contract.PoolDialer.
 func (d *Dialer) DialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
 	return d.dialPool(ctx, req, false)
@@ -102,7 +112,7 @@ func (d *Dialer) dialPool(ctx context.Context, req contract.PoolDialRequest, dns
 			Destination: req.Destination,
 		}
 	}
-	rec, fail := d.selector.SelectForExcluding(snap.State, req.Exit, req.Exclude, d.now())
+	rec, fail := d.selector.selectForExcluding(snap.State, req.Exit, req.Exclude, d.now(), !dnsException)
 	if fail != nil {
 		fail.Destination = req.Destination
 		return contract.PoolDialResult{}, fail

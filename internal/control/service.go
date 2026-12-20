@@ -622,6 +622,7 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		},
 		s.now,
 	)
+	innerPool.SetSelectionChangedHook(s.invalidateDNSUpstream)
 	s.reranker = innerPool
 	fenced := &fencedPool{svc: s, inner: innerPool}
 	s.pool = fenced
@@ -939,6 +940,7 @@ func (s *Service) applyMeasurements(ctx context.Context, ms []probes.Measurement
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	now := s.now().UTC()
+	prev := s.Snapshot()
 	snap, err := s.store.Mutate(ctx, func(st *contract.State) error {
 		for _, m := range ms {
 			pool.ApplyProbe(st, m.Result, now)
@@ -949,7 +951,7 @@ func (s *Service) applyMeasurements(ctx context.Context, ms []probes.Measurement
 	if err != nil {
 		return
 	}
-	s.snap.Store(&snap)
+	s.publishStateSnapshot(prev, snap)
 }
 
 // Handle implements Handler. Every operation goes through the store; nothing
@@ -1145,6 +1147,16 @@ func (s *Service) commitSnapshotLocked(snap contract.Snapshot, policy *routing.P
 	}
 }
 
+// publishStateSnapshot publishes a snapshot after a health/usage/scan write
+// that bypasses commitSnapshotLocked, invalidating DNS upstream work only when
+// the DNS-relevant selection, health or record state actually changed.
+func (s *Service) publishStateSnapshot(prev, next contract.Snapshot) {
+	s.snap.Store(&next)
+	if dnsSelectionChanged(prev.State, next.State) {
+		s.invalidateDNSUpstream()
+	}
+}
+
 func (s *Service) rebuildPolicy(snap contract.Snapshot) (*routing.Policy, error) {
 	return routing.NewPolicy(snap.State.PolicyVersion, routing.Config{
 		Mode: snap.State.Mode, Rules: snap.State.Rules, Bypass: snap.State.Bypass,
@@ -1318,6 +1330,41 @@ func (p *fencedPool) DialPool(ctx context.Context, req contract.PoolDialRequest)
 	return res, nil
 }
 
+// DialDNS is the production DNS-egress exception through the fence. It keeps
+// the admission/fence checks, current policy version and current selector, but
+// does not re-apply the approved-destination policy filter to the resolver IP.
+// The inner pool dialer still uses the current selector and never mutates
+// health, ranking, cooldown or replays on another exit.
+func (p *fencedPool) DialDNS(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+	if err := p.admitted(req.PolicyVersion); err != nil {
+		return contract.PoolDialResult{}, err
+	}
+	dd, ok := p.inner.(interface {
+		DialDNS(context.Context, contract.PoolDialRequest) (contract.PoolDialResult, error)
+	})
+	if !ok {
+		return contract.PoolDialResult{}, &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathPool, Op: "control.pool",
+			Destination: req.Destination, Message: "the pool dialer cannot perform the DNS-egress exception",
+		}
+	}
+	res, err := dd.DialDNS(ctx, req)
+	if err != nil {
+		return res, err
+	}
+	if !p.current(req.PolicyVersion) && !p.dnsCompletedUnderCurrentPolicy(ctx, res.Exit) {
+		if res.Conn != nil {
+			_ = res.Conn.Close()
+		}
+		return contract.PoolDialResult{}, &contract.Failure{
+			Kind: contract.Canceled, Path: contract.PathLocal, Op: "control.pool",
+			Destination: req.Destination, Retryable: true,
+			Message: "policy changed while the DNS dial was in flight; the stale connection was closed",
+		}
+	}
+	return res, nil
+}
+
 func (p *fencedPool) SelectUDPExit(ctx context.Context, req contract.PoolDialRequest) (contract.ExitID, error) {
 	if err := p.admitted(req.PolicyVersion); err != nil {
 		return "", err
@@ -1421,6 +1468,21 @@ func (p *fencedPool) completedUnderCurrentPolicy(ctx context.Context, dst contra
 	}
 	dec, err := policy.Decide(ctx, dst)
 	if err != nil || dec.Route != contract.RoutePool {
+		return false
+	}
+	return pool.Build(snap.State, p.svc.now()).Usable(exit)
+}
+
+// dnsCompletedUnderCurrentPolicy is the DNS-egress completion rule. The
+// resolver IP is exempt from the approved-destination policy filter, so it
+// checks only that the current policy still permits a pool DNS path and the
+// selected exit is still usable under the current state (records/rules/health).
+func (p *fencedPool) dnsCompletedUnderCurrentPolicy(_ context.Context, exit contract.ExitID) bool {
+	p.svc.fenceMu.RLock()
+	policy := p.svc.policy.Load()
+	snap := p.svc.Snapshot()
+	p.svc.fenceMu.RUnlock()
+	if policy == nil || policy.Mode() == contract.ModeStopped {
 		return false
 	}
 	return pool.Build(snap.State, p.svc.now()).Usable(exit)

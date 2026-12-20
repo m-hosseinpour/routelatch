@@ -28,6 +28,18 @@ func (s *Service) tunStatus(ctx context.Context, snap contract.Snapshot) contrac
 	return st
 }
 
+// tunStatusMirroredLocked returns status.tun with status.tun.dns normalized to
+// the authoritative status.dns actual value (D80 decision 10).
+func (s *Service) tunStatusMirroredLocked(ctx context.Context, snap contract.Snapshot) contract.TunStatus {
+	tun := s.tunStatus(ctx, snap)
+	return s.mirrorDNSIntoStatusLocked(snap, tun)
+}
+
+func (s *Service) mirrorDNSIntoStatusLocked(snap contract.Snapshot, tun contract.TunStatus) contract.TunStatus {
+	tun, _, _ = s.dnsAndTunStatusForTunLocked(snap, tun)
+	return tun
+}
+
 // deriveTunUDP promotes the private service route view into the documented
 // status fields. UDP is the real known path, never the configured wish; the
 // raw route stays in UDPAppliedRoute and uncertainty stays in UDPState
@@ -424,7 +436,7 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 	defer s.opMu.Unlock()
 	snap := s.Snapshot()
 	if s.stopped || snap.State.Mode == contract.ModeStopped {
-		return s.tunStatus(ctx, snap), &OpError{
+		return s.tunStatusMirroredLocked(ctx, snap), &OpError{
 			Kind:    contract.Stopped,
 			Message: "service is stopped; choose a mode before enabling TUN",
 		}
@@ -436,7 +448,7 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 	// start), and it runs before the wish is persisted so a refusal changes
 	// nothing and never switches engines silently.
 	if snap.Config.EngineExternal || s.engineMode == engineModeExternal {
-		return s.tunStatus(ctx, snap), &OpError{
+		return s.tunStatusMirroredLocked(ctx, snap), &OpError{
 			Kind:    contract.Unsupported,
 			Message: "engine.external requires TUN off; turn engine.external off and restart before enabling TUN",
 		}
@@ -452,12 +464,12 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 		}
 	}
 	if s.tun == nil {
-		return s.tunStatus(ctx, snap), tunUnsupported(contract.TunReasonHelperUnavailable)
+		return s.tunStatusMirroredLocked(ctx, snap), tunUnsupported(contract.TunReasonHelperUnavailable)
 	}
 	// Engine egress must be configured before coverage can capture a dial. A
 	// failed kernel/interface/controller check is unsupported, never a loop.
 	if err := s.prepareTunBypass(ctx); err != nil {
-		return s.tunStatus(ctx, snap), err
+		return s.tunStatusMirroredLocked(ctx, snap), err
 	}
 	pre, statusErr := s.tun.Status(ctx)
 	if statusErr == nil && pre.State == contract.TunOn {
@@ -465,10 +477,10 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			// The reported listener is live and not this engine: another
 			// instance owns the host-wide coverage. Never disable it to
 			// retarget this one (§10.4); keep the bypass active.
-			status := s.tunStatus(ctx, snap)
+			status := s.tunStatusMirroredLocked(ctx, snap)
 			status.LastError = contract.TunReasonConflict
 			status.Detail = "TUN is served by another live listener; stop that engine before enabling TUN here"
-			return status, &OpError{
+			return s.mirrorDNSIntoStatusLocked(snap, status), &OpError{
 				Kind:    contract.StateLocked,
 				Message: tunReasonMessage(contract.TunReasonConflict),
 				Detail:  map[string]any{"reason": string(contract.TunReasonConflict)},
@@ -479,29 +491,29 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			// the service must not retarget live flows silently (§10.3).
 			if err := s.tun.Disable(ctx); err != nil {
 				s.clearTunBypassIfOff(ctx)
-				return s.tunStatus(ctx, snap), tunOpError("tun.enable", err, true)
+				return s.tunStatusMirroredLocked(ctx, snap), tunOpError("tun.enable", err, true)
 			}
 		}
 	}
 	if snap.Config.TunEnabled {
 		settings, err := s.tunDNSEnableSettingsLocked(ctx, pre, statusErr)
 		if err != nil {
-			return s.tunStatus(ctx, snap), err
+			return s.tunStatusMirroredLocked(ctx, snap), err
 		}
 		if err := s.enableTunLocked(ctx, settings); err != nil {
 			if s.clearTunBypassIfOff(ctx) {
 				s.stopDNSRuntimeLocked()
 			}
 			if _, ok := err.(*OpError); ok {
-				return s.tunStatus(ctx, snap), err
+				return s.tunStatusMirroredLocked(ctx, snap), err
 			}
-			return s.tunStatus(ctx, snap), tunOpError("tun.enable", err, true)
+			return s.tunStatusMirroredLocked(ctx, snap), tunOpError("tun.enable", err, true)
 		}
 	} else if err := s.tun.Enable(ctx); err != nil {
 		if s.clearTunBypassIfOff(ctx) {
 			s.stopDNSRuntimeLocked()
 		}
-		return s.tunStatus(ctx, snap), tunOpError("tun.enable", err, true)
+		return s.tunStatusMirroredLocked(ctx, snap), tunOpError("tun.enable", err, true)
 	}
 	// Verify the target after enable. A service configured for an older
 	// listener must not stay on while this engine serves a different one.
@@ -510,7 +522,7 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 		if s.clearTunBypassIfOff(ctx) {
 			s.stopDNSRuntimeLocked()
 		}
-		return s.tunStatus(ctx, snap), &OpError{
+		return s.tunStatusMirroredLocked(ctx, snap), &OpError{
 			Kind:    contract.StateLocked,
 			Message: tunReasonMessage(contract.TunReasonConflict),
 			Detail:  map[string]any{"reason": string(contract.TunReasonConflict)},
@@ -520,10 +532,10 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 	if snap.Config.DNSViaPool && s.externalEngineActive(snap) == false {
 		if err := s.forceConfigureTunDNSLocked(ctx); err != nil {
 			s.logger.Logf(levelWarning, "dns.tun_configure_failed", "the TUN DNS rule could not be reconciled after tun enable")
-			return s.tunStatus(ctx, snap), err
+			return s.tunStatusMirroredLocked(ctx, snap), err
 		}
 	}
-	return s.tunStatus(ctx, snap), nil
+	return s.tunStatusMirroredLocked(ctx, snap), nil
 }
 
 func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
@@ -555,15 +567,15 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 		if snap.Config.TunEnabled {
 			updated, err := s.setTunDesiredLocked(ctx, false)
 			if err != nil {
-				return s.tunStatus(ctx, snap), tunPersistError("tun.disable", err)
+				return s.tunStatusMirroredLocked(ctx, snap), tunPersistError("tun.disable", err)
 			}
 			snap = updated
 		}
-		status := s.tunStatus(ctx, snap)
+		status := s.tunStatusMirroredLocked(ctx, snap)
 		status.LastError = contract.TunReasonConflict
 		status.Detail = "TUN is served by another live listener; stop that engine before disabling TUN"
 		s.stopDNSRuntimeLocked()
-		return status, &OpError{
+		return s.mirrorDNSIntoStatusLocked(snap, status), &OpError{
 			Kind:    contract.StateLocked,
 			Message: tunReasonMessage(contract.TunReasonConflict),
 			Detail:  map[string]any{"reason": string(contract.TunReasonConflict)},
@@ -607,19 +619,20 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 				// The overlay failure is the safety-critical outcome. The
 				// wish is still true because the store write failed, so the
 				// unchanged snapshot keeps the status truthful.
-				return s.tunStatus(ctx, snap), runtimeErr
+				return s.tunStatusMirroredLocked(ctx, snap), runtimeErr
 			}
 			return contract.TunStatus{}, tunPersistError("tun.disable", err)
 		}
 		snap = updated
 	}
-	status := s.tunStatus(ctx, snap)
+	status := s.tunStatusMirroredLocked(ctx, snap)
 	if disableOK {
 		// The §10.3 success result is off even if a follow-up status probe
 		// is stale/unavailable; Disable already proved coverage is gone.
 		status.State = contract.TunOff
 		status.LastError = ""
 		status.Detail = ""
+		status = s.mirrorDNSIntoStatusLocked(snap, status)
 	}
 	if runtimeErr != nil {
 		return status, runtimeErr

@@ -47,10 +47,20 @@ type Selector struct {
 	mu         sync.Mutex
 	current    contract.ExitID
 	switchedAt time.Time
+	onChange   func()
 }
 
 // NewSelector returns an empty selector.
 func NewSelector() *Selector { return &Selector{} }
+
+// SetOnChange registers a callback invoked after an automatic selection
+// changes the current exit. It is called outside the selector lock. A first
+// selection (empty to non-empty) does not invoke it.
+func (s *Selector) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
 
 // Current reports the last auto-selected exit (empty before the first choice).
 func (s *Selector) Current() contract.ExitID {
@@ -73,6 +83,10 @@ func (s *Selector) SelectFor(state contract.State, requested contract.ExitID, no
 // exclusion list: the pin is the user's decision, and the caller must surface
 // its failure rather than silently using another exit (docs/contracts.md §2.2).
 func (s *Selector) SelectForExcluding(state contract.State, requested contract.ExitID, excludes []contract.ExitID, now time.Time) (contract.Record, *contract.Failure) {
+	return s.selectForExcluding(state, requested, excludes, now, true)
+}
+
+func (s *Selector) selectForExcluding(state contract.State, requested contract.ExitID, excludes []contract.ExitID, now time.Time, notify bool) (contract.Record, *contract.Failure) {
 	p := Build(state, now)
 	if pinned := firstNonEmptyExit(requested, state.SelectedExit); pinned != "" {
 		rec, ok := p.Record(pinned)
@@ -84,7 +98,7 @@ func (s *Selector) SelectForExcluding(state contract.State, requested contract.E
 		}
 		return rec, nil
 	}
-	rec, _, fail := s.auto(p, excludes, now)
+	rec, _, fail := s.auto(p, excludes, now, notify)
 	return rec, fail
 }
 
@@ -112,7 +126,7 @@ func (s *Selector) Rerank(state contract.State, now time.Time) (RerankResult, er
 		}, nil
 	}
 	before := s.Current()
-	after, skips, fail := s.auto(Build(state, now), nil, now)
+	after, skips, fail := s.auto(Build(state, now), nil, now, true)
 	if fail != nil {
 		// No usable exit is not an execution error: the CLI needs the skip
 		// reasons (including no_target) to explain it.
@@ -128,7 +142,7 @@ func (s *Selector) Rerank(state contract.State, now time.Time) (RerankResult, er
 // excludes are exits this client connection already tried; they are not
 // candidates, and a current exit that becomes excluded is replaced immediately
 // so a pre-byte retry cannot loop on the same exit.
-func (s *Selector) auto(p *Pool, excludes []contract.ExitID, now time.Time) (contract.Record, []RerankSkip, *contract.Failure) {
+func (s *Selector) auto(p *Pool, excludes []contract.ExitID, now time.Time, notify bool) (contract.Record, []RerankSkip, *contract.Failure) {
 	ranked := rank(p, excludes)
 	if len(ranked) == 0 {
 		return contract.Record{}, unusableSkips(p), selectFailure("no usable exit: the pool is empty, cooling or unsupported")
@@ -136,30 +150,44 @@ func (s *Selector) auto(p *Pool, excludes []contract.ExitID, now time.Time) (con
 	best := ranked[0]
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.current == "" {
+	prev := s.current
+	switched := false
+	finish := func(rec contract.Record, skips []RerankSkip, fail *contract.Failure) (contract.Record, []RerankSkip, *contract.Failure) {
+		hook := func() {}
+		if notify && switched && prev != "" {
+			hook = s.onChange
+		}
+		s.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		return rec, skips, fail
+	}
+	if prev == "" {
 		s.current = contract.ExitID(best.ID)
 		s.switchedAt = now
-		return best, skipOthers(p, contract.ExitID(best.ID), contract.ExitID(best.ID), ""), nil
+		return finish(best, skipOthers(p, contract.ExitID(best.ID), contract.ExitID(best.ID), ""), nil)
 	}
-	current, ok := p.Record(s.current)
-	if !ok || !p.Usable(s.current) || isExcluded(s.current, excludes) {
+	current, ok := p.Record(prev)
+	if !ok || !p.Usable(prev) || isExcluded(prev, excludes) {
 		// A cooling/removed/excluded current exit is not a dwell case: recovery
 		// must be immediate. A cooling current is excluded from rank(), so best
 		// is a usable exit.
 		s.current = contract.ExitID(best.ID)
 		s.switchedAt = now
-		return best, skipOthers(p, contract.ExitID(best.ID), contract.ExitID(best.ID), ""), nil
+		switched = contract.ExitID(best.ID) != prev
+		return finish(best, skipOthers(p, contract.ExitID(best.ID), contract.ExitID(best.ID), ""), nil)
 	}
-	if contract.ExitID(best.ID) == s.current {
-		return current, skipOthers(p, s.current, s.current, ""), nil
+	if contract.ExitID(best.ID) == prev {
+		return finish(current, skipOthers(p, prev, prev, ""), nil)
 	}
 	if s.shouldSwitch(p, current, best, now) {
 		s.current = contract.ExitID(best.ID)
 		s.switchedAt = now
-		return best, skipOthers(p, contract.ExitID(best.ID), contract.ExitID(best.ID), ""), nil
+		switched = true
+		return finish(best, skipOthers(p, contract.ExitID(best.ID), contract.ExitID(best.ID), ""), nil)
 	}
-	return current, skipOthers(p, s.current, contract.ExitID(best.ID), s.gateReason(p, current, best, now)), nil
+	return finish(current, skipOthers(p, prev, contract.ExitID(best.ID), s.gateReason(p, current, best, now)), nil)
 }
 
 func isExcluded(exit contract.ExitID, excludes []contract.ExitID) bool {

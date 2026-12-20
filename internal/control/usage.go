@@ -147,6 +147,7 @@ func (s *Service) recordUsage(exit contract.ExitID, latency time.Duration) {
 	go func() {
 		s.pubMu.Lock()
 		defer s.pubMu.Unlock()
+		prev := s.Snapshot()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		snap, err := s.store.Mutate(ctx, func(st *contract.State) error {
@@ -160,7 +161,7 @@ func (s *Service) recordUsage(exit contract.ExitID, latency time.Duration) {
 		if err != nil {
 			return
 		}
-		s.snap.Store(&snap)
+		s.publishStateSnapshot(prev, snap)
 	}()
 }
 
@@ -186,6 +187,7 @@ func (s *Service) recordTunnelFailure(exit contract.ExitID, kind contract.ErrorK
 	go func() {
 		s.pubMu.Lock()
 		defer s.pubMu.Unlock()
+		prev := s.Snapshot()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		snap, err := s.store.Mutate(ctx, func(st *contract.State) error {
@@ -199,6 +201,6 @@ func (s *Service) recordTunnelFailure(exit contract.ExitID, kind contract.ErrorK
 		if err != nil {
 			return
 		}
-		s.snap.Store(&snap)
+		s.publishStateSnapshot(prev, snap)
 	}()
 }

@@ -19,13 +19,14 @@ import (
 // runtime view is status.dns and status.tun.dns mirrors its actual value.
 
 type dnsRuntime struct {
-	mu       sync.Mutex
-	fwd      *dnsforwarder.Forwarder
-	target   string
-	token    uint64
-	next     uint64
-	applying bool
-	lastFail contract.DNSReason
+	mu           sync.Mutex
+	fwd          *dnsforwarder.Forwarder
+	target       string
+	token        uint64
+	next         uint64
+	applying     bool
+	offUncertain bool
+	lastFail     contract.DNSReason
 }
 
 var errDNSApplying = errors.New("dns path is being reconfigured")
@@ -74,9 +75,6 @@ func (s *Service) evaluateDNSStatusLocked(snap contract.Snapshot, tun contract.T
 		st.Desired = contract.DNSModePool
 	}
 	rawTunDNS := contract.NormalizeTunDNSMode(tun.DNS)
-	if st.Desired == contract.DNSModeDirect {
-		return contract.NormalizeDNSStatus(st), nil
-	}
 	set := make(map[contract.DNSWarning]bool)
 	addReason := func(w contract.DNSWarning) {
 		if !w.Valid() {
@@ -106,6 +104,21 @@ func (s *Service) evaluateDNSStatusLocked(snap contract.Snapshot, tun contract.T
 		}
 		return st, out
 	}
+	if st.Desired == contract.DNSModeDirect {
+		// A failed dns off keeps the forwarder/rule fail-closed instead of
+		// claiming direct before the helper confirmed the swap.
+		s.dns.mu.Lock()
+		uncertain := s.dns.offUncertain
+		s.dns.mu.Unlock()
+		if uncertain {
+			st.Actual = contract.DNSActualUnavailable
+			st.State = contract.DNSStateError
+			addReason(contract.DNSWarningPoolUnavailable)
+			addWarn(contract.DNSWarningPoolModeMismatch)
+			return done()
+		}
+		return contract.NormalizeDNSStatus(st), nil
+	}
 
 	// desired=pool. The pinned mapping applies before any runtime path check.
 	stopped := s.stopped || snap.State.Mode == contract.ModeStopped
@@ -119,12 +132,21 @@ func (s *Service) evaluateDNSStatusLocked(snap contract.Snapshot, tun contract.T
 		addReason(contract.DNSWarningPoolUnsupported)
 		return done()
 	}
-	if tun.State != contract.TunOn {
-		// TUN off (or not provably on): the wish is stored but no listener is
-		// active and phase-one direct DNS remains in place.
+	if tun.State == contract.TunOff {
+		// TUN is positively off: the wish is stored but no listener is active
+		// and phase-one direct DNS remains in place.
 		st.Actual = contract.DNSActualDirect
 		st.State = contract.DNSStateOff
 		addWarn(contract.DNSWarningPoolRequiresTun)
+		return done()
+	}
+	if tun.State != contract.TunOn {
+		// Unknown, unavailable, error or a transitional helper state cannot
+		// prove that the pool rule is gone; never report it as direct.
+		st.Actual = contract.DNSActualUnavailable
+		st.State = contract.DNSStateError
+		addReason(contract.DNSWarningPoolUnavailable)
+		addWarn(contract.DNSWarningPoolModeMismatch)
 		return done()
 	}
 
@@ -291,22 +313,23 @@ func (s *Service) dnsOnLocked(ctx context.Context) error {
 	if _, err := contract.ParseDNSResolver(snap.Config.DNSResolver); err != nil {
 		return dnsUsageError("dns on needs a valid dns.resolver; set 'dns.resolver' to an https IP-literal DoH URL first")
 	}
-	if s.tun != nil {
-		if st, err := s.tun.Status(ctx); err == nil {
-			if !st.DNSCapability.SupportsDNSThroughPool() {
-				return dnsUnsupportedError()
-			}
-			if _, ok := s.tun.(contract.TunDNSControl); !ok {
-				return dnsUnsupportedError()
-			}
-		}
+	// Validate helper capability before committing the pool wish. An
+	// unreachable or legacy helper cannot safely carry a pool DNS wish; fail
+	// closed instead of persisting it and later claiming direct/applied.
+	if s.tun == nil {
+		return dnsUnsupportedError()
 	}
-	tunOn := false
-	if s.tun != nil && !s.stopped && snap.State.Mode != contract.ModeStopped {
-		if st, err := s.tun.Status(ctx); err == nil && st.State == contract.TunOn {
-			tunOn = true
-		}
+	tunSt, statusErr := s.tun.Status(ctx)
+	if statusErr != nil {
+		return dnsUnsupportedError()
 	}
+	if !tunSt.DNSCapability.SupportsDNSThroughPool() {
+		return dnsUnsupportedError()
+	}
+	if _, ok := s.tun.(contract.TunDNSControl); !ok {
+		return dnsUnsupportedError()
+	}
+	tunOn := !s.stopped && snap.State.Mode != contract.ModeStopped && tunSt.State == contract.TunOn
 	liveApplied := false
 	if tunOn && (snap.Config.DNSViaPool == false || !s.dnsRuntimeActive()) {
 		if _, err := s.swapDNSRuntimeLocked(ctx, snap.Config.DNSResolver, func(target string) error {
@@ -336,6 +359,9 @@ func (s *Service) dnsOnLocked(ctx context.Context) error {
 		}
 		_ = updated
 	}
+	s.dns.mu.Lock()
+	s.dns.offUncertain = false
+	s.dns.mu.Unlock()
 	return nil
 }
 
@@ -352,15 +378,40 @@ func (s *Service) dnsOffLocked(ctx context.Context) error {
 		}
 		snap = updated
 	}
-	if s.tun != nil {
-		st, err := s.tun.Status(ctx)
-		if err == nil && st.State == contract.TunOn && st.DNSCapability.SupportsDNSThroughPool() {
+	markUncertain := func() {
+		s.dns.mu.Lock()
+		s.dns.offUncertain = true
+		s.dns.mu.Unlock()
+	}
+	if s.tun == nil {
+		s.stopDNSRuntimeLocked()
+		return nil
+	}
+	st, err := s.tun.Status(ctx)
+	if err != nil {
+		if s.tunRuntimeMissing(err) {
+			s.stopDNSRuntimeLocked()
+			return nil
+		}
+		// The helper could not prove the direct swap; keep any pool path
+		// fail-closed and report uncertainty instead of claiming direct.
+		markUncertain()
+		s.logger.Logf(levelWarning, "dns.off_swap_failed", "the TUN DNS path could not be confirmed direct; the DNS path stays fail-closed")
+		return nil
+	}
+	switch st.State {
+	case contract.TunOff:
+		s.stopDNSRuntimeLocked()
+		return nil
+	case contract.TunOn:
+		if st.DNSCapability.SupportsDNSThroughPool() {
 			if ctrl, ok := s.tun.(contract.TunDNSControl); ok {
 				if _, cerr := ctrl.ConfigureWithDNS(ctx, effectiveUDPMode(snap.Config.UDPMode),
 					&contract.TunDNSSettings{Mode: contract.DNSModeDirect}); cerr != nil {
 					// Do not break a possibly active pool path if the helper did
 					// not confirm the direct swap. Keep the forwarder alive and
-					// report the failure through the operational log.
+					// report uncertainty through status/log.
+					markUncertain()
 					s.logger.Logf(levelWarning, "dns.off_swap_failed", "the TUN DNS rule could not be switched to direct; the forwarder stays available")
 					return nil
 				}
@@ -368,9 +419,20 @@ func (s *Service) dnsOffLocked(ctx context.Context) error {
 				return nil
 			}
 		}
+		if !s.dnsRuntimeActive() && !st.DNSCapability.SupportsDNSThroughPool() {
+			// A legacy phase-one helper has no pool DNS rule to swap.
+			s.stopDNSRuntimeLocked()
+			return nil
+		}
+		markUncertain()
+		s.logger.Logf(levelWarning, "dns.off_swap_failed", "the TUN helper could not confirm the direct DNS swap; the DNS path stays fail-closed")
+		return nil
+	default:
+		// Unknown, unavailable, error or transitional: never claim direct.
+		markUncertain()
+		s.logger.Logf(levelWarning, "dns.off_swap_failed", "the TUN DNS path could not be confirmed direct; the DNS path stays fail-closed")
+		return nil
 	}
-	s.stopDNSRuntimeLocked()
-	return nil
 }
 
 // setDNSResolver is the explicit apply/invalidation path for `config set
@@ -392,8 +454,20 @@ func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData,
 	old := snap.Config.DNSResolver
 	liveApplied := false
 	if snap.Config.DNSViaPool && !s.stopped && snap.State.Mode != contract.ModeStopped &&
-		!s.externalEngineActive(snap) && s.tun != nil {
-		if st, serr := s.tun.Status(ctx); serr == nil && st.State == contract.TunOn {
+		!s.externalEngineActive(snap) {
+		if s.tun == nil {
+			return ConfigData{}, dnsUnsupportedError()
+		}
+		st, serr := s.tun.Status(ctx)
+		if serr != nil {
+			// Never keep an active forwarder on the old resolver while the
+			// stored config claims the new one. Fail closed if the helper
+			// cannot be probed.
+			s.stopDNSRuntimeLocked()
+			return ConfigData{}, tunOpError("dns.configure", serr, true)
+		}
+		switch st.State {
+		case contract.TunOn:
 			if !st.DNSCapability.SupportsDNSThroughPool() {
 				return ConfigData{}, dnsUnsupportedError()
 			}
@@ -406,6 +480,22 @@ func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData,
 				return ConfigData{}, err
 			}
 			liveApplied = true
+		case contract.TunOff:
+			// TUN is genuinely off: no live pool path may keep the old
+			// resolver. Store the new wish for the next apply.
+			if s.dnsRuntimeActive() {
+				s.invalidateDNSUpstream()
+				s.stopDNSRuntimeLocked()
+			}
+		default:
+			// Unavailable/error/transitional helper: apply path is unknown, so
+			// fail closed rather than persisting a new resolver behind an old
+			// live forwarder.
+			s.stopDNSRuntimeLocked()
+			return ConfigData{}, &contract.Failure{
+				Kind: contract.Internal, Path: contract.PathLocal, Op: "dns.configure",
+				Message: "the TUN DNS path is unavailable; the resolver change was not applied",
+			}
 		}
 	}
 	updated, err := s.persistDNSConfigLocked(ctx, func(cfg *contract.Config) error {
@@ -530,19 +620,13 @@ func (s *Service) poolDialDNS(ctx context.Context, addr string) (net.Conn, error
 		Destination:   contract.Destination{Kind: contract.DestIP, Addr: ip.Unmap(), Port: uint16(port)},
 		PolicyVersion: pv,
 	}
-	if dd, ok := dialer.(interface {
+	dd, ok := dialer.(interface {
 		DialDNS(context.Context, contract.PoolDialRequest) (contract.PoolDialResult, error)
-	}); ok {
-		res, err := dd.DialDNS(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		if res.Conn == nil {
-			return nil, &contract.Failure{Kind: contract.Internal, Path: contract.PathPool, Op: "pool.dial", Message: "DNS pool dial returned no connection"}
-		}
-		return res.Conn, nil
+	})
+	if !ok {
+		return nil, &contract.Failure{Kind: contract.Internal, Path: contract.PathPool, Op: "pool.dial", Message: "the pool dialer does not implement the DNS-egress exception"}
 	}
-	res, err := dialer.DialPool(ctx, req)
+	res, err := dd.DialDNS(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -569,6 +653,7 @@ func (s *Service) startDNSRuntimeLocked(ctx context.Context, resolverURL string)
 	s.dns.target = targetText
 	s.dns.lastFail = ""
 	s.dns.applying = false
+	s.dns.offUncertain = false
 	s.dns.mu.Unlock()
 	return targetText, nil
 }
@@ -580,6 +665,7 @@ func (s *Service) stopDNSRuntimeLocked() {
 	s.dns.target = ""
 	s.dns.lastFail = ""
 	s.dns.applying = false
+	s.dns.offUncertain = false
 	s.dns.token++
 	s.dns.mu.Unlock()
 	if f != nil {
@@ -635,6 +721,7 @@ func (s *Service) swapDNSRuntimeLocked(ctx context.Context, resolverURL string, 
 	s.dns.target = target.String()
 	s.dns.lastFail = ""
 	s.dns.applying = false
+	s.dns.offUncertain = false
 	s.dns.mu.Unlock()
 	return target.String(), nil
 }

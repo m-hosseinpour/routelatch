@@ -18,6 +18,8 @@ import (
 	"routelatch/internal/contract"
 	"routelatch/internal/diagnostics"
 	"routelatch/internal/egress"
+	"routelatch/internal/pool"
+	"routelatch/internal/probes"
 	"routelatch/internal/store"
 )
 
@@ -973,7 +975,14 @@ func TestDNSUDPIndependenceInvalidationAndNonDNSConnections(t *testing.T) {
 }
 
 func TestDNSBackupRestoreAndD21Scan(t *testing.T) {
-	fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 99}))
+	var failUpstream atomic.Bool
+	answer := controlAnswerA([4]byte{192, 0, 2, 99})
+	fixture := startControlDoHFixture(t, func(req dnsmessage.Message) (dnsmessage.Message, bool) {
+		if failUpstream.Load() {
+			return dnsmessage.Message{}, false
+		}
+		return answer(req)
+	})
 	ctx := context.Background()
 	var logBuf bytes.Buffer
 	tun := newDNSTun(contract.TunOn)
@@ -1007,7 +1016,22 @@ func TestDNSBackupRestoreAndD21Scan(t *testing.T) {
 	if resp.RCode != dnsmessage.RCodeSuccess {
 		t.Fatalf("query failed: %+v", resp)
 	}
+	// Exercise a failing upstream query too; the failure path (status,
+	// warnings, doctor, logs) must remain canary-free.
+	failUpstream.Store(true)
+	failedResp := controlQueryUDP(t, call.DNS.Target, 0x8889, canaryQName)
+	if failedResp.RCode != dnsmessage.RCodeServerFailure {
+		t.Fatalf("failing query RCODE=%v, want SERVFAIL", failedResp.RCode)
+	}
 	status, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsStatus, err := svc.dnsStatusOp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunStatus, err := svc.tunStatusOp(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1024,7 +1048,10 @@ func TestDNSBackupRestoreAndD21Scan(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputs := map[string][]byte{}
-	for name, v := range map[string]any{"status": status, "doctor": doctor, "diagnose": diagnose} {
+	for name, v := range map[string]any{
+		"status": status, "dns_status": dnsStatus, "tun_status": tunStatus,
+		"doctor": doctor, "diagnose": diagnose,
+	} {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
@@ -1120,8 +1147,21 @@ func TestDNSResolverChangeInvalidatesUpstreamAndOffKeepsDirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.DNS.Desired != contract.DNSModeDirect || status.DNS.Actual != contract.DNSActualDirect || status.DNS.State != contract.DNSStateOff {
-		t.Fatalf("status after unconfirmed dns off = %+v", status.DNS)
+	if status.DNS.Desired != contract.DNSModeDirect || status.DNS.Actual != contract.DNSActualUnavailable ||
+		status.DNS.State != contract.DNSStateError || status.DNS.LastError != contract.DNSReason(contract.DNSWarningPoolUnavailable) {
+		t.Fatalf("status after unconfirmed dns off = %+v, want unavailable/error", status.DNS)
+	}
+	if !slicesContains(status.Warnings, string(contract.DNSWarningPoolUnavailable)) ||
+		!slicesContains(status.Warnings, string(contract.DNSWarningPoolModeMismatch)) {
+		t.Fatalf("warnings after unconfirmed dns off = %v", status.Warnings)
+	}
+	if status.Tun == nil || status.Tun.DNS != contract.TunDNSUnavailable {
+		t.Fatalf("status.tun.dns after unconfirmed dns off = %+v, want unavailable", status.Tun)
+	}
+	for _, w := range status.Warnings {
+		if w == string(contract.TunWarningDNSDirect) {
+			t.Fatalf("tun_dns_direct emitted while dns off was unconfirmed: %v", status.Warnings)
+		}
 	}
 }
 
@@ -1154,4 +1194,551 @@ func TestDNSOnRollsBackLivePathOnPersistFailure(t *testing.T) {
 	if svc.Snapshot().Config.DNSViaPool {
 		t.Fatal("failed dns on persisted the wish")
 	}
+}
+
+func TestDNSOnRejectsUnreachableAndLegacyHelperBeforeCommit(t *testing.T) {
+	ctx := context.Background()
+	newService := func(t *testing.T, tun *dnsTun) *Service {
+		t.Helper()
+		st, paths := newServiceStore(t)
+		seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, false,
+			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+		svc, err := NewService(ctx, Options{
+			Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun,
+			Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
+			TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false },
+			TunLinkPresent: func() bool { return false },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+		return svc
+	}
+	requireUnsupported := func(t *testing.T, svc *Service) {
+		t.Helper()
+		_, err := svc.dnsOnOp(ctx)
+		if err == nil {
+			t.Fatal("dns on succeeded without a DNS-capable helper")
+		}
+		env := EnvelopeFor("dns on", nil, err)
+		if env.Error == nil || env.Error.Kind != contract.Unsupported ||
+			env.Error.Detail["reason"] != string(contract.DNSWarningPoolUnsupported) {
+			t.Fatalf("dns on error = %+v, want unsupported/dns_pool_unsupported", env.Error)
+		}
+		if svc.Snapshot().Config.DNSViaPool {
+			t.Fatal("dns on committed the pool wish for an unusable helper")
+		}
+		if _, _, hasFwd, _ := svc.dnsRuntimeSnapshot(); hasFwd {
+			t.Fatal("dns on started a forwarder for an unusable helper")
+		}
+	}
+	t.Run("legacy-helper", func(t *testing.T) {
+		tun := newDNSTun(contract.TunOff)
+		tun.legacy = true
+		tun.mu.Lock()
+		tun.status.DNSCapability = ""
+		tun.mu.Unlock()
+		svc := newService(t, tun)
+		requireUnsupported(t, svc)
+		if tun.configureCount() != 0 {
+			t.Fatalf("legacy helper got configure calls: %d", tun.configureCount())
+		}
+	})
+	t.Run("status-error", func(t *testing.T) {
+		tun := newDNSTun(contract.TunOff)
+		tun.mu.Lock()
+		tun.statusErr = errors.New("helper unreachable")
+		tun.mu.Unlock()
+		svc := newService(t, tun)
+		requireUnsupported(t, svc)
+		if tun.configureCount() != 0 {
+			t.Fatalf("unreachable helper got configure calls: %d", tun.configureCount())
+		}
+	})
+}
+
+func TestDNSOffStatusErrorStaysFailClosed(t *testing.T) {
+	fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 121}))
+	ctx := context.Background()
+	tun := newDNSTun(contract.TunOn)
+	base, st, paths, _ := newDNSServiceWith(t, tun, controlDialTo(fixture.addr), nil)
+	seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, false,
+		"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+	svc, err := NewService(ctx, Options{
+		Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun,
+		DNSDial: controlDialTo(fixture.addr), Bypass: egress.NewController(),
+		PhysicalInterface: func() (string, error) { return "eth0", nil },
+		TunBindingCheck:   func() error { return nil }, TunTargetLive: func(string) bool { return false },
+		TunLinkPresent: func() bool { return false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = base
+	t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+	mustDNSOn(t, svc, ctx)
+	tun.mu.Lock()
+	tun.statusErr = errors.New("helper unreachable")
+	tun.mu.Unlock()
+	off, err := svc.dnsOffOp(ctx)
+	if err != nil {
+		t.Fatalf("dns off: %v", err)
+	}
+	if off.DNS.Desired != contract.DNSModeDirect || off.DNS.Actual != contract.DNSActualUnavailable ||
+		off.DNS.State != contract.DNSStateError || off.DNS.LastError != contract.DNSReason(contract.DNSWarningPoolUnavailable) {
+		t.Fatalf("dns off status = %+v, want direct wish with unavailable/error", off.DNS)
+	}
+	if slicesMissing(off.Warnings, string(contract.DNSWarningPoolUnavailable)) ||
+		slicesMissing(off.Warnings, string(contract.DNSWarningPoolModeMismatch)) {
+		t.Fatalf("dns off warnings = %v, want unavailable+mismatch", off.Warnings)
+	}
+	if _, _, hasFwd, _ := svc.dnsRuntimeSnapshot(); !hasFwd {
+		t.Fatal("forwarder was stopped although the direct swap was not confirmed")
+	}
+	status, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Tun == nil || status.Tun.DNS != contract.TunDNSUnavailable {
+		t.Fatalf("status.tun.dns = %+v, want unavailable", status.Tun)
+	}
+	for _, w := range status.Warnings {
+		if w == string(contract.TunWarningDNSDirect) {
+			t.Fatalf("tun_dns_direct emitted while dns off unconfirmed: %v", status.Warnings)
+		}
+	}
+}
+
+func TestDNSResolverApplyFailsClosedWhenTunProbeUnavailable(t *testing.T) {
+	fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 122}))
+	ctx := context.Background()
+	tun := newDNSTun(contract.TunOn)
+	base, st, paths, _ := newDNSServiceWith(t, tun, controlDialTo(fixture.addr), nil)
+	oldURL := "https://" + controlTestResolverIP + "/old"
+	seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, false, oldURL, contract.ModeProxyAll)
+	svc, err := NewService(ctx, Options{
+		Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun,
+		DNSDial: controlDialTo(fixture.addr), Bypass: egress.NewController(),
+		PhysicalInterface: func() (string, error) { return "eth0", nil },
+		TunBindingCheck:   func() error { return nil }, TunTargetLive: func(string) bool { return false },
+		TunLinkPresent: func() bool { return false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = base
+	t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+	mustDNSOn(t, svc, ctx)
+	newURL := "https://" + controlTestResolverIP + "/new"
+	tun.mu.Lock()
+	tun.statusErr = errors.New("helper unreachable")
+	tun.mu.Unlock()
+	if _, err := svc.setDNSResolver(ctx, newURL); err == nil {
+		t.Fatal("resolver change succeeded while the TUN probe was unavailable")
+	}
+	if svc.Snapshot().Config.DNSResolver != oldURL {
+		t.Fatalf("stored resolver = %q, want unchanged %q", svc.Snapshot().Config.DNSResolver, oldURL)
+	}
+	if _, _, hasFwd, _ := svc.dnsRuntimeSnapshot(); hasFwd {
+		t.Fatal("forwarder stayed active on the old resolver after a failed resolver apply")
+	}
+	status, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.DNS.State == contract.DNSStateApplied || status.DNS.Actual == contract.DNSActualDirect {
+		t.Fatalf("status while TUN probe is unavailable = %+v, must not claim applied/direct", status.DNS)
+	}
+
+	// TUN genuinely off: store the wish, but never keep a live forwarder on the
+	// old resolver.
+	tun.mu.Lock()
+	tun.statusErr = nil
+	tun.status.State = contract.TunOff
+	tun.mu.Unlock()
+	offURL := "https://" + controlTestResolverIP + "/off"
+	if _, err := svc.setDNSResolver(ctx, offURL); err != nil {
+		t.Fatalf("resolver change with TUN off: %v", err)
+	}
+	if svc.Snapshot().Config.DNSResolver != offURL {
+		t.Fatalf("stored resolver = %q, want %q", svc.Snapshot().Config.DNSResolver, offURL)
+	}
+	if _, _, hasFwd, _ := svc.dnsRuntimeSnapshot(); hasFwd {
+		t.Fatal("forwarder stayed active on the old resolver while TUN is off")
+	}
+	status, err = svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.DNS.Desired != contract.DNSModePool || status.DNS.Actual != contract.DNSActualDirect ||
+		status.DNS.State != contract.DNSStateOff {
+		t.Fatalf("status with TUN off = %+v, want direct/off requires_tun", status.DNS)
+	}
+}
+
+func TestDNSProductionFencedPoolDialDNSBypassesApprovedFilter(t *testing.T) {
+	fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 123}))
+	ctx := context.Background()
+	tun := newDNSTun(contract.TunOn)
+	base, st, paths, _ := newDNSServiceWith(t, tun, nil, nil)
+	seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, false,
+		"https://"+controlTestResolverIP+"/dns-query", contract.ModeTargeted)
+	svc, err := NewService(ctx, Options{
+		Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun,
+		Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
+		TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false },
+		TunLinkPresent: func() bool { return false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = base
+	t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+
+	dec, err := svc.policy.Load().Decide(ctx, contract.Destination{
+		Kind: contract.DestIP, Addr: netipMust(controlTestResolverIP), Port: 443,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Route == contract.RoutePool {
+		t.Fatalf("resolver IP policy decision = %+v, want an unapproved/non-pool decision", dec)
+	}
+	var calls atomic.Int32
+	inner := pool.NewDialer(
+		func() (contract.Snapshot, bool) { return svc.Snapshot(), true },
+		func(ctx context.Context, exit contract.ExitID, dst contract.Destination) (net.Conn, contract.ProofClass, string, error) {
+			calls.Add(1)
+			conn, err := controlDialTo(fixture.addr)(ctx, "tcp", dst.Addr.String()+":443")
+			if err != nil {
+				return nil, contract.ProofUnknown, "", err
+			}
+			return conn, contract.ProofAccepted, "tag-" + string(exit), nil
+		},
+		svc.now,
+	)
+	svc.reranker = inner
+	svc.pool = &fencedPool{svc: svc, inner: inner}
+	mustDNSOn(t, svc, ctx)
+	call, _ := tun.lastConfigure()
+	resp := controlQueryUDP(t, call.DNS.Target, 0x9191, "exception.test.")
+	if resp.RCode != dnsmessage.RCodeSuccess || len(resp.Answers) != 1 {
+		t.Fatalf("DNS query through production poolDialDNS = %+v", resp)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("DNS exception dials = %d, want 1", calls.Load())
+	}
+	if len(fixture.requests()) != 1 {
+		t.Fatalf("DoH fixture requests = %d, want 1", len(fixture.requests()))
+	}
+}
+
+func TestFencedPoolDialDNSCompletionBypassesApprovedFilter(t *testing.T) {
+	ctx := context.Background()
+	st, paths := newServiceStore(t)
+	seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, false,
+		"https://"+controlTestResolverIP+"/dns-query", contract.ModeTargeted)
+	svc, err := NewService(ctx, Options{Store: st, Paths: paths, LogOutput: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close(ctx) })
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var serverSide chan net.Conn
+	inner := pool.NewDialer(
+		func() (contract.Snapshot, bool) { return svc.Snapshot(), true },
+		func(ctx context.Context, exit contract.ExitID, dst contract.Destination) (net.Conn, contract.ProofClass, string, error) {
+			entered <- struct{}{}
+			<-release
+			client, server := net.Pipe()
+			serverSide <- server
+			return client, contract.ProofAccepted, "tag", nil
+		},
+		svc.now,
+	)
+	fenced := &fencedPool{svc: svc, inner: inner}
+	svc.pool = fenced
+	req := contract.PoolDialRequest{
+		Destination:   contract.Destination{Kind: contract.DestIP, Addr: netipMust(controlTestResolverIP), Port: 443},
+		PolicyVersion: svc.Snapshot().State.PolicyVersion,
+	}
+	type outcome struct {
+		res contract.PoolDialResult
+		err error
+	}
+	run := func(t *testing.T, mutate func(*contract.State) error) outcome {
+		t.Helper()
+		serverSide = make(chan net.Conn, 1)
+		release = make(chan struct{})
+		done := make(chan outcome, 1)
+		go func() {
+			res, err := fenced.DialDNS(ctx, req)
+			done <- outcome{res, err}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("DNS dial did not start")
+		}
+		if _, _, err := svc.mutateAndCommit(ctx, func(s *contract.State) error {
+			if err := mutate(s); err != nil {
+				return err
+			}
+			s.PolicyVersion++
+			return nil
+		}); err != nil {
+			t.Fatalf("mutate while DNS dial in flight: %v", err)
+		}
+		close(release)
+		var got outcome
+		select {
+		case got = <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("DNS dial did not finish")
+		}
+		return got
+	}
+	// An unrelated rules/policy version change must not reject resolver egress
+	// merely because the resolver IP is not an approved destination.
+	got := run(t, func(s *contract.State) error {
+		s.Rules = append(s.Rules, contract.Rule{
+			ID: "r-extra", Kind: contract.RuleDomainSuffix, Host: "example.test", Origin: contract.RuleOriginUser,
+		})
+		return nil
+	})
+	if got.err != nil || got.res.Conn == nil {
+		t.Fatalf("DNS dial after unrelated policy change = conn %v err %v", got.res.Conn != nil, got.err)
+	}
+	_ = got.res.Conn.Close()
+	_ = (<-serverSide).Close()
+	// Stopped mode is not a valid pool DNS path; the completed dial is fenced.
+	req.PolicyVersion = svc.Snapshot().State.PolicyVersion
+	stopped := run(t, func(s *contract.State) error {
+		s.Mode = contract.ModeStopped
+		return nil
+	})
+	if stopped.err == nil || stopped.res.Conn != nil {
+		t.Fatalf("DNS dial after stopping = conn %v err %v, want canceled", stopped.res.Conn != nil, stopped.err)
+	}
+	var failure *contract.Failure
+	if !errors.As(stopped.err, &failure) || failure.Kind != contract.Canceled {
+		t.Fatalf("stopped DNS dial error = %v, want canceled", stopped.err)
+	}
+	_ = (<-serverSide).Close()
+}
+
+func TestDNSHealthAndAutoSelectionInvalidateUpstream(t *testing.T) {
+	ctx := context.Background()
+	blockingDial := func(t *testing.T) (func(context.Context, string, string) (net.Conn, error), <-chan struct{}) {
+		t.Helper()
+		entered := make(chan struct{}, 1)
+		var once atomic.Bool
+		once.Store(true)
+		dial := func(ctx context.Context, network, target string) (net.Conn, error) {
+			if once.CompareAndSwap(true, false) {
+				entered <- struct{}{}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return nil, errors.New("unexpected dial")
+		}
+		return dial, entered
+	}
+	t.Run("health-write", func(t *testing.T) {
+		tun := newDNSTun(contract.TunOn)
+		dial, entered := blockingDial(t)
+		base, st, paths, _ := newDNSServiceWith(t, tun, dial, nil)
+		seedDNSState(t, st, []contract.Record{dnsTestRecord("x-a")}, true, false,
+			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+		svc, err := NewService(ctx, Options{
+			Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun, DNSDial: dial,
+			Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
+			TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false },
+			TunLinkPresent: func() bool { return false },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = base
+		t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+		mustDNSOn(t, svc, ctx)
+		pv := svc.Snapshot().State.PolicyVersion
+		target := svc.dnsTarget()
+		done := make(chan dnsmessage.Message, 1)
+		go func() { done <- controlQueryUDP(t, target, 0x9201, "health-inflight.test.") }()
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("query did not enter dial")
+		}
+		svc.applyMeasurements(ctx, []probes.Measurement{{Result: contract.ProbeResult{
+			Kind: contract.ProbeTransport, Exit: "x-a", Outcome: contract.OutcomeSuccess, Duration: time.Millisecond,
+		}}})
+		select {
+		case resp := <-done:
+			if resp.RCode != dnsmessage.RCodeServerFailure {
+				t.Fatalf("health write did not cancel in-flight DNS: RCODE=%v", resp.RCode)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("in-flight DNS survived a health write")
+		}
+		if svc.Snapshot().State.PolicyVersion != pv {
+			t.Fatal("health write bumped PolicyVersion")
+		}
+	})
+
+	t.Run("auto-selector-switch", func(t *testing.T) {
+		tun := newDNSTun(contract.TunOn)
+		dial, entered := blockingDial(t)
+		base, st, paths, _ := newDNSServiceWith(t, tun, dial, nil)
+		seedDNSState(t, st, []contract.Record{dnsTestRecord("x-a"), dnsTestRecord("x-b")}, true, false,
+			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+		svc, err := NewService(ctx, Options{
+			Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun, DNSDial: dial,
+			Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
+			TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false },
+			TunLinkPresent: func() bool { return false },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = base
+		t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+		inner := pool.NewDialer(
+			func() (contract.Snapshot, bool) { return svc.Snapshot(), true },
+			func(ctx context.Context, exit contract.ExitID, dst contract.Destination) (net.Conn, contract.ProofClass, string, error) {
+				client, server := net.Pipe()
+				_ = server.Close()
+				return client, contract.ProofAccepted, "tag", nil
+			},
+			svc.now,
+		)
+		inner.SetSelectionChangedHook(svc.invalidateDNSUpstream)
+		svc.reranker = inner
+		svc.pool = &fencedPool{svc: svc, inner: inner}
+		// Establish the automatic current exit x-a through an ordinary dial.
+		firstReq := contract.PoolDialRequest{
+			Destination:   contract.Destination{Kind: contract.DestIP, Addr: netipMust("192.0.2.50"), Port: 443},
+			PolicyVersion: svc.Snapshot().State.PolicyVersion,
+		}
+		first, err := svc.pool.DialPool(ctx, firstReq)
+		if err != nil {
+			t.Fatalf("initial ordinary dial: %v", err)
+		}
+		_ = first.Conn.Close()
+		if inner.Current() != "x-a" {
+			t.Fatalf("initial automatic exit = %q, want x-a", inner.Current())
+		}
+		mustDNSOn(t, svc, ctx)
+		pv := svc.Snapshot().State.PolicyVersion
+		keep, err := svc.reg.Register(contract.ConnSpec{
+			ID: "c-non-dns", Kind: contract.ConnSOCKS5Connect,
+			Destination: contract.Destination{Kind: contract.DestIP, Addr: netipMust("192.0.2.60"), Port: 443},
+			Decision:    contract.Decision{Mode: contract.ModeProxyAll, Route: contract.RouteDirect, PolicyVersion: pv},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer keep.Close()
+		target := svc.dnsTarget()
+		done := make(chan dnsmessage.Message, 1)
+		go func() { done <- controlQueryUDP(t, target, 0x9202, "selection-inflight.test.") }()
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("query did not enter dial")
+		}
+		// Excluding the current exit forces an automatic switch during an
+		// ordinary dial; DNS upstream must be invalidated.
+		secondReq := firstReq
+		secondReq.Destination = contract.Destination{Kind: contract.DestIP, Addr: netipMust("192.0.2.51"), Port: 443}
+		secondReq.Exclude = []contract.ExitID{"x-a"}
+		second, err := svc.pool.DialPool(ctx, secondReq)
+		if err != nil {
+			t.Fatalf("selection-switch dial: %v", err)
+		}
+		_ = second.Conn.Close()
+		if inner.Current() != "x-b" {
+			t.Fatalf("automatic exit after exclusion = %q, want x-b", inner.Current())
+		}
+		select {
+		case resp := <-done:
+			if resp.RCode != dnsmessage.RCodeServerFailure {
+				t.Fatalf("selector switch did not cancel in-flight DNS: RCODE=%v", resp.RCode)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("in-flight DNS survived an automatic selector switch")
+		}
+		if svc.Snapshot().State.PolicyVersion != pv {
+			t.Fatal("automatic selector switch bumped PolicyVersion")
+		}
+		select {
+		case <-keep.Context().Done():
+			t.Fatal("automatic selector switch closed a non-DNS connection")
+		default:
+		}
+	})
+}
+
+func slicesMissing(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return false
+		}
+	}
+	return true
+}
+
+func TestTunOperationsMirrorAuthoritativeDNSStatus(t *testing.T) {
+	ctx := context.Background()
+	seed := func(t *testing.T, tun *dnsTun) *Service {
+		t.Helper()
+		st, paths := newServiceStore(t)
+		seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, true, "", contract.ModeProxyAll)
+		svc, err := NewService(ctx, Options{
+			Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun,
+			Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
+			TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false },
+			TunLinkPresent: func() bool { return false },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+		return svc
+	}
+	newPoolStatusTun := func() *dnsTun {
+		tun := newDNSTun(contract.TunOn)
+		tun.mu.Lock()
+		tun.status.DNS = contract.TunDNSPool
+		tun.mu.Unlock()
+		return tun
+	}
+	t.Run("enable-error-return", func(t *testing.T) {
+		tun := newPoolStatusTun()
+		svc := seed(t, tun)
+		status, _ := svc.tunEnable(ctx)
+		if status.DNS != contract.TunDNSUnavailable {
+			t.Fatalf("tunEnable returned tun.dns=%q with missing resolver, want unavailable", status.DNS)
+		}
+		if status.DNS == contract.TunDNSPool {
+			t.Fatal("tunEnable returned raw pool mirror for unavailable DNS")
+		}
+	})
+	t.Run("disable-error-return", func(t *testing.T) {
+		tun := newPoolStatusTun()
+		tun.mu.Lock()
+		tun.disableErr = &contract.TunError{Kind: contract.Internal, Reason: contract.TunReasonServiceUnavailable}
+		tun.mu.Unlock()
+		svc := seed(t, tun)
+		status, err := svc.tunDisable(ctx)
+		if err == nil {
+			t.Fatal("tunDisable reported success despite a failed disable")
+		}
+		if status.DNS != contract.TunDNSUnavailable {
+			t.Fatalf("tunDisable error return tun.dns=%q, want unavailable", status.DNS)
+		}
+	})
 }
