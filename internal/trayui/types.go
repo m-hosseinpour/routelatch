@@ -101,6 +101,10 @@ type Status struct {
 	// not send it (an older payload) and must be treated as unknown, not off
 	// (docs/contracts.md §10.2).
 	Tun TunView
+	// DNS is the authoritative status.dns object (D80, docs/contracts.md
+	// §12.5). Known=false means an older payload omitted the key; the menu then
+	// says unknown instead of claiming direct. It never carries the resolver URL.
+	DNS DNSView
 	// Engine is the additive status.engine object: the mode this process
 	// actually runs and, for an unavailable external mode, the fixed reason.
 	Engine EngineView
@@ -173,6 +177,20 @@ type TunView struct {
 	// TUN action response carries no warning set, so the menu must say
 	// "refreshing" until the next status read instead of claiming zero.
 	WarningsKnown bool
+}
+
+// DNSView is the display-ready copy of status.dns. Desired/Actual/State/
+// Resolver are fixed contract enums: an unknown actual is normalized to
+// unavailable, never direct, and the resolver is a classification, never the
+// user-supplied URL (D21, docs/contracts.md §12.5).
+type DNSView struct {
+	Known     bool
+	Desired   contract.DNSMode
+	Actual    contract.DNSActual
+	State     contract.DNSState
+	Resolver  contract.DNSResolverState
+	Since     time.Time
+	LastError contract.DNSReason
 }
 
 // PoolStatus is the menu view of status.pool. The counters come from the
@@ -434,6 +452,10 @@ func statusFromData(d control.StatusData) Status {
 		tun.Warnings = tunWarningsFromStatus(d.Warnings)
 		tun.WarningsKnown = true
 	}
+	dns := DNSView{}
+	if dnsKnown(d.DNS) {
+		dns = dnsFromStatus(d.DNS)
+	}
 	engine := EngineView{}
 	if mode := SanitizeLabel(d.Engine.Mode); mode != "" {
 		engine = EngineView{
@@ -471,6 +493,7 @@ func statusFromData(d control.StatusData) Status {
 		DiagnosticsEnabled: d.Diagnostics.Enabled,
 		UDPMode:            d.UDPMode,
 		Tun:                tun,
+		DNS:                dns,
 		Engine:             engine,
 		Update:             updateFromData(d.Update),
 		Warnings:           warnings,
@@ -534,6 +557,31 @@ func tunFromStatus(st contract.TunStatus) TunView {
 		Helper:    st.Helper,
 		LastError: st.LastError,
 		Detail:    SanitizeLabel(st.Detail),
+	}
+}
+
+// dnsKnown distinguishes a reported status.dns object from an older payload
+// that omitted the key. New services always emit the full enum set; any
+// present documented field proves the object exists.
+func dnsKnown(st contract.DNSStatus) bool {
+	return st.Desired.Valid() || st.Actual.Valid() || st.State.Valid() || st.Resolver.Valid() ||
+		st.LastError.Valid()
+}
+
+// dnsFromStatus normalizes the wire object into the bounded menu view. The
+// normalization maps an unknown actual to unavailable (never direct) and
+// strips any non-fixed last_error text, so no URL or free-form text can enter
+// a tray label (docs/contracts.md §12.5).
+func dnsFromStatus(st contract.DNSStatus) DNSView {
+	st = contract.NormalizeDNSStatus(st)
+	return DNSView{
+		Known:     true,
+		Desired:   st.Desired,
+		Actual:    st.Actual,
+		State:     st.State,
+		Resolver:  st.Resolver,
+		Since:     st.Since,
+		LastError: st.LastError,
 	}
 }
 

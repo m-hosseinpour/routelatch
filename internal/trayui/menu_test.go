@@ -26,7 +26,7 @@ func TestDeterministicMenuTreeMatchesContract(t *testing.T) {
 		t.Fatalf("root = %+v", view.Root)
 	}
 	wantKeys := []string{
-		"status", "mode", "coverage", "udp", "proposals", "rules", "bypass", "pool", "desktop", "envproxy", "diagnostics",
+		"status", "mode", "coverage", "udp", "dns", "proposals", "rules", "bypass", "pool", "desktop", "envproxy", "diagnostics",
 		"data", "updates", "privacy", "settings", "advanced", "last_action", "quit",
 	}
 	if got := rootKeys(view.Root); !reflect.DeepEqual(got, wantKeys) {

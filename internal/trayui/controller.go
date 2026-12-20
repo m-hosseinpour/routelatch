@@ -698,6 +698,10 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if c.udpModeBlockedReasonLocked() != "" {
 			return ErrBlocked
 		}
+	case ActionDNSEnable, ActionDNSDisable:
+		if c.dnsActionBlockedReasonLocked(action) != "" {
+			return ErrBlocked
+		}
 	case ActionEnvSet:
 		if !target.ProxyEnvMode.Valid() {
 			return ErrBlocked
@@ -740,7 +744,7 @@ func stoppedActionAllowed(action Action) bool {
 	switch action {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllProxyCancel, ActionModeAllDirect,
 		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable,
-		ActionUDPMode, ActionEnvRefresh, ActionEnvSet, ActionConfigSet,
+		ActionUDPMode, ActionDNSEnable, ActionDNSDisable, ActionEnvRefresh, ActionEnvSet, ActionConfigSet,
 		ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
 		return true
 	default:
@@ -1423,6 +1427,13 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 		c.applyUDPMode(data.UDPMode)
 		message = udpModeResultLabel(data.UDPMode, data.Closed)
+	case ActionDNSEnable, ActionDNSDisable:
+		var data control.DNSStatusData
+		if err := decodeData(env, &data); err != nil {
+			return c.failSync(action, err)
+		}
+		c.applyDNS(data.DNS)
+		message = dnsActionResultLabel(action, data.DNS)
 	case ActionConfigSet:
 		var data control.ConfigData
 		if err := decodeData(env, &data); err != nil {
@@ -1861,6 +1872,33 @@ func userModifiedSummary(n int) string {
 		return "1 user-modified setting left unchanged"
 	}
 	return fmt.Sprintf("%d user-modified settings left unchanged", n)
+}
+
+// dnsActionResultLabel reports the DNS switch outcome without a resolver URL,
+// query, domain, destination or exit (D21). It never turns an unconfirmed off
+// or unavailable path into a direct claim.
+func dnsActionResultLabel(action Action, st contract.DNSStatus) string {
+	st = contract.NormalizeDNSStatus(st)
+	if action == ActionDNSEnable {
+		if st.Desired != contract.DNSModePool {
+			return "DNS through the pool not enabled"
+		}
+		switch st.Actual {
+		case contract.DNSActualPool:
+			return "DNS through the pool on"
+		case contract.DNSActualDirect:
+			return "DNS through the pool on; TUN is off so DNS stays direct"
+		default:
+			return "DNS through the pool on; DNS path unavailable"
+		}
+	}
+	if st.Desired == contract.DNSModePool || st.Actual == contract.DNSActualPool {
+		return "DNS through the pool off not confirmed; DNS path stays fail-closed"
+	}
+	if st.Actual == contract.DNSActualUnavailable || st.State == contract.DNSStateError {
+		return "DNS through the pool off; DNS path unavailable"
+	}
+	return "DNS through the pool off"
 }
 
 // udpModeResultLabel reports the applied preference and the live switch's

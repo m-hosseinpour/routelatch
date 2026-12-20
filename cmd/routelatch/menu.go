@@ -65,6 +65,9 @@ func menuChoices() []menuChoice {
 		{menuGroupRuntime, "tun.uninstall", "Remove the TUN helper (sudo)"},
 		{menuGroupRuntime, "udp.status", "UDP status"},
 		{menuGroupRuntime, "udp.mode", "UDP mode"},
+		{menuGroupRuntime, "dns.status", "DNS status"},
+		{menuGroupRuntime, "dns.toggle", "DNS through the pool (on/off)"},
+		{menuGroupRuntime, "dns.resolver", "Set DNS resolver (DoH URL)"},
 		{menuGroupRuntime, "run.headless", "Start headless (blocks this menu; Ctrl-C stops)"},
 		{menuGroupRuntime, "run", "Start app with tray (desktop)"},
 		{menuGroupRuntime, "service.status", "Service status (systemd user unit)"},
@@ -165,6 +168,12 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"udp", "status"}, true
 	case "udp.mode":
 		return []string{"udp", "mode", operand}, true
+	case "dns.status":
+		return []string{"dns", "status"}, true
+	case "dns.toggle":
+		return []string{"dns", operand}, true
+	case "dns.resolver":
+		return []string{"config", "set", "dns.resolver", operand}, true
 	case "autostart.status":
 		return []string{"autostart", "status"}, true
 	case "autostart.enable":
@@ -591,6 +600,27 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, mode, "", "")
+	case "dns.toggle":
+		// D28: DNS control is a thin alias for the same CLI/control ops.
+		// Textual resolver editing stays here in the terminal menu and CLI.
+		var action string
+		if err := c.selectPrompt(ctx, "DNS through the pool", []huh.Option[string]{
+			huh.NewOption("Off — captured DNS stays direct", "off"),
+			huh.NewOption("On — captured DNS through the pool (DoH)", "on"),
+		}, &action); err != nil {
+			return nil, false
+		}
+		return menuCommand(key, action, "", "")
+	case "dns.resolver":
+		var resolver string
+		if err := c.input(ctx, "DoH resolver URL (https://<ip>[:port]/<path>)", &resolver); err != nil {
+			return nil, false
+		}
+		resolver = strings.TrimSpace(resolver)
+		if resolver == "" {
+			return nil, false
+		}
+		return menuCommand(key, resolver, "", "")
 	case "env.mode":
 		var mode string
 		if err := c.selectPrompt(ctx, "Proxy environment mode", []huh.Option[string]{

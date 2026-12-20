@@ -219,6 +219,8 @@ func (c *cli) dispatch(ctx context.Context, args []string) int {
 		return c.tunCmd(ctx, rest)
 	case "udp":
 		return c.udpCmd(ctx, rest)
+	case "dns":
+		return c.dnsCmd(ctx, rest)
 	case "mac":
 		return c.macCmd(ctx, rest)
 	case "mode":
@@ -463,7 +465,7 @@ func (c *cli) human(env contract.Envelope) {
 					fmt.Fprintln(c.stderr, "source:", control.SanitizeTerminal(fmt.Sprint(ref)))
 				}
 				if reason, ok := env.Error.Detail["reason"]; ok &&
-					(strings.HasPrefix(env.Command, "tun ") || strings.HasPrefix(env.Command, "mac ")) {
+					(strings.HasPrefix(env.Command, "tun ") || strings.HasPrefix(env.Command, "mac ") || strings.HasPrefix(env.Command, "dns ")) {
 					fmt.Fprintln(c.stderr, "reason:", control.SanitizeTerminal(fmt.Sprint(reason)))
 				}
 			}
@@ -506,6 +508,11 @@ func (c *cli) human(env contract.Envelope) {
 	case "udp status":
 		if d, ok := env.Data.(map[string]any); ok {
 			c.printUDPStatus(d)
+			return
+		}
+	case "dns status", "dns on", "dns off":
+		if d, ok := env.Data.(map[string]any); ok {
+			c.printDNSStatus(d)
 			return
 		}
 	case "mac status":
@@ -836,6 +843,16 @@ func (c *cli) human(env contract.Envelope) {
 					fmt.Fprintf(c.stdout, "updates.auto_install: %v\n", yesNo(updates["auto_install"]))
 				}
 				fmt.Fprintf(c.stdout, "privacy.tls_fragment: %v\n", yesNo(values["privacy_tls_fragment"]))
+				if v, ok := values["dns_via_pool"]; ok {
+					fmt.Fprintf(c.stdout, "dns_via_pool: %v\n", yesNo(v))
+				}
+				// config get is the only command that displays the user-supplied
+				// resolver URL (D21 config exception, docs/contracts.md §12.2).
+				if env.Command == "config get" {
+					if resolver, _ := values["dns_resolver"].(string); resolver != "" {
+						fmt.Fprintf(c.stdout, "dns_resolver: %v\n", control.SanitizeTerminal(resolver))
+					}
+				}
 			}
 			return
 		}
@@ -1171,6 +1188,17 @@ func (c *cli) printStatus(d map[string]any) {
 		fmt.Fprintf(c.stdout, "tun: %v (udp %v, mode %v)\n",
 			tun["state"], tun["udp"], tun["udp_mode"])
 	}
+	if dn, ok := d["dns"].(map[string]any); ok {
+		line := fmt.Sprintf("dns: %s (desired: %s, state: %s, resolver: %s)",
+			control.SanitizeTerminal(fmt.Sprint(dn["actual"])),
+			control.SanitizeTerminal(fmt.Sprint(dn["desired"])),
+			control.SanitizeTerminal(fmt.Sprint(dn["state"])),
+			control.SanitizeTerminal(fmt.Sprint(dn["resolver"])))
+		if reason, _ := dn["last_error"].(string); reason != "" {
+			line += ", last error: " + control.SanitizeTerminal(reason)
+		}
+		fmt.Fprintln(c.stdout, line)
+	}
 	// The engine object is additive; an older service does not send it, so an
 	// absent key prints nothing instead of inventing embedded mode.
 	if eng, ok := d["engine"].(map[string]any); ok {
@@ -1238,6 +1266,36 @@ func (c *cli) printTun(d map[string]any) {
 	}
 	for _, w := range warnings {
 		fmt.Fprintln(c.stderr, "warning:", w)
+	}
+}
+
+// printDNSStatus prints the dedicated `dns status`/`dns on`/`dns off` view:
+// the authoritative {dns, warnings} payload, without the resolver URL, query,
+// destination or exit. Warnings come only from the top-level warnings field.
+func (c *cli) printDNSStatus(d map[string]any) {
+	outer := d
+	if inner, ok := outer["dns"].(map[string]any); ok {
+		d = inner
+	}
+	line := fmt.Sprintf("dns: %s (desired: %s, state: %s, resolver: %s)",
+		control.SanitizeTerminal(fmt.Sprint(d["actual"])),
+		control.SanitizeTerminal(fmt.Sprint(d["desired"])),
+		control.SanitizeTerminal(fmt.Sprint(d["state"])),
+		control.SanitizeTerminal(fmt.Sprint(d["resolver"])))
+	if since, _ := d["since"].(string); since != "" {
+		line += ", since: " + control.SanitizeTerminal(since)
+	}
+	if reason, _ := d["last_error"].(string); reason != "" {
+		line += ", last error: " + control.SanitizeTerminal(reason)
+	}
+	fmt.Fprintln(c.stdout, line)
+	if warnings, ok := outer["warnings"].([]any); ok {
+		for _, w := range warnings {
+			fmt.Fprintln(c.stderr, "warning:", control.SanitizeTerminal(fmt.Sprint(w)))
+		}
+	}
+	if notice, _ := outer["notice"].(string); notice != "" {
+		fmt.Fprintln(c.stderr, control.SanitizeTerminal(notice))
 	}
 }
 

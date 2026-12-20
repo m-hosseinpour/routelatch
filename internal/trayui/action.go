@@ -33,6 +33,8 @@ const (
 	ActionTunEnable
 	ActionTunDisable
 	ActionUDPMode
+	ActionDNSEnable
+	ActionDNSDisable
 	ActionProposalAccept
 	ActionProposalAcceptSuffix
 	ActionProposalReject
@@ -89,6 +91,8 @@ var allActions = []Action{
 	ActionTunEnable,
 	ActionTunDisable,
 	ActionUDPMode,
+	ActionDNSEnable,
+	ActionDNSDisable,
 	ActionProposalAccept,
 	ActionProposalAcceptSuffix,
 	ActionProposalReject,
@@ -156,6 +160,10 @@ func (a Action) String() string {
 		return "tun.disable"
 	case ActionUDPMode:
 		return "udp.mode"
+	case ActionDNSEnable:
+		return "dns.enable"
+	case ActionDNSDisable:
+		return "dns.disable"
 	case ActionProposalAccept:
 		return "proposal.accept"
 	case ActionProposalAcceptSuffix:
@@ -288,7 +296,7 @@ func kindOf(a Action) actionKind {
 		ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
 		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
-		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionEnvRefresh, ActionEnvSet,
+		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionDNSEnable, ActionDNSDisable, ActionEnvRefresh, ActionEnvSet,
 		ActionConfigSet, ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
 		return kindRequest
 	case ActionRestartEngine:
@@ -326,6 +334,10 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpTunDisable}, true
 	case ActionUDPMode:
 		return control.Request{Op: control.OpUDPMode, Mode: string(t.UDPMode)}, true
+	case ActionDNSEnable:
+		return control.Request{Op: control.OpDNSOn}, true
+	case ActionDNSDisable:
+		return control.Request{Op: control.OpDNSOff}, true
 	case ActionProposalAccept:
 		return control.Request{Op: control.OpProposalsAccept, ID: string(t.ProposalID)}, true
 	case ActionProposalAcceptSuffix:
@@ -418,6 +430,7 @@ const (
 	domainSettings
 	domainUpdate
 	domainMAC
+	domainDNS
 )
 
 // actionDomain classifies one action by the state it mutates. Read-only and
@@ -432,6 +445,8 @@ func actionDomain(a Action) jobDomain {
 		return domainCoverage
 	case ActionUDPMode:
 		return domainUDP
+	case ActionDNSEnable, ActionDNSDisable:
+		return domainDNS
 	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck,
 		ActionProposalsClear, ActionProposalsClearAll:
 		return domainProposals

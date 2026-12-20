@@ -109,6 +109,7 @@ func (c *Controller) buildMenuLocked(engine EngineState) Node {
 	root = append(root, c.modeMenuLocked(engine))
 	root = append(root, c.coverageMenuLocked())
 	root = append(root, c.udpMenuLocked())
+	root = append(root, c.dnsMenuLocked())
 	root = append(root, c.proposalsMenuLocked(engine))
 	root = append(root, c.rulesMenuLocked(engine))
 	root = append(root, c.bypassMenuLocked(engine))
@@ -458,6 +459,125 @@ func udpModeLabel(mode contract.UDPMode) string {
 		return "On — direct fallback (on-fallback)"
 	default:
 		return "UDP mode " + string(mode)
+	}
+}
+
+// dnsMenuLocked renders the independent DNS-through-pool switch (D80,
+// docs/contracts.md §12.5). It consumes only the authoritative status.dns view
+// (mirroring status.tun.dns when an older payload omits it) and maps the one
+// checkbox to dns.on/dns.off; it never carries the resolver URL, a query, a
+// domain, a destination or an exit (D21). A blocked click shows a fixed reason
+// row rather than demoting the checkbox.
+func (c *Controller) dnsMenuLocked() Node {
+	children := []Node{disabledItem("dns.status", dnsStatusLabel(c.snap.Status))}
+	desiredPool := c.snap.Status.DNS.Known && c.snap.Status.DNS.Desired == contract.DNSModePool
+	action := ActionDNSEnable
+	if desiredPool {
+		action = ActionDNSDisable
+	}
+	toggle := c.actionItem("dns.toggle", "DNS through the pool (DoH)", action, Target{})
+	toggle.Check = CheckCheckbox
+	toggle.Checked = desiredPool
+	children = append(children, toggle)
+	if reason := c.dnsActionBlockedReasonLocked(action); reason != "" {
+		children = append(children, disabledItem("dns.reason", "Unavailable: "+reason))
+	}
+	return submenu("dns", "DNS", children...)
+}
+
+// dnsStatusLabel is the documented thin DNS status line: one of
+// "DNS: Direct", "DNS: Pool (DoH)" or "DNS: Pool unavailable". status.dns is
+// authoritative; when an older payload omits it, status.tun.dns is mirrored.
+// An unknown actual path is never reported as Direct.
+func dnsStatusLabel(s Status) string {
+	actual, known := dnsKnownActual(s)
+	if !known {
+		return "DNS: unknown"
+	}
+	switch actual {
+	case contract.DNSActualDirect:
+		return "DNS: Direct"
+	case contract.DNSActualPool:
+		return "DNS: Pool (DoH)"
+	default:
+		return "DNS: Pool unavailable"
+	}
+}
+
+func dnsKnownActual(s Status) (contract.DNSActual, bool) {
+	if s.DNS.Known {
+		return contract.NormalizeDNSActual(s.DNS.Actual), true
+	}
+	if s.Tun.Known {
+		switch contract.NormalizeTunDNSMode(s.Tun.DNS) {
+		case contract.TunDNSDirect:
+			return contract.DNSActualDirect, true
+		case contract.TunDNSPool:
+			return contract.DNSActualPool, true
+		default:
+			return contract.DNSActualUnavailable, true
+		}
+	}
+	return contract.DNSActualUnavailable, false
+}
+
+// dnsActionBlockedReasonLocked is the one rule behind the disabled checkbox
+// and a rejected click. Disabling is always allowed while the service answers
+// and the status is known (dns off always succeeds); enabling additionally
+// requires a configured resolver, the embedded engine and an installed helper.
+func (c *Controller) dnsActionBlockedReasonLocked(action Action) string {
+	if c.jobBlocksLocked(action) {
+		return "another job is running"
+	}
+	switch c.snap.Engine {
+	case EngineLoading:
+		return "DNS status is loading"
+	case EngineStarting:
+		return "the engine is starting"
+	case EngineUnavailable:
+		return "the engine is unavailable"
+	case EngineRestarting:
+		return "the engine is restarting"
+	}
+	d := c.snap.Status.DNS
+	if !d.Known {
+		return "DNS status is unavailable from this engine"
+	}
+	if action == ActionDNSDisable {
+		// Disabling is the fail-closed recovery from an unsupported path, so
+		// it stays available in every engine state once status is known.
+		return ""
+	}
+	for _, w := range c.snap.Status.Warnings {
+		if w == string(contract.DNSWarningPoolUnsupported) {
+			return "DNS through the pool is unsupported by this TUN helper or engine"
+		}
+	}
+	switch d.Resolver {
+	case contract.DNSResolverConfigured:
+	case contract.DNSResolverMissing:
+		return "the DNS resolver is missing; set dns.resolver in the Terminal menu or CLI"
+	case contract.DNSResolverInvalid:
+		return "the DNS resolver is invalid; set dns.resolver in the Terminal menu or CLI"
+	default:
+		return "the DNS resolver state is unknown"
+	}
+	if c.snap.Status.Engine.Known && c.snap.Status.Engine.Mode == "external" {
+		return "DNS through the pool is unsupported with the external engine"
+	}
+	t := c.snap.Status.Tun
+	if !t.Known {
+		return "TUN helper status is unavailable"
+	}
+	switch t.Helper {
+	case contract.TunHelperInstalled:
+		return ""
+	case contract.TunHelperMissing:
+		return "TUN helper is missing; run 'sudo routelatch tun setup'"
+	case contract.TunHelperIncompatible:
+		return "TUN helper is incompatible; rerun 'sudo routelatch tun setup'"
+	default:
+		return "the TUN helper state is unknown"
 	}
 }
 

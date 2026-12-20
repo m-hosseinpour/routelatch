@@ -174,6 +174,8 @@ type fixture struct {
 	clearResult *control.DesktopData
 	// udpClosed is the close report a fixture udp.mode returns.
 	udpClosed control.CloseData
+	// dnsResult overrides the response of dns.on/dns.off when set.
+	dnsResult *control.DNSStatusData
 	// engine/update are the additive status objects; nil omits the key so the
 	// parsing tests can distinguish an older payload from a reported one.
 	engine map[string]any
@@ -200,6 +202,7 @@ func newFixture() fixture {
 			"ready": true, "listeners_open": true, "mode": string(contract.ModeTargeted),
 			"policy_version": 7, "selected_exit": "",
 			"udp_mode":    string(contract.UDPModeOnBlock),
+			"dns":         map[string]any{"desired": "direct", "actual": "direct", "state": "off", "resolver": "missing"},
 			"listeners":   map[string]any{"http": "127.0.0.1:18080", "socks": "127.0.0.1:18081"},
 			"pool":        map[string]any{"total": counts.Total, "usable": counts.Usable, "healthy": counts.Healthy, "cooling": counts.Cooling},
 			"connections": map[string]any{"open": 3, "dialing": 0, "proofs": map[string]any{"confirmed": 1, "accepted": 2}},
@@ -539,6 +542,46 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		closed := f.fx.udpClosed
 		f.mu.Unlock()
 		return ok(control.UDPModeData{UDPMode: mode, Closed: closed})
+	case control.OpDNSStatus:
+		f.mu.Lock()
+		fx := f.fx
+		f.mu.Unlock()
+		st := fixtureDNSStatus(fx.status)
+		return ok(control.DNSStatusData{DNS: st, Warnings: fixtureDNSWarnings(fx.status, fx.tun, st)})
+	case control.OpDNSOn, control.OpDNSOff:
+		f.mu.Lock()
+		if f.fx.dnsResult != nil {
+			data := *f.fx.dnsResult
+			f.mu.Unlock()
+			return ok(data)
+		}
+		st := fixtureDNSStatus(f.fx.status)
+		if req.Op == control.OpDNSOn {
+			st.Desired = contract.DNSModePool
+			stopped := f.fx.status["mode"] == string(contract.ModeStopped)
+			switch {
+			case stopped || f.fx.tun.State != contract.TunOn:
+				st.Actual, st.State = contract.DNSActualDirect, contract.DNSStateOff
+			case f.fx.tun.DNS == contract.TunDNSPool:
+				st.Actual, st.State = contract.DNSActualPool, contract.DNSStateApplied
+			default:
+				st.Actual, st.State = contract.DNSActualDirect, contract.DNSStateMismatch
+			}
+		} else {
+			st.Desired, st.Actual, st.State = contract.DNSModeDirect, contract.DNSActualDirect, contract.DNSStateOff
+		}
+		st = contract.NormalizeDNSStatus(st)
+		raw, _ := json.Marshal(st)
+		var obj map[string]any
+		_ = json.Unmarshal(raw, &obj)
+		if f.fx.status == nil {
+			f.fx.status = map[string]any{}
+		}
+		f.fx.status["dns"] = obj
+		f.fx.tun.DNS = contract.TunDNSModeForActual(st.Actual)
+		warntext := fixtureDNSWarnings(f.fx.status, f.fx.tun, st)
+		f.mu.Unlock()
+		return ok(control.DNSStatusData{DNS: st, Warnings: warntext})
 	case control.OpProposalsClear:
 		return ok(control.ProposalStatusData{Cleared: 2})
 	case control.OpProposalsClearAll:
@@ -611,6 +654,66 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
 			Error: &contract.ErrorBody{Kind: contract.Unsupported, Message: "unexpected test op"}}, nil
 	}
+}
+
+func fixtureDNSStatus(status map[string]any) contract.DNSStatus {
+	if status == nil {
+		return contract.DNSStatus{}
+	}
+	raw, ok := status["dns"]
+	if !ok || raw == nil {
+		return contract.DNSStatus{}
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return contract.DNSStatus{}
+	}
+	var st contract.DNSStatus
+	if json.Unmarshal(b, &st) != nil {
+		return contract.DNSStatus{}
+	}
+	return st
+}
+
+func fixtureDNSWarnings(status map[string]any, tun contract.TunStatus, st contract.DNSStatus) []string {
+	set := map[contract.DNSWarning]bool{}
+	add := func(list []string) {
+		for _, raw := range list {
+			if w := contract.DNSWarning(raw); w.Valid() {
+				set[w] = true
+			}
+		}
+	}
+	if status != nil {
+		switch list := status["warnings"].(type) {
+		case []string:
+			add(list)
+		case []any:
+			for _, item := range list {
+				if raw, ok := item.(string); ok {
+					add([]string{raw})
+				}
+			}
+		}
+	}
+	if st.Desired == contract.DNSModePool {
+		stopped := status != nil && status["mode"] == string(contract.ModeStopped)
+		if stopped || tun.State != contract.TunOn {
+			set[contract.DNSWarningPoolRequiresTun] = true
+		} else if st.Actual == contract.DNSActualUnavailable {
+			set[contract.DNSWarningPoolUnavailable] = true
+		}
+		if st.State == contract.DNSStateMismatch {
+			set[contract.DNSWarningPoolModeMismatch] = true
+		}
+	}
+	out := []string{}
+	for _, w := range contract.DNSWarnings() {
+		if set[w] {
+			out = append(out, string(w))
+		}
+	}
+	return out
 }
 
 func (f *fixtureCaller) requests() []control.Request {

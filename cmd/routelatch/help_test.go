@@ -30,8 +30,13 @@ func TestExplicitHelpForEveryCommand(t *testing.T) {
 				if got.stdout != "" {
 					t.Fatalf("%v wrote help to stdout: %q", args, got.stdout)
 				}
-				if strings.Contains(got.stderr, "invalid") {
-					t.Fatalf("%v reported help as invalid: %q", args, got.stderr)
+				// Help text documents fixed identifiers such as
+				// dns_resolver_invalid, so only the error: prefix means help
+				// was mistaken for a command error.
+				for _, marker := range []string{"error: invalid flag", "error: invalid argument", "error: invalid command", "error: unknown command", "error: unknown flag"} {
+					if strings.Contains(got.stderr, marker) {
+						t.Fatalf("%v reported help as invalid (%q): %q", args, marker, got.stderr)
+					}
 				}
 				if !strings.Contains(got.stderr, entry.usage[0]) {
 					t.Fatalf("%v missing usage %q:\n%s", args, entry.usage[0], got.stderr)

@@ -65,7 +65,7 @@ var helpEntries = []helpEntry{
 		usage:   []string{"routelatch [--json] [--data-dir DIR] status"},
 		alias:   "st",
 		notes: []string{
-			"Takes no arguments or flags. Prints mode, selected exit, readiness, listeners, pool counts and connection counts. Exits 3 when RouteLatch is not running.",
+			"Takes no arguments or flags. Prints mode, selected exit, readiness, listeners, pool counts, connection counts, the authoritative DNS view (status.dns) and fixed warnings from top-level status.warnings. It never prints the resolver URL. Exits 3 when RouteLatch is not running.",
 		},
 	},
 	{
@@ -95,7 +95,7 @@ var helpEntries = []helpEntry{
 			"tun setup|uninstall       install/remove the privileged TUN helper (CLI only, sudo)",
 		},
 		notes: []string{
-			"TUN is an overlay on targeted, all-proxy or all-direct. Plain DNS stays direct and non-DNS UDP follows udp_mode (off, on-block or on-fallback).",
+			"TUN is an overlay on targeted, all-proxy or all-direct. Plain DNS stays direct unless the independent DNS switch is on ('dns on'), and non-DNS UDP follows udp_mode (off, on-block or on-fallback).",
 			"The privileged helper is installed once with 'sudo routelatch tun setup'; status, on and off talk to the running service.",
 			"Run 'routelatch tun help' for this text.",
 		},
@@ -253,6 +253,50 @@ var helpEntries = []helpEntry{
 			"on retries at most one other exit, only before the first datagram is sent and only after an explicit exit capability refusal. Timeout/ambiguous/payload/sidecar failures, a sent datagram and a manual pin never trigger a retry.",
 			"The retry uses a read-only selection: TCP health, ranking, the automatic current exit and the manual pin are unchanged. The default is off.",
 			"Unique on/off prefixes are accepted. Toggling is live for new flows and closes nothing.",
+		},
+	},
+	{
+		path:    "dns",
+		summary: "captured DNS through the pool (DoH, off by default)",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] dns <command>"},
+		global: []string{
+			"dns status [--json]        show the DNS path, resolver state and fixed warnings",
+			"dns on|off                 toggle captured DNS through the pool (off by default)",
+		},
+		notes: []string{
+			"DNS is an independent switch, not a routing mode or udp_mode. When off (the default) captured plain DNS keeps the phase-one direct path and no DNS forwarder is used.",
+			"When on, captured UDP/TCP DNS is resolved by the configured https IP-literal DoH resolver through the pool with bounded fail-closed behavior; there is no direct fallback and no cache in this release. Systems DNS is never changed.",
+			"The resolver URL is explicit user config: change it with 'routelatch config set dns.resolver https://<ip>[:port]/<path>', and only 'routelatch config get' displays it. status, dns status, tray, logs and doctor never show the resolver URL, a query, a domain, a destination or an exit.",
+			"DNS through the pool is unavailable while the external engine is active (engine.external), and it needs the DNS-aware TUN helper and TUN on to capture queries; 'dns on' with TUN off or stopped stores the wish and reports state=off until TUN is on.",
+		},
+	},
+	{
+		path:    "dns status",
+		summary: "show the DNS path, resolver state and fixed warnings",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] dns status"},
+		notes: []string{
+			"Takes no arguments or flags besides the global --json. The JSON payload is {dns, warnings}: dns is the authoritative status.dns object and has no warnings field; DNS warnings appear only in top-level warnings (and status.warnings). desired is direct or pool; actual is direct, pool or unavailable; state is off, applied, applying, mismatch or error; resolver is configured, missing or invalid (never the URL); last_error uses only fixed identifiers.",
+			"Pinned state mapping: desired=direct reports actual=direct, state=off. desired=pool with TUN off or mode stopped reports actual=direct, state=off with warning dns_pool_requires_tun. desired=pool with an active external engine reports actual=unavailable, state=error with warning dns_pool_unsupported. desired=pool with TUN on reports applying during a resolver swap, applied for a healthy pool path, mismatch on disagreement and error when unavailable; a persisted missing or invalid resolver with pool desired is unavailable/error. An unknown actual value is never shown as direct.",
+			"status.tun.dns mirrors status.dns.actual as direct, pool or unavailable. Fixed warning identifiers: dns_pool_requires_tun, dns_pool_unavailable, dns_pool_unsupported, dns_resolver_missing, dns_resolver_invalid, dns_resolver_tls_invalid, dns_pool_unapproved_visible, dns_pool_all_direct and dns_pool_mode_mismatch.",
+		},
+	},
+	{
+		path:    "dns on",
+		summary: "route captured DNS through the pool (DoH)",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] dns on"},
+		notes: []string{
+			"Takes no arguments or flags. Validates the configured dns_resolver and TUN helper/engine capability before committing. A missing or invalid resolver is an invalid/usage error (exit 2), not a silent direct result; an active external engine, unsupported helper or failed capability check returns unsupported/dns_pool_unsupported (exit 7).",
+			"With TUN off or mode stopped the wish is stored and DNS stays direct (state=off, warning dns_pool_requires_tun) until TUN is on. In targeted mode the resolver/exit may see unapproved destination names (dns_pool_unapproved_visible); in all-direct mode captured DNS uses the pool with dns_pool_all_direct and fails closed when no exit is usable.",
+			"Set the resolver first with 'config set dns.resolver https://<ip>[:port]/<path>'; the URL appears only in 'config get', never in status, tray or this command's output.",
+		},
+	},
+	{
+		path:    "dns off",
+		summary: "restore the phase-one direct DNS path",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] dns off"},
+		notes: []string{
+			"Takes no arguments or flags. Always succeeds as a command and restores direct DNS; the forwarder stops and captured DNS returns to the phase-one direct rule. If the helper cannot confirm the swap, status reports unavailable/error with a fixed warning instead of claiming direct.",
+			"Removing dns_resolver is optional and remains explicit config.",
 		},
 	},
 	{
@@ -560,7 +604,7 @@ var helpEntries = []helpEntry{
 		summary: "show the current configuration",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] config get"},
 		notes: []string{
-			"Takes no arguments or flags.",
+			"Takes no arguments or flags. This is the only command that displays the user-supplied dns_resolver URL (when set), alongside dns_via_pool; status, dns status, tray and doctor never show the resolver URL.",
 		},
 	},
 	{
@@ -568,13 +612,14 @@ var helpEntries = []helpEntry{
 		summary: "change one configuration value",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] config set <key> <value...>"},
 		args: []helpField{
-			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*"},
+			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*"},
 			{"<value...>", "required: the value; remaining words are joined with spaces"},
 		},
 		notes: []string{
 			"http_listen and socks_listen must be literal loopback host:port values (defaults 127.0.0.1:8317 and 127.0.0.1:8318). log_level is debug, info, warning, error or none (default info). udp_mode is off, on-block or on-fallback (default on-block). udp_failover and engine.external are on or off (both default off).",
 			"engine.external runs Xray-native exits in a separate Xray process (TCP only). Enabling it requires an absolute ROUTELATCH_XRAY_EXEC or <state-dir>/engines/xray/current/xray, TUN off and udp_mode=off; otherwise the command is refused with the unmet requirement. It takes effect at the next engine start.",
 			"updates.check controls automatic release checks (on by default, at most once per 24h) and updates.auto_install controls automatic verified patch installs (off by default; the engine is never restarted). privacy.tls_fragment on splits eligible TLS/REALITY TCP ClientHello writes and takes effect at the next engine start.",
+			"dns.resolver is an https URL with an IP-literal host (IPv4 or bracketed IPv6), optional port 1-65535, and an optional path starting with '/' (empty or '/' defaults to /dns-query). Hostname URLs, query strings (even empty), fragments, userinfo and credentials are rejected. Loopback, link-local, unspecified, multicast, zoned and special-use resolver IPs are refused. The validated change applies to captured DNS through the pool; existing non-DNS connections stay open. dns_via_pool cannot be set directly: use 'dns on' or 'dns off'.",
 			"diagnostics keys: enabled, queue_limit, max_concurrent, retention_days. probes keys: targets, timeout_ms, cooldown_base, cooldown_max. Some values persist but keep their startup value until a restart; the response says so.",
 		},
 	},

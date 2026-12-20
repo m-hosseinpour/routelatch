@@ -611,6 +611,18 @@ func (c *Controller) applyTun(v TunView) {
 	c.snap.Status.Tun = v
 }
 
+// applyDNS stores the authoritative status.dns returned by dns.on/dns.off and
+// mirrors its actual path into status.tun.dns so the two views cannot disagree
+// until the next poll (docs/contracts.md §12.5). The returned payload carries
+// no resolver URL, query, destination or exit.
+func (c *Controller) applyDNS(st contract.DNSStatus) {
+	view := dnsFromStatus(st)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap.Status.DNS = view
+	c.snap.Status.Tun.DNS = contract.TunDNSModeForActual(view.Actual)
+}
+
 // applyUDPMode stores the preference returned by udp.mode so the radio and the
 // status line react immediately. The applied route is not in that response, so
 // the route word stays whatever the last status read proved until the post-action
