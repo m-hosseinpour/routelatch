@@ -1302,9 +1302,27 @@ func TestObservedTimeoutWindowExpiresAndDisableClearsState(t *testing.T) {
 		t.Fatalf("fresh second observation proposals = %d, want 1", h.store.count())
 	}
 
-	// Disable clears the in-memory ledger so a single post-enable observation
-	// cannot combine with pre-disable ones.
+	// Disable clears a pending ledger entry (not only an already-promoted
+	// one): stage one counted observation, then disable, enable and add
+	// another. Without the clear the pair would append a second evidence.
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	key := targetKey(dst)
+	h.m.mu.Lock()
+	staged := len(h.m.observations[key].stamps)
+	h.m.mu.Unlock()
+	if staged != 1 || h.store.count() != 1 {
+		t.Fatalf("staged observation stamps=%d store=%d, want 1/1", staged, h.store.count())
+	}
 	h.m.Disable(context.Background())
+	h.m.mu.Lock()
+	entries := len(h.m.observations)
+	h.m.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("disable left %d observation entries", entries)
+	}
 	h.m.Enable()
 	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
 	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
@@ -1312,6 +1330,12 @@ func TestObservedTimeoutWindowExpiresAndDisableClearsState(t *testing.T) {
 	}
 	if h.store.count() != 1 {
 		t.Fatalf("post-disable observation appended evidence: %d", h.store.count())
+	}
+	h.m.mu.Lock()
+	stamps := len(h.m.observations[key].stamps)
+	h.m.mu.Unlock()
+	if stamps != 1 {
+		t.Fatalf("post-disable observation stamps = %d, want one fresh stamp", stamps)
 	}
 }
 
@@ -1352,5 +1376,313 @@ func TestObservedTimeoutMaxEntriesIsBounded(t *testing.T) {
 	h.m.mu.Unlock()
 	if entries > contract.ObservedFailureMaxEntries {
 		t.Fatalf("observation entries = %d, want <= %d", entries, contract.ObservedFailureMaxEntries)
+	}
+}
+
+// TestTLSFailureRoundIsNotCleanForObservedEvidence pins review finding 1: a
+// probe plan that ends in an ineligible TLS failure is not a clean probe and
+// must not feed observed timeout evidence.
+func TestTLSFailureRoundIsNotCleanForObservedEvidence(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "tlsfail.example:443")
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS {
+			res.Outcome = contract.OutcomeTLSFailure
+			res.Failure = contract.TLSFailure
+			res.Eligible = false
+		}
+		return res, nil
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "probe rounds", func() bool {
+		return h.prober.callCount() == 6 && h.m.Stats().Queued == 0 && h.m.Stats().InFlight == 0
+	})
+	key := targetKey(dst)
+	h.m.mu.Lock()
+	clean := !h.m.observations[key].cleanAt.IsZero()
+	h.m.mu.Unlock()
+	if clean {
+		t.Fatal("TLS verification failure marked the probe clean")
+	}
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("TLS failure round produced %d observed proposals", h.store.count())
+	}
+}
+
+// TestModeChangeDuringRetryWaitStopsFurtherRounds pins review finding 2: a
+// mode change during the retry wait must stop the next probe round.
+func TestModeChangeDuringRetryWaitStopsFurtherRounds(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "retry-mode.example:443")
+	var waits int32
+	h.m.opts.RetryWait = func(context.Context, time.Duration) bool {
+		atomic.AddInt32(&waits, 1)
+		*h.mode = contract.ModeProxyAll
+		return true
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "idle", func() bool {
+		s := h.m.Stats()
+		return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() >= 2
+	})
+	if got := h.prober.callCount(); got != 2 {
+		t.Fatalf("probe calls after mode change during retry wait = %d, want first round only (2)", got)
+	}
+	if got := atomic.LoadInt32(&waits); got != 1 {
+		t.Fatalf("retry waits = %d, want 1", got)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("mode change during retry wait produced %d proposals", h.store.count())
+	}
+	key := targetKey(dst)
+	h.m.mu.Lock()
+	_, kept := h.m.observations[key]
+	h.m.mu.Unlock()
+	if kept {
+		t.Fatal("ineligible retry left the observation ledger entry behind")
+	}
+}
+
+// TestDisableDuringRetryWaitStopsFurtherRounds pins the disable path during
+// the retry delay: no second round and no proposal.
+func TestDisableDuringRetryWaitStopsFurtherRounds(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "retry-disable.example:443")
+	h.m.opts.RetryWait = func(ctx context.Context, _ time.Duration) bool {
+		_, _ = h.m.Disable(ctx)
+		return false
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "idle", func() bool {
+		s := h.m.Stats()
+		return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() >= 2
+	})
+	if got := h.prober.callCount(); got != 2 {
+		t.Fatalf("probe calls after disable during retry wait = %d, want first round only (2)", got)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("disable during retry wait produced %d proposals", h.store.count())
+	}
+	h.m.mu.Lock()
+	entries := len(h.m.observations)
+	h.m.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("disable during retry wait left %d ledger entries", entries)
+	}
+}
+
+// TestModeChangeDuringFinalProbeDiscardsEvidence pins the second half of
+// review finding 2: reproduced evidence is not recorded after the destination
+// became ineligible while the probe ran.
+func TestModeChangeDuringFinalProbeDiscardsEvidence(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "final-mode.example:443")
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS {
+			*h.mode = contract.ModeProxyAll
+			res.Outcome = contract.OutcomeTimeout
+			res.Failure = contract.Timeout
+			res.Eligible = true
+		}
+		return res, nil
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "idle", func() bool {
+		s := h.m.Stats()
+		return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() >= 2
+	})
+	if h.store.count() != 0 {
+		t.Fatalf("evidence recorded after mode change during probe: %d proposals", h.store.count())
+	}
+}
+
+// TestManualCleanProbeFeedsObservedEvidence pins review finding 3a: a clean
+// manual diagnose is the latest independent probe and must let repeated
+// observed timeouts reach observation evidence, including inside its cooldown.
+func TestManualCleanProbeFeedsObservedEvidence(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "manual-clean.example:443")
+	diag, err := h.m.Diagnose(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diag.Eligible || h.store.count() != 0 {
+		t.Fatalf("clean diagnose = %#v store=%d", diag, h.store.count())
+	}
+	key := targetKey(dst)
+	h.m.mu.Lock()
+	obs := h.m.observations[key]
+	clean := obs != nil && !obs.cleanAt.IsZero()
+	h.m.mu.Unlock()
+	if !clean {
+		t.Fatal("clean manual diagnose did not record its clean state")
+	}
+
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if res, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil || res.Reason != ReasonCooldown {
+		t.Fatalf("first observed timeout = %#v err=%v, want cooldown", res, err)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("one observation produced %d proposals", h.store.count())
+	}
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 1 {
+		t.Fatalf("observed proposal after clean manual probe = %d, want 1", h.store.count())
+	}
+	p := h.store.all()[0]
+	if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceObservedDirectTimeout {
+		t.Fatalf("evidence = %#v", p.Evidence)
+	}
+}
+
+// TestManualNonCleanProbeInvalidatesCleanState pins review finding 3b: a
+// non-clean manual probe clears older clean state so stale clean probes cannot
+// justify later observations.
+func TestManualNonCleanProbeInvalidatesCleanState(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "manual-invalid.example:443")
+	if _, err := h.m.Diagnose(context.Background(), dst); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.advance(contract.ProbeCooldownBase + time.Second)
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS {
+			res.Outcome = contract.OutcomeTLSFailure
+			res.Failure = contract.TLSFailure
+			res.Eligible = false
+		}
+		return res, nil
+	}
+	diag, err := h.m.Diagnose(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diag.Eligible || h.store.count() != 0 {
+		t.Fatalf("non-clean diagnose = %#v store=%d", diag, h.store.count())
+	}
+	key := targetKey(dst)
+	h.m.mu.Lock()
+	obs := h.m.observations[key]
+	clean := obs != nil && !obs.cleanAt.IsZero()
+	h.m.mu.Unlock()
+	if clean {
+		t.Fatal("non-clean manual probe left the old clean state in place")
+	}
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.advance(contract.ObservedFailureCoalesce + time.Second)
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.count() != 0 {
+		t.Fatalf("observed timeouts used stale clean state: %d proposals", h.store.count())
+	}
+}
+
+// TestManualReproducedEvidenceClearsObservationLedger pins the other half of
+// review finding 3: a manual probe that reproduces evidence clears the ledger.
+func TestManualReproducedEvidenceClearsObservationLedger(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "manual-reproduced.example:443")
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first job", func() bool {
+		return h.prober.callCount() == 6 && h.m.Stats().Queued == 0 && h.m.Stats().InFlight == 0
+	})
+	h.clock.advance(contract.ProbeCooldownBase + time.Second)
+	h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		res := contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}
+		if req.Kind == contract.ProbeDirectTLS {
+			res.Outcome = contract.OutcomeTimeout
+			res.Failure = contract.Timeout
+			res.Eligible = true
+		}
+		return res, nil
+	}
+	diag, err := h.m.Diagnose(context.Background(), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !diag.Eligible || h.store.count() != 1 {
+		t.Fatalf("manual reproduced diagnose = %#v store=%d", diag, h.store.count())
+	}
+	key := targetKey(dst)
+	h.m.mu.Lock()
+	_, kept := h.m.observations[key]
+	h.m.mu.Unlock()
+	if kept {
+		t.Fatal("reproduced manual evidence left the observation ledger entry behind")
+	}
+}
+
+// TestRollingWindowReappliedWhenRecordingObservedEvidence pins review finding
+// 4: a stamp that ages out while a job waits for completion cannot pair with a
+// newer stamp to create observation evidence.
+func TestRollingWindowReappliedWhenRecordingObservedEvidence(t *testing.T) {
+	h := newHarness(t)
+	dst := hostPort(t, "rolling.example:443")
+	release := make(chan struct{})
+	var calls int32
+	h.prober.fn = func(ctx context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			select {
+			case <-ctx.Done():
+				return contract.ProbeResult{}, ctx.Err()
+			case <-release:
+			}
+		}
+		return contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: time.Now(), Outcome: contract.OutcomeSuccess,
+		}, nil
+	}
+	if _, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "in-flight", func() bool { return h.m.Stats().InFlight == 1 })
+	h.clock.advance(contract.ObservedFailureWindow - time.Second)
+	if res, err := h.m.Submit(context.Background(), FailureEvent{Failure: failure(contract.Timeout, dst)}); err != nil || !res.Duplicate {
+		t.Fatalf("duplicate submit = %#v err=%v", res, err)
+	}
+	h.clock.advance(2 * time.Second)
+	close(release)
+	waitFor(t, "clean job", func() bool {
+		return h.prober.callCount() == 6 && h.m.Stats().Queued == 0 && h.m.Stats().InFlight == 0
+	})
+	if h.store.count() != 0 {
+		t.Fatalf("expired observation stamp produced %d proposals", h.store.count())
 	}
 }

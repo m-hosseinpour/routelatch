@@ -205,7 +205,9 @@ probe مستقل همین
 متوقف می‌شود؛ اگر همهٔ دورها clean بودند، دو مشاهدهٔ `timeout` مجزا (coalescing هر
 ۵ ثانیه، پنجرهٔ ۱۰ دقیقه) پس از یک probe clean و نبود probe در جریان، evidence با
 kind `observed_direct_timeout` می‌سازد که `probe_kind` خالی و `outcome=timeout` دارد
-و note آن صریح می‌گوید probe مستقل شکست را بازتولید نکرد. ledger مشاهده‌ها فقط در
+و note آن صریح می‌گوید probe مستقل شکست را بازتولید نکرد. clean یعنی همهٔ probeهای plan
+موفق بوده‌اند (`tls_failure` clean نیست) و `diagnose`/`recheck` دستی هم همین حالت را
+به‌روز/باطل می‌کند؛ پنجرهٔ ۱۰ دقیقه هنگام ثبت evidence دوباره اعمال می‌شود. ledger مشاهده‌ها فقط در
 حافظه است (سقف ۶۴ ورودی، پاک‌شدن با disable/stop/close)، و در all-proxy/all-direct/
 stopped، `diagnostics.enabled=false`، `pool_endpoint` و `ip_literal` هیچ مشاهده‌ای
 evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و `ProbeResult.Eligible` تنها دروازهٔ

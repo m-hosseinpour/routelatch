@@ -212,7 +212,10 @@ two steps:
    TLS stall of D61) are counted in memory per destination: a burst is
    coalesced into one observation every **5 seconds**, and **2** separate
    observations within **10 minutes** become an `observed_direct_timeout`
-   evidence once the last independent probe was clean. That evidence carries no
+   evidence once the last independent probe was clean. A probe plan is clean
+   only when every probe in it succeeded (`tls_failure` is not clean); manual
+   `diagnose`/`recheck` update or invalidate this clean state, and the 10-minute
+   window is re-applied when evidence is recorded. That evidence carries no
    probe kind and its note says the independent probe did not reproduce the
    failure. The in-memory ledger is bounded (64 destinations) and is cleared
    when diagnostics are disabled or the service stops.

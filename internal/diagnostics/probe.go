@@ -12,9 +12,13 @@ import (
 // and full verification. An IP literal never gets a TLS probe, so its evidence
 // is labelled as the TCP stage only. No application byte is sent and the
 // failed request is never replayed (D09, §6.1).
-func (m *Manager) probePlan(ctx context.Context, dst contract.Destination, trigger contract.ProbeTrigger) ([]contract.ProbeResult, *contract.Evidence, error) {
+//
+// The third result is true only when every probe in the plan completed with
+// OutcomeSuccess and produced no evidence. An ineligible probe outcome (for
+// example a TLS verification failure) is not clean (D81).
+func (m *Manager) probePlan(ctx context.Context, dst contract.Destination, trigger contract.ProbeTrigger) ([]contract.ProbeResult, *contract.Evidence, bool, error) {
 	if m.opts.Prober == nil {
-		return nil, nil, ErrNoProber
+		return nil, nil, false, ErrNoProber
 	}
 	var results []contract.ProbeResult
 	tcp, err := m.opts.Prober.Run(ctx, contract.ProbeRequest{
@@ -22,14 +26,17 @@ func (m *Manager) probePlan(ctx context.Context, dst contract.Destination, trigg
 		Trigger: trigger, PolicyVersion: m.policyVersion(),
 	})
 	if err != nil {
-		return results, nil, err
+		return results, nil, false, err
 	}
 	results = append(results, tcp)
 	if ev, ok := evidenceFor(dst, tcp, m.opts.Clock); ok {
-		return results, &ev, nil
+		return results, &ev, false, nil
 	}
-	if dst.Kind != contract.DestDomain || dst.Port != 443 || tcp.Outcome != contract.OutcomeSuccess {
-		return results, nil, nil
+	if dst.Kind != contract.DestDomain || dst.Port != 443 {
+		return results, nil, tcp.Outcome == contract.OutcomeSuccess, nil
+	}
+	if tcp.Outcome != contract.OutcomeSuccess {
+		return results, nil, false, nil
 	}
 
 	tlsResult, err := m.opts.Prober.Run(ctx, contract.ProbeRequest{
@@ -37,13 +44,13 @@ func (m *Manager) probePlan(ctx context.Context, dst contract.Destination, trigg
 		Trigger: trigger, PolicyVersion: m.policyVersion(),
 	})
 	if err != nil {
-		return results, nil, err
+		return results, nil, false, err
 	}
 	results = append(results, tlsResult)
 	if ev, ok := evidenceFor(dst, tlsResult, m.opts.Clock); ok {
-		return results, &ev, nil
+		return results, &ev, false, nil
 	}
-	return results, nil, nil
+	return results, nil, tlsResult.Outcome == contract.OutcomeSuccess, nil
 }
 
 func (m *Manager) policyVersion() contract.PolicyVersion {

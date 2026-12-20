@@ -1505,10 +1505,11 @@ func (d *diagnosticDialer) DialDirect(ctx context.Context, dst contract.Destinat
 
 // reportDirectTLSStall turns a silent direct TLS tunnel into a diagnostic
 // candidate. It is a trigger, not evidence: the manager's independent probe
-// decides whether the destination becomes a proposal, and a destination that
-// answers the probe produces nothing (docs/contracts.md §3.5, D61). The
-// manager is captured per start generation, so a timer that outlives
-// Frontend.Stop can never feed a later generation.
+// decides whether the destination becomes a proposal. A destination that
+// answers the probe produces nothing from this trigger alone, while repeated
+// observed timeouts still follow the bounded observation ledger (D81) (docs/
+// contracts.md §3.5, D61). The manager is captured per start generation, so a
+// timer that outlives Frontend.Stop can never feed a later generation.
 func reportDirectTLSStall(diag *diagnostics.Manager, dst contract.Destination) {
 	if diag == nil {
 		return

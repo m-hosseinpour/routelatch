@@ -61,7 +61,11 @@ connection, and no hidden fallback listener exists.
   timeouts for the same destination within ten minutes (each burst coalesced to
   five seconds) create a proposal whose evidence is explicitly
   `observed_direct_timeout` (no probe kind, outcome timeout) and notes that the
-  independent probe did not reproduce the failure. Diagnose and proposals exist only in
+  independent probe did not reproduce the failure. A probe plan is clean only
+  when every probe in it succeeded (`tls_failure` is not clean and invalidates
+  earlier clean state); manual `diagnose`/`recheck` update or invalidate that
+  state too, and the rolling window is re-applied when evidence is recorded.
+  Diagnose and proposals exist only in
   `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject
   `diagnose`/`recheck` with `policy_denied`. A destination that exactly matches
   a pool exit's `server` address (hostname or IP, any port) is rejected with
