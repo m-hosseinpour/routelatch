@@ -128,6 +128,10 @@ type Options struct {
 	// false so Quit always closes coverage.
 	PreserveTunOnShutdown bool
 	TunShutdownMarker     string
+	// DNSDial is an optional test seam for the DNS-egress exception dial used
+	// by the forwarder. Production leaves it nil and dials the validated
+	// resolver IP through the current pool selector.
+	DNSDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Service implements Handler and owns the in-process runtime.
@@ -217,6 +221,15 @@ type Service struct {
 	// coverage is off. It keeps the egress bypass active and makes status/doctor
 	// say so instead of claiming a clean off state.
 	tunCoverageUncertain bool
+	// dns owns the loopback forwarder lifetime and its in-memory runtime view
+	// (docs/contracts.md §12.3). It is separate from TUN coverage and mode:
+	// DNS is an independent switch and never bumps PolicyVersion.
+	dns          dnsRuntime
+	dnsDial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	runtimeSince time.Time
+	// dnsSwapHook is a test observability seam called while a resolver/target
+	// swap is in the applying state.
+	dnsSwapHook func()
 
 	snap   atomic.Pointer[contract.Snapshot]
 	policy atomic.Pointer[routing.Policy]
@@ -374,6 +387,8 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		tunLinkPresent:        linkPresent,
 		preserveTunOnShutdown: opts.PreserveTunOnShutdown,
 		tunShutdownMarker:     opts.TunShutdownMarker,
+		dnsDial:               opts.DNSDial,
+		runtimeSince:          opts.Now().UTC(),
 		httpListen:            snap.Config.HTTPListen, socksListen: snap.Config.SOCKSListen,
 		stopped:   snap.State.Mode == contract.ModeStopped,
 		trayProbe: opts.TrayProbe, pidfdProbe: opts.PIDFDProbe,
@@ -634,6 +649,8 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 				if s.tunBypassReason == "" {
 					s.tunBypassReason = contract.TunReasonConflict
 				}
+			} else {
+				s.stopDNSRuntimeLocked()
 			}
 		}
 	} else {
@@ -1035,6 +1052,21 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 		return s.udpModeOp(ctx, req.Mode)
 	case OpUDPFailover:
 		return s.udpFailoverOp(ctx, req.Failover)
+	case OpDNSStatus:
+		return s.dnsStatusOp(ctx)
+	case OpDNSOn:
+		if req.DNS == "off" {
+			return s.dnsOffOp(ctx)
+		}
+		if req.DNS != "" && req.DNS != "on" {
+			return nil, usage("dns switch must be on or off")
+		}
+		return s.dnsOnOp(ctx)
+	case OpDNSOff:
+		if req.DNS != "" && req.DNS != "off" {
+			return nil, usage("dns switch must be on or off")
+		}
+		return s.dnsOffOp(ctx)
 	case OpUpdateStatus:
 		return s.updateStatusOp(ctx)
 	case OpUpdateCheck:
@@ -1095,13 +1127,21 @@ func (s *Service) mutateAndCommit(ctx context.Context, fn func(*contract.State) 
 // commitSnapshotLocked is commitSnapshot for callers that already hold pubMu.
 func (s *Service) commitSnapshotLocked(snap contract.Snapshot, policy *routing.Policy) {
 	s.fenceMu.Lock()
-	defer s.fenceMu.Unlock()
+	var prev contract.Snapshot
+	if p := s.snap.Load(); p != nil {
+		prev = *p
+	}
 	s.snap.Store(&snap)
 	s.policy.Store(policy)
 	s.httpListen = snap.Config.HTTPListen
 	s.socksListen = snap.Config.SOCKSListen
 	if s.engine != nil {
 		s.engine.SetPolicyVersion(policy.PolicyVersion())
+	}
+	changed := dnsSelectionChanged(prev.State, snap.State)
+	s.fenceMu.Unlock()
+	if changed {
+		s.invalidateDNSUpstream()
 	}
 }
 

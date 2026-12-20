@@ -925,12 +925,22 @@ func TestTunWarningsOnlyWhenTruthful(t *testing.T) {
 		want    []string
 	}{
 		{
-			name: "on", tun: &contract.TunStatus{Desired: true, State: contract.TunOn, Helper: contract.TunHelperInstalled},
+			name: "on", tun: &contract.TunStatus{Desired: true, State: contract.TunOn, DNS: contract.TunDNSDirect, Helper: contract.TunHelperInstalled},
 			mode: contract.ModeTargeted, want: []string{dns},
 		},
 		{
+			name: "on-dns-pool-no-direct-warning",
+			tun:  &contract.TunStatus{Desired: true, State: contract.TunOn, DNS: contract.TunDNSPool, Helper: contract.TunHelperInstalled},
+			mode: contract.ModeTargeted, want: nil,
+		},
+		{
+			name: "on-dns-unknown-no-direct-warning",
+			tun:  &contract.TunStatus{Desired: true, State: contract.TunOn, DNS: contract.TunDNSUnavailable, Helper: contract.TunHelperInstalled},
+			mode: contract.ModeTargeted, want: nil,
+		},
+		{
 			name: "on-all-direct-overlap",
-			tun:  &contract.TunStatus{Desired: true, State: contract.TunOn, Helper: contract.TunHelperInstalled},
+			tun:  &contract.TunStatus{Desired: true, State: contract.TunOn, DNS: contract.TunDNSDirect, Helper: contract.TunHelperInstalled},
 			mode: contract.ModeDirectAll, desktop: true,
 			want: []string{dns, desktop, allDirect},
 		},

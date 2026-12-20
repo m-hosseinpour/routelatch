@@ -65,10 +65,25 @@ func (d *Dialer) Current() contract.ExitID {
 
 // DialPool implements contract.PoolDialer.
 func (d *Dialer) DialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+	return d.dialPool(ctx, req, false)
+}
+
+// DialDNS is the explicit DNS-egress exception (docs/contracts.md §12.1,
+// §12.3): it dials the validated IP-literal DoH resolver through exactly the
+// same policy fence, current selector and exit dialer as DialPool, bypassing
+// only the application's approved-destination filter (which is not part of
+// exit selection). It never mutates health, ranking or cooldown, and it never
+// retries on another exit or resolver.
+func (d *Dialer) DialDNS(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+	return d.dialPool(ctx, req, true)
+}
+
+func (d *Dialer) dialPool(ctx context.Context, req contract.PoolDialRequest, dnsException bool) (contract.PoolDialResult, error) {
 	if d.snapshot == nil || d.dial == nil {
 		return contract.PoolDialResult{}, internalFailure("pool dialer is not configured")
 	}
-	if req.Destination.Kind == contract.DestCIDR || req.Destination.Port == 0 {
+	if req.Destination.Kind == contract.DestCIDR || req.Destination.Port == 0 ||
+		(dnsException && req.Destination.Kind != contract.DestIP) {
 		return contract.PoolDialResult{}, &contract.Failure{
 			Kind: contract.InvalidDestination, Path: contract.PathLocal,
 			Op: "pool.dial", Message: "destination is not dialable", Destination: req.Destination,

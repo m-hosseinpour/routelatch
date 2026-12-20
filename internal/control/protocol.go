@@ -50,6 +50,9 @@ type Request struct {
 	// required by mac.reset because the journal holds the only record of the
 	// previous cloned MAC.
 	Force bool `json:"force,omitempty"`
+	// DNS carries the on/off value for dns.on and dns.off (D80). It is separate
+	// from Mode and Failover so a DNS switch can never be read as a routing mode.
+	DNS string `json:"dns,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and
@@ -111,6 +114,12 @@ const (
 	// (docs/contracts.md §11.2).
 	OpUDPStatus = "udp.status"
 	OpUDPMode   = "udp.mode"
+	// DNS-through-pool is an independent switch, not a Mode or udp_mode
+	// (docs/contracts.md §12.1). dns.status is the {dns,warnings} view; dns.on
+	// and dns.off are the only operations that change dns_via_pool.
+	OpDNSStatus = "dns.status"
+	OpDNSOn     = "dns.on"
+	OpDNSOff    = "dns.off"
 	// udp.failover opts in to one pre-send retry on another exit after an
 	// explicit capability refusal (D69). The request field is failover=on|off;
 	// it is live for new admission and closes no flow.
@@ -203,6 +212,10 @@ func CommandName(op string) string {
 		return "udp status"
 	case OpUDPMode:
 		return "udp mode"
+	case OpDNSStatus:
+		return "dns status"
+	case OpDNSOn, OpDNSOff:
+		return "dns " + op[len("dns."):]
 	case OpUDPFailover:
 		return "udp failover"
 	case OpEnvStatus:

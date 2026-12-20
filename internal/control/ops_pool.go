@@ -1213,6 +1213,11 @@ func (s *Service) rerank(ctx context.Context) (RerankData, error) {
 		Skipped:        result.Skipped,
 		PolicyVersion:  result.Version,
 	}
+	// A changed automatic selection invalidates DNS upstream connections and
+	// in-flight queries without bumping PolicyVersion or closing non-DNS flows.
+	if result.Before != result.After {
+		s.invalidateDNSUpstream()
+	}
 	if data.Skipped == nil {
 		data.Skipped = []pool.RerankSkip{}
 	}

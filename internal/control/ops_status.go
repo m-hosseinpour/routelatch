@@ -100,6 +100,10 @@ type StatusData struct {
 	// Tun is additive. Older status payloads have no `tun` key, so a consumer
 	// decoding them sees nil/unknown; this process always emits the object.
 	Tun *contract.TunStatus `json:"tun"`
+	// DNS is the additive authoritative DNS-through-pool view (§12.5). Older
+	// payloads lack the key; this process always emits the object and status.dns
+	// itself has no warnings field.
+	DNS contract.DNSStatus `json:"dns"`
 	// UDPMode is the configured UDP proxy preference (the wish), not proof of
 	// the applied TUN route. It is additive and older payloads lack the key
 	// (docs/contracts.md §11.2).
@@ -187,7 +191,8 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	if !s.listenersOpen {
 		out.Listeners = listenersData{HTTP: s.httpListen, SOCKS: s.socksListen}
 	}
-	tun := s.tunStatus(ctx, snap)
+	tun, dnsStatus, dnsWarnings := s.dnsAndTunStatusLocked(ctx, snap)
+	out.DNS = dnsStatus
 	out.Tun = &tun
 	out.UDPCounters = s.udpCountersStatus(&tun)
 	out.Warnings = statusWarnings(snap, now, s.listenersOpen, s.stopped, resumeRequiresRestart, warmTransports, s.externalExitsUnavailable())
@@ -196,6 +201,7 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 	}
 	out.Warnings = append(out.Warnings, tunWarnings(out.Tun, snap.State.Mode, snap.State.Desktop.Applied)...)
 	out.Warnings = append(out.Warnings, s.udpStatusWarnings(snap, out.Tun, s.listenersOpen, s.stopped)...)
+	out.Warnings = append(out.Warnings, dnsWarnings...)
 	return out, nil
 }
 
@@ -473,6 +479,7 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 	}
 
 	tun := s.tunStatus(ctx, snap)
+	tun, dnsSt, dnsWarnings := s.dnsAndTunStatusForTunLocked(snap, tun)
 	tunStale := tun.State == contract.TunOn && tun.SocksAddress != "" && !s.tunTargetMatches(tun)
 	switch {
 	case snap.State.Mode == contract.ModeStopped:
@@ -487,7 +494,7 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 			add("tun", "warn", "service is stopped and TUN could not be verified off: state="+string(tun.State), "stop routelatch-tun.socket then routelatch-tun.service if TUN is still active, or run 'sudo routelatch tun uninstall'")
 		}
 	case tun.State == contract.TunOn:
-		detail := "TUN is on: DNS stays direct and non-DNS UDP is blocked"
+		detail := "TUN is on: DNS is " + string(tun.DNS) + " and non-DNS UDP is " + string(tun.UDP)
 		fix := ""
 		if snap.State.Mode == contract.ModeDirectAll {
 			detail += "; all-direct mode still blocks UDP but gains nothing from the pool"
@@ -529,6 +536,11 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 	default:
 		add("tun", "ok", "TUN is off; the proxy listeners work normally", "")
 	}
+
+	// DNS-through-pool reads the same conditions as status.dns/status.warnings
+	// and never prints the resolver URL, a query, a domain or an exit.
+	dnsCheck := dnsDoctorFinding(snap, dnsSt, dnsWarnings)
+	add(dnsCheck.Name, dnsCheck.Status, dnsCheck.Detail, dnsCheck.Fix)
 
 	var conflicts []string
 	if snap.State.Desktop.Applied && !s.listenersOpen {
@@ -652,6 +664,9 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 	}
 	if key == "engine.external" {
 		return s.setEngineExternal(ctx, value)
+	}
+	if key == "dns.resolver" {
+		return s.setDNSResolver(ctx, value)
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -805,8 +820,14 @@ func applyConfigValue(cfg *contract.Config, key, value string) error {
 			return usage("privacy.tls_fragment must be on or off")
 		}
 		cfg.TLSFragment = enabled
+	case "dns_via_pool":
+		// The switch changes only through the explicit dns on/off operations so
+		// a generic config write can never bypass validation and TUN apply.
+		return usage("dns_via_pool changes only through 'dns on' or 'dns off'")
+	case "dns.resolver":
+		return usage("dns.resolver must be changed with its validated apply path")
 	default:
-		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
+		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
 	}
 	cfg.SchemaVersion = contract.SchemaVersionCurrent
 	return nil

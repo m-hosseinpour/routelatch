@@ -104,6 +104,9 @@ func requestClientTimeout(req Request) time.Duration {
 	if isUDPModeRequest(req) {
 		return 65 * time.Second
 	}
+	if isDNSRequest(req) {
+		return 65 * time.Second
+	}
 	switch req.Op {
 	case OpPoolTest, OpPoolScan:
 		return 10 * time.Minute

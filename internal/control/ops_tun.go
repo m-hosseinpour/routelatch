@@ -208,12 +208,10 @@ func normalizeTunStatus(st contract.TunStatus) contract.TunStatus {
 			st.LastError = contract.TunReasonServiceUnavailable
 		}
 	}
-	// DNS-direct is a fixed value, not a runtime choice (§10.2, §10.5/D30).
-	// Pin it so a defect cannot report a resolver through this field. UDP is
-	// derived from the raw route after normalization (§11.2).
-	if st.DNS != contract.TunDNSDirect {
-		st.DNS = contract.TunDNSDirect
-	}
+	// Pin the fixed direct|pool|unavailable vocabulary (§12.5). An unknown
+	// runtime value becomes unavailable, never direct; the authoritative
+	// status.dns actual is mirrored later so the two views agree.
+	st.DNS = contract.NormalizeTunDNSMode(st.DNS)
 	switch st.Helper {
 	case contract.TunHelperInstalled, contract.TunHelperMissing, contract.TunHelperIncompatible:
 	default:
@@ -402,6 +400,7 @@ func (s *Service) tunStatusOp(ctx context.Context) (TunStatusData, error) {
 	defer s.opMu.Unlock()
 	snap := s.Snapshot()
 	st := s.tunStatus(ctx, snap)
+	st, _, _ = s.dnsAndTunStatusForTunLocked(snap, st)
 	warnings := tunWarnings(&st, snap.State.Mode, snap.State.Desktop.Applied)
 	warnings = append(warnings, s.udpStatusWarnings(snap, &st, s.listenersOpen, s.stopped)...)
 	if warnings == nil {
@@ -412,6 +411,12 @@ func (s *Service) tunStatusOp(ctx context.Context) (TunStatusData, error) {
 		Warnings:    warnings,
 		UDPCounters: s.udpCountersStatus(&st),
 	}, nil
+}
+
+func (s *Service) dnsAndTunStatusForTunLocked(snap contract.Snapshot, tun contract.TunStatus) (contract.TunStatus, contract.DNSStatus, []string) {
+	st, warnings := s.evaluateDNSStatusLocked(snap, tun)
+	tun.DNS = contract.TunDNSModeForActual(st.Actual)
+	return tun, st, warnings
 }
 
 func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
@@ -478,15 +483,33 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			}
 		}
 	}
-	if err := s.tun.Enable(ctx); err != nil {
-		s.clearTunBypassIfOff(ctx)
+	if snap.Config.TunEnabled {
+		settings, err := s.tunDNSEnableSettingsLocked(ctx, pre, statusErr)
+		if err != nil {
+			return s.tunStatus(ctx, snap), err
+		}
+		if err := s.enableTunLocked(ctx, settings); err != nil {
+			if s.clearTunBypassIfOff(ctx) {
+				s.stopDNSRuntimeLocked()
+			}
+			if _, ok := err.(*OpError); ok {
+				return s.tunStatus(ctx, snap), err
+			}
+			return s.tunStatus(ctx, snap), tunOpError("tun.enable", err, true)
+		}
+	} else if err := s.tun.Enable(ctx); err != nil {
+		if s.clearTunBypassIfOff(ctx) {
+			s.stopDNSRuntimeLocked()
+		}
 		return s.tunStatus(ctx, snap), tunOpError("tun.enable", err, true)
 	}
 	// Verify the target after enable. A service configured for an older
 	// listener must not stay on while this engine serves a different one.
 	if st, err := s.tun.Status(ctx); err == nil && st.State == contract.TunOn && !s.tunTargetMatches(st) {
 		_ = s.tun.Disable(ctx)
-		s.clearTunBypassIfOff(ctx)
+		if s.clearTunBypassIfOff(ctx) {
+			s.stopDNSRuntimeLocked()
+		}
 		return s.tunStatus(ctx, snap), &OpError{
 			Kind:    contract.StateLocked,
 			Message: tunReasonMessage(contract.TunReasonConflict),
@@ -494,6 +517,12 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 		}
 	}
 	s.syncTunUDPModeLocked(ctx)
+	if snap.Config.DNSViaPool && s.externalEngineActive(snap) == false {
+		if err := s.forceConfigureTunDNSLocked(ctx); err != nil {
+			s.logger.Logf(levelWarning, "dns.tun_configure_failed", "the TUN DNS rule could not be reconciled after tun enable")
+			return s.tunStatus(ctx, snap), err
+		}
+	}
 	return s.tunStatus(ctx, snap), nil
 }
 
@@ -506,11 +535,13 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 	disableOK := false
 	if s.tun == nil {
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 	} else if st, statusErr := s.tun.Status(ctx); statusErr != nil && s.tunRuntimeMissing(statusErr) {
 		// A missing helper/socket can hold no overlay: there is nothing to
 		// disable. This must not block the explicit off (§10.1). The link
 		// check inside tunRuntimeMissing keeps a socket-only stop fail-closed.
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 	} else if statusErr == nil && tunCoverageReportedActive(st, statusErr) && !s.tunCoverageSafeToDisable(st) {
 		// Another engine is serving this host-wide overlay. `tun off` must not
 		// steal its live coverage; report the documented conflict. The explicit
@@ -531,6 +562,7 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 		status := s.tunStatus(ctx, snap)
 		status.LastError = contract.TunReasonConflict
 		status.Detail = "TUN is served by another live listener; stop that engine before disabling TUN"
+		s.stopDNSRuntimeLocked()
 		return status, &OpError{
 			Kind:    contract.StateLocked,
 			Message: tunReasonMessage(contract.TunReasonConflict),
@@ -549,6 +581,8 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 			// fresh probe before releasing the bypass (clearTunBypassIfOff).
 			if !s.clearTunBypassIfOff(ctx) {
 				s.tunCoverageUncertain = true
+			} else {
+				s.stopDNSRuntimeLocked()
 			}
 		default:
 			// Unknown, unavailable, refused or hung: a failed Disable proves
@@ -561,6 +595,7 @@ func (s *Service) tunDisable(ctx context.Context) (contract.TunStatus, error) {
 		// A nil Disable is the runtime's proof that no coverage survives,
 		// even when the earlier status probe failed or was stale (§10.3).
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 		disableOK = true
 	}
 	// `tun off` always clears the preference, but only after the runtime
@@ -609,6 +644,7 @@ func tunCoverageReportedActive(st contract.TunStatus, statusErr error) bool {
 func (s *Service) stopTunForModeStopped(ctx context.Context) error {
 	if s.tun == nil {
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 		return nil
 	}
 	// Skip Disable only when the runtime positively reports off, or when the
@@ -619,22 +655,26 @@ func (s *Service) stopTunForModeStopped(ctx context.Context) error {
 	if st, err := s.tun.Status(ctx); err == nil {
 		if st.State == contract.TunOff {
 			s.clearTunBypass()
+			s.stopDNSRuntimeLocked()
 			return nil
 		}
 		if !s.tunCoverageSafeToDisable(st) {
 			// This engine is not serving that overlay; its listener is about to
 			// close, so leave the peer's live coverage untouched (§10.4).
 			s.logger.Logf(levelWarning, "tun.mode_stop_peer", logTunPeer)
+			s.stopDNSRuntimeLocked()
 			return nil
 		}
 	} else if s.tunRuntimeMissing(err) {
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 		return nil
 	}
 	if err := s.tun.Disable(ctx); err != nil {
 		return tunOpError("control.mode", err, true)
 	}
 	s.clearTunBypass()
+	s.stopDNSRuntimeLocked()
 	return nil
 }
 
@@ -752,10 +792,15 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 		return nil
 	}
 	pre, statusErr := s.tun.Status(ctx)
+	settings, err := s.tunDNSEnableSettingsLocked(ctx, pre, statusErr)
+	if err != nil {
+		return err
+	}
 	if statusErr == nil && pre.State == contract.TunOn {
 		if !s.tunCoverageSafeToDisable(pre) {
 			// Another live engine serves this host-wide overlay. Do not remove
 			// it to adopt a new target; keep the bypass and report conflict.
+			s.stopDNSRuntimeLocked()
 			return &OpError{
 				Kind:    contract.StateLocked,
 				Message: tunReasonMessage(contract.TunReasonConflict),
@@ -764,6 +809,9 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 		}
 		if s.tunTargetMatches(pre) {
 			s.syncTunUDPModeLocked(ctx)
+			if err := s.forceConfigureTunDNSLocked(ctx); err != nil {
+				return err
+			}
 			s.logger.Logf(levelInfo, "tun.adopt", logTunHealthy)
 			return nil
 		}
@@ -774,7 +822,10 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 			return tunOpError("control.tun_adopt", err, true)
 		}
 	}
-	if err := s.tun.Enable(ctx); err != nil {
+	if err := s.enableTunLocked(ctx, settings); err != nil {
+		if _, ok := err.(*OpError); ok {
+			return err
+		}
 		return tunOpError("control.tun_start", err, true)
 	}
 	if st, err := s.tun.Status(ctx); err == nil && st.State == contract.TunOn && !s.tunTargetMatches(st) {
@@ -786,6 +837,9 @@ func (s *Service) startTunCoverageLocked(ctx context.Context) error {
 		}
 	}
 	s.syncTunUDPModeLocked(ctx)
+	if err := s.forceConfigureTunDNSLocked(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -896,11 +950,14 @@ func (s *Service) stopTunAfterListenerFailure(ctx context.Context) {
 		// The listener that failed to bind is not the target this overlay is
 		// served by; leave the other engine's coverage alone (§10.4).
 		s.logger.Logf(levelWarning, "tun.listener_failure_peer", logTunPeer)
+		s.stopDNSRuntimeLocked()
 		return
 	}
 	if err := s.tun.Disable(ctx); err != nil {
 		s.logger.Logf(levelError, "tun.listener_failure", "TUN could not be disabled after a listener failure: %s; recover with 'systemctl stop routelatch-tun.service' or 'sudo routelatch tun uninstall'", err.Error())
+		return
 	}
+	s.stopDNSRuntimeLocked()
 }
 
 // stopTunForShutdown is the Quit/stop first step. A supervisor-managed engine
@@ -910,16 +967,19 @@ func (s *Service) stopTunAfterListenerFailure(ctx context.Context) {
 func (s *Service) stopTunForShutdown(ctx context.Context) error {
 	if s.preserveTunOnShutdown && s.tunShutdownMarker != "" {
 		if _, err := os.Stat(s.tunShutdownMarker); errors.Is(err, os.ErrNotExist) {
+			s.stopDNSRuntimeLocked()
 			return nil
 		}
 	}
 	if s.tun == nil {
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 		return nil
 	}
 	st, err := s.tun.Status(ctx)
 	if err == nil && st.State == contract.TunOff {
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 		return nil
 	}
 	if err != nil && s.tunRuntimeMissing(err) {
@@ -929,6 +989,7 @@ func (s *Service) stopTunForShutdown(ctx context.Context) error {
 		// a failed proxy (§10.2). A still-present rl-tun0 keeps this branch
 		// fail-closed through tunRuntimeMissing.
 		s.clearTunBypass()
+		s.stopDNSRuntimeLocked()
 		return nil
 	}
 	if err == nil && !s.tunCoverageSafeToDisable(st) {
@@ -936,12 +997,14 @@ func (s *Service) stopTunForShutdown(ctx context.Context) error {
 		// engine is serving (§10.4). Leave the bypass bound while this process
 		// finishes; host traffic keeps its current path.
 		s.logger.Logf(levelWarning, "tun.shutdown_peer", logTunPeer)
+		s.stopDNSRuntimeLocked()
 		return nil
 	}
 	if err := s.tun.Disable(ctx); err != nil {
 		return tunOpError("control.stop", err, true)
 	}
 	s.clearTunBypass()
+	s.stopDNSRuntimeLocked()
 	return nil
 }
 
@@ -970,10 +1033,14 @@ func tunWarnings(tun *contract.TunStatus, mode contract.Mode, desktopApplied boo
 	}
 	var out []string
 	if tun.State == contract.TunOn {
+		// tun_dns_direct is emitted only when the real known DNS path is
+		// direct; an unknown value is normalized to unavailable, never direct.
+		if tun.DNS == contract.TunDNSDirect {
+			out = append(out, string(contract.TunWarningDNSDirect))
+		}
 		// Non-DNS UDP is no longer unconditionally blocked once udp_mode is
 		// active; the truthful tun_udp_blocked warning is derived from the
 		// applied route by udpStatusWarnings (§11.2).
-		out = append(out, string(contract.TunWarningDNSDirect))
 	}
 	if tun.Desired && tun.Helper == contract.TunHelperMissing &&
 		tun.LastError != contract.TunReasonServiceUnavailable {

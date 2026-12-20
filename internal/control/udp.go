@@ -388,6 +388,20 @@ func isUDPModeRequest(req Request) bool {
 	return req.Op == OpUDPMode || (req.Op == OpConfigSet && req.Key == "udp_mode")
 }
 
+// isDNSRequest reports the DNS operations that can run a 30s TUN configure
+// (dns on/off and the validated resolver apply path).
+func isDNSRequest(req Request) bool {
+	switch req.Op {
+	case OpDNSOn, OpDNSOff:
+		return true
+	case OpUDPMode:
+		return true
+	case OpConfigSet:
+		return req.Key == "dns.resolver" || req.Key == "udp_mode"
+	}
+	return false
+}
+
 // applyUDPMode applies one live udp_mode switch to the accepted relay. U4 calls
 // it from config set after the value is persisted (and, from J-3, after the TUN
 // route swap/flush); it closes associations on off and closes on-fallback
@@ -518,12 +532,33 @@ func (s *Service) configureTunUDPMode(ctx context.Context, mode contract.UDPMode
 	if err != nil || st.State != contract.TunOn {
 		return false, nil
 	}
+	snap := s.Snapshot()
+	settings, dnsReq, err := s.tunSettingsForUDPModeLocked(st, snap)
+	if err != nil {
+		return false, err
+	}
+	if !force && st.UDPView != nil && st.UDPView.Mode == mode && st.UDPView.State == contract.TunUDPStateApplied && !dnsReq {
+		return false, nil
+	}
+	if settings != nil {
+		ctrl, ok := s.tun.(contract.TunDNSControl)
+		if !ok {
+			return false, dnsUnsupportedError()
+		}
+		if _, err := ctrl.ConfigureWithDNS(ctx, mode, settings); err != nil {
+			if settings.Mode == contract.DNSModePool {
+				var te *contract.TunError
+				if errors.As(err, &te) && te.Kind == contract.Unsupported && te.Reason == contract.TunReasonHelperUnavailable {
+					return false, dnsUnsupportedError()
+				}
+			}
+			return false, tunOpError("config.set", err, true)
+		}
+		return true, nil
+	}
 	cfg, ok := s.tun.(contract.TunConfigurer)
 	if !ok {
 		return false, tunUnsupported(contract.TunReasonHelperUnavailable)
-	}
-	if !force && st.UDPView != nil && st.UDPView.Mode == mode && st.UDPView.State == contract.TunUDPStateApplied {
-		return false, nil
 	}
 	if _, err := cfg.Configure(ctx, mode); err != nil {
 		return false, tunOpError("config.set", err, true)
@@ -537,6 +572,23 @@ func (s *Service) configureTunUDPMode(ctx context.Context, mode contract.UDPMode
 func (s *Service) rollbackTunUDPMode(ctx context.Context, prev contract.UDPMode) bool {
 	if s.tun == nil {
 		return true
+	}
+	st, err := s.tun.Status(ctx)
+	if err == nil && st.State == contract.TunOn {
+		snap := s.Snapshot()
+		settings, _, serr := s.tunSettingsForUDPModeLocked(st, snap)
+		if settings != nil && serr == nil {
+			ctrl, ok := s.tun.(contract.TunDNSControl)
+			if !ok {
+				return false
+			}
+			if _, err := ctrl.ConfigureWithDNS(ctx, prev, settings); err != nil {
+				s.logger.Logf(levelError, "udp.tun_rollback_failed",
+					"the TUN UDP route could not be restored after a failed udp_mode set")
+				return false
+			}
+			return true
+		}
 	}
 	cfg, ok := s.tun.(contract.TunConfigurer)
 	if !ok {
