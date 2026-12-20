@@ -1531,27 +1531,72 @@ func TestFencedPoolDialDNSCompletionBypassesApprovedFilter(t *testing.T) {
 
 func TestDNSHealthAndAutoSelectionInvalidateUpstream(t *testing.T) {
 	ctx := context.Background()
-	blockingDial := func(t *testing.T) (func(context.Context, string, string) (net.Conn, error), <-chan struct{}) {
-		t.Helper()
-		entered := make(chan struct{}, 1)
-		var once atomic.Bool
-		once.Store(true)
-		dial := func(ctx context.Context, network, target string) (net.Conn, error) {
-			if once.CompareAndSwap(true, false) {
-				entered <- struct{}{}
-				<-ctx.Done()
-				return nil, ctx.Err()
-			}
-			return nil, errors.New("unexpected dial")
-		}
-		return dial, entered
+	// A genuine invalidation cancels the in-flight dial and yields SERVFAIL
+	// promptly; a regression would sit until the forwarder's 3.5s query
+	// timeout and still return SERVFAIL, so bound the wait well below it.
+	const cancelBound = 2 * time.Second
+	type dialGate struct {
+		dial     func(context.Context, string, string) (net.Conn, error)
+		entered  chan struct{}
+		canceled chan struct{}
+		release  chan struct{}
 	}
-	t.Run("health-write", func(t *testing.T) {
-		tun := newDNSTun(contract.TunOn)
-		dial, entered := blockingDial(t)
-		base, st, paths, _ := newDNSServiceWith(t, tun, dial, nil)
-		seedDNSState(t, st, []contract.Record{dnsTestRecord("x-a")}, true, false,
-			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+	newGate := func(t *testing.T, fixtureAddr string) *dialGate {
+		t.Helper()
+		g := &dialGate{
+			entered:  make(chan struct{}, 1),
+			canceled: make(chan struct{}, 1),
+			release:  make(chan struct{}),
+		}
+		var first atomic.Bool
+		first.Store(true)
+		g.dial = func(ctx context.Context, network, target string) (net.Conn, error) {
+			if first.CompareAndSwap(true, false) {
+				g.entered <- struct{}{}
+				select {
+				case <-ctx.Done():
+					g.canceled <- struct{}{}
+					return nil, ctx.Err()
+				case <-g.release:
+				}
+			}
+			return controlDialTo(fixtureAddr)(ctx, network, target)
+		}
+		return g
+	}
+	awaitCanceled := func(t *testing.T, g *dialGate, done <-chan dnsmessage.Message, started time.Time, label string) {
+		t.Helper()
+		var resp dnsmessage.Message
+		select {
+		case resp = <-done:
+		case <-time.After(cancelBound):
+			t.Fatalf("%s: in-flight DNS was not canceled within %v (query timeout is 3.5s)", label, cancelBound)
+		}
+		if elapsed := time.Since(started); elapsed >= cancelBound {
+			t.Fatalf("%s: SERVFAIL took %v, not a prompt cancellation", label, elapsed)
+		}
+		if resp.RCode != dnsmessage.RCodeServerFailure {
+			t.Fatalf("%s: in-flight DNS RCODE=%v, want SERVFAIL", label, resp.RCode)
+		}
+		select {
+		case <-g.canceled:
+		default:
+			t.Fatalf("%s: in-flight DNS dial context was not canceled", label)
+		}
+	}
+	startQuery := func(t *testing.T, g *dialGate, target string, id uint16, name string) <-chan dnsmessage.Message {
+		t.Helper()
+		done := make(chan dnsmessage.Message, 1)
+		go func() { done <- controlQueryUDP(t, target, id, name) }()
+		select {
+		case <-g.entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("query did not enter dial")
+		}
+		return done
+	}
+	newService := func(t *testing.T, ctx context.Context, tun *dnsTun, dial func(context.Context, string, string) (net.Conn, error), st *store.Store, paths store.Paths) *Service {
+		t.Helper()
 		svc, err := NewService(ctx, Options{
 			Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun, DNSDial: dial,
 			Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
@@ -1561,51 +1606,42 @@ func TestDNSHealthAndAutoSelectionInvalidateUpstream(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = base
 		t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+		return svc
+	}
+
+	t.Run("health-write", func(t *testing.T) {
+		fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 124}))
+		tun := newDNSTun(contract.TunOn)
+		g := newGate(t, fixture.addr)
+		_, st, paths, _ := newDNSServiceWith(t, tun, g.dial, nil)
+		seedDNSState(t, st, []contract.Record{dnsTestRecord("x-a")}, true, false,
+			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+		svc := newService(t, ctx, tun, g.dial, st, paths)
 		mustDNSOn(t, svc, ctx)
 		pv := svc.Snapshot().State.PolicyVersion
-		target := svc.dnsTarget()
-		done := make(chan dnsmessage.Message, 1)
-		go func() { done <- controlQueryUDP(t, target, 0x9201, "health-inflight.test.") }()
-		select {
-		case <-entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("query did not enter dial")
-		}
+		done := startQuery(t, g, svc.dnsTarget(), 0x9201, "health-inflight.test.")
+		started := time.Now()
+		// An attributable transport failure cools the only exit: the
+		// usable-exit set changes, so in-flight DNS must be canceled promptly.
 		svc.applyMeasurements(ctx, []probes.Measurement{{Result: contract.ProbeResult{
-			Kind: contract.ProbeTransport, Exit: "x-a", Outcome: contract.OutcomeSuccess, Duration: time.Millisecond,
+			Kind: contract.ProbeEgress, Exit: "x-a", Outcome: contract.OutcomeTimeout,
+			Failure: contract.Timeout, Attribution: contract.ProbeAttributionExit, Duration: time.Millisecond,
 		}}})
-		select {
-		case resp := <-done:
-			if resp.RCode != dnsmessage.RCodeServerFailure {
-				t.Fatalf("health write did not cancel in-flight DNS: RCODE=%v", resp.RCode)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("in-flight DNS survived a health write")
-		}
+		awaitCanceled(t, g, done, started, "health write")
 		if svc.Snapshot().State.PolicyVersion != pv {
 			t.Fatal("health write bumped PolicyVersion")
 		}
 	})
 
 	t.Run("auto-selector-switch", func(t *testing.T) {
+		fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 126}))
 		tun := newDNSTun(contract.TunOn)
-		dial, entered := blockingDial(t)
-		base, st, paths, _ := newDNSServiceWith(t, tun, dial, nil)
+		g := newGate(t, fixture.addr)
+		_, st, paths, _ := newDNSServiceWith(t, tun, g.dial, nil)
 		seedDNSState(t, st, []contract.Record{dnsTestRecord("x-a"), dnsTestRecord("x-b")}, true, false,
 			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
-		svc, err := NewService(ctx, Options{
-			Store: st, Paths: paths, LogOutput: io.Discard, Tun: tun, DNSDial: dial,
-			Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
-			TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false },
-			TunLinkPresent: func() bool { return false },
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = base
-		t.Cleanup(func() { _ = svc.Close(ctx); svc.stopDNSRuntimeLocked() })
+		svc := newService(t, ctx, tun, g.dial, st, paths)
 		inner := pool.NewDialer(
 			func() (contract.Snapshot, bool) { return svc.Snapshot(), true },
 			func(ctx context.Context, exit contract.ExitID, dst contract.Destination) (net.Conn, contract.ProofClass, string, error) {
@@ -1642,19 +1678,13 @@ func TestDNSHealthAndAutoSelectionInvalidateUpstream(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer keep.Close()
-		target := svc.dnsTarget()
-		done := make(chan dnsmessage.Message, 1)
-		go func() { done <- controlQueryUDP(t, target, 0x9202, "selection-inflight.test.") }()
-		select {
-		case <-entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("query did not enter dial")
-		}
+		done := startQuery(t, g, svc.dnsTarget(), 0x9202, "selection-inflight.test.")
 		// Excluding the current exit forces an automatic switch during an
 		// ordinary dial; DNS upstream must be invalidated.
 		secondReq := firstReq
 		secondReq.Destination = contract.Destination{Kind: contract.DestIP, Addr: netipMust("192.0.2.51"), Port: 443}
 		secondReq.Exclude = []contract.ExitID{"x-a"}
+		started := time.Now()
 		second, err := svc.pool.DialPool(ctx, secondReq)
 		if err != nil {
 			t.Fatalf("selection-switch dial: %v", err)
@@ -1663,14 +1693,7 @@ func TestDNSHealthAndAutoSelectionInvalidateUpstream(t *testing.T) {
 		if inner.Current() != "x-b" {
 			t.Fatalf("automatic exit after exclusion = %q, want x-b", inner.Current())
 		}
-		select {
-		case resp := <-done:
-			if resp.RCode != dnsmessage.RCodeServerFailure {
-				t.Fatalf("selector switch did not cancel in-flight DNS: RCODE=%v", resp.RCode)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("in-flight DNS survived an automatic selector switch")
-		}
+		awaitCanceled(t, g, done, started, "automatic selector switch")
 		if svc.Snapshot().State.PolicyVersion != pv {
 			t.Fatal("automatic selector switch bumped PolicyVersion")
 		}
@@ -1678,6 +1701,75 @@ func TestDNSHealthAndAutoSelectionInvalidateUpstream(t *testing.T) {
 		case <-keep.Context().Done():
 			t.Fatal("automatic selector switch closed a non-DNS connection")
 		default:
+		}
+	})
+
+	t.Run("usage-sample-no-change", func(t *testing.T) {
+		fixture := startControlDoHFixture(t, controlAnswerA([4]byte{192, 0, 2, 127}))
+		tun := newDNSTun(contract.TunOn)
+		g := newGate(t, fixture.addr)
+		_, st, paths, _ := newDNSServiceWith(t, tun, g.dial, nil)
+		seedDNSState(t, st, []contract.Record{dnsTestRecord("x-a")}, true, false,
+			"https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
+		seededAt := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+		if _, err := st.Mutate(ctx, func(state *contract.State) error {
+			state.Health = []contract.ExitHealth{{
+				Exit: "x-a", Status: contract.HealthHealthy, Samples: 2, EWMALatencyMS: 50,
+				LastSuccessAt: seededAt, LastEgressSuccessAt: seededAt,
+			}}
+			state.Records[0].Status = contract.RecordHealthy
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		svc := newService(t, ctx, tun, g.dial, st, paths)
+		mustDNSOn(t, svc, ctx)
+		pv := svc.Snapshot().State.PolicyVersion
+		done := startQuery(t, g, svc.dnsTarget(), 0x9203, "usage-nochange.test.")
+		before := svc.Snapshot().State.Health[0]
+		svc.recordUsage("x-a", 80*time.Millisecond)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			snap := svc.Snapshot()
+			if len(snap.State.Health) > 0 && snap.State.Health[0].Samples > before.Samples {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("usage sample was not published")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		// The sample changed only EWMA/counters/timestamps; the selected exit
+		// and usable-exit set are unchanged, so the in-flight query must stay
+		// alive and still reach the DoH fixture.
+		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-g.canceled:
+			t.Fatal("usage sample canceled an in-flight DNS query without a selection change")
+		case resp := <-done:
+			t.Fatalf("usage sample ended in-flight DNS early: RCODE=%v", resp.RCode)
+		default:
+		}
+		close(g.release)
+		var resp dnsmessage.Message
+		select {
+		case resp = <-done:
+		case <-time.After(cancelBound):
+			t.Fatal("in-flight DNS did not complete after an unchanged usage sample")
+		}
+		if resp.RCode != dnsmessage.RCodeSuccess || len(resp.Answers) != 1 {
+			t.Fatalf("query after usage sample = %+v, want success", resp)
+		}
+		select {
+		case <-g.canceled:
+			t.Fatal("usage sample canceled the DNS dial context")
+		default:
+		}
+		if got := len(fixture.requests()); got != 1 {
+			t.Fatalf("DoH fixture requests after unchanged usage sample = %d, want 1", got)
+		}
+		if svc.Snapshot().State.PolicyVersion != pv {
+			t.Fatal("usage sample bumped PolicyVersion")
 		}
 	})
 }

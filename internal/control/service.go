@@ -1140,7 +1140,7 @@ func (s *Service) commitSnapshotLocked(snap contract.Snapshot, policy *routing.P
 	if s.engine != nil {
 		s.engine.SetPolicyVersion(policy.PolicyVersion())
 	}
-	changed := dnsSelectionChanged(prev.State, snap.State)
+	changed := s.dnsSelectionChanged(prev.State, snap.State)
 	s.fenceMu.Unlock()
 	if changed {
 		s.invalidateDNSUpstream()
@@ -1152,7 +1152,7 @@ func (s *Service) commitSnapshotLocked(snap contract.Snapshot, policy *routing.P
 // the DNS-relevant selection, health or record state actually changed.
 func (s *Service) publishStateSnapshot(prev, next contract.Snapshot) {
 	s.snap.Store(&next)
-	if dnsSelectionChanged(prev.State, next.State) {
+	if s.dnsSelectionChanged(prev.State, next.State) {
 		s.invalidateDNSUpstream()
 	}
 }

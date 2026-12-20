@@ -8,9 +8,11 @@ import (
 	"reflect"
 	"strconv"
 	"sync"
+	"time"
 
 	"routelatch/internal/contract"
 	"routelatch/internal/dnsforwarder"
+	"routelatch/internal/pool"
 )
 
 // This file owns the DNS-through-pool switch (docs/contracts.md §12). DNS is
@@ -740,12 +742,64 @@ func (s *Service) invalidateDNSUpstream() {
 	}
 }
 
+// dnsSelectionChanged compares only the state the DNS-egress selector and its
+// usability fence depend on. Per-sample health metrics (EWMA, counters and
+// timestamps) change on every recordUsage write without changing the selected
+// exit or usable-exit set; comparing them would cancel in-flight DNS queries
+// and clear upstream connections under ordinary traffic.
 func dnsSelectionChanged(prev, next contract.State) bool {
-	return prev.PolicyVersion != next.PolicyVersion ||
+	return dnsSelectionChangedAt(prev, next, time.Now().UTC())
+}
+
+func (s *Service) dnsSelectionChanged(prev, next contract.State) bool {
+	return dnsSelectionChangedAt(prev, next, s.now().UTC())
+}
+
+func dnsSelectionChangedAt(prev, next contract.State, now time.Time) bool {
+	if prev.PolicyVersion != next.PolicyVersion ||
 		prev.Mode != next.Mode ||
-		prev.SelectedExit != next.SelectedExit ||
-		!reflect.DeepEqual(prev.Records, next.Records) ||
-		!reflect.DeepEqual(prev.Health, next.Health)
+		prev.SelectedExit != next.SelectedExit {
+		return true
+	}
+	return !reflect.DeepEqual(dnsSelectionProjection(prev, now), dnsSelectionProjection(next, now))
+}
+
+type dnsSelectionView struct {
+	// usable lists the currently selectable exits in stable order. For a
+	// manual pin only the pinned exit's selectability matters; changing an
+	// unrelated exit cannot change which exit DNS dials.
+	usable        []contract.ExitID
+	effectiveExit contract.ExitID
+}
+
+func dnsSelectionProjection(state contract.State, now time.Time) dnsSelectionView {
+	p := pool.Build(state, now)
+	var view dnsSelectionView
+	if state.SelectedExit != "" {
+		if rec, ok := p.Record(state.SelectedExit); ok &&
+			rec.Status != contract.RecordInvalid &&
+			rec.Status != contract.RecordUnsupported &&
+			pool.Dialable(rec) {
+			view.effectiveExit = state.SelectedExit
+		}
+		return view
+	}
+	var best contract.ExitID
+	bestHealthy := false
+	for _, rec := range p.Records() {
+		id := contract.ExitID(rec.ID)
+		if !p.Usable(id) {
+			continue
+		}
+		view.usable = append(view.usable, id)
+		healthy := rec.Status == contract.RecordHealthy
+		if best == "" || (healthy && !bestHealthy) {
+			best = id
+			bestHealthy = healthy
+		}
+	}
+	view.effectiveExit = best
+	return view
 }
 
 // ---------- TUN control seam ----------
