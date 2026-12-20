@@ -271,6 +271,9 @@ func TestServiceEnablePoolCarriesDNSAndLease(t *testing.T) {
 	if err := svc.Disable(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, _, closed := relays.relays[0].state(); !closed {
+		t.Fatal("disable did not close the relay")
+	}
 	if rec := readLeaseFile(t, leasePath); rec.Desired != "off" || rec.DNSMode != string(contract.DNSModeDirect) {
 		t.Fatalf("lease after disable=%+v", rec)
 	}
@@ -561,6 +564,112 @@ func TestServiceConfigureSwapRollbackAndOmittedFailClosed(t *testing.T) {
 	if st.DNS != contract.TunDNSPool || st.UDPView == nil || st.UDPView.Route != contract.TunUDPRouteDirect {
 		t.Fatalf("dead pool status=%+v", st)
 	}
+}
+
+func TestServiceShutdownClosesPoolRelayAndKeepsLease(t *testing.T) {
+	leasePath := filepath.Join(t.TempDir(), "lease.json")
+	const forwarder = "127.0.0.1:51051"
+	relays := &fakeRelaySource{targets: []string{"127.0.0.1:41051"}}
+	svc, factory, netw := newDNSService(t, leasePath, relays, nil)
+	if err := svc.EnableWithDNS(context.Background(), &contract.TunDNSSettings{
+		Mode: contract.DNSModePool, Target: forwarder,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if netw.present || factory.cores[0].stops != 1 {
+		t.Fatalf("present=%v stops=%d", netw.present, factory.cores[0].stops)
+	}
+	if _, _, _, closed := relays.relays[0].state(); !closed {
+		t.Fatal("shutdown did not close the relay")
+	}
+	rec := readLeaseFile(t, leasePath)
+	if rec.Desired != "on-pool" || rec.DNSForwarderTarget != forwarder ||
+		rec.DNSRelayTarget != "127.0.0.1:41051" {
+		t.Fatalf("shutdown changed the restart lease: %+v", rec)
+	}
+}
+
+func TestServiceFailedDisableKeepsPoolRelayAndFailClosedStatus(t *testing.T) {
+	const forwarder = "127.0.0.1:51052"
+	t.Run("remove-failure", func(t *testing.T) {
+		leasePath := filepath.Join(t.TempDir(), "lease.json")
+		relays := &fakeRelaySource{targets: []string{"127.0.0.1:41052"}}
+		svc, _, netw := newDNSService(t, leasePath, relays, nil)
+		if err := svc.EnableWithDNS(context.Background(), &contract.TunDNSSettings{
+			Mode: contract.DNSModePool, Target: forwarder,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		relay := relays.relays[0]
+		netw.removeErr = errors.New("busy")
+		if err := svc.Disable(context.Background()); err == nil {
+			t.Fatal("cleanup failure was reported as success")
+		}
+		if mode, fwd, _, closed := relay.state(); closed || mode != contract.DNSModePool || fwd != forwarder {
+			t.Fatalf("failed disable changed relay mode=%q fwd=%q closed=%v", mode, fwd, closed)
+		}
+		st, _ := svc.Status(context.Background())
+		if st.State != contract.TunStateError || st.DNS != contract.TunDNSUnavailable {
+			t.Fatalf("status after failed disable=%+v, want error/unavailable", st)
+		}
+		if readLeaseFile(t, leasePath).Desired != "off" {
+			t.Fatal("explicit off wish was not recorded")
+		}
+		// A successful retry confirms teardown and then closes the relay.
+		netw.removeErr = nil
+		if err := svc.Disable(context.Background()); err != nil {
+			t.Fatalf("retry disable: %v", err)
+		}
+		if _, _, _, closed := relay.state(); !closed {
+			t.Fatal("confirmed disable did not close the relay")
+		}
+		st, _ = svc.Status(context.Background())
+		if st.State != contract.TunOff || st.DNS != contract.TunDNSDirect {
+			t.Fatalf("status after confirmed disable=%+v", st)
+		}
+	})
+
+	t.Run("core-stop-failure", func(t *testing.T) {
+		leasePath := filepath.Join(t.TempDir(), "lease.json")
+		relays := &fakeRelaySource{targets: []string{"127.0.0.1:41053"}}
+		svc, factory, _ := newDNSService(t, leasePath, relays, nil)
+		if err := svc.EnableWithDNS(context.Background(), &contract.TunDNSSettings{
+			Mode: contract.DNSModePool, Target: forwarder,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		relay := relays.relays[0]
+		core := factory.cores[0]
+		core.mu.Lock()
+		core.stopErr = errors.New("stop failed")
+		core.mu.Unlock()
+		if err := svc.Disable(context.Background()); err == nil {
+			t.Fatal("core stop failure was reported as success")
+		}
+		if mode, fwd, _, closed := relay.state(); closed || mode != contract.DNSModePool || fwd != forwarder {
+			t.Fatalf("failed stop changed relay mode=%q fwd=%q closed=%v", mode, fwd, closed)
+		}
+		st, _ := svc.Status(context.Background())
+		if st.State != contract.TunStateError || st.DNS != contract.TunDNSUnavailable {
+			t.Fatalf("status after failed stop=%+v, want error/unavailable", st)
+		}
+		core.mu.Lock()
+		core.stopErr = nil
+		core.mu.Unlock()
+		if err := svc.Disable(context.Background()); err != nil {
+			t.Fatalf("retry disable after stop recovery: %v", err)
+		}
+		if _, _, _, closed := relay.state(); !closed {
+			t.Fatal("confirmed disable after stop recovery did not close the relay")
+		}
+		st, _ = svc.Status(context.Background())
+		if st.State != contract.TunOff || st.DNS != contract.TunDNSDirect {
+			t.Fatalf("status after retry disable=%+v", st)
+		}
+	})
 }
 
 func rawControlRequest(t *testing.T, path, body string) (controlResponse, string) {

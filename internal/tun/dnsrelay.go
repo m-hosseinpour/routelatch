@@ -57,6 +57,9 @@ type relayOptions struct {
 	dialTimeout    time.Duration
 	responseWindow time.Duration
 	tcpIdle        time.Duration
+	// dial is an optional test seam; production leaves it nil and dials
+	// through net.Dialer with dialTimeout.
+	dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 func defaultRelayOptions() relayOptions {
@@ -140,6 +143,7 @@ type dnsRelay struct {
 	stateCtx context.Context
 	cancel   context.CancelFunc
 	active   map[net.Conn]struct{}
+	upstream map[net.Conn]struct{}
 
 	healthy atomic.Bool
 	done    chan struct{}
@@ -198,15 +202,16 @@ func newDNSRelay(opts relayOptions) (*dnsRelay, error) {
 		return nil, errors.New("the DNS relay bound a non-loopback address")
 	}
 	r := &dnsRelay{
-		udp:    udp,
-		tcp:    tcp,
-		target: normalized,
-		opts:   opts,
-		sem:    make(chan struct{}, opts.maxConcurrent),
-		rate:   newRelayRateLimiter(opts.ratePerSecond, opts.rateBurst),
-		mode:   contract.DNSModeDirect,
-		active: make(map[net.Conn]struct{}),
-		done:   make(chan struct{}),
+		udp:      udp,
+		tcp:      tcp,
+		target:   normalized,
+		opts:     opts,
+		sem:      make(chan struct{}, opts.maxConcurrent),
+		rate:     newRelayRateLimiter(opts.ratePerSecond, opts.rateBurst),
+		mode:     contract.DNSModeDirect,
+		active:   make(map[net.Conn]struct{}),
+		upstream: make(map[net.Conn]struct{}),
+		done:     make(chan struct{}),
 	}
 	r.stateCtx, r.cancel = context.WithCancel(context.Background())
 	go r.serveUDP()
@@ -263,6 +268,10 @@ func (r *dnsRelay) Update(mode contract.DNSMode, forwarderTarget string, healthy
 			_ = conn.Close()
 			delete(r.active, conn)
 		}
+		for conn := range r.upstream {
+			_ = conn.Close()
+			delete(r.upstream, conn)
+		}
 	}
 	// A direct/invalid state is always unhealthy (it is not a pool path); a
 	// fresh pool configuration starts with the caller's confidence.
@@ -284,6 +293,10 @@ func (r *dnsRelay) Close() error {
 	for conn := range r.active {
 		_ = conn.Close()
 		delete(r.active, conn)
+	}
+	for conn := range r.upstream {
+		_ = conn.Close()
+		delete(r.upstream, conn)
 	}
 	r.mu.Unlock()
 
@@ -307,10 +320,78 @@ func (r *dnsRelay) snapshot() (ctx context.Context, target string, gen uint64, a
 	return r.stateCtx, r.fwd, r.gen, true
 }
 
+func (r *dnsRelay) currentLocked(gen uint64, target string) bool {
+	return !r.closed && r.mode == contract.DNSModePool && r.fwd == target && r.gen == gen
+}
+
 func (r *dnsRelay) stillCurrent(gen uint64, target string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.closed && r.mode == contract.DNSModePool && r.fwd == target && r.gen == gen
+	return r.currentLocked(gen, target)
+}
+
+var errRelayStale = errors.New("the DNS relay generation changed")
+
+func (r *dnsRelay) dialUpstream(ctx context.Context, network, target string) (net.Conn, error) {
+	if r.opts.dial != nil {
+		return r.opts.dial(ctx, network, target)
+	}
+	dialer := net.Dialer{Timeout: r.opts.dialTimeout}
+	return dialer.DialContext(ctx, network, target)
+}
+
+// registerUpstream adds an established upstream connection to the current
+// generation under the relay lock. A generation change either closes a
+// registered connection or makes registration fail, so a stale goroutine can
+// never write to an old target.
+func (r *dnsRelay) registerUpstream(conn net.Conn, gen uint64, target string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.currentLocked(gen, target) {
+		return false
+	}
+	r.upstream[conn] = struct{}{}
+	return true
+}
+
+func (r *dnsRelay) unregisterUpstream(conn net.Conn) {
+	r.mu.Lock()
+	delete(r.upstream, conn)
+	r.mu.Unlock()
+}
+
+// writeUpstream serializes generation validation with the actual write. An
+// Update or Close that changes the generation waits for an in-progress write
+// and then closes the connection, so no old-generation bytes are sent after
+// the switch returns.
+func (r *dnsRelay) writeUpstream(conn net.Conn, data []byte, gen uint64, target string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.currentLocked(gen, target) {
+		return errRelayStale
+	}
+	_, err := conn.Write(data)
+	return err
+}
+
+func (r *dnsRelay) writeUDPClient(data []byte, client *net.UDPAddr, gen uint64, target string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.currentLocked(gen, target) {
+		return errRelayStale
+	}
+	_, err := r.udp.WriteTo(data, client)
+	return err
+}
+
+func (r *dnsRelay) writeTCPClient(conn net.Conn, frame []byte, gen uint64, target string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.currentLocked(gen, target) {
+		return errRelayStale
+	}
+	_, err := conn.Write(frame)
+	return err
 }
 
 func (r *dnsRelay) markHealthy(gen uint64, target string, ok bool) {
@@ -383,20 +464,30 @@ func (r *dnsRelay) forwardUDP(ctx context.Context, target string, gen uint64, pa
 	if client == nil || ctx.Err() != nil {
 		return
 	}
-	dialer := net.Dialer{Timeout: r.opts.dialTimeout}
-	conn, err := dialer.DialContext(ctx, "udp", target)
+	conn, err := r.dialUpstream(ctx, "udp", target)
 	if err != nil {
-		r.markHealthy(gen, target, false)
+		if ctx.Err() == nil {
+			r.markHealthy(gen, target, false)
+		}
 		return
 	}
-	defer conn.Close()
+	if !r.registerUpstream(conn, gen, target) {
+		_ = conn.Close()
+		return
+	}
+	defer func() {
+		r.unregisterUpstream(conn)
+		_ = conn.Close()
+	}()
 	deadline := time.Now().Add(r.opts.responseWindow)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	_ = conn.SetDeadline(deadline)
-	if _, err := conn.Write(payload); err != nil {
-		r.markHealthy(gen, target, false)
+	if err := r.writeUpstream(conn, payload, gen, target); err != nil {
+		if !errors.Is(err, errRelayStale) && ctx.Err() == nil {
+			r.markHealthy(gen, target, false)
+		}
 		return
 	}
 	resp := make([]byte, r.opts.maxUDPPayload+1)
@@ -410,7 +501,7 @@ func (r *dnsRelay) forwardUDP(ctx context.Context, target string, gen uint64, pa
 	if n <= 0 || n > r.opts.maxUDPPayload || !r.stillCurrent(gen, target) {
 		return
 	}
-	if _, err := r.udp.WriteTo(resp[:n], client); err != nil {
+	if err := r.writeUDPClient(resp[:n], client, gen, target); err != nil {
 		return
 	}
 	r.markHealthy(gen, target, true)
@@ -463,18 +554,24 @@ func (r *dnsRelay) serveTCP() {
 }
 
 func (r *dnsRelay) forwardTCP(ctx context.Context, target string, gen uint64, client net.Conn) {
-	dialer := net.Dialer{Timeout: r.opts.dialTimeout}
-	upstream, err := dialer.DialContext(ctx, "tcp", target)
+	upstream, err := r.dialUpstream(ctx, "tcp", target)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.markHealthy(gen, target, false)
 		}
 		return
 	}
-	defer upstream.Close()
+	if !r.registerUpstream(upstream, gen, target) {
+		_ = upstream.Close()
+		return
+	}
+	defer func() {
+		r.unregisterUpstream(upstream)
+		_ = upstream.Close()
+	}()
 
 	request := make([]byte, r.opts.maxTCPMessage)
-	response := make([]byte, r.opts.maxTCPMessage)
+	frame := make([]byte, 2+r.opts.maxTCPMessage)
 	for {
 		_ = client.SetReadDeadline(time.Now().Add(r.opts.tcpIdle))
 		var length [2]byte
@@ -488,19 +585,22 @@ func (r *dnsRelay) forwardTCP(ctx context.Context, target string, gen uint64, cl
 		if size == 0 || size > r.opts.maxTCPMessage {
 			return
 		}
-		if !r.rate.allow(time.Now()) || !r.stillCurrent(gen, target) {
+		if !r.rate.allow(time.Now()) || !r.stillCurrent(gen, target) || ctx.Err() != nil {
 			return
 		}
 		if _, err := io.ReadFull(client, request[:size]); err != nil {
 			return
 		}
-		_ = upstream.SetDeadline(time.Now().Add(r.opts.responseWindow))
-		if _, err := upstream.Write(length[:]); err != nil {
-			r.markHealthy(gen, target, false)
+		if !r.stillCurrent(gen, target) || ctx.Err() != nil {
 			return
 		}
-		if _, err := upstream.Write(request[:size]); err != nil {
-			r.markHealthy(gen, target, false)
+		_ = upstream.SetDeadline(time.Now().Add(r.opts.responseWindow))
+		binary.BigEndian.PutUint16(frame[:2], uint16(size))
+		copy(frame[2:2+size], request[:size])
+		if err := r.writeUpstream(upstream, frame[:2+size], gen, target); err != nil {
+			if !errors.Is(err, errRelayStale) && ctx.Err() == nil {
+				r.markHealthy(gen, target, false)
+			}
 			return
 		}
 		if _, err := io.ReadFull(upstream, length[:]); err != nil {
@@ -514,20 +614,18 @@ func (r *dnsRelay) forwardTCP(ctx context.Context, target string, gen uint64, cl
 			r.markHealthy(gen, target, false)
 			return
 		}
-		if _, err := io.ReadFull(upstream, response[:respSize]); err != nil {
+		if _, err := io.ReadFull(upstream, frame[2:2+respSize]); err != nil {
 			if ctx.Err() == nil {
 				r.markHealthy(gen, target, false)
 			}
 			return
 		}
-		if !r.stillCurrent(gen, target) {
+		if ctx.Err() != nil || !r.stillCurrent(gen, target) {
 			return
 		}
+		binary.BigEndian.PutUint16(frame[:2], uint16(respSize))
 		_ = client.SetWriteDeadline(time.Now().Add(r.opts.responseWindow))
-		if _, err := client.Write(length[:]); err != nil {
-			return
-		}
-		if _, err := client.Write(response[:respSize]); err != nil {
+		if err := r.writeTCPClient(client, frame[:2+respSize], gen, target); err != nil {
 			return
 		}
 		r.markHealthy(gen, target, true)

@@ -1,6 +1,7 @@
 package tun
 
 import (
+	"context"
 	"encoding/binary"
 	"io"
 	"net"
@@ -410,7 +411,7 @@ func TestDNSRelayCapsSizeConcurrencyRate(t *testing.T) {
 		}
 		defer second.Close()
 		_ = first.SetDeadline(time.Now().Add(2 * time.Second))
-		_ = second.SetDeadline(time.Now().Add(600 * time.Millisecond))
+		_ = second.SetDeadline(time.Now().Add(2 * time.Second))
 		_, _ = first.Write([]byte("held"))
 		select {
 		case <-peer.udpSeen:
@@ -418,17 +419,383 @@ func TestDNSRelayCapsSizeConcurrencyRate(t *testing.T) {
 			t.Fatal("first datagram did not reach the peer")
 		}
 		_, _ = second.Write([]byte("over-limit"))
+		// Give the relay time to read and drop the overflow while the single
+		// concurrency slot is still held.
+		time.Sleep(100 * time.Millisecond)
 		if peer.seenUDP() != nil {
-			// The peer might only queue the first one; drain and verify the
-			// over-limit payload is not present.
 			t.Fatal("concurrency-limited datagram reached the peer")
 		}
 		close(peer.gate)
 		buf := make([]byte, 32)
-		if _, err := first.Read(buf); err != nil {
-			t.Fatalf("first datagram did not complete: %v", err)
+		if n, err := first.Read(buf); err != nil || string(buf[:n]) != "held" {
+			t.Fatalf("first datagram reply=%q err=%v", buf[:n], err)
+		}
+		// Once the slot is free the dropped datagram must not surface from a
+		// hidden queue at either the peer or the overflow client.
+		select {
+		case queued := <-peer.udpSeen:
+			t.Fatalf("overflow datagram was queued and forwarded: %q", queued)
+		case <-time.After(250 * time.Millisecond):
+		}
+		_ = second.SetDeadline(time.Now().Add(150 * time.Millisecond))
+		if n, err := second.Read(buf); err == nil {
+			t.Fatalf("overflow datagram received a reply: %q", buf[:n])
 		}
 	})
+}
+
+func waitRelayIdle(t *testing.T, relay *dnsRelay, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		relay.mu.Lock()
+		upstream := len(relay.upstream)
+		relay.mu.Unlock()
+		if len(relay.sem) == 0 && upstream == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("relay goroutines/upstream connections linger: sem=%d upstream=%d", len(relay.sem), upstream)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestDNSRelayUpdateAndCloseRejectStaleUpstreamBeforeWrite(t *testing.T) {
+	t.Run("update-switches-target", func(t *testing.T) {
+		peerA := startRelayPeer(t)
+		peerB := startRelayPeer(t)
+		dialed := make(chan struct{})
+		release := make(chan struct{})
+		opts := defaultRelayOptions()
+		opts.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := (&net.Dialer{Timeout: opts.dialTimeout}).DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			if address == peerA.target {
+				close(dialed)
+				<-release
+			}
+			return conn, nil
+		}
+		relay, err := newDNSRelay(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer relay.Close()
+		relay.Update(contract.DNSModePool, peerA.target, true)
+		client, err := net.Dial("udp", relay.Target())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if _, err := client.Write([]byte("stale-a")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-dialed:
+		case <-time.After(time.Second):
+			t.Fatal("stale query did not dial the old target")
+		}
+		// Switch while the old-generation goroutine is between dial and write.
+		relay.Update(contract.DNSModePool, peerB.target, true)
+		close(release)
+		waitRelayIdle(t, relay, time.Second)
+		select {
+		case got := <-peerA.udpSeen:
+			t.Fatalf("old target received post-switch datagram: %q", got)
+		default:
+		}
+		_ = client.SetDeadline(time.Now().Add(150 * time.Millisecond))
+		buf := make([]byte, 32)
+		if n, err := client.Read(buf); err == nil {
+			t.Fatalf("stale query received a reply: %q", buf[:n])
+		}
+		_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := client.Write([]byte("fresh-b")); err != nil {
+			t.Fatal(err)
+		}
+		n, err := client.Read(buf)
+		if err != nil || string(buf[:n]) != "fresh-b" {
+			t.Fatalf("fresh query reply=%q err=%v", buf[:n], err)
+		}
+		select {
+		case got := <-peerB.udpSeen:
+			if string(got) != "fresh-b" {
+				t.Fatalf("new target received %q", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("new target did not receive the fresh datagram")
+		}
+		if got := peerA.seenUDP(); got != nil {
+			t.Fatalf("old target received stray datagram: %q", got)
+		}
+	})
+
+	t.Run("close-during-dial", func(t *testing.T) {
+		peer := startRelayPeer(t)
+		dialed := make(chan struct{})
+		release := make(chan struct{})
+		opts := defaultRelayOptions()
+		opts.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := (&net.Dialer{Timeout: opts.dialTimeout}).DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			if address == peer.target {
+				close(dialed)
+				<-release
+			}
+			return conn, nil
+		}
+		relay, err := newDNSRelay(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relay.Update(contract.DNSModePool, peer.target, true)
+		client, err := net.Dial("udp", relay.Target())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if _, err := client.Write([]byte("stale-close")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-dialed:
+		case <-time.After(time.Second):
+			t.Fatal("query did not dial the target")
+		}
+		if err := relay.Close(); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		waitRelayIdle(t, relay, time.Second)
+		select {
+		case got := <-peer.udpSeen:
+			t.Fatalf("closed relay sent datagram: %q", got)
+		default:
+		}
+	})
+}
+
+func TestDNSRelayUpdateClosesInFlightUDP(t *testing.T) {
+	peerA := startRelayPeerGated(t, true)
+	peerB := startRelayPeer(t)
+	opts := defaultRelayOptions()
+	opts.responseWindow = 5 * time.Second
+	relay, err := newDNSRelay(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	relay.Update(contract.DNSModePool, peerA.target, true)
+	client, err := net.Dial("udp", relay.Target())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := client.Write([]byte("held-a")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-peerA.udpSeen:
+	case <-time.After(time.Second):
+		t.Fatal("in-flight query did not reach the old target")
+	}
+	relay.Update(contract.DNSModePool, peerB.target, true)
+	// The old upstream socket must be closed even though the gated peer has
+	// not answered; cancellation must not wait for the response window.
+	waitRelayIdle(t, relay, 500*time.Millisecond)
+	close(peerA.gate)
+	_ = client.SetDeadline(time.Now().Add(150 * time.Millisecond))
+	buf := make([]byte, 32)
+	if n, err := client.Read(buf); err == nil {
+		t.Fatalf("old in-flight reply reached the client: %q", buf[:n])
+	}
+	_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := client.Write([]byte("new-b")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := client.Read(buf); err != nil || string(buf[:n]) != "new-b" {
+		t.Fatalf("new target reply=%q err=%v", buf[:n], err)
+	}
+}
+
+type holdingTCPPeer struct {
+	target         string
+	ln             net.Listener
+	seen           chan []byte
+	upstreamClosed chan struct{}
+}
+
+func startHoldingTCPPeer(t *testing.T) *holdingTCPPeer {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &holdingTCPPeer{
+		target:         ln.Addr().String(),
+		ln:             ln,
+		seen:           make(chan []byte, 8),
+		upstreamClosed: make(chan struct{}, 8),
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				var length [2]byte
+				if _, err := io.ReadFull(conn, length[:]); err != nil {
+					p.upstreamClosed <- struct{}{}
+					return
+				}
+				payload := make([]byte, int(binary.BigEndian.Uint16(length[:])))
+				if _, err := io.ReadFull(conn, payload); err != nil {
+					p.upstreamClosed <- struct{}{}
+					return
+				}
+				p.seen <- payload
+				_, _ = io.Copy(io.Discard, conn)
+				p.upstreamClosed <- struct{}{}
+			}(conn)
+		}
+	}()
+	return p
+}
+
+func TestDNSRelayUpdateAndCloseCloseEstablishedUpstreamTCP(t *testing.T) {
+	for _, closeRelay := range []bool{false, true} {
+		name := "update"
+		if closeRelay {
+			name = "close"
+		}
+		t.Run(name, func(t *testing.T) {
+			peer := startHoldingTCPPeer(t)
+			opts := defaultRelayOptions()
+			opts.responseWindow = 5 * time.Second
+			relay, err := newDNSRelay(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relay.Update(contract.DNSModePool, peer.target, true)
+			client, err := net.Dial("tcp", relay.Target())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+			writeDNSFrame(t, client, []byte("held-tcp"))
+			select {
+			case got := <-peer.seen:
+				if string(got) != "held-tcp" {
+					t.Fatalf("upstream saw %q", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("query did not reach the upstream TCP peer")
+			}
+			if closeRelay {
+				if err := relay.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				relay.Update(contract.DNSModeDirect, "", false)
+			}
+			select {
+			case <-peer.upstreamClosed:
+			case <-time.After(time.Second):
+				t.Fatal("established upstream TCP connection lingered")
+			}
+			_ = client.SetReadDeadline(time.Now().Add(time.Second))
+			if _, err := client.Read(make([]byte, 1)); err == nil {
+				t.Fatal("client TCP session remained open after the relay switch")
+			}
+			if !closeRelay {
+				defer relay.Close()
+			}
+			waitRelayIdle(t, relay, time.Second)
+		})
+	}
+}
+
+func relayNonLoopbackIPv4(t *testing.T) net.IP {
+	t.Helper()
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Skipf("interfaces unavailable: %v", err)
+	}
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipNet.IP.To4()
+			if ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
+				return ip
+			}
+		}
+	}
+	t.Skip("no non-loopback IPv4 interface for a real-socket source check")
+	return nil
+}
+
+func TestDNSRelayRejectsNonLoopbackRealSocketSources(t *testing.T) {
+	sourceIP := relayNonLoopbackIPv4(t)
+	peer := startRelayPeer(t)
+	relay, err := newDNSRelay(defaultRelayOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	relay.Update(contract.DNSModePool, peer.target, true)
+
+	udp, err := net.ListenPacket("udp4", net.JoinHostPort(sourceIP.String(), "0"))
+	if err != nil {
+		t.Skipf("cannot bind non-loopback UDP source: %v", err)
+	}
+	defer udp.Close()
+	relayAddr, err := net.ResolveUDPAddr("udp4", relay.Target())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := udp.WriteTo([]byte("foreign-udp"), relayAddr); err != nil {
+		t.Skipf("cannot send from non-loopback UDP source: %v", err)
+	}
+	_ = udp.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	if n, _, err := udp.ReadFrom(make([]byte, 32)); err == nil {
+		t.Fatalf("relay answered non-loopback UDP source (%d bytes)", n)
+	}
+	if got := peer.seenUDP(); got != nil {
+		t.Fatalf("relay forwarded non-loopback UDP source: %q", got)
+	}
+
+	dialer := &net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: sourceIP}}
+	client, err := dialer.Dial("tcp", relay.Target())
+	if err != nil {
+		t.Skipf("cannot connect from non-loopback TCP source: %v", err)
+	}
+	defer client.Close()
+	_ = client.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	_, _ = client.Write([]byte{0, 4, 'b', 'a', 'd', '!'})
+	if _, err := client.Read(make([]byte, 1)); err == nil {
+		t.Fatal("relay kept a non-loopback TCP source session open")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := peer.seenTCP(); got != nil {
+		t.Fatalf("relay forwarded non-loopback TCP source: %q", got)
+	}
 }
 
 func TestDNSRelayDeadTargetFailsClosed(t *testing.T) {

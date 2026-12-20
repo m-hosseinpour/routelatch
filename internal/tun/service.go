@@ -594,6 +594,7 @@ func (s *Service) disableLocked(ctx context.Context) error {
 
 	s.state = contract.TunStopping
 	var errs []error
+	teardownConfirmed := true
 	// Order: take the TUN down (no new packets into the dying stack), stop the
 	// core, then remove any route/link the core did not remove (contracts §10.5).
 	if err := s.net.SetDown(ctx, InterfaceName); err != nil {
@@ -602,18 +603,26 @@ func (s *Service) disableLocked(ctx context.Context) error {
 	if s.core != nil {
 		if err := s.core.Stop(ctx); err != nil {
 			errs = append(errs, err)
+			teardownConfirmed = false
+			// The core may still be alive; keep it for a retry and require a
+			// process restart instead of stacking a second one on enable (R-4).
+			s.coreCreated = true
+		} else {
+			s.core = nil
 		}
-		s.core = nil
 	}
 	if err := s.net.Remove(ctx, InterfaceName); err != nil {
 		errs = append(errs, err)
+		teardownConfirmed = false
 	} else {
 		s.ownsLink = false
 	}
-	s.closeRelayLocked()
-	s.dnsMode = contract.DNSModeDirect
-	s.forwarderTarget = ""
-	s.dnsFresh = true
+	if teardownConfirmed {
+		s.closeRelayLocked()
+		s.dnsMode = contract.DNSModeDirect
+		s.forwarderTarget = ""
+		s.dnsFresh = true
+	}
 	if err := s.writeLease("off"); err != nil {
 		errs = append(errs, err)
 	}
@@ -688,20 +697,27 @@ func (s *Service) shutdown(ctx context.Context) error {
 	}
 	s.state = contract.TunStopping
 	var errs []error
+	teardownConfirmed := true
 	if err := s.net.SetDown(ctx, InterfaceName); err != nil {
 		errs = append(errs, err)
 	}
 	if s.core != nil {
 		if err := s.core.Stop(ctx); err != nil {
 			errs = append(errs, err)
+			teardownConfirmed = false
+			s.coreCreated = true
+		} else {
+			s.core = nil
 		}
-		s.core = nil
 	}
-	s.closeRelayLocked()
 	if err := s.net.Remove(ctx, InterfaceName); err != nil {
 		errs = append(errs, err)
+		teardownConfirmed = false
 	} else {
 		s.ownsLink = false
+	}
+	if teardownConfirmed {
+		s.closeRelayLocked()
 	}
 	s.since = time.Time{}
 	if len(errs) > 0 {
