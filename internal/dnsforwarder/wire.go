@@ -285,12 +285,12 @@ func classifyQuery(msg []byte) (queryInfo, queryClass) {
 	q := info.questions[0]
 	udpPayload := defaultUDPPayload
 	if info.optCount == 1 {
-		if info.optClass > MaxUDPPayload {
-			udpPayload = MaxUDPPayload
-		} else if info.optClass == 0 {
+		udpPayload = int(info.optClass)
+		if udpPayload < defaultUDPPayload {
 			udpPayload = defaultUDPPayload
-		} else {
-			udpPayload = int(info.optClass)
+		}
+		if udpPayload > MaxUDPPayload {
+			udpPayload = MaxUDPPayload
 		}
 	}
 	questionWire := make([]byte, info.questionEnd-dnsHeaderLen)

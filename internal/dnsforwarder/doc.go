@@ -13,15 +13,19 @@
 //
 // # Wire rules
 //
-// A UDP datagram or TCP frame shorter than the DNS header or carrying QR=1 is
-// dropped without a reply. A message with a header (QR=0) that fails query
-// validation receives a 12-byte FORMERR response (no question section); a
-// TCP frame shorter than the header or larger than MaxQuerySize closes that
-// TCP connection. Valid queries must have opcode QUERY, exactly one question,
-// fully parseable sections without trailing bytes, and at most one root OPT
-// record in the additional section. The query wire is forwarded with only the
-// ID rewritten to 0; every other byte, including any client EDNS0/ECS options,
-// is preserved and no ECS is added.
+// A UDP datagram shorter than the DNS header, larger than MaxQuerySize, or
+// carrying QR=1 is silently dropped without a reply. A TCP frame shorter than
+// the DNS header or larger than MaxQuerySize closes that TCP connection
+// without a reply, and so does a TCP message carrying QR=1. A UDP or TCP
+// message with a DNS header, within MaxQuerySize, with QR=0, that otherwise
+// fails query validation receives a 12-byte FORMERR response (no question
+// section); a malformed TCP query answered with FORMERR leaves the connection
+// open for later frames. Valid queries
+// must have opcode QUERY, exactly one question, fully parseable sections
+// without trailing bytes, and at most one root OPT record in the additional
+// section. The query wire is forwarded with only the ID rewritten to 0; every
+// other byte, including any client EDNS0/ECS options, is preserved and no ECS
+// is added.
 //
 // Upstream answers must have ID 0, QR=1, opcode QUERY, exactly one question
 // matching the query on name (ASCII case-insensitive), type and class, and
@@ -31,7 +35,8 @@
 // NODATA pass through unchanged.
 //
 // For UDP the response payload limit is the client's EDNS0 advertised size
-// capped at MaxUDPPayload (512 when the query has no OPT record). An answer
+// (values below 512 are treated as 512) capped at MaxUDPPayload (512 when the
+// query has no OPT record). An answer
 // larger than that limit is replaced by a minimal TC=1 response with the
 // question section so the client can retry over TCP. TCP uses 2-byte framing,
 // serialized writes, an idle timeout and the MaxQuerySize/MaxResponseSize

@@ -69,27 +69,56 @@ func (f *Forwarder) writeUDP(addr netip.AddrPort, resp []byte) {
 	_, _ = conn.WriteToUDPAddrPort(resp, addr)
 }
 
-func (f *Forwarder) udpReadLoop() {
-	defer f.wg.Done()
-	f.stateMu.Lock()
-	conn := f.udpConn
-	f.stateMu.Unlock()
-	if conn == nil {
-		return
+const (
+	loopMinBackoff = 5 * time.Millisecond
+	loopMaxBackoff = time.Second
+)
+
+type udpReadFunc func([]byte) (int, netip.AddrPort, error)
+type udpReadWrapper func(udpReadFunc) udpReadFunc
+type tcpAcceptFunc func() (net.Conn, error)
+type tcpAcceptWrapper func(tcpAcceptFunc) tcpAcceptFunc
+
+func (f *Forwarder) loopStopping(err error) bool {
+	return f.baseCtx.Err() != nil || f.closedFlag.Load() || errors.Is(err, net.ErrClosed)
+}
+
+func (f *Forwarder) waitLoopRetry(delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-f.baseCtx.Done():
+		return false
+	case <-timer.C:
+		return !f.closedFlag.Load()
 	}
+}
+
+func nextLoopBackoff(delay time.Duration) time.Duration {
+	delay *= 2
+	if delay > loopMaxBackoff {
+		return loopMaxBackoff
+	}
+	return delay
+}
+
+func (f *Forwarder) udpReadLoop(read udpReadFunc) {
+	defer f.wg.Done()
 	buf := make([]byte, MaxQuerySize+1)
+	backoff := loopMinBackoff
 	for {
-		n, addr, err := conn.ReadFromUDPAddrPort(buf)
+		n, addr, err := read(buf)
 		if err != nil {
-			if f.baseCtx.Err() != nil || f.closedFlag.Load() || errors.Is(err, net.ErrClosed) {
+			if f.loopStopping(err) {
 				return
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
+			if !f.waitLoopRetry(backoff) {
+				return
 			}
-			return
+			backoff = nextLoopBackoff(backoff)
+			continue
 		}
+		backoff = loopMinBackoff
 		if n <= 0 || n > MaxQuerySize {
 			continue
 		}
@@ -157,25 +186,24 @@ func (f *Forwarder) handleUDPJob(job udpJob) {
 	f.writeUDP(job.src, resp)
 }
 
-func (f *Forwarder) tcpAcceptLoop() {
+func (f *Forwarder) tcpAcceptLoop(accept tcpAcceptFunc) {
 	defer f.wg.Done()
-	f.stateMu.Lock()
-	ln := f.tcpLn
-	f.stateMu.Unlock()
-	if ln == nil {
-		return
-	}
+	backoff := loopMinBackoff
 	for {
-		conn, err := ln.AcceptTCP()
+		conn, err := accept()
 		if err != nil {
-			if f.baseCtx.Err() != nil || f.closedFlag.Load() || errors.Is(err, net.ErrClosed) {
+			if f.loopStopping(err) {
 				return
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
+			if !f.waitLoopRetry(backoff) {
+				return
 			}
-			return
+			backoff = nextLoopBackoff(backoff)
+			continue
+		}
+		backoff = loopMinBackoff
+		if conn == nil {
+			continue
 		}
 		if !isLoopbackNetAddr(conn.RemoteAddr()) {
 			_ = conn.Close()
@@ -219,7 +247,7 @@ func (f *Forwarder) untrackClientConn(conn net.Conn) {
 	f.clientMu.Unlock()
 }
 
-func (f *Forwarder) handleTCP(conn *net.TCPConn) {
+func (f *Forwarder) handleTCP(conn net.Conn) {
 	idle := f.opts.tcpIdleTimeout
 	for {
 		if f.baseCtx.Err() != nil || f.closedFlag.Load() {

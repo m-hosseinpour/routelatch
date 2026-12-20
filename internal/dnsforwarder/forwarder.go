@@ -137,6 +137,10 @@ type Forwarder struct {
 	tcpLn     *net.TCPListener
 	watchStop chan struct{}
 
+	// Test seams wrapping the real listener operations; nil uses them directly.
+	wrapUDPRead   udpReadWrapper
+	wrapTCPAccept tcpAcceptWrapper
+
 	udpQueue chan udpJob
 	sem      chan struct{}
 	waiters  atomic.Int32
@@ -314,6 +318,16 @@ func (f *Forwarder) Start(ctx context.Context) (netip.AddrPort, error) {
 	watchStop := make(chan struct{})
 	f.watchStop = watchStop
 	f.wg.Add(2 + f.opts.maxConcurrent)
+	readUDP := udpReadFunc(udpConn.ReadFromUDPAddrPort)
+	if f.wrapUDPRead != nil {
+		readUDP = f.wrapUDPRead(readUDP)
+	}
+	acceptTCP := tcpAcceptFunc(func() (net.Conn, error) {
+		return tcpLn.AcceptTCP()
+	})
+	if f.wrapTCPAccept != nil {
+		acceptTCP = f.wrapTCPAccept(acceptTCP)
+	}
 	f.stateMu.Unlock()
 
 	go func() {
@@ -323,8 +337,8 @@ func (f *Forwarder) Start(ctx context.Context) (netip.AddrPort, error) {
 		case <-watchStop:
 		}
 	}()
-	go f.udpReadLoop()
-	go f.tcpAcceptLoop()
+	go f.udpReadLoop(readUDP)
+	go f.tcpAcceptLoop(acceptTCP)
 	for i := 0; i < f.opts.maxConcurrent; i++ {
 		go f.udpWorker()
 	}

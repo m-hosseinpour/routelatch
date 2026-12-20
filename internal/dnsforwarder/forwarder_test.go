@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -861,6 +862,298 @@ func TestShutdownAndInvalidateCancelUpstream(t *testing.T) {
 		}
 		if rec.Count() != 1 {
 			t.Fatalf("dial count = %d, want 1", rec.Count())
+		}
+	})
+
+	t.Run("invalidate-cancels-queued-udp-query", func(t *testing.T) {
+		cert := testLeafCert(t, certIPs(testResolverV4), nil)
+		entered := make(chan struct{}, 1)
+		canceled := make(chan struct{}, 1)
+		var hits atomic.Int64
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			req, _, err := readDNSRequest(r)
+			if err != nil {
+				t.Errorf("bad request: %v", err)
+				http.Error(w, "bad", http.StatusBadRequest)
+				return
+			}
+			if hits.Add(1) == 1 {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case canceled <- struct{}{}:
+				default:
+				}
+				return
+			}
+			wire, _ := responseFor(req, dnsmessage.RCodeSuccess,
+				[]dnsmessage.Resource{aAnswer(req.Questions[0].Name, [4]byte{192, 0, 2, 3})}, nil, nil)
+			writeDNSFixtureResponse(w, wire)
+		}
+		fixture := startDoHFixture(t, "tcp4", "127.0.0.1:0", cert, true, false, handler)
+		rec := &dialRecorder{fn: dialToTarget(fixture.addr)}
+		f, target := startTestForwarder(t, "https://"+testResolverV4+"/dns-query", rec.Dial, Options{
+			QueryTimeout:  MinQueryTimeout,
+			MaxConcurrent: 1,
+			MaxQueue:      1,
+			RatePerSecond: 1000,
+			RateBurst:     1000,
+		})
+		client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if _, err := client.WriteToUDPAddrPort(queryA(t, 0x7301, "queued-owner.example.test."), target); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("first query did not reach upstream")
+		}
+		if _, err := client.WriteToUDPAddrPort(queryA(t, 0x7302, "queued-waiting.example.test."), target); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for len(f.udpQueue) != 1 {
+			if time.Now().After(deadline) {
+				t.Fatalf("second query was not queued")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		f.Invalidate()
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Invalidate did not cancel in-flight query")
+		}
+		_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+		seen := map[uint16]int{}
+		buf := make([]byte, 4096)
+		for i := 0; i < 2; i++ {
+			n, _, err := client.ReadFromUDPAddrPort(buf)
+			if err != nil {
+				t.Fatalf("read response %d after Invalidate: %v", i, err)
+			}
+			resp := append([]byte(nil), buf[:n]...)
+			id, _, _, rcode := responseHeader(t, resp)
+			seen[id] = rcode
+		}
+		if seen[0x7301] != rcodeServFail || seen[0x7302] != rcodeServFail {
+			t.Fatalf("post-Invalidate rcodes = %v, want SERVFAIL for both in-flight and queued queries", seen)
+		}
+		if hits.Load() != 1 || rec.Count() != 1 {
+			t.Fatalf("upstream hits=%d dials=%d, want 1/1", hits.Load(), rec.Count())
+		}
+		fresh := mustUDPExchange(t, target, queryA(t, 0x7303, "after-queued-invalidate.example.test."))
+		if _, _, _, rcode := responseHeader(t, fresh); rcode != 0 {
+			t.Fatalf("fresh post-Invalidate RCODE = %d, want 0", rcode)
+		}
+		if hits.Load() != 2 || rec.Count() != 2 {
+			t.Fatalf("post-Invalidate upstream hits=%d dials=%d, want 2/2", hits.Load(), rec.Count())
+		}
+	})
+
+	t.Run("invalidate-cancels-tcp-inflight", func(t *testing.T) {
+		cert := testLeafCert(t, certIPs(testResolverV4), nil)
+		entered := make(chan struct{}, 1)
+		canceled := make(chan struct{}, 1)
+		var hits atomic.Int64
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			req, _, err := readDNSRequest(r)
+			if err != nil {
+				t.Errorf("bad request: %v", err)
+				http.Error(w, "bad", http.StatusBadRequest)
+				return
+			}
+			if hits.Add(1) == 1 {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				select {
+				case canceled <- struct{}{}:
+				default:
+				}
+				return
+			}
+			wire, _ := responseFor(req, dnsmessage.RCodeSuccess,
+				[]dnsmessage.Resource{aAnswer(req.Questions[0].Name, [4]byte{192, 0, 2, 4})}, nil, nil)
+			writeDNSFixtureResponse(w, wire)
+		}
+		fixture := startDoHFixture(t, "tcp4", "127.0.0.1:0", cert, true, false, handler)
+		rec := &dialRecorder{fn: dialToTarget(fixture.addr)}
+		f, target := startTestForwarder(t, "https://"+testResolverV4+"/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout})
+		conn := dialTCPForwarder(t, target)
+		defer conn.Close()
+		if err := writeTCPMessage(conn, queryA(t, 0x7401, "tcp-inflight.example.test.")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("TCP query did not reach upstream")
+		}
+		f.Invalidate()
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Invalidate did not cancel TCP in-flight query")
+		}
+		resp, err := readTCPMessage(conn, 2*time.Second)
+		if err != nil {
+			t.Fatalf("read TCP response after Invalidate: %v", err)
+		}
+		assertServFail(t, resp, 0x7401)
+		if err := writeTCPMessage(conn, queryA(t, 0x7402, "tcp-after-invalidate.example.test.")); err != nil {
+			t.Fatal(err)
+		}
+		resp, err = readTCPMessage(conn, 2*time.Second)
+		if err != nil {
+			t.Fatalf("read fresh TCP response after Invalidate: %v", err)
+		}
+		if id, _, _, rcode := responseHeader(t, resp); id != 0x7402 || rcode != 0 {
+			t.Fatalf("fresh TCP response id=%d rcode=%d", id, rcode)
+		}
+		if hits.Load() != 2 || rec.Count() != 2 {
+			t.Fatalf("TCP upstream hits=%d dials=%d, want 2/2", hits.Load(), rec.Count())
+		}
+	})
+
+	t.Run("close-cancels-queued-udp-query", func(t *testing.T) {
+		cert := testLeafCert(t, certIPs(testResolverV4), nil)
+		entered := make(chan struct{}, 1)
+		canceled := make(chan struct{}, 1)
+		var hits atomic.Int64
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			hits.Add(1)
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			select {
+			case canceled <- struct{}{}:
+			default:
+			}
+		}
+		fixture := startDoHFixture(t, "tcp4", "127.0.0.1:0", cert, true, false, handler)
+		rec := &dialRecorder{fn: dialToTarget(fixture.addr)}
+		f, target := startTestForwarder(t, "https://"+testResolverV4+"/dns-query", rec.Dial, Options{
+			QueryTimeout:  MinQueryTimeout,
+			MaxConcurrent: 1,
+			MaxQueue:      1,
+			RatePerSecond: 1000,
+			RateBurst:     1000,
+		})
+		client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if _, err := client.WriteToUDPAddrPort(queryA(t, 0x7501, "close-owner.example.test."), target); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("query did not reach upstream before Close")
+		}
+		if _, err := client.WriteToUDPAddrPort(queryA(t, 0x7502, "close-queued.example.test."), target); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for len(f.udpQueue) != 1 {
+			if time.Now().After(deadline) {
+				t.Fatalf("second query was not queued before Close")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		closed := make(chan struct{})
+		go func() {
+			_ = f.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Close did not cancel queued query promptly")
+		}
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Close did not cancel in-flight query")
+		}
+		if hits.Load() != 1 || rec.Count() != 1 {
+			t.Fatalf("upstream hits=%d dials=%d, want 1/1 (queued query canceled)", hits.Load(), rec.Count())
+		}
+	})
+
+	t.Run("close-cancels-tcp-inflight", func(t *testing.T) {
+		cert := testLeafCert(t, certIPs(testResolverV4), nil)
+		entered := make(chan struct{}, 1)
+		canceled := make(chan struct{}, 1)
+		var hits atomic.Int64
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			hits.Add(1)
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			select {
+			case canceled <- struct{}{}:
+			default:
+			}
+		}
+		fixture := startDoHFixture(t, "tcp4", "127.0.0.1:0", cert, true, false, handler)
+		rec := &dialRecorder{fn: dialToTarget(fixture.addr)}
+		f, target := startTestForwarder(t, "https://"+testResolverV4+"/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout})
+		conn := dialTCPForwarder(t, target)
+		defer conn.Close()
+		if err := writeTCPMessage(conn, queryA(t, 0x7601, "tcp-close-inflight.example.test.")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("TCP query did not reach upstream before Close")
+		}
+		closed := make(chan struct{})
+		go func() {
+			_ = f.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Close did not cancel TCP in-flight query promptly")
+		}
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Close did not cancel TCP upstream request")
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 64)
+		for {
+			if _, err := conn.Read(buf); err != nil {
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() {
+					t.Fatalf("TCP client connection stayed open after Close")
+				}
+				break
+			}
+		}
+		if hits.Load() != 1 || rec.Count() != 1 {
+			t.Fatalf("TCP upstream hits=%d dials=%d, want 1/1", hits.Load(), rec.Count())
 		}
 	})
 

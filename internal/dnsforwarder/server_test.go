@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -262,6 +263,79 @@ func TestEDNSResponseCapsTruncationAndTCPRetry(t *testing.T) {
 			t.Fatalf("TCP full response has no answers")
 		}
 	})
+}
+
+func TestEDNSClientPayloadFloorAndCap(t *testing.T) {
+	queryWithEDNS := func(t *testing.T, id uint16, name string, payload uint16) []byte {
+		t.Helper()
+		msg := dnsmessage.Message{
+			Header: dnsmessage.Header{
+				ID:               id,
+				OpCode:           dnsmessage.OpCode(0),
+				RecursionDesired: true,
+			},
+			Questions: []dnsmessage.Question{{
+				Name:  dnsmessage.MustNewName(name),
+				Type:  dnsmessage.TypeTXT,
+				Class: dnsmessage.ClassINET,
+			}},
+			Additionals: []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{
+					Name:  dnsmessage.MustNewName("."),
+					Type:  dnsmessage.TypeOPT,
+					Class: dnsmessage.Class(payload),
+				},
+				Body: &dnsmessage.OPTResource{},
+			}},
+		}
+		return mustPackMessage(t, msg)
+	}
+
+	payloadCases := []struct {
+		advertised uint16
+		want       int
+	}{
+		{0, 512},
+		{1, 512},
+		{511, 512},
+		{512, 512},
+		{513, 513},
+		{1232, 1232},
+		{1233, 1232},
+		{4096, 1232},
+	}
+	for _, tc := range payloadCases {
+		msg := queryWithEDNS(t, 0x6060, "floor.example.test.", tc.advertised)
+		q, class := classifyQuery(msg)
+		if class != queryValid {
+			t.Fatalf("EDNS payload %d classified as %v, want valid", tc.advertised, class)
+		}
+		if q.udpPayload != tc.want {
+			t.Fatalf("EDNS payload %d yields payload limit %d, want %d", tc.advertised, q.udpPayload, tc.want)
+		}
+	}
+
+	cert := testLeafCert(t, certIPs(testResolverV4), nil)
+	handler := standardDoHHandler(t, nil, func(req dnsmessage.Message, body []byte) ([]byte, error) {
+		return buildSizedResponse(req, 600)
+	})
+	fixture := startDoHFixture(t, "tcp4", "127.0.0.1:0", cert, true, false, handler)
+	rec := &dialRecorder{fn: dialToTarget(fixture.addr)}
+	_, target := startTestForwarder(t, "https://"+testResolverV4+"/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout})
+
+	for _, tc := range payloadCases {
+		t.Run("live-payload-"+strconv.Itoa(int(tc.advertised)), func(t *testing.T) {
+			resp := mustUDPExchange(t, target, queryWithEDNS(t, 0x6061, "edge.example.test.", tc.advertised))
+			_, qr, truncated, rcode := responseHeader(t, resp)
+			if !qr || rcode != 0 {
+				t.Fatalf("response qr=%v rcode=%d", qr, rcode)
+			}
+			wantTC := tc.want < 600
+			if truncated != wantTC {
+				t.Fatalf("EDNS payload %d TC=%v, want %v", tc.advertised, truncated, wantTC)
+			}
+		})
+	}
 }
 
 func TestEDNSOptionsAndECSPreservedWithoutAddingECS(t *testing.T) {
