@@ -189,6 +189,86 @@ class S(socketserver.ThreadingTCPServer):
 S(("0.0.0.0", 9000), H).serve_forever()
 PY
 chmod +x "$WORK/decoy_proxy.py" "$WORK/echo.py"
+cat >"$WORK/transition_probe.py" <<'PY'
+#!/usr/bin/env python3
+import argparse, importlib.util, json, os, random, socket, sys, time
+spec = importlib.util.spec_from_file_location("probe", "/work/probe.py")
+probe = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(probe)
+ap = argparse.ArgumentParser()
+ap.add_argument("--iface", default="rl-tun0")
+ap.add_argument("--server", default="203.0.113.53")
+ap.add_argument("--prefix", required=True)
+ap.add_argument("--stop-file", required=True)
+ap.add_argument("--interval", type=float, default=0.03)
+ap.add_argument("--timeout", type=float, default=0.8)
+args = ap.parse_args()
+i = 0
+while not os.path.exists(args.stop_file):
+    i += 1
+    ifindex = 0
+    try:
+        ifindex = socket.if_nametoindex(args.iface)
+    except OSError:
+        pass
+    name = "%s-%03d.canary-r16i.invalid" % (args.prefix, i)
+    ns = argparse.Namespace(
+        server=args.server, port=53, name=name, qtype="A", tcp=(i % 3 == 0),
+        tcp_on_tc=False, timeout=args.timeout, edns_size=0, do=False,
+        qid=random.getrandbits(16), unicast_if="", bind_ifindex=args.iface,
+    )
+    res = probe.run_query(ns)
+    res["attempt"] = i
+    res["iface"] = args.iface
+    res["ifindex_before"] = ifindex
+    res["ts_unix"] = time.time()
+    print(json.dumps(res, sort_keys=True), flush=True)
+    time.sleep(args.interval)
+PY
+cat >"$WORK/check_transition.py" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+path = sys.argv[1]
+lines = []
+parse_errors = 0
+try:
+    with open(path) as f:
+        for raw in f:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                lines.append(json.loads(raw))
+            except Exception:
+                parse_errors += 1
+except FileNotFoundError:
+    parse_errors += 1
+entered = [x for x in lines if x.get("ifindex_before")]
+pre = [x for x in lines if not x.get("ifindex_before")]
+bad = []
+for x in entered:
+    ok = bool(x.get("ok"))
+    if ok:
+        rcode = x.get("rcode")
+        vals = [str(a.get("value", "")) for a in x.get("answers", [])]
+        if rcode == "NOERROR":
+            if "203.0.113.201" not in vals:
+                bad.append("NOERROR without pooled answer %s" % x.get("name"))
+        elif rcode != "SERVFAIL":
+            bad.append("unexpected rcode %s for %s" % (rcode, x.get("name")))
+summary = {
+    "attempts": len(lines),
+    "pre_link": len(pre),
+    "entered": len(entered),
+    "pooled": sum(1 for x in entered if x.get("ok") and x.get("rcode") == "NOERROR"),
+    "failed_closed": sum(1 for x in entered if (not x.get("ok")) or x.get("rcode") == "SERVFAIL"),
+    "parse_errors": parse_errors,
+    "bad": bad,
+}
+print(json.dumps(summary, sort_keys=True))
+sys.exit(0 if entered and parse_errors == 0 and not bad else 1)
+PY
+chmod +x "$WORK/transition_probe.py" "$WORK/check_transition.py"
 
 # ---------------------------------------------------------------- containers
 log "creating containers/network"
@@ -360,6 +440,60 @@ check_absent() { # label text needle
   if printf '%s' "$2" | grep -qF -- "$3"; then fail "$1 (found $3)"; else pass "$1"; fi
 }
 
+# Verify by process socket inspection that no RouteLatch process owns a DNS
+# serving listener: no UDP listener at all, and no TCP listener except the
+# configured management HTTP/SOCKS ports. A bound-but-inert relay only exists
+# with a running TUN core and is probed inert in the phase-one scenario.
+no_dns_serving_listeners() { # label
+  local label="$1" udp tcp
+  udp="$(docker exec "$A" sh -c 'ss -lunp 2>/dev/null | grep routelatch || true' 2>/dev/null)"
+  tcp="$(docker exec "$A" sh -c 'ss -lntp 2>/dev/null | grep routelatch | grep -Ev "127\.0\.0\.1:(8317|8318) " || true' 2>/dev/null)"
+  if [ -z "$udp" ] && [ -z "$tcp" ]; then
+    pass "$label"
+  else
+    fail "$label (udp=[$(printf '%s' "$udp" | tr '\n' ';')] tcp_extra=[$(printf '%s' "$tcp" | tr '\n' ';')])"
+  fi
+}
+
+# In DNS-off phase-one TUN mode the only loopback DNS-shaped product sockets
+# are the bound relay UDP/TCP pair (inert) plus the management HTTP/SOCKS TCP
+# ports; there must be no other loopback ephemeral listener pair from a
+# serving forwarder. Non-loopback core outbound sockets are not listeners.
+inert_relay_listeners() { # relay_target label
+  local relay="$1" label="$2" all udp tcp bad ep
+  all="$(docker exec "$A" sh -c 'ss -lntup 2>/dev/null | grep routelatch || true' 2>/dev/null)"
+  udp="$(printf '%s\n' "$all" | awk '$1=="udp" && $5 ~ /^127\.0\.0\.1:/{print $5}')"
+  tcp="$(printf '%s\n' "$all" | awk '$1=="tcp" && $5 ~ /^127\.0\.0\.1:/{print $5}')"
+  bad=""
+  for ep in $udp; do [ "$ep" = "$relay" ] || bad="$bad udp:$ep"; done
+  for ep in $tcp; do case "$ep" in 127.0.0.1:8317|127.0.0.1:8318|"$relay") ;; *) bad="$bad tcp:$ep";; esac; done
+  if printf '%s\n' "$udp" | grep -qx -- "$relay" && printf '%s\n' "$tcp" | grep -qx -- "$relay" && [ -z "$bad" ]; then
+    pass "$label"
+  else
+    fail "$label (udp=[$(printf '%s' "$udp" | tr '\n' ';')] tcp=[$(printf '%s' "$tcp" | tr '\n' ';')] bad=[$bad])"
+  fi
+}
+
+start_transition_probe() { # prefix
+  local prefix="$1"
+  rm -f "$WORK/$prefix.jsonl" "$WORK/$prefix.stop"
+  ( docker exec "$A" python3 /work/transition_probe.py --iface rl-tun0 --server 203.0.113.53 \
+      --prefix "$prefix" --stop-file "/work/$prefix.stop" --interval 0.03 --timeout 0.8 \
+      > "$WORK/$prefix.jsonl" 2>&1 ) &
+  TRANSITION_PID=$!
+}
+stop_transition_probe() { # prefix
+  local prefix="$1"
+  docker exec "$A" touch "/work/$prefix.stop" >/dev/null 2>&1 || true
+  wait "${TRANSITION_PID:-}" 2>/dev/null || true
+  TRANSITION_PID=""
+}
+check_transition_window() { # prefix label
+  local prefix="$1" label="$2" out rc
+  out="$(python3 "$WORK/check_transition.py" "$WORK/$prefix.jsonl" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then pass "$label ($out)"; else fail "$label ($out)"; fi
+}
+
 # ---------------------------------------------------------------- scenario 0: default off
 log "scenario 0: default off, TUN off, no DNS listener"
 start_helper || die "TUN helper did not create its socket"
@@ -374,7 +508,8 @@ D="$(rl dns status)"
 check_eq "S0 dns status warnings empty" "$D" '",".join(d["data"]["warnings"])' ""
 check_eq "S0 dns status has no warnings field" "$D" '"warnings" in d["data"]["dns"]' "False"
 if [ "$(docker exec "$A" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_BASE" ]; then pass "S0 /etc/resolv.conf hash unchanged"; else fail "S0 /etc/resolv.conf changed"; fi
-if docker exec "$A" sh -c 'ss -lunp 2>/dev/null | grep -q dnsforwarder' ; then fail "S0 a forwarder listener exists while off"; else pass "S0 no forwarder listener while off"; fi
+cap_a "03-s0-listeners.txt" 'ss -lntup | grep routelatch || true'
+no_dns_serving_listeners "S0 no serving DNS listener UDP/TCP in product processes while off"
 
 # ---------------------------------------------------------------- scenario 1: phase-one direct with TUN on
 log "scenario 1: TUN on with DNS off (phase-one direct DNS, inert relay)"
@@ -397,6 +532,7 @@ check_eq "S1 lease dns_mode=direct" "$LEASE" 'd.get("dns_mode","")' "direct"
 RELAY="$(jval "$LEASE" 'd.get("dns_relay_target","")')"
 if [ -n "$RELAY" ]; then
   RHOST="${RELAY%%:*}"; RPORT="${RELAY##*:}"
+  inert_relay_listeners "$RELAY" "S1 DNS-off product listeners are HTTP/SOCKS TCP plus the bound inert relay UDP/TCP only"
   probe_check "S1 relay socket is inert in direct mode" NONE - --server "$RHOST" --port "$RPORT" --name s1-relay-inert.canary-r16i.invalid --qtype A --timeout 2
   if docker exec "$B" grep -q "s1-relay-inert" /work/logs/direct-dns.log 2>/dev/null; then fail "S1 inert relay forwarded to the direct resolver"; else pass "S1 inert relay did not forward or log the query"; fi
   if docker exec "$B" grep -q "s1-relay-inert" /work/logs/doh-1.jsonl 2>/dev/null; then fail "S1 inert relay reached DoH"; else pass "S1 inert relay made zero DoH query"; fi
@@ -460,11 +596,20 @@ SEL="$(rl pool select "$AID")"
 if [ "$(jval "$SEL" 'd["ok"]')" = "True" ]; then pass "S2 pinned local exit alpha"; else fail "S2 pool select failed: $SEL"; fi
 
 # TUN on must carry the stored wish and install the pool rule with no direct window.
+# A probe bound to rl-tun0 runs continuously through the transition: before the
+# link appears it fails closed at bind; once the link exists its packets enter
+# TUN and must be answered via the pool or fail closed, never direct.
+start_transition_probe s2-enable
+sleep 0.1
 TUNON="$(rl tun on)"
 if [ "$(jval "$TUNON" 'd["ok"]')" = "True" ]; then pass "S2 tun on with pool wish exits 0"; else fail "S2 tun on failed: $TUNON"; fi
 for _ in $(seq 1 100); do
   T="$(rl status)"; st="$(jval "$T" 'd["data"]["dns"]["state"]')"; [ "$st" = "applied" ] && break; sleep 0.1
 done
+sleep 0.2
+stop_transition_probe s2-enable
+check_transition_window s2-enable "S2 concurrent query started before tun enable entered TUN and failed closed or used the pool"
+if docker exec "$B" grep -q "s2-enable-" /work/logs/direct-dns.log 2>/dev/null; then fail "S2 tun enable transition query leaked direct"; else pass "S2 zero direct canary across the tun enable transition window"; fi
 check_eq "S2 status.dns actual=pool" "$T" 'd["data"]["dns"]["actual"]' "pool"
 check_eq "S2 status.dns state=applied" "$T" 'd["data"]["dns"]["state"]' "applied"
 check_eq "S2 status.tun.dns=pool" "$T" 'd["data"]["tun"]["dns"]' "pool"
@@ -477,8 +622,6 @@ check_eq "S2 lease records DNS capability" "$LEASE" 'd.get("dns_capability","")'
 check_absent "S2 lease hides resolver URL" "$LEASE" "172.31.77.20"
 FWD="$(jval "$LEASE" 'd.get("dns_forwarder_target","")')"
 if [ -n "$FWD" ]; then pass "S2 lease records a loopback forwarder target"; else fail "S2 lease has no forwarder target"; fi
-# No direct phase-one canary after the pool rule was installed.
-if docker exec "$B" grep -q "s2-pool" /work/logs/direct-dns.log 2>/dev/null; then fail "S2 pool query leaked direct"; else pass "S2 zero direct canary before pooled queries"; fi
 probe_check "S2 pooled UDP A IPv4" NOERROR 203.0.113.201 --server 203.0.113.53 --name s2-pool-udp-a.canary-r16i.invalid --qtype A --timeout 4
 probe_check "S2 pooled UDP AAAA IPv4" NOERROR 2001:db8::201 --server 203.0.113.53 --name s2-pool-udp-aaaa.canary-r16i.invalid --qtype AAAA --timeout 4
 probe_check "S2 pooled TCP A IPv4" NOERROR 203.0.113.201 --server 203.0.113.53 --name s2-pool-tcp-a.canary-r16i.invalid --qtype A --tcp --timeout 4
@@ -530,23 +673,49 @@ probe_check "S3 custom-path pooled query succeeds" NOERROR 203.0.113.201 --serve
 DOH1="$(docker exec "$B" cat /work/logs/doh-1.jsonl 2>/dev/null)"
 check_contains "S3 custom path is used verbatim" "$DOH1" '"path":"/custom-doh"'
 
-# Resolver change mid-flight: no replay to the old resolver/exit.
+# Resolver change mid-flight: cancellation must be prompt and evidenced by
+# the fixture abort, the slow query must hit the old resolver exactly once
+# and never appear at the new resolver or the direct fixture.
 rl config set dns.resolver 'https://172.31.77.20:8443/dns-query' >/dev/null 2>&1
 for _ in $(seq 1 80); do T="$(rl status)"; [ "$(jval "$T" 'd["data"]["dns"]["state"]')" = "applied" ] && break; sleep 0.1; done
-OLD_BEFORE="$(docker exec "$B" sh -c 'wc -l < /work/logs/doh-1.jsonl 2>/dev/null || echo 0' | tr -d ' ')"
-( probe --server 203.0.113.53 --name slow.canary-r16i.invalid --qtype A --timeout 6 > "$WORK/slow.out" 2>&1 ) &
+SLOW_Q="slow.swap.canary-r16i.invalid"
+( probe --server 203.0.113.53 --name "$SLOW_Q" --qtype A --timeout 6 > "$WORK/slow.out" 2>&1 ) &
 SLOWJOB=$!
-sleep 0.4
+OLD_HIT=0
+for _ in $(seq 1 50); do
+  if docker exec "$B" sh -c "grep '\"event\":\"doh_query\"' /work/logs/doh-1.jsonl 2>/dev/null | grep -qF '\"name\":\"$SLOW_Q'" 2>/dev/null; then OLD_HIT=1; break; fi
+  sleep 0.04
+done
+if [ "$OLD_HIT" = "1" ]; then pass "S3 in-flight slow query reached the old resolver before swap"; else fail "S3 in-flight slow query did not reach the old resolver before swap"; fi
 rl config set dns.resolver 'https://172.31.77.20:8447/dns-query' >/dev/null 2>&1
 wait $SLOWJOB || true
 SLOWOUT="$(cat "$WORK/slow.out" 2>/dev/null)"
-if printf '%s' "$SLOWOUT" | grep -q '"rcode": "NOERROR"'; then fail "S3 in-flight slow query got an answer during/after swap: $SLOWOUT"; else pass "S3 in-flight query cancelled/failed closed across resolver swap"; fi
+SLOW_OK="$(jval "$SLOWOUT" 'd.get("ok")')"
+SLOW_RC="$(jval "$SLOWOUT" 'd.get("rcode","")')"
+SLOW_MS="$(jval "$SLOWOUT" 'd.get("ms")')"
+if [ "$SLOW_OK" = "True" ] && [ "$SLOW_RC" = "SERVFAIL" ]; then pass "S3 in-flight query fails closed with SERVFAIL during resolver swap"; else fail "S3 in-flight query during swap: $SLOWOUT"; fi
+if [ -n "$SLOW_MS" ] && [ "$SLOW_MS" -le 1500 ]; then pass "S3 in-flight query cancelled promptly (${SLOW_MS}ms, well below 3500ms forwarder timeout)"; else fail "S3 in-flight query did not cancel promptly: $SLOWOUT"; fi
+ABORT_LINE="$(docker exec "$B" sh -c "grep '\"event\":\"doh_slow_aborted\"' /work/logs/doh-1.jsonl 2>/dev/null | grep '$SLOW_Q' | head -1" 2>/dev/null)"
+if [ -n "$ABORT_LINE" ]; then pass "S3 fixture observed client abort/close for the cancelled slow query"; else fail "S3 fixture saw no abort/close for the slow query"; fi
+ABORT_MS="$(printf '%s' "$ABORT_LINE" | python3 -c 'import json,sys; s=sys.stdin.read().strip(); print(json.loads(s).get("elapsed_ms","") if s else "")' 2>/dev/null || true)"
+if [ -n "$ABORT_MS" ] && [ "$ABORT_MS" -le 1500 ]; then pass "S3 fixture abort elapsed ${ABORT_MS}ms is bounded below forwarder timeout"; else fail "S3 fixture abort elapsed=$ABORT_MS (line=$ABORT_LINE)"; fi
+OLD_COUNT="$(docker exec "$B" sh -c "grep '\"event\":\"doh_query\"' /work/logs/doh-1.jsonl 2>/dev/null | grep -cF '\"name\":\"$SLOW_Q'" 2>/dev/null | tr -d ' \r\n' || true)"
+if [ "${OLD_COUNT:-0}" -eq 1 ]; then pass "S3 slow query hit the old resolver exactly once (no replay)"; else fail "S3 old resolver saw $OLD_COUNT copies of the slow query"; fi
+NEW_SLOW="$(docker exec "$B" sh -c "grep -c '$SLOW_Q' /work/logs/doh-2.jsonl 2>/dev/null || true" | tr -d ' \r\n')"
+if [ "${NEW_SLOW:-0}" -eq 0 ]; then pass "S3 slow query never appears in new resolver log (no replay)"; else fail "S3 new resolver saw $NEW_SLOW slow query copies"; fi
+if docker exec "$B" grep -q "$SLOW_Q" /work/logs/direct-dns.log 2>/dev/null; then fail "S3 resolver swap slow query leaked direct"; else pass "S3 resolver swap slow query zero direct canary"; fi
+{
+  echo "--- slow probe ---"
+  printf '%s\n' "$SLOWOUT"
+  echo "--- old resolver doh-1 slow lines ---"
+  docker exec "$B" sh -c "grep '$SLOW_Q' /work/logs/doh-1.jsonl 2>/dev/null || true"
+  echo "--- new resolver doh-2 slow lines ---"
+  docker exec "$B" sh -c "grep '$SLOW_Q' /work/logs/doh-2.jsonl 2>/dev/null || true"
+} > "$EVID/05-slow-swap.txt"
 for _ in $(seq 1 80); do T="$(rl status)"; [ "$(jval "$T" 'd["data"]["dns"]["state"]')" = "applied" ] && break; sleep 0.1; done
 probe_check "S3 new resolver serves the next query" NOERROR 203.0.113.201 --server 203.0.113.53 --name s3-new-resolver.canary-r16i.invalid --qtype A --timeout 4
 DOH2="$(docker exec "$B" cat /work/logs/doh-2.jsonl 2>/dev/null)"
 check_contains "S3 new resolver received the new query" "$DOH2" "s3-new-resolver.canary-r16i.invalid"
-OLD_COUNT="$(docker exec "$B" grep -c 'slow.canary-r16i.invalid' /work/logs/doh-1.jsonl 2>/dev/null || true)"
-if [ "${OLD_COUNT:-0}" -le 1 ]; then pass "S3 old resolver saw the in-flight query at most once (no replay)"; else fail "S3 old resolver saw $OLD_COUNT copies of the in-flight query"; fi
 if docker exec "$B" grep -q "s3-new-resolver" /work/logs/doh-1.jsonl 2>/dev/null; then fail "S3 new query replayed to old resolver"; else pass "S3 old resolver received no new query"; fi
 if docker exec "$B" grep -q "s3-new-resolver" /work/logs/direct-dns.log 2>/dev/null; then fail "S3 resolver change leaked direct"; else pass "S3 resolver change zero direct canary"; fi
 
@@ -593,6 +762,11 @@ probe_check "S4 badonce first attempt SERVFAIL (no cache)" SERVFAIL - --server 2
 probe_check "S4 badonce second attempt succeeds (no stale failure)" NOERROR 203.0.113.201 --server 203.0.113.53 --name badonce.canary-r16i.invalid --qtype A --timeout 4
 BONCE="$(docker exec "$B" grep -c '"behavior":"badonce"' /work/logs/doh-1.jsonl 2>/dev/null || true)"
 if [ "${BONCE:-0}" -eq 2 ]; then pass "S4 repeated query hit upstream twice (no cache)"; else fail "S4 badonce upstream hits=$BONCE, want 2"; fi
+probe_check "S4 duplicate success query first answer (no positive cache)" NOERROR 203.0.113.201 --server 203.0.113.53 --name nocache.canary-r16i.invalid --qtype A --timeout 4
+probe_check "S4 duplicate success query second answer (no positive cache)" NOERROR 203.0.113.201 --server 203.0.113.53 --name nocache.canary-r16i.invalid --qtype A --timeout 4
+NOCACHE="$(docker exec "$B" sh -c "grep '\"event\":\"doh_query\"' /work/logs/doh-1.jsonl 2>/dev/null | grep -cF '\"name\":\"nocache.canary-r16i.invalid'" 2>/dev/null | tr -d ' \r\n' || true)"
+if [ "${NOCACHE:-0}" -eq 2 ]; then pass "S4 duplicate successful query hit upstream twice (no positive cache)"; else fail "S4 duplicate successful query upstream hits=$NOCACHE, want 2"; fi
+if docker exec "$B" grep -q "nocache.canary-r16i.invalid" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 duplicate successful query leaked direct"; else pass "S4 duplicate successful query zero direct canary"; fi
 
 # Timeout is bounded and SERVFAILs without retry/other resolver.
 set_resolver https://172.31.77.20:8443/dns-query
@@ -608,16 +782,27 @@ if printf '%s' "$(jval "$T" '",".join(d["data"]["warnings"])')" | grep -q 'dns_r
 if docker exec "$B" grep -q "s4-badtls" /work/logs/doh-wrong.jsonl 2>/dev/null; then fail "S4 wrong SAN reached DoH HTTP handler"; else pass "S4 wrong SAN rejected before HTTP exchange"; fi
 if docker exec "$B" grep -Eq "s4-badtls" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 wrong SAN leaked direct"; else pass "S4 wrong SAN zero direct canary"; fi
 
-# GOAWAY / REFUSED_STREAM: single attempt/connection and SERVFAIL, no replay.
+# GOAWAY / REFUSED_STREAM: single request attempt per query on one connection
+# and SERVFAIL, with fixture HEADERS counts exposing any HTTP/2 replay.
 set_resolver https://172.31.77.20:8445/dns-query
 probe_check "S4 GOAWAY returns SERVFAIL" SERVFAIL - --server 203.0.113.53 --name s4-goaway.canary-r16i.invalid --qtype A --timeout 5
-if sleep 0.3; docker exec "$B" sh -c 'test "$(grep -c doh_goaway_conn /work/logs/doh-goaway.jsonl 2>/dev/null || true)" -eq 1'; then pass "S4 GOAWAY single connection attempt"; else fail "S4 GOAWAY connections=$(docker exec "$B" grep -c doh_goaway_conn /work/logs/doh-goaway.jsonl 2>/dev/null || true)"; fi
+for _ in $(seq 1 30); do docker exec "$B" grep -q '"event":"doh_goaway_done"' /work/logs/doh-goaway.jsonl 2>/dev/null && break; sleep 0.1; done
+GOAWAY_CONN="$(docker exec "$B" grep -c '"event":"doh_goaway_conn"' /work/logs/doh-goaway.jsonl 2>/dev/null || true)"
+GOAWAY_REQ="$(docker exec "$B" grep -c '"event":"doh_goaway_request"' /work/logs/doh-goaway.jsonl 2>/dev/null || true)"
+if [ "${GOAWAY_CONN:-0}" -eq 1 ] && [ "${GOAWAY_REQ:-0}" -eq 1 ]; then pass "S4 GOAWAY one connection and exactly one request attempt (no replay)"; else fail "S4 GOAWAY conn=$GOAWAY_CONN requests=$GOAWAY_REQ"; fi
 set_resolver https://172.31.77.20:8446/dns-query
 probe_check "S4 REFUSED_STREAM returns SERVFAIL" SERVFAIL - --server 203.0.113.53 --name s4-refused.canary-r16i.invalid --qtype A --timeout 5
-sleep 0.3
-REF_CONN="$(docker exec "$B" grep -c doh_refused_conn /work/logs/doh-refused.jsonl 2>/dev/null || true)"
-REF_RST="$(docker exec "$B" grep -c doh_refused_rst /work/logs/doh-refused.jsonl 2>/dev/null || true)"
-if [ "${REF_CONN:-0}" -eq 1 ] && [ "${REF_RST:-0}" -eq 1 ]; then pass "S4 REFUSED_STREAM one connection and one reset (no replay)"; else fail "S4 REFUSED_STREAM conn=$REF_CONN rst=$REF_RST"; fi
+for _ in $(seq 1 30); do docker exec "$B" grep -q '"event":"doh_refused_done"' /work/logs/doh-refused.jsonl 2>/dev/null && break; sleep 0.1; done
+REF_CONN="$(docker exec "$B" grep -c '"event":"doh_refused_conn"' /work/logs/doh-refused.jsonl 2>/dev/null || true)"
+REF_REQ="$(docker exec "$B" grep -c '"event":"doh_refused_request"' /work/logs/doh-refused.jsonl 2>/dev/null || true)"
+REF_RST="$(docker exec "$B" grep -c '"event":"doh_refused_rst"' /work/logs/doh-refused.jsonl 2>/dev/null || true)"
+if [ "${REF_CONN:-0}" -eq 1 ] && [ "${REF_REQ:-0}" -eq 1 ] && [ "${REF_RST:-0}" -eq 1 ]; then pass "S4 REFUSED_STREAM one connection, exactly one request attempt and one reset (no replay)"; else fail "S4 REFUSED_STREAM conn=$REF_CONN requests=$REF_REQ rst=$REF_RST"; fi
+{
+  echo "--- doh-goaway.jsonl ---"
+  docker exec "$B" cat /work/logs/doh-goaway.jsonl 2>/dev/null || true
+  echo "--- doh-refused.jsonl ---"
+  docker exec "$B" cat /work/logs/doh-refused.jsonl 2>/dev/null || true
+} > "$EVID/04-request-attempts.txt"
 if docker exec "$B" grep -Eq "(s4-goaway|s4-refused)" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 GOAWAY/REFUSED leaked direct"; else pass "S4 GOAWAY/REFUSED zero direct canary"; fi
 
 # EDNS min(client,1232), TC, TCP retry.
@@ -712,7 +897,7 @@ check_eq "S5 TUN off desired dns stays pool" "$T" 'd["data"]["dns"]["desired"]' 
 check_eq "S5 TUN off actual=direct" "$T" 'd["data"]["dns"]["actual"]' "direct"
 check_eq "S5 TUN off dns state=off" "$T" 'd["data"]["dns"]["state"]' "off"
 check_contains "S5 TUN off warns dns_pool_requires_tun" "$(jval "$T" '",".join(d["data"]["warnings"])')" "dns_pool_requires_tun"
-if docker exec "$A" sh -c 'ss -lunp 2>/dev/null | grep -q routelatch'; then fail "S5 UDP listener remained after TUN off"; else pass "S5 no DNS forwarder/relay UDP listener after TUN off"; fi
+no_dns_serving_listeners "S5 no DNS forwarder/listener UDP or TCP after TUN off"
 if [ "$(docker exec "$A" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_BASE" ]; then pass "S5 /etc/resolv.conf unchanged after TUN off"; else fail "S5 /etc/resolv.conf changed"; fi
 # leave no stale helper socket semantics; start fresh helper as socket activation would.
 if ! docker exec "$A" test -S /run/routelatch-tun/control.sock; then start_helper || die "helper restart failed after TUN off"; fi
@@ -791,6 +976,11 @@ docker exec "$A" sh -c "kill -9 $HPID 2>/dev/null || true"
 for _ in $(seq 1 50); do docker exec "$A" sh -c "kill -0 $HPID 2>/dev/null" || break; sleep 0.1; done
 sleep 0.2
 if docker exec "$A" ip link show rl-tun0 >/dev/null 2>&1; then fail "S5 killed helper left link"; else pass "S5 killed helper removed link"; fi
+# Probe bound to rl-tun0 runs from before adopt through the lease rebuild,
+# the dead-engine-target fail-closed window and the ready pool path: it must
+# fail closed or be answered via pool, never reach the direct fixture.
+start_transition_probe s5-adopt
+sleep 0.1
 if ! start_helper; then fail "S5 helper did not restart for adopt"; fi
 for _ in $(seq 1 80); do docker exec "$A" ip link show rl-tun0 >/dev/null 2>&1 && break; sleep 0.1; done
 if docker exec "$A" ip link show rl-tun0 >/dev/null 2>&1; then pass "S5 restarted helper adopted the pool lease"; else fail "S5 restarted helper did not adopt lease"; fi
@@ -807,6 +997,10 @@ start_engine || die "engine did not restart after helper adopt"
 for _ in $(seq 1 100); do T="$(rl status)"; [ "$(jval "$T" 'd["data"]["dns"]["state"]')" = "applied" ] && break; sleep 0.15; done
 check_eq "S5 engine ready after adopt applies pool" "$T" 'd["data"]["dns"]["state"]' "applied"
 probe_check "S5 pooled DNS after adopt + engine ready" NOERROR 203.0.113.201 --server 203.0.113.53 --name s5-adopt-ready.canary-r16i.invalid --qtype A --timeout 4
+sleep 0.2
+stop_transition_probe s5-adopt
+check_transition_window s5-adopt "S5 concurrent query started before lease adopt entered TUN and failed closed or used the pool"
+if docker exec "$B" grep -q "s5-adopt-" /work/logs/direct-dns.log 2>/dev/null; then fail "S5 lease adopt transition query leaked direct"; else pass "S5 zero direct canary across the lease adopt transition window"; fi
 if docker exec "$B" grep -q "s5-adopt-ready" /work/logs/direct-dns.log 2>/dev/null; then fail "S5 adopt-ready query leaked direct"; else pass "S5 adopt-ready query zero direct canary"; fi
 
 # ---------------------------------------------------------------- scenario 6: policy, D13, warnings, mode mapping
@@ -926,7 +1120,7 @@ check_eq "S6 stopped dns actual=direct" "$T" 'd["data"]["dns"]["actual"]' "direc
 check_eq "S6 stopped dns state=off" "$T" 'd["data"]["dns"]["state"]' "off"
 check_contains "S6 stopped warns dns_pool_requires_tun" "$(jval "$T" '",".join(d["data"]["warnings"])')" "dns_pool_requires_tun"
 if docker exec "$A" ip link show rl-tun0 >/dev/null 2>&1; then fail "S6 stopped left TUN link"; else pass "S6 stopped removed TUN link"; fi
-if docker exec "$A" sh -c 'ss -lunp 2>/dev/null | grep -q routelatch'; then fail "S6 stopped left a DNS UDP listener"; else pass "S6 stopped has no DNS listener"; fi
+no_dns_serving_listeners "S6 stopped has no DNS forwarder/listener UDP or TCP"
 probe_check "S6 stopped does not capture DNS (direct phase-one)" NOERROR 203.0.113.201 --server 203.0.113.53 --name s6-stopped.canary-r16i.invalid --qtype A --timeout 3
 if docker exec "$B" grep -q "s6-stopped" /work/logs/direct-dns.log 2>/dev/null; then pass "S6 stopped DNS goes direct (no capture)"; else fail "S6 stopped DNS did not reach direct resolver"; fi
 # A process that entered stopped needs a restart; a fresh process may leave
@@ -1060,7 +1254,7 @@ if [ "$EXTOK" = "1" ]; then
     check_contains "S8 persisted desired=pool under external warning" "$(jval "$T" '",".join(d["data"]["warnings"])')" "dns_pool_unsupported"
     check_eq "S8 external tun mirror=unavailable" "$T" 'd["data"]["tun"]["dns"]' "unavailable"
     if docker exec "$A" ip link show rl-tun0 >/dev/null 2>&1; then fail "S8 external created TUN"; else pass "S8 external creates no TUN/capture"; fi
-    if docker exec "$A" sh -c 'ss -lunp 2>/dev/null | grep -q routelatch'; then fail "S8 external created DNS listener"; else pass "S8 external creates no DNS listener"; fi
+    no_dns_serving_listeners "S8 external creates no DNS forwarder/listener UDP or TCP"
     if [ "$(docker exec "$A" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_BASE" ]; then pass "S8 external left /etc/resolv.conf unchanged"; else fail "S8 external changed /etc/resolv.conf"; fi
   else
     fail "S8 external engine did not restart with persisted pool wish"

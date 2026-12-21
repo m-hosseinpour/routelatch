@@ -3,9 +3,10 @@
 // Subcommands:
 //   - doh: RFC 8484 DoH server over TLS (HTTP/2 or HTTP/1.1), answering with
 //     synthetic data and logging test-only query metadata.
-//   - doh-goaway: TLS/HTTP/2 listener that sends GOAWAY before answering, to
-//     test that the forwarder does not automatically retry one query.
-//   - doh-refused: HTTP/2 listener that resets stream 1 with REFUSED_STREAM.
+//   - doh-goaway: TLS/HTTP/2 listener that reads the request HEADERS then
+//     sends GOAWAY before answering, counting attempts to expose any replay.
+//   - doh-refused: HTTP/2 listener that resets each request stream with
+//     REFUSED_STREAM and counts HEADERS attempts to expose any replay.
 //   - socks: SOCKS5 CONNECT relay logging only the requested target (no payload).
 //   - dot: DNS-over-TLS server (RFC 7858 framing, ALPN "dot").
 //
@@ -14,6 +15,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -202,7 +204,7 @@ type serverState struct {
 // specialResponse applies wire-level faults and HTTP-level behavior.
 // It returns the response bytes, an HTTP status, a content type and an optional
 // redirect location. status=-1 means "normal 200 response".
-func (s *serverState) specialResponse(kind string, msg dnsmessage.Message, b behavior) (body []byte, status int, ctype, location string) {
+func (s *serverState) specialResponse(ctx context.Context, kind string, msg dnsmessage.Message, b behavior) (body []byte, status int, ctype, location string) {
 	status = http.StatusOK
 	ctype = "application/dns-message"
 	resp, _ := answerFor(msg, b)
@@ -224,7 +226,27 @@ func (s *serverState) specialResponse(kind string, msg dnsmessage.Message, b beh
 	}
 	switch b.label {
 	case "slow":
-		time.Sleep(5 * time.Second)
+		started := time.Now()
+		timer := time.NewTimer(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			s.log.event(map[string]any{
+				"event": "doh_slow_aborted", "name": b.name, "qid": msg.ID,
+				"elapsed_ms": time.Since(started).Milliseconds(), "reason": ctx.Err().Error(),
+			})
+			return nil, -1, "", ""
+		case <-timer.C:
+			s.log.event(map[string]any{
+				"event": "doh_slow_completed", "name": b.name, "qid": msg.ID,
+				"elapsed_ms": time.Since(started).Milliseconds(),
+			})
+		}
 	case "malformed":
 		body = []byte{0x00, 0x01, 0x02}
 		return
@@ -274,7 +296,10 @@ func runDoH(l *logger, st *serverState, addr, certFile, keyFile string) error {
 			"content_type": r.Header.Get("Content-Type"), "accept": r.Header.Get("Accept"),
 			"user_agent": r.Header.Get("User-Agent"), "body_len": len(body),
 		})
-		resp, status, ctype, location := st.specialResponse("doh", msg, b)
+		resp, status, ctype, location := st.specialResponse(r.Context(), "doh", msg, b)
+		if status < 0 {
+			return
+		}
 		if location != "" {
 			w.Header().Set("Location", location)
 		}
@@ -294,6 +319,55 @@ func runDoH(l *logger, st *serverState, addr, certFile, keyFile string) error {
 	return srv.ListenAndServeTLS(certFile, keyFile)
 }
 
+type h2Frame struct {
+	typ     byte
+	flags   byte
+	stream  uint32
+	payload []byte
+}
+
+func readH2Frame(r io.Reader) (h2Frame, error) {
+	var hdr [9]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return h2Frame{}, err
+	}
+	n := int(hdr[0])<<16 | int(hdr[1])<<8 | int(hdr[2])
+	if n > 1<<20 {
+		return h2Frame{}, fmt.Errorf("http2 frame too large")
+	}
+	f := h2Frame{typ: hdr[3], flags: hdr[4], stream: binary.BigEndian.Uint32(hdr[5:9]) & 0x7fffffff}
+	if n > 0 {
+		f.payload = make([]byte, n)
+		if _, err := io.ReadFull(r, f.payload); err != nil {
+			return h2Frame{}, err
+		}
+	}
+	return f, nil
+}
+
+func readH2Preface(c net.Conn) error {
+	preface := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+	buf := make([]byte, len(preface))
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return err
+	}
+	if string(buf) != string(preface) {
+		return fmt.Errorf("bad http2 preface")
+	}
+	return nil
+}
+
+func writeH2Settings(c net.Conn) error {
+	_, err := c.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0})
+	return err
+}
+
+func writeH2RSTStream(c net.Conn, stream uint32, code uint32) error {
+	frame := []byte{0, 0, 4, 3, 0, byte(stream >> 24), byte(stream >> 16), byte(stream >> 8), byte(stream), byte(code >> 24), byte(code >> 16), byte(code >> 8), byte(code)}
+	_, err := c.Write(frame)
+	return err
+}
+
 func runDoHGoAway(l *logger, addr, certFile, keyFile string) error {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -308,6 +382,7 @@ func runDoHGoAway(l *logger, addr, certFile, keyFile string) error {
 		return err
 	}
 	l.event(map[string]any{"event": "doh_goaway_listen", "addr": addr})
+	var seq counter
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -319,18 +394,53 @@ func runDoHGoAway(l *logger, addr, certFile, keyFile string) error {
 			if !ok {
 				return
 			}
-			_ = tc.SetDeadline(time.Now().Add(3 * time.Second))
+			_ = tc.SetDeadline(time.Now().Add(4 * time.Second))
 			if err := tc.Handshake(); err != nil {
 				l.event(map[string]any{"event": "doh_goaway_handshake_error", "remote": tc.RemoteAddr().String()})
 				return
 			}
 			state := tc.ConnectionState()
-			l.event(map[string]any{"event": "doh_goaway_conn", "remote": tc.RemoteAddr().String(), "alpn": state.NegotiatedProtocol})
-			// Empty server SETTINGS frame, then GOAWAY(last-stream-id=0, NO_ERROR).
-			settings := []byte{0, 0, 0, 4, 0, 0, 0, 0, 0}
+			connNo := seq.inc("conn")
+			l.event(map[string]any{"event": "doh_goaway_conn", "conn": connNo, "remote": tc.RemoteAddr().String(), "alpn": state.NegotiatedProtocol})
+			if err := readH2Preface(tc); err != nil {
+				l.event(map[string]any{"event": "doh_goaway_preface_error", "conn": connNo})
+				return
+			}
+			if err := writeH2Settings(tc); err != nil {
+				return
+			}
+			requests := 0
+			_ = tc.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+			for requests == 0 {
+				f, err := readH2Frame(tc)
+				if err != nil {
+					l.event(map[string]any{"event": "doh_goaway_done", "conn": connNo, "requests": requests})
+					return
+				}
+				if f.typ == 0x1 { // HEADERS: one request attempt on the stream
+					requests++
+					l.event(map[string]any{"event": "doh_goaway_request", "conn": connNo, "attempt": requests, "stream": f.stream, "flags": f.flags})
+				}
+			}
+			// GOAWAY(last-stream-id=0, NO_ERROR) after observing the request,
+			// then keep reading to expose any automatic HTTP/2 replay attempt.
 			goaway := []byte{0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
-			_, _ = tc.Write(append(settings, goaway...))
-			time.Sleep(150 * time.Millisecond)
+			if _, err := tc.Write(goaway); err != nil {
+				l.event(map[string]any{"event": "doh_goaway_done", "conn": connNo, "requests": requests})
+				return
+			}
+			_ = tc.SetReadDeadline(time.Now().Add(1200 * time.Millisecond))
+			for {
+				f, err := readH2Frame(tc)
+				if err != nil {
+					break
+				}
+				if f.typ == 0x1 {
+					requests++
+					l.event(map[string]any{"event": "doh_goaway_request", "conn": connNo, "attempt": requests, "stream": f.stream, "flags": f.flags})
+				}
+			}
+			l.event(map[string]any{"event": "doh_goaway_done", "conn": connNo, "requests": requests})
 		}(c)
 	}
 }
@@ -349,7 +459,7 @@ func runDoHRefused(l *logger, addr, certFile, keyFile string) error {
 		return err
 	}
 	l.event(map[string]any{"event": "doh_refused_listen", "addr": addr})
-	preface := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+	var seq counter
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -367,38 +477,35 @@ func runDoHRefused(l *logger, addr, certFile, keyFile string) error {
 				return
 			}
 			state := tc.ConnectionState()
-			l.event(map[string]any{"event": "doh_refused_conn", "remote": tc.RemoteAddr().String(), "alpn": state.NegotiatedProtocol, "sni": state.ServerName})
-			buf := make([]byte, len(preface))
-			if _, err := io.ReadFull(tc, buf); err != nil || string(buf) != string(preface) {
-				l.event(map[string]any{"event": "doh_refused_preface_error"})
+			connNo := seq.inc("conn")
+			l.event(map[string]any{"event": "doh_refused_conn", "conn": connNo, "remote": tc.RemoteAddr().String(), "alpn": state.NegotiatedProtocol, "sni": state.ServerName})
+			if err := readH2Preface(tc); err != nil {
+				l.event(map[string]any{"event": "doh_refused_preface_error", "conn": connNo})
 				return
 			}
-			// Empty server SETTINGS frame.
-			if _, err := tc.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0}); err != nil {
+			if err := writeH2Settings(tc); err != nil {
 				return
 			}
+			requests := 0
+			_ = tc.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
 			for {
-				var hdr [9]byte
-				if _, err := io.ReadFull(tc, hdr[:]); err != nil {
-					return
+				f, err := readH2Frame(tc)
+				if err != nil {
+					break
 				}
-				n := int(hdr[0])<<16 | int(hdr[1])<<8 | int(hdr[2])
-				if n > 1<<20 {
-					return
-				}
-				payload := make([]byte, n)
-				if _, err := io.ReadFull(tc, payload); err != nil {
-					return
-				}
-				if hdr[3] == 1 { // HEADERS: first request stream
-					// RST_STREAM(stream, REFUSED_STREAM=0x7)
-					rst := []byte{0, 0, 4, 3, 0, hdr[5], hdr[6], hdr[7], hdr[8], 0, 0, 0, 7}
-					_, _ = tc.Write(rst)
-					l.event(map[string]any{"event": "doh_refused_rst", "stream": int(hdr[5]&0x7f)<<24 | int(hdr[6])<<16 | int(hdr[7])<<8 | int(hdr[8]), "code": 7})
-					time.Sleep(150 * time.Millisecond)
-					return
+				if f.typ == 0x1 { // HEADERS: one request attempt on a new or replayed stream
+					requests++
+					l.event(map[string]any{"event": "doh_refused_request", "conn": connNo, "attempt": requests, "stream": f.stream, "flags": f.flags})
+					if err := writeH2RSTStream(tc, f.stream, 7); err != nil {
+						break
+					}
+					l.event(map[string]any{"event": "doh_refused_rst", "conn": connNo, "attempt": requests, "stream": f.stream, "code": 7})
+					// Keep the connection open briefly to observe a replay on a
+					// new stream before closing.
+					_ = tc.SetReadDeadline(time.Now().Add(1200 * time.Millisecond))
 				}
 			}
+			l.event(map[string]any{"event": "doh_refused_done", "conn": connNo, "requests": requests})
 		}(c)
 	}
 }
@@ -549,7 +656,7 @@ func runDoT(l *logger, st *serverState, addr, certFile, keyFile string) error {
 					"alpn": state.NegotiatedProtocol, "sni": state.ServerName,
 					"tls_version": tls.VersionName(state.Version),
 				})
-				resp, _, _, _ := st.specialResponse("dot", msg, b)
+				resp, _, _, _ := st.specialResponse(context.Background(), "dot", msg, b)
 				out := make([]byte, 2+len(resp))
 				binary.BigEndian.PutUint16(out, uint16(len(resp)))
 				copy(out[2:], resp)

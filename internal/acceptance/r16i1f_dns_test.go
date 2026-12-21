@@ -285,8 +285,28 @@ func TestR16I1FCLIStatusD21BackupAndMapping(t *testing.T) {
 	if !strings.Contains(warningsOf(ds), "dns_pool_requires_tun") {
 		r.fail("R16I1F", "dns status top-level warnings missing dns_pool_requires_tun")
 	}
+	// desired=pool with mode stopped keeps the same pinned direct/off mapping
+	// with the top-level requires_tun warning and closes listeners.
+	svc2.mustOK("mode", "stopped")
+	st = dataMap(svc2.mustOK("status"))
+	sd = dnsObj(st)
+	if sd["desired"] != "pool" || sd["actual"] != "direct" || sd["state"] != "off" || sd["resolver"] != "configured" {
+		r.fail("R16I1F", "stopped desired=pool mapping status.dns = %v", sd)
+	}
+	if _, has := sd["warnings"]; has {
+		r.fail("R16I1F", "status.dns has inner warnings")
+	}
+	if !strings.Contains(warningsOf(st), "dns_pool_requires_tun") {
+		r.fail("R16I1F", "stopped desired=pool warning missing: %v", st["warnings"])
+	}
+	if tun, _ := st["tun"].(map[string]any); tun == nil || tun["dns"] != "direct" || tun["state"] != "off" {
+		r.fail("R16I1F", "stopped desired=pool status.tun = %v", st["tun"])
+	}
+	if open, _ := st["listeners_open"].(bool); open {
+		r.fail("R16I1F", "stopped mode kept listeners open")
+	}
 	if res := svc2.cli("dns", "off"); res.code != 0 || !res.env.OK {
-		r.fail("R16I1F", "dns off with TUN off failed: %s", res.stdout)
+		r.fail("R16I1F", "dns off while stopped failed: %s", res.stdout)
 	}
 	off := dataMap(svc2.mustOK("status"))
 	if od := dnsObj(off); od["desired"] != "direct" || od["actual"] != "direct" || od["state"] != "off" {
@@ -295,19 +315,9 @@ func TestR16I1FCLIStatusD21BackupAndMapping(t *testing.T) {
 	if strings.Contains(warningsOf(off), "dns_pool_requires_tun") {
 		r.fail("R16I1F", "dns off kept dns_pool_requires_tun warning")
 	}
-	r.pass("R16I1F", "persisted pool wish + TUN off maps direct/off with top-level requires_tun; dns off succeeds")
-
-	// Stopped mode keeps the same pinned mapping and closes listeners.
-	svc2.mustOK("mode", "stopped")
-	st = dataMap(svc2.mustOK("status"))
-	if sd := dnsObj(st); sd["desired"] != "direct" || sd["actual"] != "direct" || sd["state"] != "off" {
-		r.fail("R16I1F", "stopped mapping status.dns = %v", sd)
+	if open, _ := off["listeners_open"].(bool); open {
+		r.fail("R16I1F", "dns off reopened listeners in stopped mode")
 	}
-	if tun, _ := st["tun"].(map[string]any); tun == nil || tun["state"] != "off" {
-		r.fail("R16I1F", "stopped status.tun = %v", st["tun"])
-	}
-	if open, _ := st["listeners_open"].(bool); open {
-		r.fail("R16I1F", "stopped mode kept listeners open")
-	}
+	r.pass("R16I1F", "persisted pool + TUN off and stopped map direct/off with top-level requires_tun; dns off succeeds in stopped mode")
 	r.pass("R16I1F", "stopped mode closes listeners and reports honest DNS/TUN status")
 }
