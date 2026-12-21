@@ -79,6 +79,14 @@ func (f *cliTunRuntime) Disable(context.Context) error {
 
 func startInProcessWithTun(t *testing.T, rt contract.TunRuntime) string {
 	t.Helper()
+	return startInProcessWithTunConfig(t, rt, nil)
+}
+
+// startInProcessWithTunConfig is startInProcessWithTun with a chance to seed
+// persisted config before the service starts. It is used to exercise gates
+// that depend on config written by an earlier process.
+func startInProcessWithTunConfig(t *testing.T, rt contract.TunRuntime, mutate func(*contract.Config) error) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "rltuncli")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +99,11 @@ func startInProcessWithTun(t *testing.T, rt contract.TunRuntime) string {
 	st, err := store.Open(store.Options{Paths: paths})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mutate != nil {
+		if _, err := st.MutateConfig(context.Background(), mutate); err != nil {
+			t.Fatal(err)
+		}
 	}
 	svc, err := control.NewService(context.Background(), control.Options{
 		Store: st, Paths: paths, LogOutput: io.Discard, Tun: rt,

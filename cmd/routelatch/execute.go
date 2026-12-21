@@ -32,6 +32,8 @@ type cli struct {
 	// leaves them nil and uses huh on a real terminal.
 	confirmFn   func(context.Context, string) bool
 	interactive func() bool
+	// inputFn is the test seam for textual prompts; production leaves it nil.
+	inputFn func(context.Context, string, *string) error
 }
 
 func main() {
@@ -444,6 +446,7 @@ func (c *cli) call(ctx context.Context, req control.Request) int {
 
 func (c *cli) print(env contract.Envelope) int {
 	if c.jsonOut {
+		env = redactJSONResolver(env)
 		enc := json.NewEncoder(c.stdout)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(env); err != nil {
@@ -454,6 +457,36 @@ func (c *cli) print(env contract.Envelope) int {
 		c.human(env)
 	}
 	return int(control.ExitCodeForEnvelope(env))
+}
+
+// redactJSONResolver removes the explicit dns_resolver from JSON config
+// values for every command except `config get` (the documented D21 exception,
+// docs/contracts.md §12.2). `config set` echoes the stored values, so without
+// this layer even an unrelated key would disclose the resolver URL.
+func redactJSONResolver(env contract.Envelope) contract.Envelope {
+	if env.Command == "config get" || env.Data == nil {
+		return env
+	}
+	// Responses normally arrive as decoded maps, but offline or typed results
+	// are normalized through JSON so the same redaction applies to both.
+	raw, err := json.Marshal(env.Data)
+	if err != nil {
+		return env
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return env
+	}
+	values, ok := data["values"].(map[string]any)
+	if !ok {
+		return env
+	}
+	if _, present := values["dns_resolver"]; !present {
+		return env
+	}
+	delete(values, "dns_resolver")
+	env.Data = data
+	return env
 }
 
 func (c *cli) human(env contract.Envelope) {

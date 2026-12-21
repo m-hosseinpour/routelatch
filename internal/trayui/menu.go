@@ -488,11 +488,11 @@ func (c *Controller) dnsMenuLocked() Node {
 // dnsStatusLabel is the documented thin DNS status line: one of
 // "DNS: Direct", "DNS: Pool (DoH)" or "DNS: Pool unavailable". status.dns is
 // authoritative; when an older payload omits it, status.tun.dns is mirrored.
-// An unknown actual path is never reported as Direct.
+// An unknown or absent path is reported as unavailable, never as Direct.
 func dnsStatusLabel(s Status) string {
 	actual, known := dnsKnownActual(s)
 	if !known {
-		return "DNS: unknown"
+		return "DNS: Pool unavailable"
 	}
 	switch actual {
 	case contract.DNSActualDirect:

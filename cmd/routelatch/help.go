@@ -266,7 +266,7 @@ var helpEntries = []helpEntry{
 		notes: []string{
 			"DNS is an independent switch, not a routing mode or udp_mode. When off (the default) captured plain DNS keeps the phase-one direct path and no DNS forwarder is used.",
 			"When on, captured UDP/TCP DNS is resolved by the configured https IP-literal DoH resolver through the pool with bounded fail-closed behavior; there is no direct fallback and no cache in this release. Systems DNS is never changed.",
-			"The resolver URL is explicit user config: change it with 'routelatch config set dns.resolver https://<ip>[:port]/<path>', and only 'routelatch config get' displays it. status, dns status, tray, logs and doctor never show the resolver URL, a query, a domain, a destination or an exit.",
+			"The resolver URL is explicit user config: change it with 'routelatch config set dns.resolver https://<ip>[:port]/<path>', and only 'routelatch config get' displays it (config set echoes the stored values without the resolver URL). status, dns status, tray, logs and doctor never show the resolver URL, a query, a domain, a destination or an exit.",
 			"DNS through the pool is unavailable while the external engine is active (engine.external), and it needs the DNS-aware TUN helper and TUN on to capture queries; 'dns on' with TUN off or stopped stores the wish and reports state=off until TUN is on.",
 		},
 	},
@@ -621,6 +621,7 @@ var helpEntries = []helpEntry{
 			"updates.check controls automatic release checks (on by default, at most once per 24h) and updates.auto_install controls automatic verified patch installs (off by default; the engine is never restarted). privacy.tls_fragment on splits eligible TLS/REALITY TCP ClientHello writes and takes effect at the next engine start.",
 			"dns.resolver is an https URL with an IP-literal host (IPv4 or bracketed IPv6), optional port 1-65535, and an optional path starting with '/' (empty or '/' defaults to /dns-query). Hostname URLs, query strings (even empty), fragments, userinfo and credentials are rejected. Loopback, link-local, unspecified, multicast, zoned and special-use resolver IPs are refused. The validated change applies to captured DNS through the pool; existing non-DNS connections stay open. dns_via_pool cannot be set directly: use 'dns on' or 'dns off'.",
 			"diagnostics keys: enabled, queue_limit, max_concurrent, retention_days. probes keys: targets, timeout_ms, cooldown_base, cooldown_max. Some values persist but keep their startup value until a restart; the response says so.",
+			"The response echoes the stored values; dns_resolver is omitted from config set output (including JSON) and only 'config get' displays the resolver URL.",
 		},
 	},
 	{

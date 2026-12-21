@@ -612,12 +612,8 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}
 		return menuCommand(key, action, "", "")
 	case "dns.resolver":
-		var resolver string
-		if err := c.input(ctx, "DoH resolver URL (https://<ip>[:port]/<path>)", &resolver); err != nil {
-			return nil, false
-		}
-		resolver = strings.TrimSpace(resolver)
-		if resolver == "" {
+		resolver, ok := c.promptDNSResolver(ctx)
+		if !ok {
 			return nil, false
 		}
 		return menuCommand(key, resolver, "", "")
@@ -1455,9 +1451,46 @@ func udpModeMenuOptions() []huh.Option[string] {
 }
 
 func (c *cli) input(ctx context.Context, title string, value *string) error {
-	return huh.NewForm(huh.NewGroup(
-		huh.NewInput().Title(menuLabel(title)).Value(value),
-	)).RunWithContext(ctx)
+	return c.inputValidated(ctx, title, value, nil)
+}
+
+// inputValidated is input with an optional prompt validator. huh keeps the
+// user in the field and shows the fixed message until the value passes; the
+// caller still owns any authoritative check (the service validates again).
+func (c *cli) inputValidated(ctx context.Context, title string, value *string, validate func(string) error) error {
+	if c.inputFn != nil {
+		return c.inputFn(ctx, title, value)
+	}
+	field := huh.NewInput().Title(menuLabel(title)).Value(value)
+	if validate != nil {
+		field = field.Validate(validate)
+	}
+	return huh.NewForm(huh.NewGroup(field)).RunWithContext(ctx)
+}
+
+// promptDNSResolver validates the resolver URL at the terminal prompt so a
+// malformed value never reaches the command. The fixed error never echoes the
+// entered text; contract.ParseDNSResolver remains the authoritative check.
+func (c *cli) promptDNSResolver(ctx context.Context) (string, bool) {
+	var resolver string
+	if err := c.inputValidated(ctx, "DoH resolver URL (https://<ip>[:port]/<path>)", &resolver, validateDNSResolverInput); err != nil {
+		return "", false
+	}
+	resolver = strings.TrimSpace(resolver)
+	if err := validateDNSResolverInput(resolver); err != nil {
+		fmt.Fprintln(c.stderr, "error:", err)
+		return "", false
+	}
+	return resolver, true
+}
+
+// validateDNSResolverInput mirrors contract.ParseDNSResolver for the prompt.
+// It returns a fixed message without the URL, query or other entered text.
+func validateDNSResolverInput(raw string) error {
+	if _, err := contract.ParseDNSResolver(strings.TrimSpace(raw)); err != nil {
+		return errors.New("enter an https:// URL with an IP-literal host, optional port and a path such as /dns-query")
+	}
+	return nil
 }
 
 func (c *cli) selectPrompt(ctx context.Context, title string, options []huh.Option[string], value *string) error {

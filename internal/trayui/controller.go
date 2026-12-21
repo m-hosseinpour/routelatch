@@ -1876,7 +1876,9 @@ func userModifiedSummary(n int) string {
 
 // dnsActionResultLabel reports the DNS switch outcome without a resolver URL,
 // query, domain, destination or exit (D21). It never turns an unconfirmed off
-// or unavailable path into a direct claim.
+// or unavailable path into a direct claim, and it names a cause only when the
+// state pins one: direct/off means TUN is off, while mismatch or error stays an
+// honest disagreement/fail-closed result.
 func dnsActionResultLabel(action Action, st contract.DNSStatus) string {
 	st = contract.NormalizeDNSStatus(st)
 	if action == ActionDNSEnable {
@@ -1887,7 +1889,16 @@ func dnsActionResultLabel(action Action, st contract.DNSStatus) string {
 		case contract.DNSActualPool:
 			return "DNS through the pool on"
 		case contract.DNSActualDirect:
-			return "DNS through the pool on; TUN is off so DNS stays direct"
+			switch st.State {
+			case contract.DNSStateOff:
+				return "DNS through the pool on; TUN is off or the mode is stopped so DNS stays direct"
+			case contract.DNSStateMismatch:
+				return "DNS through the pool on; DNS path does not match the stored wish"
+			case contract.DNSStateApplying:
+				return "DNS through the pool on; DNS path is being applied"
+			default:
+				return "DNS through the pool on; DNS path stays fail-closed"
+			}
 		default:
 			return "DNS through the pool on; DNS path unavailable"
 		}

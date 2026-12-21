@@ -161,7 +161,10 @@ func TestCLIDNSStatusConfigResolverAndWarnings(t *testing.T) {
 	}
 	setData := tunData(t, set)
 	values, _ := setData["values"].(map[string]any)
-	if values["dns_resolver"] != resolver || values["dns_via_pool"] != false {
+	if _, leaked := values["dns_resolver"]; leaked {
+		t.Fatalf("config set JSON included dns_resolver: %v", values)
+	}
+	if values["dns_via_pool"] != false {
 		t.Fatalf("config set values = %v", values)
 	}
 	if notice, _ := setData["notice"].(string); notice == "" {
@@ -185,6 +188,28 @@ func TestCLIDNSStatusConfigResolverAndWarnings(t *testing.T) {
 	humanSet := runCLIHumanDNS(t, dir, "config", "set", "dns.resolver", resolver)
 	if humanSet.code != 0 || strings.Contains(humanSet.stdout+humanSet.stderr, resolver) {
 		t.Fatalf("human config set echoed the resolver URL: %+v", humanSet)
+	}
+
+	// An unrelated config set must not disclose the stored resolver through
+	// its JSON values either; only config get keeps that documented exception.
+	logSet := runCLI(t, dir, "config", "set", "log_level", "debug")
+	if logSet.code != 0 || !logSet.env.OK {
+		t.Fatalf("config set log_level = %+v (code %d)", logSet.env, logSet.code)
+	}
+	logValues, _ := tunData(t, logSet)["values"].(map[string]any)
+	if _, leaked := logValues["dns_resolver"]; leaked {
+		t.Fatalf("config set log_level JSON included dns_resolver: %v", logValues)
+	}
+	if logValues["log_level"] != "debug" {
+		t.Fatalf("config set log_level values = %v", logValues)
+	}
+	getAfter := runCLI(t, dir, "config", "get")
+	if getAfter.code != 0 || !getAfter.env.OK {
+		t.Fatalf("config get after log_level = %+v (code %d)", getAfter.env, getAfter.code)
+	}
+	afterValues, _ := tunData(t, getAfter)["values"].(map[string]any)
+	if afterValues["dns_resolver"] != resolver {
+		t.Fatalf("config get stopped showing the resolver: %v", afterValues)
 	}
 
 	// dns_via_pool cannot be set directly.
@@ -445,6 +470,47 @@ func TestCLIDNSStoppedUnsupportedAndUsage(t *testing.T) {
 			got.env.Error.Kind != contract.InvalidDestination {
 			t.Fatalf("%v exit = %d, envelope %+v; want usage", args, got.code, got.env)
 		}
+	}
+}
+
+func TestCLIDNSOnExternalEngineIsUnsupported(t *testing.T) {
+	const resolver = "https://203.0.113.10/doh-external-canary"
+	rt := newCLIDNSRuntime(contract.TunOff)
+	dir := startInProcessWithTunConfig(t, rt, func(cfg *contract.Config) error {
+		cfg.EngineExternal = true
+		return nil
+	})
+	if got := runCLI(t, dir, "config", "set", "dns.resolver", resolver); got.code != 0 {
+		t.Fatalf("config set resolver = %+v", got.env)
+	}
+
+	refused := runCLI(t, dir, "dns", "on")
+	if refused.code != int(contract.ExitUnsupported) || refused.env.OK || refused.env.Error == nil ||
+		refused.env.Error.Kind != contract.Unsupported {
+		t.Fatalf("external dns on = %+v (code %d)", refused.env, refused.code)
+	}
+	if reason, _ := refused.env.Error.Detail["reason"].(string); reason != string(contract.DNSWarningPoolUnsupported) {
+		t.Fatalf("external dns on reason = %q", reason)
+	}
+	if strings.Contains(refused.stdout+refused.stderr, resolver) {
+		t.Fatalf("external dns on leaked the resolver URL: %s %s", refused.stdout, refused.stderr)
+	}
+
+	after := runCLI(t, dir, "status")
+	if after.code != 0 {
+		t.Fatalf("status after refused dns on = %+v", after.env)
+	}
+	afterData := tunData(t, after)
+	if got := afterData["dns"].(map[string]any)["desired"]; got != "direct" {
+		t.Fatalf("refused external dns on persisted a wish: %v", afterData["dns"])
+	}
+
+	human := runCLIHumanDNS(t, dir, "dns", "on")
+	if human.code != int(contract.ExitUnsupported) || !strings.Contains(human.stderr, "reason: dns_pool_unsupported") {
+		t.Fatalf("human external dns on = %+v", human)
+	}
+	if strings.Contains(human.stdout+human.stderr, resolver) {
+		t.Fatalf("human external dns on leaked the resolver URL: %+v", human)
 	}
 }
 

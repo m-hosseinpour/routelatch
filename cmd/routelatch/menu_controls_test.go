@@ -139,3 +139,48 @@ func TestMenuRestartIsInformationalOnly(t *testing.T) {
 		t.Fatalf("restart notice = %q", out.String())
 	}
 }
+
+func TestMenuDNSResolverPromptRejectsInvalidInput(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		ok    bool
+	}{
+		{"empty", "   ", false},
+		{"hostname", "https://resolver.example/dns-query", false},
+		{"query", "https://203.0.113.10/dns-query?x=1", false},
+		{"plain http", "http://203.0.113.10/dns-query", false},
+		{"valid with surrounding space", " https://203.0.113.10:8443/doh ", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var errOut bytes.Buffer
+			c := &cli{
+				stderr: &errOut,
+				inputFn: func(_ context.Context, _ string, value *string) error {
+					*value = tc.input
+					return nil
+				},
+			}
+			args, ok := c.menuArgs(context.Background(), "dns.resolver")
+			if ok != tc.ok {
+				t.Fatalf("menuArgs = %v, %v; want ok=%t", args, ok, tc.ok)
+			}
+			if tc.ok {
+				if strings.Join(args, " ") != "config set dns.resolver https://203.0.113.10:8443/doh" {
+					t.Fatalf("valid resolver args = %v", args)
+				}
+				return
+			}
+			if len(args) != 0 {
+				t.Fatalf("invalid resolver produced a command: %v", args)
+			}
+			if !strings.Contains(errOut.String(), "https:// URL with an IP-literal host") {
+				t.Fatalf("invalid resolver prompt error = %q", errOut.String())
+			}
+			if strings.TrimSpace(tc.input) != "" && strings.Contains(errOut.String(), tc.input) {
+				t.Fatalf("prompt error echoed the rejected input: %q", errOut.String())
+			}
+		})
+	}
+}

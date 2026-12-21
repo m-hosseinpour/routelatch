@@ -168,7 +168,7 @@ func TestDNSMenuUnknownAndMirrorsTunDNS(t *testing.T) {
 		t.Fatalf("dns reason without status = %q", reason.Label)
 	}
 
-	// Both objects absent: the line says unknown rather than Direct.
+	// Both objects absent: the line says unavailable, never Direct.
 	s2 := newSetup(t, newFixture(), nil)
 	s2.caller.mu.Lock()
 	delete(s2.caller.fx.status, "dns")
@@ -177,8 +177,8 @@ func TestDNSMenuUnknownAndMirrorsTunDNS(t *testing.T) {
 	if err := s2.ctl.RefreshStatus(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := dnsNode(t, s2.ctl.View().Root, "dns.status").Label; got != "DNS: unknown" {
-		t.Fatalf("status line without any DNS object = %q, want DNS: unknown", got)
+	if got := dnsNode(t, s2.ctl.View().Root, "dns.status").Label; got != "DNS: Pool unavailable" {
+		t.Fatalf("status line without any DNS object = %q, want DNS: Pool unavailable", got)
 	}
 }
 
@@ -390,8 +390,8 @@ func TestDNSMenuJobsAndUnavailableStates(t *testing.T) {
 		if n := dnsNode(t, view.Root, "dns.toggle"); n.Enabled || n.Checked {
 			t.Fatalf("dns toggle during unavailable = %+v", n)
 		}
-		if got := dnsNode(t, view.Root, "dns.status").Label; got != "DNS: unknown" {
-			t.Fatalf("dns status during unavailable = %q, want unknown", got)
+		if got := dnsNode(t, view.Root, "dns.status").Label; got != "DNS: Pool unavailable" {
+			t.Fatalf("dns status during unavailable = %q, want DNS: Pool unavailable", got)
 		}
 		if _, err := s.ctl.Trigger(ctx, ActionDNSEnable, Target{}); !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("dns enable while unavailable = %v, want ErrUnavailable", err)
@@ -414,7 +414,25 @@ func TestDNSMenuUnavailableResultNeverFalseDirect(t *testing.T) {
 				Desired: contract.DNSModePool, Actual: contract.DNSActualDirect,
 				State: contract.DNSStateOff, Resolver: contract.DNSResolverConfigured,
 			},
-			want: "DNS through the pool on; TUN is off so DNS stays direct",
+			want: "DNS through the pool on; TUN is off or the mode is stopped so DNS stays direct",
+		},
+		{
+			name:   "enable mismatch does not claim a TUN cause",
+			action: ActionDNSEnable,
+			st: contract.DNSStatus{
+				Desired: contract.DNSModePool, Actual: contract.DNSActualDirect,
+				State: contract.DNSStateMismatch, Resolver: contract.DNSResolverConfigured,
+			},
+			want: "DNS through the pool on; DNS path does not match the stored wish",
+		},
+		{
+			name:   "enable direct with error stays fail-closed",
+			action: ActionDNSEnable,
+			st: contract.DNSStatus{
+				Desired: contract.DNSModePool, Actual: contract.DNSActualDirect,
+				State: contract.DNSStateError, Resolver: contract.DNSResolverConfigured,
+			},
+			want: "DNS through the pool on; DNS path stays fail-closed",
 		},
 		{
 			name:   "enable unavailable",
@@ -516,7 +534,7 @@ func TestDNSMenuToggleRoundTripUpdatesTunMirror(t *testing.T) {
 	if snap.Status.Tun.DNS != contract.TunDNSDirect {
 		t.Fatalf("tun.dns mirror after enable = %q", snap.Status.Tun.DNS)
 	}
-	if got := s.ctl.View().LastAction; got != "DNS through the pool on; TUN is off so DNS stays direct" {
+	if got := s.ctl.View().LastAction; got != "DNS through the pool on; TUN is off or the mode is stopped so DNS stays direct" {
 		t.Fatalf("enable last action = %q", got)
 	}
 
