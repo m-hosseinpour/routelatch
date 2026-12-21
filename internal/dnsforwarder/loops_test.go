@@ -2,6 +2,7 @@ package dnsforwarder
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -114,14 +115,43 @@ type fakeTCPConn struct {
 	closedCh  chan struct{}
 	closeOnce sync.Once
 	closed    atomic.Bool
+
+	mu      sync.Mutex
+	pending []byte
+	written []byte
 }
 
-func newFakeTCPConn(remote net.Addr) *fakeTCPConn {
-	return &fakeTCPConn{remote: remote, closedCh: make(chan struct{})}
+// newFakeTCPConn returns a connection whose Read delivers one length-prefixed
+// DNS query frame. A live handler that failed to reject the source would read
+// the query and write a response, so the frame makes the rejection observable.
+func newFakeTCPConn(remote net.Addr, query []byte) *fakeTCPConn {
+	frame := make([]byte, 2+len(query))
+	binary.BigEndian.PutUint16(frame[:2], uint16(len(query)))
+	copy(frame[2:], query)
+	return &fakeTCPConn{remote: remote, closedCh: make(chan struct{}), pending: frame}
 }
 
-func (c *fakeTCPConn) Read([]byte) (int, error)    { return 0, io.EOF }
-func (c *fakeTCPConn) Write(b []byte) (int, error) { return len(b), nil }
+func (c *fakeTCPConn) Read(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(b, c.pending)
+	c.pending = c.pending[n:]
+	return n, nil
+}
+func (c *fakeTCPConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.written = append(c.written, b...)
+	return len(b), nil
+}
+func (c *fakeTCPConn) writtenBytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.written...)
+}
 func (c *fakeTCPConn) Close() error {
 	c.closeOnce.Do(func() {
 		c.closed.Store(true)
@@ -149,7 +179,7 @@ func TestNonLoopbackSourceRejectedByLiveLoops(t *testing.T) {
 
 	injectedQuery := queryA(t, 0x9101, "nonloopback-source.example.test.")
 	nonLoopback := netip.MustParseAddrPort("203.0.113.50:40000")
-	fake := newFakeTCPConn(&net.TCPAddr{IP: net.IPv4(203, 0, 113, 50), Port: 40000})
+	fake := newFakeTCPConn(&net.TCPAddr{IP: net.IPv4(203, 0, 113, 50), Port: 40000}, injectedQuery)
 	var injectUDP atomic.Bool
 	var injectTCP atomic.Bool
 	f, err := New("https://"+testResolverV4+"/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout})
@@ -183,6 +213,9 @@ func TestNonLoopbackSourceRejectedByLiveLoops(t *testing.T) {
 	case <-fake.closedCh:
 	case <-time.After(2 * time.Second):
 		t.Fatalf("non-loopback TCP source connection was not closed")
+	}
+	if written := fake.writtenBytes(); len(written) != 0 {
+		t.Fatalf("non-loopback TCP source received %d bytes of response", len(written))
 	}
 
 	udpResp := mustUDPExchange(t, target, queryA(t, 0x9102, "loopback-udp.example.test."))
