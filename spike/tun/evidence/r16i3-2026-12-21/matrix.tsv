@@ -6,7 +6,7 @@ PASS	S0 status.tun.dns=direct
 PASS	S0 dns status warnings empty
 PASS	S0 dns status has no warnings field
 PASS	S0 /etc/resolv.conf hash unchanged
-PASS	S0 no forwarder listener while off
+PASS	S0 no serving DNS listener UDP/TCP in product processes while off
 PASS	S1 tun on exits 0
 PASS	S1 status.tun.state=on
 PASS	S1 status.dns desired=direct
@@ -16,6 +16,7 @@ PASS	S1 direct TCP A reaches phase-one direct DNS
 PASS	S1 phase-one direct DNS observed at the direct resolver
 PASS	S1 lease desired=on
 PASS	S1 lease dns_mode=direct
+PASS	S1 DNS-off product listeners are HTTP/SOCKS TCP plus the bound inert relay UDP/TCP only
 PASS	S1 relay socket is inert in direct mode
 PASS	S1 inert relay did not forward or log the query
 PASS	S1 inert relay made zero DoH query
@@ -43,6 +44,8 @@ PASS	S2 local SOCKS exits imported
 PASS	S2 both local exits have ids
 PASS	S2 pinned local exit alpha
 PASS	S2 tun on with pool wish exits 0
+PASS	S2 concurrent query started before tun enable entered TUN and failed closed or used the pool ({"attempts": 13, "bad": [], "entered": 11, "failed_closed": 0, "parse_errors": 0, "pooled": 11, "pre_link": 2})
+PASS	S2 zero direct canary across the tun enable transition window
 PASS	S2 status.dns actual=pool
 PASS	S2 status.dns state=applied
 PASS	S2 status.tun.dns=pool
@@ -53,7 +56,6 @@ PASS	S2 lease DNS mode pool
 PASS	S2 lease records DNS capability
 PASS	S2 lease hides resolver URL
 PASS	S2 lease records a loopback forwarder target
-PASS	S2 zero direct canary before pooled queries
 PASS	S2 pooled UDP A IPv4
 PASS	S2 pooled UDP AAAA IPv4
 PASS	S2 pooled TCP A IPv4
@@ -81,10 +83,16 @@ PASS	S3 default-path pooled query succeeds
 PASS	S3 default path is /dns-query
 PASS	S3 custom-path pooled query succeeds
 PASS	S3 custom path is used verbatim
-PASS	S3 in-flight query cancelled/failed closed across resolver swap
+PASS	S3 in-flight slow query reached the old resolver before swap
+PASS	S3 in-flight query fails closed with SERVFAIL during resolver swap
+PASS	S3 in-flight query cancelled promptly (216ms, well below 3500ms forwarder timeout)
+PASS	S3 fixture observed client abort/close for the cancelled slow query
+PASS	S3 fixture abort elapsed 212ms is bounded below forwarder timeout
+PASS	S3 slow query hit the old resolver exactly once (no replay)
+PASS	S3 slow query never appears in new resolver log (no replay)
+PASS	S3 resolver swap slow query zero direct canary
 PASS	S3 new resolver serves the next query
 PASS	S3 new resolver received the new query
-PASS	S3 old resolver saw the in-flight query at most once (no replay)
 PASS	S3 old resolver received no new query
 PASS	S3 resolver change zero direct canary
 PASS	S3 query after exit selection change succeeds
@@ -108,6 +116,10 @@ PASS	S4 protocol failures zero direct canary
 PASS	S4 badonce first attempt SERVFAIL (no cache)
 PASS	S4 badonce second attempt succeeds (no stale failure)
 PASS	S4 repeated query hit upstream twice (no cache)
+PASS	S4 duplicate success query first answer (no positive cache)
+PASS	S4 duplicate success query second answer (no positive cache)
+PASS	S4 duplicate successful query hit upstream twice (no positive cache)
+PASS	S4 duplicate successful query zero direct canary
 PASS	S4 slow upstream times out to SERVFAIL
 PASS	S4 timeout zero direct canary
 PASS	S4 wrong IP SAN certificate SERVFAIL
@@ -116,9 +128,9 @@ PASS	S4 wrong SAN warns dns_resolver_tls_invalid
 PASS	S4 wrong SAN rejected before HTTP exchange
 PASS	S4 wrong SAN zero direct canary
 PASS	S4 GOAWAY returns SERVFAIL
-PASS	S4 GOAWAY single connection attempt
+PASS	S4 GOAWAY one connection and exactly one request attempt (no replay)
 PASS	S4 REFUSED_STREAM returns SERVFAIL
-PASS	S4 REFUSED_STREAM one connection and one reset (no replay)
+PASS	S4 REFUSED_STREAM one connection, exactly one request attempt and one reset (no replay)
 PASS	S4 GOAWAY/REFUSED zero direct canary
 PASS	S4 large TXT over UDP returns TC at EDNS cap
 PASS	S4 TC retries over TCP and returns full TXT
@@ -158,7 +170,7 @@ PASS	S5 TUN off desired dns stays pool
 PASS	S5 TUN off actual=direct
 PASS	S5 TUN off dns state=off
 PASS	S5 TUN off warns dns_pool_requires_tun
-PASS	S5 no DNS forwarder/relay UDP listener after TUN off
+PASS	S5 no DNS forwarder/listener UDP or TCP after TUN off
 PASS	S5 /etc/resolv.conf unchanged after TUN off
 PASS	S5 tun on after off exits 0
 PASS	S5 TUN on re-applies pool applied
@@ -198,6 +210,8 @@ PASS	S5 adopt with dead engine target fails closed
 PASS	S5 adopt dead target zero direct canary
 PASS	S5 engine ready after adopt applies pool
 PASS	S5 pooled DNS after adopt + engine ready
+PASS	S5 concurrent query started before lease adopt entered TUN and failed closed or used the pool ({"attempts": 11, "bad": [], "entered": 8, "failed_closed": 7, "parse_errors": 0, "pooled": 1, "pre_link": 3})
+PASS	S5 zero direct canary across the lease adopt transition window
 PASS	S5 adopt-ready query zero direct canary
 PASS	S6 dns off does not bump PolicyVersion
 PASS	S6 dns on live re-applies pool
@@ -234,7 +248,7 @@ PASS	S6 stopped dns actual=direct
 PASS	S6 stopped dns state=off
 PASS	S6 stopped warns dns_pool_requires_tun
 PASS	S6 stopped removed TUN link
-PASS	S6 stopped has no DNS listener
+PASS	S6 stopped has no DNS forwarder/listener UDP or TCP
 PASS	S6 stopped does not capture DNS (direct phase-one)
 PASS	S6 stopped DNS goes direct (no capture)
 PASS	S6 fresh process leaves stopped mode
@@ -303,7 +317,7 @@ PASS	S8 persisted desired=pool under external state=error
 PASS	S8 persisted desired=pool under external warning
 PASS	S8 external tun mirror=unavailable
 PASS	S8 external creates no TUN/capture
-PASS	S8 external creates no DNS listener
+PASS	S8 external creates no DNS forwarder/listener UDP or TCP
 PASS	S8 external left /etc/resolv.conf unchanged
 PASS	S8 embedded pool restored after external checks
 PASS	S9 old helper rejected the pool lease instead of adopting it

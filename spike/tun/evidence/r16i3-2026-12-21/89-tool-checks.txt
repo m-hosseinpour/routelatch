@@ -1,0 +1,12 @@
+gofmt -l internal/tun/r16i1f_integration_test.go internal/acceptance/r16i1f_dns_test.go spike/tun/r16i3/fixture/main.go
+(no output; exit 0)
+bash -n spike/tun/r16i3/run.sh
+(no output; exit 0)
+git diff --check
+(no output; exit 0)
+scripts/xray-overlay.sh .build/xray-core/overlay.json && GOFLAGS="-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json" CGO_ENABLED=0 go build ./...
+(exit 0)
+GOFLAGS="-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json" CGO_ENABLED=0 go vet ./...
+(exit 0)
+GOFLAGS="-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json" CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...
+(exit 0; see 90-full-go-test.txt)

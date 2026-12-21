@@ -1,7 +1,7 @@
 # R16-I-1F runtime-proof results — 2026-12-21
 
-**Revision:** `736085512193f89d337ae7e5b129703ca32ad479` (product code unmodified; only new
-test/fixture/harness/evidence files added by unit R16-I-1F).
+**Revision (harness/evidence fix commit):** `694f9877496bd2ee7205dd636f95e98b6bda9851`
+(product code unmodified; only R16-I-1F test/harness/evidence files changed).
 
 ## Environment and scope
 
@@ -22,21 +22,21 @@ test/fixture/harness/evidence files added by unit R16-I-1F).
 
 ## Result summary
 
-`matrix.tsv`: **326 PASS, 0 FAIL, 0 BLOCKED**.
+`matrix.tsv`: **340 PASS, 0 FAIL, 0 BLOCKED**.
 
 | Group | Cells | Result |
 | --- | --- | --- |
-| S0 default off / no DNS listener / resolv hash | status/off/no-forwarder/resolv | PASS |
-| S1 phase-one direct DNS with TUN on, inert relay | UDP/TCP direct, relay drop/no-log, lease, resolv | PASS |
-| S2 resolver validation, `dns on` before `tun on`, pooled path | IPv4 literal DoH, UDP/TCP A/AAAA v4+v6 destination, no direct canary, exit TLS-only/no qname, empty SNI, decoy proxy 0 hits, no PolicyVersion bump, lease on-pool | PASS |
-| S3 IPv6 literal resolver, default/custom path, resolver/exit change | IPv6 resolver, `/`→`/dns-query`, custom path, in-flight cancel/no replay, exit switch invalidates upstream, no direct | PASS |
-| S4 fail-closed matrix | persisted missing/invalid resolver (S5), NXDOMAIN/NODATA, malformed/wrong ID/wrong question, redirect/status/media-type, timeout, wrong IP SAN cert, GOAWAY/REFUSED_STREAM single attempt+reset/no replay, EDNS min(client,1232)/TC/TCP retry, no cache, dead exit, empty pool, IPv4-only exit with IPv6 resolver — zero direct canary in all rows | PASS |
-| S5 live lifecycle | live `dns off/on` (`tun.configure` swap preserving UDP state, relay stays bound inert), TUN off/on, engine crash (no relay SERVFAIL, timeout, lease intact), persisted missing/invalid resolver SERVFAIL+unavailable/error+warning, helper restart/adopt rebinds relay+stale engine target fail-closed then recovers | PASS |
-| S6 policy/D13 | targeted/all-proxy/all-direct/stopped, all-direct no-exit fail-closed, `udp_mode` off/on-block/on-fallback independent + zero SOCKS UDP ASSOCIATE, warning placement top-level only, non-DNS TCP connection preserved across resolver change, DNS-only no PolicyVersion bump | PASS |
+| S0 default off / no DNS listener / resolv hash | status/off/no-forwarder/resolv + socket inspection of product UDP/TCP listeners (only HTTP/SOCKS TCP, zero UDP; `03-s0-listeners.txt`) | PASS |
+| S1 phase-one direct DNS with TUN on, inert relay | UDP/TCP direct, relay drop/no-log, loopback listeners limited to HTTP/SOCKS TCP + the bound inert relay UDP/TCP pair, lease, resolv | PASS |
+| S2 resolver validation, `dns on` before `tun on`, pooled path | IPv4 literal DoH, concurrent `rl-tun0`-bound query started before `tun on` entered TUN and used the pool with zero direct canary across the transition window (13 attempts, 11 entered, 2 bind-fail closed), UDP/TCP A/AAAA v4+v6 destination, no direct canary, exit TLS-only/no qname, empty SNI, decoy proxy 0 hits, no PolicyVersion bump, lease on-pool | PASS |
+| S3 IPv6 literal resolver, default/custom path, resolver/exit change | IPv6 resolver, `/`→`/dns-query`, custom path, in-flight cancel/no replay with discriminating probe (SERVFAIL in 216ms, fixture `doh_slow_aborted` at 212ms with `context canceled`, old resolver exactly 1 query, 0 at new resolver, 0 direct; `05-slow-swap.txt`), exit switch invalidates upstream, no direct | PASS |
+| S4 fail-closed matrix | persisted missing/invalid resolver (S5), NXDOMAIN/NODATA, malformed/wrong ID/wrong question, redirect/status/media-type, timeout, wrong IP SAN cert, GOAWAY/REFUSED_STREAM fixture HEADERS attempt counting (1 connection, 1 request attempt, 0 replay, SERVFAIL; `04-request-attempts.txt`), EDNS min(client,1232)/TC/TCP retry, no cache (failed-then-success + duplicate success = 2 upstream hits), dead exit, empty pool, IPv4-only exit with IPv6 resolver — zero direct canary in all rows | PASS |
+| S5 live lifecycle | live `dns off/on` (`tun.configure` swap preserving UDP state, relay stays bound inert), TUN off/on, engine crash (no relay SERVFAIL, timeout, lease intact), persisted missing/invalid resolver SERVFAIL+unavailable/error+warning, helper restart/adopt rebinds relay+stale engine target fail-closed then recovers, concurrent `rl-tun0`-bound query started before adopt stayed fail-closed/entered TUN and used pool once ready with zero direct canary (11 attempts, 8 entered, 7 fail-closed, 1 pooled) | PASS |
+| S6 policy/D13 | targeted/all-proxy/all-direct/stopped, all-direct no-exit fail-closed, `udp_mode` off/on-block/on-fallback independent + zero SOCKS UDP ASSOCIATE, warning placement top-level only, non-DNS TCP connection preserved across resolver change, DNS-only no PolicyVersion bump, stopped has no UDP/TCP DNS listener | PASS |
 | S7 D21 + State-only backup/restore | query name/answer/resolver URL/exit name absent from log/state/status/dns/tun/doctor/diagnose/helper log/relay lease; resolver URL only in explicit `config get`/config file; log file empty at `logLevel:none`; backup excludes DNS config and restore leaves Config untouched | PASS |
-| S8 engine.external | `dns on` refused `unsupported`/`dns_pool_unsupported`; persisted desired=pool → unavailable/error/`dns_pool_unsupported`; no TUN/listener; resolv unchanged | PASS |
+| S8 engine.external | `dns on` refused `unsupported`/`dns_pool_unsupported`; persisted desired=pool → unavailable/error/`dns_pool_unsupported`; no TUN/listener UDP/TCP; resolv unchanged | PASS |
 | S9 old helper/lease skew | old-helper fixture rejects `desired=on-pool` lease (no coverage); new engine+old helper DNS off phase-one enable omits DNS fields; persisted pool wish → unavailable/error/`dns_pool_unsupported`, no DNS fields sent | PASS |
-| Gated tests / unit seams | shipped-binary acceptance cell, gated real-core relay-bind-failure test, old-helper/lease skew unit tests, tray DNS offline unit coverage | PASS |
+| Gated tests / unit seams | shipped-binary acceptance cell (including desired=pool with mode stopped), gated real-core relay-bind-failure test, old-helper/lease skew unit tests, tray DNS offline unit coverage | PASS |
 
 ## Commands executed
 
@@ -61,12 +61,10 @@ GOFLAGS="-modfile=$PWD/.build/xray-core/overlay.mod -overlay=$PWD/.build/xray-co
 # - TestDNSMenu* ./internal/trayui (82-tray-dns.txt)
 ```
 
-`gofmt -l` on the new Go files returned empty; `git diff --check` returned 0.
-The first full `go test` pass hit a pre-existing timing flake in
-`internal/app` (`TestSessionBusHandshakeHonoursDeadline/tray_registration`
-returned session-bus `EOF` instead of `context.DeadlineExceeded`); the isolated
-test and the full suite rerun both passed with no code changes related to that
-test.
+`gofmt -l` on the new/changed Go files returned empty; `bash -n` on `run.sh`
+and `git diff --check` returned 0 (`89-tool-checks.txt`). The full
+`go test -count=1 -p 1 -timeout=15m ./...` run passed in one clean run
+(`90-full-go-test.txt`).
 
 ## Honest limits and coverage notes
 
@@ -77,7 +75,8 @@ test.
   app/browser DoH staying outside capture are limits, not PASS cells here.
 - **R-25/D29 service-down window (~1.2 s):** the documented uncaptured direct
   window during TUN-service teardown/restart is recorded as an explicit limit,
-  not counted as a fail-closed PASS; post-adopt fail-closed behavior was proven.
+  not counted as a fail-closed PASS; post-adopt fail-closed behavior was proven,
+  including a concurrent `rl-tun0`-bound query through adopt.
 - **Tray GUI** was not launched in this headless container; its DNS status
   line/toggle/D21 behavior is covered by the offline trayui unit tests and
   status/`dns status` payload checks.
@@ -86,6 +85,12 @@ test.
   at the documented `RelayFactory` seam with the real pinned core factory and
   system network in the gated test, because an ephemeral loopback bind cannot
   be forced externally without disturbing the container port space.
+- **Transition-window probes** are bound to `rl-tun0` so attempts before the
+  link exists fail closed at bind and attempts after the link appears enter
+  TUN; they are not a claim about traffic sent before coverage exists at all.
+  The non-loopback core outbound socket seen in phase-one is not a DNS listener;
+  the loopback listener check distinguishes the inert relay pair from a serving
+  forwarder.
 - **D21 exit-name nuance:** DNS-selected exit/query/answer/resolver URL never
   appeared in log/status/dns status/tun status/doctor/diagnose/lease/relay or
   helper output. Imported pool records retain their `display_name` in

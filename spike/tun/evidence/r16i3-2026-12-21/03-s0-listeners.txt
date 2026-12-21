@@ -1,0 +1,4 @@
+
+$ ss -lntup | grep routelatch || true
+tcp   LISTEN 0      4096       127.0.0.1:8318       0.0.0.0:*    users:(("routelatch",pid=917,fd=11))
+tcp   LISTEN 0      4096       127.0.0.1:8317       0.0.0.0:*    users:(("routelatch",pid=917,fd=10))

@@ -1,0 +1,11 @@
+--- doh-goaway.jsonl ---
+{"addr":":8445","event":"doh_goaway_listen","ts":"2026-12-21T12:50:59.48629992Z"}
+{"alpn":"h2","conn":1,"event":"doh_goaway_conn","remote":"172.31.77.20:51178","ts":"2026-12-21T12:51:48.137512063Z"}
+{"attempt":1,"conn":1,"event":"doh_goaway_request","flags":4,"stream":1,"ts":"2026-12-21T12:51:48.137591072Z"}
+{"conn":1,"event":"doh_goaway_done","requests":1,"ts":"2026-12-21T12:51:48.137744492Z"}
+--- doh-refused.jsonl ---
+{"addr":":8446","event":"doh_refused_listen","ts":"2026-12-21T12:50:59.582200633Z"}
+{"alpn":"h2","conn":1,"event":"doh_refused_conn","remote":"172.31.77.20:43854","sni":"","ts":"2026-12-21T12:51:48.7711352Z"}
+{"attempt":1,"conn":1,"event":"doh_refused_request","flags":4,"stream":1,"ts":"2026-12-21T12:51:48.771203187Z"}
+{"attempt":1,"code":7,"conn":1,"event":"doh_refused_rst","stream":1,"ts":"2026-12-21T12:51:48.771219085Z"}
+{"conn":1,"event":"doh_refused_done","requests":1,"ts":"2026-12-21T12:51:48.771312887Z"}
