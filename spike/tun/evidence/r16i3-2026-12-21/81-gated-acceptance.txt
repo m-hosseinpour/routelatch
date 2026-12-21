@@ -1,0 +1,20 @@
+=== RUN   TestR16I1FCLIStatusD21BackupAndMapping
+PASS R16I1F default off status.dns is direct/off/missing; dns on needs a resolver
+    main_test.go:76: PASS R16I1F default off status.dns is direct/off/missing; dns on needs a resolver
+PASS R16I1F invalid resolver inputs are rejected by config set
+    main_test.go:76: PASS R16I1F invalid resolver inputs are rejected by config set
+PASS R16I1F valid IP-literal resolver accepted; only config get shows it
+    main_test.go:76: PASS R16I1F valid IP-literal resolver accepted; only config get shows it
+PASS R16I1F dns on is fail-closed/unsupported or stores the TUN-off wish
+    main_test.go:76: PASS R16I1F dns on is fail-closed/unsupported or stores the TUN-off wish
+PASS R16I1F State-only backup/restore leaves Config (resolver/switch) untouched
+    main_test.go:76: PASS R16I1F State-only backup/restore leaves Config (resolver/switch) untouched
+PASS R16I1F D21 scan: resolver URL/path appears only in explicit config.json
+    main_test.go:76: PASS R16I1F D21 scan: resolver URL/path appears only in explicit config.json
+PASS R16I1F persisted pool wish + TUN off maps direct/off with top-level requires_tun; dns off succeeds
+    main_test.go:76: PASS R16I1F persisted pool wish + TUN off maps direct/off with top-level requires_tun; dns off succeeds
+PASS R16I1F stopped mode closes listeners and reports honest DNS/TUN status
+    main_test.go:76: PASS R16I1F stopped mode closes listeners and reports honest DNS/TUN status
+--- PASS: TestR16I1FCLIStatusD21BackupAndMapping (0.57s)
+PASS
+ok  	routelatch/internal/acceptance	7.169s

@@ -1,0 +1,326 @@
+PASS	S0 status.dns desired=direct
+PASS	S0 status.dns actual=direct
+PASS	S0 status.dns state=off
+PASS	S0 status.dns resolver=missing
+PASS	S0 status.tun.dns=direct
+PASS	S0 dns status warnings empty
+PASS	S0 dns status has no warnings field
+PASS	S0 /etc/resolv.conf hash unchanged
+PASS	S0 no forwarder listener while off
+PASS	S1 tun on exits 0
+PASS	S1 status.tun.state=on
+PASS	S1 status.dns desired=direct
+PASS	S1 status.tun.dns=direct
+PASS	S1 direct UDP A reaches phase-one direct DNS
+PASS	S1 direct TCP A reaches phase-one direct DNS
+PASS	S1 phase-one direct DNS observed at the direct resolver
+PASS	S1 lease desired=on
+PASS	S1 lease dns_mode=direct
+PASS	S1 relay socket is inert in direct mode
+PASS	S1 inert relay did not forward or log the query
+PASS	S1 inert relay made zero DoH query
+PASS	S1 /etc/resolv.conf unchanged with TUN on
+PASS	S1 tun off removed coverage
+PASS	S2 hostname resolver rejected rejected
+PASS	S2 resolver query string rejected rejected
+PASS	S2 resolver userinfo rejected rejected
+PASS	S2 resolver IPv4-mapped loopback rejected rejected
+PASS	S2 resolver 0.0.0.0/8 rejected rejected
+PASS	S2 resolver loopback rejected rejected
+PASS	S2 resolver site-local IPv6 rejected rejected
+PASS	S2 resolver IPv4-compatible IPv6 rejected rejected
+PASS	S2 valid IPv4-literal resolver accepted
+PASS	S2 config set response hides resolver URL
+PASS	S2 config get is the explicit resolver exception
+PASS	S2 dns on before tun on exits 0
+PASS	S2 dns on with TUN off desired=pool
+PASS	S2 dns on with TUN off actual=direct
+PASS	S2 dns on with TUN off state=off
+PASS	S2 dns on with TUN off warns requires_tun
+PASS	S2 dns status hides resolver URL
+PASS	S2 dns on did not bump PolicyVersion
+PASS	S2 local SOCKS exits imported
+PASS	S2 both local exits have ids
+PASS	S2 pinned local exit alpha
+PASS	S2 tun on with pool wish exits 0
+PASS	S2 status.dns actual=pool
+PASS	S2 status.dns state=applied
+PASS	S2 status.tun.dns=pool
+PASS	S2 targeted warning is top-level only
+PASS	S2 status.dns object has no warnings key
+PASS	S2 lease token is on-pool
+PASS	S2 lease DNS mode pool
+PASS	S2 lease records DNS capability
+PASS	S2 lease hides resolver URL
+PASS	S2 lease records a loopback forwarder target
+PASS	S2 zero direct canary before pooled queries
+PASS	S2 pooled UDP A IPv4
+PASS	S2 pooled UDP AAAA IPv4
+PASS	S2 pooled TCP A IPv4
+PASS	S2 pooled TCP AAAA IPv4
+PASS	S2 pooled UDP A via IPv6 DNS destination
+PASS	S2 pooled TCP AAAA via IPv6 DNS destination
+PASS	S2 zero direct canary across pooled UDP/TCP A/AAAA
+PASS	S2 resolver saw the pooled query over TLS
+PASS	S2 resolver TLS has empty SNI for IP literal
+PASS	S2 exit sees no query name (TLS only)
+PASS	S2 exit saw TLS target resolver:8443
+PASS	S2 env proxy decoy saw zero hits
+PASS	S2 /etc/resolv.conf unchanged while pooled DNS applied
+PASS	S2 dns status hides resolver URL
+PASS	S3 IPv6-literal resolver accepted
+PASS	S3 resolver change stays applied on pool path
+PASS	S3 resolver change did not bump PolicyVersion
+PASS	S3 pooled UDP A via IPv6 resolver
+PASS	S3 pooled TCP AAAA via IPv6 resolver
+PASS	S3 IPv6 resolver reached the DoH fixture
+PASS	S3 IPv6 resolver dial went to the exit as [fd00:77::20]:8443
+PASS	S3 IPv6 resolver zero direct canary
+PASS	S3 resolver root path normalized to /dns-query in config get
+PASS	S3 default-path pooled query succeeds
+PASS	S3 default path is /dns-query
+PASS	S3 custom-path pooled query succeeds
+PASS	S3 custom path is used verbatim
+PASS	S3 in-flight query cancelled/failed closed across resolver swap
+PASS	S3 new resolver serves the next query
+PASS	S3 new resolver received the new query
+PASS	S3 old resolver saw the in-flight query at most once (no replay)
+PASS	S3 old resolver received no new query
+PASS	S3 resolver change zero direct canary
+PASS	S3 query after exit selection change succeeds
+PASS	S3 old exit received no query after selection change
+PASS	S3 new exit saw TLS target resolver:8447
+PASS	S3 new exit saw no query name
+PASS	S4 NXDOMAIN passes through
+PASS	S4 NODATA passes through
+PASS	S4 NXDOMAIN/NODATA keep path applied
+PASS	S4 NXDOMAIN/NODATA raise no failure warning
+PASS	S4 malformed response is rejected with SERVFAIL
+PASS	S4 wrongid response is rejected with SERVFAIL
+PASS	S4 wrongq response is rejected with SERVFAIL
+PASS	S4 redir response is rejected with SERVFAIL
+PASS	S4 status500 response is rejected with SERVFAIL
+PASS	S4 badtype response is rejected with SERVFAIL
+PASS	S4 protocol failure status actual=unavailable
+PASS	S4 protocol failure status state=error
+PASS	S4 protocol failure warns dns_pool_unavailable
+PASS	S4 protocol failures zero direct canary
+PASS	S4 badonce first attempt SERVFAIL (no cache)
+PASS	S4 badonce second attempt succeeds (no stale failure)
+PASS	S4 repeated query hit upstream twice (no cache)
+PASS	S4 slow upstream times out to SERVFAIL
+PASS	S4 timeout zero direct canary
+PASS	S4 wrong IP SAN certificate SERVFAIL
+PASS	S4 wrong SAN status actual=unavailable
+PASS	S4 wrong SAN warns dns_resolver_tls_invalid
+PASS	S4 wrong SAN rejected before HTTP exchange
+PASS	S4 wrong SAN zero direct canary
+PASS	S4 GOAWAY returns SERVFAIL
+PASS	S4 GOAWAY single connection attempt
+PASS	S4 REFUSED_STREAM returns SERVFAIL
+PASS	S4 REFUSED_STREAM one connection and one reset (no replay)
+PASS	S4 GOAWAY/REFUSED zero direct canary
+PASS	S4 large TXT over UDP returns TC at EDNS cap
+PASS	S4 TC retries over TCP and returns full TXT
+PASS	S4 medium TXT over UDP returns TC
+PASS	S4 IPv6 resolver via IPv4-only exit fails closed
+PASS	S4 IPv4-only exit refused the IPv6 resolver target
+PASS	S4 IPv6 exit failure zero direct canary
+PASS	S4 dead exit SERVFAIL (fail closed)
+PASS	S4 dead exit status actual=unavailable
+PASS	S4 dead exit zero direct canary
+PASS	S4 recovered exit serves pooled DNS
+PASS	S4 empty pool status actual=unavailable
+PASS	S4 empty pool warns dns_pool_unavailable
+PASS	S4 empty pool SERVFAIL
+PASS	S4 empty pool zero direct canary
+PASS	S4 restored pool serves pooled DNS
+PASS	S5 live dns off desired=direct
+PASS	S5 live dns off actual=direct
+PASS	S5 live dns off state=off
+PASS	S5 dns off keeps TUN on
+PASS	S5 dns off mirrors status.tun.dns=direct
+PASS	S5 tun.configure DNS swap preserved UDP route/dead-route state
+PASS	S5 live dns off lease desired=on
+PASS	S5 live dns off lease dns_mode=direct
+PASS	S5 relay socket stayed bound for the core lifetime
+PASS	S5 live dns off restores phase-one direct DNS
+PASS	S5 direct resolver saw the post-off query
+PASS	S5 post-off query made zero DoH query
+PASS	S5 relay remains inert after live dns off
+PASS	S5 live dns on exits 0
+PASS	S5 live dns on applied
+PASS	S5 live dns on re-applies pooled DNS
+PASS	S5 re-enabled pool query zero direct canary
+PASS	S5 tun off with dns wish exits 0
+PASS	S5 TUN off state=off
+PASS	S5 TUN off desired dns stays pool
+PASS	S5 TUN off actual=direct
+PASS	S5 TUN off dns state=off
+PASS	S5 TUN off warns dns_pool_requires_tun
+PASS	S5 no DNS forwarder/relay UDP listener after TUN off
+PASS	S5 /etc/resolv.conf unchanged after TUN off
+PASS	S5 tun on after off exits 0
+PASS	S5 TUN on re-applies pool applied
+PASS	S5 tun enable fresh lease token on-pool
+PASS	S5 pooled DNS after TUN off/on
+PASS	S5 TUN off/on pool query zero direct canary
+PASS	S5 engine crash leaves TUN link up
+PASS	S5 engine crash gives timeout/failure (no fake SERVFAIL)
+PASS	S5 engine crash zero direct canary
+PASS	S5 engine crash preserves on-pool lease
+PASS	S5 engine restart reconciles pool path
+PASS	S5 pooled DNS after engine restart
+PASS	S5 persisted missing resolver desired=pool
+PASS	S5 persisted missing resolver actual=unavailable
+PASS	S5 persisted missing resolver state=error
+PASS	S5 persisted missing resolver enum=missing
+PASS	S5 persisted missing resolver warning
+PASS	S5 persisted missing resolver last_error
+PASS	S5 persisted missing resolver tun mirror=unavailable
+PASS	S5 missing resolver gives SERVFAIL on pool rule
+PASS	S5 missing resolver zero direct canary
+PASS	S5 persisted invalid resolver actual=unavailable
+PASS	S5 persisted invalid resolver state=error
+PASS	S5 persisted invalid resolver enum=invalid
+PASS	S5 persisted invalid resolver warning
+PASS	S5 invalid resolver gives SERVFAIL on pool rule
+PASS	S5 invalid resolver zero direct canary
+PASS	S5 valid resolver restored applied
+PASS	S5 valid resolver serves pooled DNS
+PASS	S5 killed helper removed link
+PASS	S5 restarted helper adopted the pool lease
+PASS	S5 adopted lease keeps on-pool
+PASS	S5 adopted lease keeps dns_mode=pool
+PASS	S5 adopt rebound the relay to a fresh loopback target
+PASS	S5 adopted lease retains the (now dead) engine target
+PASS	S5 adopt with dead engine target fails closed
+PASS	S5 adopt dead target zero direct canary
+PASS	S5 engine ready after adopt applies pool
+PASS	S5 pooled DNS after adopt + engine ready
+PASS	S5 adopt-ready query zero direct canary
+PASS	S6 dns off does not bump PolicyVersion
+PASS	S6 dns on live re-applies pool
+PASS	S6 dns on does not bump PolicyVersion
+PASS	S6 non-DNS connection untouched across DNS-only resolver change
+PASS	S6 all-proxy mode active
+PASS	S6 all-proxy keeps dns applied
+PASS	S6 all-proxy drops targeted DNS warning
+PASS	S6 pool DNS works in all-proxy
+PASS	S6 all-proxy zero direct canary
+PASS	S6 all-direct mode active
+PASS	S6 all-direct keeps dns applied
+PASS	S6 all-direct warns dns_pool_all_direct
+PASS	S6 pool DNS works in all-direct
+PASS	S6 all-direct zero direct canary
+PASS	S6 all-direct without usable exit fails closed
+PASS	S6 all-direct no-pool zero direct canary
+PASS	S6 udp_mode=off status shows configured wish
+PASS	S6 udp_mode=off keeps DNS pool applied
+PASS	S6 DNS works independently of udp_mode=off
+PASS	S6 udp_mode=on-block status shows configured wish
+PASS	S6 udp_mode=on-block keeps DNS pool applied
+PASS	S6 DNS works independently of udp_mode=on-block
+PASS	S6 udp_mode=on-fallback status shows configured wish
+PASS	S6 udp_mode=on-fallback keeps DNS pool applied
+PASS	S6 DNS works independently of udp_mode=on-fallback
+PASS	S6 DNS used zero SOCKS UDP ASSOCIATE across udp_mode changes
+PASS	S6 dns status payload has no inner warnings field
+PASS	S6 dns status has top-level warnings array
+PASS	S6 stopped mode active
+PASS	S6 stopped TUN off
+PASS	S6 stopped dns desired stays pool
+PASS	S6 stopped dns actual=direct
+PASS	S6 stopped dns state=off
+PASS	S6 stopped warns dns_pool_requires_tun
+PASS	S6 stopped removed TUN link
+PASS	S6 stopped has no DNS listener
+PASS	S6 stopped does not capture DNS (direct phase-one)
+PASS	S6 stopped DNS goes direct (no capture)
+PASS	S6 fresh process leaves stopped mode
+PASS	S6 pool re-applied after leaving stopped
+PASS	S7 log_level is none
+PASS	S7 canary query through the pool resolves
+PASS	S7 D21 status has no query name
+PASS	S7 D21 status has no answer IP
+PASS	S7 D21 status has no resolver URL
+PASS	S7 D21 status has no exit display name
+PASS	S7 D21 dns_status has no query name
+PASS	S7 D21 dns_status has no answer IP
+PASS	S7 D21 dns_status has no resolver URL
+PASS	S7 D21 dns_status has no exit display name
+PASS	S7 D21 tun_status has no query name
+PASS	S7 D21 tun_status has no answer IP
+PASS	S7 D21 tun_status has no resolver URL
+PASS	S7 D21 tun_status has no exit display name
+PASS	S7 D21 doctor has no query name
+PASS	S7 D21 doctor has no answer IP
+PASS	S7 D21 doctor has no resolver URL
+PASS	S7 D21 doctor has no exit display name
+PASS	S7 D21 diagnose has no query name
+PASS	S7 D21 diagnose has no answer IP
+PASS	S7 D21 diagnose has no resolver URL
+PASS	S7 D21 diagnose has no exit display name
+PASS	S7 D21 helper_log has no query name
+PASS	S7 D21 helper_log has no answer IP
+PASS	S7 D21 helper_log has no resolver URL
+PASS	S7 D21 helper_log has no exit display name
+PASS	S7 D21 engine_log has no query name
+PASS	S7 D21 engine_log has no answer IP
+PASS	S7 D21 engine_log has no resolver URL
+PASS	S7 D21 engine_log has no exit display name
+PASS	S7 D21 relay_lease has no query name
+PASS	S7 D21 relay_lease has no answer IP
+PASS	S7 D21 relay_lease has no resolver URL
+PASS	S7 D21 relay_lease has no exit display name
+PASS	S7 D21 logfile has no query name
+PASS	S7 D21 logfile has no answer IP
+PASS	S7 D21 logfile has no resolver URL
+PASS	S7 D21 logfile has no exit display name
+PASS	S7 D21 state.json has no query name
+PASS	S7 D21 state.json has no answer IP
+PASS	S7 D21 state.json has no resolver URL
+PASS	S7 D21 lease has no resolver URL
+PASS	S7 logLevel none log file is empty (no query metadata)
+PASS	S7 backup produced a path
+PASS	S7 backup has no query name
+PASS	S7 backup has no answer IP
+PASS	S7 backup has no resolver URL
+PASS	S7 backup has no DNS config keys
+PASS	S7 backup has no DNS switch key
+PASS	S7 backup left Config untouched
+PASS	S7 config changed before restore
+PASS	S7 restore exits 0
+PASS	S7 restore left Config (resolver/switch) untouched
+PASS	S7 restore kept the changed resolver in Config
+PASS	S7 post-restore query still uses pool DNS
+PASS	S7 post-restore query used the unchanged Config resolver
+PASS	S8 engine.external reports external mode
+PASS	S8 dns on refused under engine.external (unsupported/dns_pool_unsupported)
+PASS	S8 engine.external leaves desired direct after refused dns on
+PASS	S8 persisted desired=pool under external actual=unavailable
+PASS	S8 persisted desired=pool under external state=error
+PASS	S8 persisted desired=pool under external warning
+PASS	S8 external tun mirror=unavailable
+PASS	S8 external creates no TUN/capture
+PASS	S8 external creates no DNS listener
+PASS	S8 external left /etc/resolv.conf unchanged
+PASS	S8 embedded pool restored after external checks
+PASS	S9 old helper rejected the pool lease instead of adopting it
+PASS	S9 old helper created no TUN coverage from pool lease
+PASS	S9 dns on with old helper is unsupported/dns_pool_unsupported
+PASS	S9 old helper status has no pool DNS support (desired stays direct)
+PASS	S9 new engine + old helper tun on (phase-one) exits 0
+PASS	S9 phase-one TUN state on via old helper
+PASS	S9 phase-one status.tun.dns=direct
+PASS	S9 old helper accepted phase-one enable
+PASS	S9 new engine omitted DNS fields from old-helper requests
+PASS	S9 persisted pool wish with old helper actual=unavailable
+PASS	S9 persisted pool wish with old helper state=error
+PASS	S9 persisted pool wish with old helper warns dns_pool_unsupported
+PASS	S9 old helper pool wish mirror=unavailable
+PASS	S9 engine refused pool DNS before sending DNS fields to old helper
+PASS	S5 relay bind failure aborts enable/adopt without core/TUN or direct fallback (gated real-core + unit)
+PASS	S9 old-helper/lease protocol skew seam tests pass (unit)
+PASS	shipped-binary DNS acceptance cell passes (CLI/status/D21/backup/restore/stopped mapping)
+PASS	tray DNS status line/toggle/D21 offline unit coverage

@@ -1,0 +1,39 @@
+ok  	routelatch/cmd/routelatch	2.535s
+ok  	routelatch/internal/acceptance	132.076s
+ok  	routelatch/internal/app	21.336s
+ok  	routelatch/internal/autostart	0.014s
+ok  	routelatch/internal/conns	0.137s
+ok  	routelatch/internal/contract	0.004s
+ok  	routelatch/internal/control	5.195s
+ok  	routelatch/internal/desktopentry	0.010s
+ok  	routelatch/internal/diagnostics	0.090s
+ok  	routelatch/internal/dnsforwarder	4.384s
+ok  	routelatch/internal/egress	0.005s
+ok  	routelatch/internal/engine	54.026s
+ok  	routelatch/internal/frontend	7.036s
+ok  	routelatch/internal/imports	0.035s
+ok  	routelatch/internal/instance	0.005s
+ok  	routelatch/internal/licensing	0.006s
+ok  	routelatch/internal/macrand	2.618s
+ok  	routelatch/internal/platform	0.032s
+ok  	routelatch/internal/pool	0.006s
+ok  	routelatch/internal/probes	0.982s
+ok  	routelatch/internal/proposals	0.002s
+ok  	routelatch/internal/routing	0.006s
+ok  	routelatch/internal/service	0.009s
+ok  	routelatch/internal/singbox	0.123s
+ok  	routelatch/internal/store	0.019s
+ok  	routelatch/internal/systemd	0.003s
+ok  	routelatch/internal/systemproxy	0.017s
+ok  	routelatch/internal/systemproxy/setup	0.013s
+ok  	routelatch/internal/trayui	3.236s
+ok  	routelatch/internal/tun	4.157s
+ok  	routelatch/internal/tun/setup	0.014s
+ok  	routelatch/internal/update	0.089s
+ok  	routelatch/internal/xrayexec	0.876s
+ok  	routelatch/spike/tun/capval	0.006s
+?   	routelatch/spike/tun/r16i/dnssrv	[no test files]
+?   	routelatch/spike/tun/r16i2/fixture	[no test files]
+?   	routelatch/spike/tun/r16i2/forwarder	[no test files]
+?   	routelatch/spike/tun/r16i3/fixture	[no test files]
+?   	routelatch/spike/tun/r43-5/vision-server	[no test files]

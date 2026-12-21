@@ -1,0 +1,63 @@
+
+$ ss -lnt; echo ---udp---; ss -lun; echo ---addr---; ip addr show eth0; echo ---resolv---; cat /etc/resolv.conf; sha256sum /etc/resolv.conf
+State  Recv-Q Send-Q  Local Address:Port  Peer Address:Port
+LISTEN 0      16          127.0.0.1:19090      0.0.0.0:*
+LISTEN 0      5             0.0.0.0:9000       0.0.0.0:*
+LISTEN 0      32       203.0.113.53:53         0.0.0.0:*
+LISTEN 0      4096       127.0.0.11:36187      0.0.0.0:*
+LISTEN 0      4096                *:8447             *:*
+LISTEN 0      4096                *:8446             *:*
+LISTEN 0      4096                *:8445             *:*
+LISTEN 0      4096                *:8444             *:*
+LISTEN 0      4096                *:8443             *:*
+LISTEN 0      32     [2001:db8::53]:53            [::]:*
+LISTEN 0      4096                *:1082             *:*
+LISTEN 0      4096                *:1081             *:*
+LISTEN 0      4096                *:1080             *:*
+---udp---
+State  Recv-Q Send-Q  Local Address:Port  Peer Address:Port
+UNCONN 0      0        203.0.113.53:53         0.0.0.0:*
+UNCONN 0      0          127.0.0.11:51441      0.0.0.0:*
+UNCONN 0      0      [2001:db8::53]:53            [::]:*
+---addr---
+2: eth0@if669: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
+    link/ether 16:82:e1:f3:f8:fe brd ff:ff:ff:ff:ff:ff link-netnsid 0
+    inet 172.31.77.20/24 brd 172.31.77.255 scope global eth0
+       valid_lft forever preferred_lft forever
+    inet 203.0.113.53/32 scope global eth0
+       valid_lft forever preferred_lft forever
+    inet6 2001:db8::53/128 scope global
+       valid_lft forever preferred_lft forever
+    inet6 fd00:77::20/64 scope global nodad
+       valid_lft forever preferred_lft forever
+    inet6 fe80::1482:e1ff:fef3:f8fe/64 scope link proto kernel_ll
+       valid_lft forever preferred_lft forever
+---resolv---
+nameserver 127.0.0.1
+options timeout:1 attempts:1
+1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557  /etc/resolv.conf
+resolv_conf_sha256=1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557
+
+$ ss -lnt | grep -E ":(1080|1081|8443|8444|8445|8446|8447|9000|19090) " || true; ss -lun | grep ":53 " || true; cat /work/logs/decoy-b.log 2>/dev/null || true
+LISTEN 0      16          127.0.0.1:19090      0.0.0.0:*
+LISTEN 0      5             0.0.0.0:9000       0.0.0.0:*
+LISTEN 0      4096                *:8447             *:*
+LISTEN 0      4096                *:8446             *:*
+LISTEN 0      4096                *:8445             *:*
+LISTEN 0      4096                *:8444             *:*
+LISTEN 0      4096                *:8443             *:*
+LISTEN 0      4096                *:1081             *:*
+LISTEN 0      4096                *:1080             *:*
+UNCONN 0      0        203.0.113.53:53         0.0.0.0:*
+UNCONN 0      0      [2001:db8::53]:53            [::]:*
+decoy_listening
+
+$ ss -lnt | grep ":19090 " || true; cat /work/a-logs/decoy.log 2>/dev/null || true; sha256sum /etc/resolv.conf; ip route; ip -6 route
+LISTEN 0      16         127.0.0.1:19090      0.0.0.0:*
+decoy_listening
+1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4557  /etc/resolv.conf
+default via 172.31.77.20 dev eth0
+172.31.77.0/24 dev eth0 proto kernel scope link src 172.31.77.10
+fd00:77::/64 dev eth0 proto kernel metric 256 pref medium
+fe80::/64 dev eth0 proto kernel metric 256 pref medium
+default via fd00:77::20 dev eth0 metric 1024 pref medium
