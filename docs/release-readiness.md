@@ -168,6 +168,85 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
+## DNS through the pool (R16-I-1, D80/A25; unreleased; expected minor release)
+
+R16-I-1 adds an independent opt-in `dns` switch (`routelatch dns status|on|off`,
+plus `config set dns.resolver` and `config get`) that routes plain DNS captured by
+TUN through a user-supplied IP-literal DoH resolver over the existing pool. A
+small loopback relay in the TUN service hands captured port-53 UDP/TCP to an
+engine forwarder; it is not a routing mode or `udp_mode` value, does not change
+rules, bypass, exit selection, TCP/UDP routing or system DNS, and stays off by
+default (direct DNS remains the published default until this release). The tray
+exposes only `DNS: Direct`/`DNS: Pool (DoH)`/`DNS: Pool unavailable` and one
+single-click checkbox, never the resolver URL, query, domain, destination or exit.
+
+- **Status:** R16-I-1A..F implemented, independently reviewed and tested with
+  verdict `Ready`; R16-I-1G is the docs-only commit (this commit) and still needs
+  the final independent review/test before release.
+- **Commits:** A contract/schema/validation `82ca93f`, fix `cb516f2`; B loopback
+  DoH forwarder `c88f3aa`, fix `e78399c`; D TUN relay/fixed redirect/live swap/
+  lease compatibility `34f0565`, fix `a428586`; C DNS-egress exception and
+  control lifecycle `7807153`, fixes `81aea48`/`c4ae9a5`; E CLI/Terminal/tray/help
+  `0fa982b`, fix `7360855`; F local-fixture runtime proof and gated tests
+  `aab549c`, harness fix `694f987`, evidence refresh `c4da76d`, supporting
+  discriminating test `75e64de`. The D81/A26 intermittent-timeout work
+  (`1ad1665`) is separate and untouched by this batch.
+- **Evidence and checks:** local-fixture/`--internal` container run with
+  loopback-only `resolv.conf` and no public resolver or real-exit probe:
+  `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`, `matrix.tsv` (340 PASS /
+  0 FAIL / 0 BLOCKED, groups S0–S9) and `90-full-go-test.txt`; full suite
+  `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` green on 34 packages;
+  gated `internal/tun` (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`),
+  `internal/acceptance` (`RL_ACCEPT_DNS_TEST=1`) and tray offline-unit tests
+  green.
+- **Limits:** systemd-resolved, LAN resolvers and application/browser DoH are
+  source-faithful simulations only (no real resolved daemon or system DNS
+  change); the TUN service-down window (~1.2 s, D29/R-25) remains a documented
+  limit, not fail-closed; the tray GUI was not launched (offline unit tests
+  only); old-helper/old-lease compatibility was exercised through fixtures/seams;
+  transition probes were bound to `rl-tun0`. D21 keeps resolver URL out of
+  status/tray/logs/helper output (only explicit Config and `config get` show it),
+  and existing pool `display_name` state/State backup behavior is unchanged.
+- **Publication gates and next step:** expected **minor** release because this is
+  a new user-facing capability. After final independent review/testing of G and
+  G's docs commit: green CI on the tagged commit, reproducible artifacts with
+  checksums, updated release notes/notices, no secrets or private connection
+  data, and no new remotes/publication change; then push/tag/release under the
+  standing authorization in `AGENTS.md` (2026-11-26). Push the docs commit even
+  if release waits for review.
+- **D60 — required release-note section:** because the package/tarball upgrade
+  does not replace the root-owned helper copy under `/usr/libexec/routelatch/`,
+  the annotated tag message that becomes the public release body MUST include a
+  section headed exactly `## Post-install / migration commands` (English,
+  copyable, ordered, with optional steps marked). Keep it to the required action
+  for existing TUN users; a custom `--data-dir` user still keeps passing that
+  flag to regular commands while `tun setup` targets the shared helper/unit.
+  Draft:
+
+```text
+## Post-install / migration commands
+
+Existing TUN users must refresh the root-owned TUN helper after upgrading the
+RouteLatch binary. The package or tarball upgrade does not replace the helper
+copy under `/usr/libexec/routelatch/tun-service`:
+
+    sudo routelatch tun setup
+
+Run it as the same invoking user that originally ran setup (setup records that
+uid) for the system TUN unit `routelatch-tun.service`/`routelatch-tun.socket`.
+This command writes root-owned files under `/etc/routelatch` and `/usr/libexec/routelatch`;
+your user data directory (`~/.local/share/routelatch` by default, or the custom
+`--data-dir <path>` you use for your RouteLatch commands) is not rewritten. If
+you use a custom `--data-dir`, keep passing it to your `routelatch` commands
+(e.g. `routelatch --data-dir <path> dns status`).
+
+Optional, only if TUN coverage was active and you want it to pick up the new
+helper immediately:
+
+    routelatch tun off
+    routelatch tun on
+```
+
 ## Engine updates, external engine, MAC, TLS privacy and proposal redaction (2026-12-14 batch; released as v1.27.0)
 
 This batch adds the opt-in external Xray process (D73), engine release checks and

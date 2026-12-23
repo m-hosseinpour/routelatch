@@ -19,6 +19,7 @@ overview, see the [README](../README.md).
 - [Tray control surface](#tray-control-surface)
 - [Terminal menu](#terminal-menu-routelatch-menu)
 - [Optional TUN coverage](#optional-tun-coverage-post-v1-source-revision)
+- [DNS through the pool](#dns-through-the-pool)
 - [UDP pilot controls](#udp-pilot-controls)
 - [External Xray engine](#external-xray-engine)
 - [Proxy environment for apps](#proxy-environment-for-apps)
@@ -737,6 +738,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. Switching to all-proxy while no exit has proven connectivity first shows a cancelable Confirm/Cancel pair; routing is unchanged until Confirm. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | TUN | `TUN: <state> · desired <on\|off>`, helper/interface status and fixed warnings, plus one `TUN mode (system-wide)` checkbox: unchecked enables TUN, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
+| DNS | `DNS: Direct`, `DNS: Pool (DoH)` or `DNS: Pool unavailable` status line plus one `DNS through the pool (DoH)` checkbox that sends the same `dns on`/`dns off` request. It never shows the resolver URL, a query, domain, destination or exit; editing the resolver URL stays in the CLI or Terminal menu. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. Add an entry from the Terminal menu. |
@@ -925,14 +927,17 @@ Prerequisites and scope:
 - One helper per machine. TUN captures **all host users'** traffic, including
   other logged-in users, so enabling it is a deliberate system-wide change.
   A per-user/per-app model is not part of this phase.
-- Plain DNS (port 53) is sent **directly**, not through the pool. Those direct
-  DNS replies are observed passively to keep short-lived display-only name hints
-  for IP proposals (`domain (ip:port)` or `ip:port (IP only)`, see
-  [Proposals](#features)); automatic diagnostics do not create IP-literal
-  proposals (D79), so these hints apply to explicit `diagnose`/`recheck`
-  proposals. Hints are in TUN service memory only, cleared when TUN stops, never
-  persisted or logged, and are not evidence or a DNS routing change. DoH/DoT and
-  clients whose upstream bypasses TUN produce no hints.
+- Plain DNS (port 53) is sent **directly** by default, not through the pool.
+  The independent opt-in `dns` switch can route captured plain DNS through the
+  pool instead; see [DNS through the pool](#dns-through-the-pool). While that
+  switch is off, those direct DNS replies are observed passively to keep
+  short-lived display-only name hints for IP proposals (`domain (ip:port)` or
+  `ip:port (IP only)`, see [Proposals](#features)); automatic diagnostics do
+  not create IP-literal proposals (D79), so these hints apply to explicit
+  `diagnose`/`recheck` proposals. Hints are in TUN service memory only, cleared
+  when TUN stops, never persisted or logged, and are not evidence or a DNS
+  routing change. DoH/DoT, the pool DNS path when enabled, and clients whose
+  upstream bypasses TUN produce no hints.
   Non-DNS
   UDP/QUIC captured by TUN follows `udp_mode`: `on-block` (the default) sends it
   through the loopback engine and drops it when the pool/exit/payload path
@@ -984,7 +989,11 @@ Upgrading the RouteLatch binary or package does not replace the root-owned
 helper copy under `/usr/libexec/routelatch/tun-service`. After upgrading,
 re-run `sudo routelatch tun setup` so the helper matches the new binary (then
 restart or toggle TUN if coverage was on). When a release changes the helper,
-its note lists this command under `Post-install / migration commands`.
+its note lists this command under the exact heading
+`## Post-install / migration commands`; for the DNS-through-pool batch below,
+existing TUN users must run it as the same invoking user that originally ran
+setup (the helper and system unit are shared; the user data directory is not
+modified).
 
 If the engine is not running, `tun off` cannot reach the helper. The independent
 recovery path is:
@@ -1016,6 +1025,135 @@ sudo systemctl start routelatch-tun.socket
 ```
 
 A later `tun on` or auto-enable can then use the helper again.
+
+## DNS through the pool
+
+Plain DNS captured by TUN stays **direct** by default. The independent
+`dns` switch can route it through the same pool instead, using a DoH resolver
+you supply. It is not a routing mode and not a `udp_mode` value: rules, bypass,
+exit selection, TCP/UDP routing and the system DNS configuration do not change.
+
+```sh
+routelatch config set dns.resolver https://203.0.113.10/dns-query
+routelatch dns on
+routelatch dns status
+routelatch dns off
+```
+
+`config set dns.resolver` and `dns on` validate a strict URL: `https` with an
+**IP-literal** host (IPv4 or bracketed IPv6), optional port and optional path;
+an empty path or `/` means `/dns-query`. Hostname URLs, query strings, fragments,
+userinfo and credentials are rejected, and loopback, link-local, unspecified
+(`0.0.0.0/8`, `::`), multicast, zoned and special-use IPv4/IPv6 resolver
+addresses are refused after IPv4-mapped addresses are unmapped. There is **no
+default resolver** and no hostname-via-exit mode in this release. The resolver
+URL is explicit user configuration: only `config get` displays it (and
+`config set` omits it from its echoed values); `status`, `dns status`, the tray,
+logs, `doctor` and helper output never show the URL, a query, a domain, a
+destination or an exit. The Terminal menu has `DNS status`, `DNS through the
+pool (on/off)` and a validated `Set DNS resolver (DoH URL)` prompt.
+
+When `dns on` is active while TUN is on, the TUN service sends captured port-53
+UDP/TCP (IPv4 and IPv6) to a loopback relay; the engine forwards each query with
+one DoH request to your resolver through the pool, using the same pool selector
+as traffic. The resolver sees the query name; the exit sees only TLS to the
+resolver IP, not the query name (see [security.md](security.md)). The query path
+is independent of `targeted`, `all-proxy`, `all-direct` and `udp_mode`;
+
+- in `targeted` mode the resolver/exit can see unapproved destination names, so
+  `status.warnings` shows `dns_pool_unapproved_visible`;
+- `all-direct` with the switch on is allowed with `dns_pool_all_direct` and
+  needs a usable exit; with none, DNS fails closed;
+- `stopped` has no TUN capture and no DNS listener.
+
+Requirements and state:
+
+- It needs the DNS-aware TUN helper (re-run `sudo routelatch tun setup` after
+  upgrading an existing TUN install) and TUN on. `dns on` with TUN off or
+  `stopped` stores the wish, reports `actual=direct`/`state=off` with
+  `dns_pool_requires_tun`, and creates no listener until `tun on` succeeds.
+- An active external engine (`engine.external`) is unsupported: `dns on` is
+  refused with `unsupported`/`dns_pool_unsupported`, and a persisted pool wish
+  reports `actual=unavailable`/`state=error` with `dns_pool_unsupported`.
+- `dns status` (and `status.dns`) reports `desired` (`direct|pool`), `actual`
+  (`direct|pool|unavailable`), `state` (`off|applied|applying|mismatch|error`),
+  `resolver` (`configured|missing|invalid`), `since` and a fixed `last_error`.
+  `status.tun.dns` mirrors the real path as `direct|pool|unavailable`; an
+  unknown value is never shown as direct. Warnings are fixed identifiers in
+  top-level `status.warnings` (and in `dns status`'s `{dns, warnings}` wrapper):
+  `dns_pool_requires_tun`, `dns_pool_unavailable`, `dns_pool_unsupported`,
+  `dns_resolver_missing`, `dns_resolver_invalid`, `dns_resolver_tls_invalid`,
+  `dns_pool_unapproved_visible`, `dns_pool_all_direct` and
+  `dns_pool_mode_mismatch`. `status.dns` has no `warnings` field.
+
+Failure behavior and caching:
+
+- **Fail closed, never direct.** If the pool or exit is dead, the forwarder
+  returns SERVFAIL after a bounded timeout (3–4 s) while it is alive. If the
+  engine crashes or the forwarder is gone, queries time out or receive a
+  connection failure instead — the TUN relay deliberately does not synthesize
+  SERVFAIL — and the pool rule stays installed. A persisted missing or invalid
+  resolver with `dns on` leaves the pool rule in place and fails closed.
+- **No cache in this release.** Every query goes to the resolver; there is no
+  stored or stale answer. **One attempt per query:** no automatic retry on
+  another resolver or exit and no HTTP/2 replay; a failed connection just means
+  the next query can open a fresh one. Changing the resolver, mode, selection or
+  selected exit cancels in-flight DNS queries and invalidates upstream
+  connections, giving SERVFAIL during the swap; non-DNS connections stay open
+  and `PolicyVersion` does not change for a DNS-only switch or resolver change.
+- Only DoH is supported (no DoT, DoQ, plain-DNS/TCP through the pool, or FakeIP).
+  Client EDNS is honored up to `min(client, 1232)`; a larger answer returns a
+  minimal TC=1 reply so the client retries over TCP. Wire options are
+  preserved, ECS is never added, and client-supplied ECS is forwarded as-is.
+  NXDOMAIN/NODATA, refused TLS certificates or mismatched IP SANs, bad
+  status/media-type, redirects and malformed/mismatched answers never poison
+  state: certificate/SAN failures and bad answers fail closed and are never
+  forwarded.
+
+Backup, downgrade and helper upgrade:
+
+- **Backup covers State only.** `dns_via_pool` and `dns_resolver` live in the
+  user Config, so `routelatch backup`/`restore` do not include them and restore
+  leaves the live Config untouched. Keep your resolver URL and switch setting in
+  mind when restoring.
+- **Downgrade with `dns off` first.** A schema-2 binary that predates this
+  feature ignores the new keys and runs direct DNS, so downgrading while
+  `dns_via_pool=true` is not fail-closed. Run `routelatch dns off` before
+  swapping to an older binary. A mismatch between the binary and the root-owned
+  TUN helper is also fail-closed, not silent direct: an older helper rejects
+  the new DNS fields, which the engine reports as `dns_pool_unsupported`, and a
+  pool-requiring TUN lease is not adopted by an older helper (it only accepts
+  the phase-one `desired=on|off` token). Matching the helper to the current
+  binary again needs `sudo routelatch tun setup`.
+- The root-owned helper copy is not replaced by an upgrade. Existing TUN users
+  must re-run `sudo routelatch tun setup` as the same invoking user before
+  enabling pool DNS (the user data directory is not changed); for this batch
+  the release note lists that command under the exact heading
+  `## Post-install / migration commands` (D60).
+
+Honest coverage limits (D15/D29 unchanged, no systemd-resolved integration):
+
+- Only queries that actually enter TUN are covered. On a typical desktop using
+  `systemd-resolved` (`127.0.0.53`), the source-faithful simulation of resolved
+  v261's per-link pinning shows IPv4 UDP queries bypassing TUN directly, IPv6 UDP
+  queries being recaptured into TUN/DoH, and TCP failing with a reset; a real
+  resolved daemon was not run.
+- A resolver on the directly connected subnet also bypasses TUN, and an
+  application's or browser's own DoH/DoT, captive portals and split-horizon DNS
+  stay outside this switch.
+- `/etc/resolv.conf`, `resolvectl`, `systemd-resolved`, `nsswitch.conf` and the
+  desktop proxy are never changed by this feature.
+- A TUN-service crash or restart keeps the documented ~1.2 s service-down
+  window (R-25) where uncaptured DNS can go direct; after restart/adopt the
+  pool rule is restored and stays fail-closed until the engine is ready. That
+  window is a recorded limit, not fail-closed.
+- D21 holds throughout: no query name, answer, resolver URL (outside explicit
+  Config and `config get`), destination or selected exit appears in logs, state,
+  backups, status, tray, relay, `diagnose`, `doctor` or helper output. Observing
+  plain DNS for proposal hints (D78) applies only while the switch is off.
+
+Verification of this release used only local fixtures and loopback containers;
+no public resolver or real-exit UDP/DNS probe was run (§12/R-41).
 
 ## UDP pilot controls
 

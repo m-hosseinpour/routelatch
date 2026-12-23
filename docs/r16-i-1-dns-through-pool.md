@@ -2,7 +2,12 @@
 
 **Date:** 2026-12-07 (revised 2026-12-18; audit-corrected 2026-12-19; approved 2026-12-19)
 **Status:** Approved for implementation in D80 (2026-12-19); all 16 open decisions
-resolved as recommended. Not implemented; production behavior remains phase-one direct DNS.
+resolved as recommended. Implemented and local-fixture runtime-proven in R16-I-1A..F
+(2026-12-19 to 2026-12-21; 340 PASS/0 FAIL/0 BLOCKED, 34-package full suite okay);
+R16-I-1G docs in this commit await final independent review/testing and minor release.
+Default stays off/direct until release; existing TUN users must re-run `sudo routelatch
+tun setup` after upgrading (root-owned helper is not replaced by the package upgrade;
+D60 release-note section `## Post-install / migration commands`).
 **Inputs:** `spike/tun/R16-I-DNS-RESEARCH.md` (2026-11-27 historical input),
 `spike/tun/R16-I-2-DNS-RESEARCH.md` (2026-12-18, revised 2026-12-19 after audit),
 D29/D30/D31, D42/D44/D58/D64/D67/D68, D80/A25,

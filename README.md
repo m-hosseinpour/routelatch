@@ -51,6 +51,9 @@ version-by-version detail.
   Git/npm/pip layers and an optional APT/DNF5 helper).
 - An opt-in **UDP pilot** (`udp_mode`, default `on-block`) for SOCKS5 UDP
   ASSOCIATE and TUN-captured non-DNS UDP, with documented per-protocol limits.
+- An independent opt-in **DNS through the pool** switch (`dns on|off`) for
+  TUN-captured plain DNS, using your own IP-literal DoH resolver over the same
+  pool; it does not change modes, rules, UDP routing or system DNS.
 - A CLI with `--json` output, a type-to-filter terminal menu, a tray control
   surface and documented exit codes. Offline `doctor`, `backup` and `restore`
   work without a running instance.
@@ -181,10 +184,14 @@ same loopback listeners and the same approved-destination policy. It shipped in
 the only part that runs as root and the only program that receives
 `CAP_NET_ADMIN`; the engine, tray and CLI never become root. TUN captures all
 host users' traffic, so enabling it is a deliberate system-wide change. Plain
-DNS (port 53) remains direct; non-DNS UDP follows `udp_mode`. Passive
+DNS (port 53) stays direct by default; the independent opt-in `dns` switch can
+route it through the pool instead. Non-DNS UDP follows `udp_mode`. Passive
 observation of those direct DNS replies can label IP proposals with a
-display-only name (D78), never changing DNS routing. With the engine gone, TUN
-keeps its routes and TCP fails closed instead of falling back to direct.
+display-only name (D78), never changing DNS routing; it applies only while the
+`dns` switch is off. With the engine gone, TUN keeps its routes and TCP fails
+closed instead of falling back to direct. Upgrading RouteLatch does not replace
+the root-owned helper; re-run `sudo routelatch tun setup` after an upgrade so
+the helper matches the new binary.
 
 ```sh
 sudo routelatch tun setup          # one-time, records the invoking uid
@@ -195,6 +202,31 @@ routelatch tun off                 # needs a running engine
 
 Prerequisites, the recovery path, unit limits and the full UDP/TUN interaction
 are in [TUN mode](docs/usage.md#optional-tun-coverage-post-v1-source-revision).
+
+## DNS through the pool
+
+Plain DNS captured by TUN stays **direct** by default. An independent opt-in
+`dns` switch can route it through the same pool using a DoH resolver you
+supply (an IP-literal `https` URL; there is no default resolver). It is not a
+routing mode and does not change rules, bypass, exit selection, `udp_mode` or
+system DNS. The resolver sees each query name; the exit sees only TLS to the
+resolver IP.
+
+```sh
+routelatch config set dns.resolver https://203.0.113.10/dns-query
+routelatch dns on
+routelatch dns status
+routelatch dns off
+```
+
+When the pool or exit is dead, DNS fails closed rather than falling back to
+direct; there is no cache and no retry on another resolver or exit. Backup
+covers State only, so the resolver URL and switch live in Config and are not
+included. Run `routelatch dns off` before downgrading to an older binary, and
+re-run `sudo routelatch tun setup` after upgrading an existing TUN install so
+the root-owned helper understands pool DNS. Coverage and limits are in
+[DNS through the pool](docs/usage.md#dns-through-the-pool) and
+[security](docs/security.md).
 
 ## Intermittent timeouts (D81)
 
@@ -260,8 +292,8 @@ and never use the pool. See
 - MAC randomization is opt-in per active Wi-Fi/Ethernet NetworkManager profile,
   needs permission to change NetworkManager settings, changes only layer 2 and
   briefly reconnects; see [MAC randomization](docs/usage.md#mac-randomization).
-- IPv6 is covered under TUN mode; plain DNS stays outside the tunnel, and a MAC
-  address is not hidden at layer 3.
+- IPv6 is covered under TUN mode; plain DNS stays direct unless you enable the
+  opt-in DNS-through-pool switch, and a MAC address is not hidden at layer 3.
 
 ## Security and privacy
 
@@ -273,9 +305,12 @@ and never use the pool. See
   machine can send traffic through the pool; this is not an access-control
   boundary. Management uses a separate `0600` Unix socket with a same-uid
   check.
-- **DNS is unchanged.** Direct destinations use your system resolver; a
-  hostname sent through the pool is resolved at the exit, so the exit and its
-  resolver see that name.
+- **DNS routing is opt-in.** By default direct destinations use your system
+  resolver and a hostname sent through the pool is resolved at the exit, so the
+  exit and its resolver see that name. The opt-in `dns` switch routes
+  TUN-captured plain DNS through a DoH resolver you configure over the pool; it
+  never changes system DNS, and the resolver sees each query name while the
+  exit sees only TLS to the resolver IP.
 - **No access log.** Destinations carried through the app are not written to
   the log, state, config, backups or proposal history.
 - **Egress probes are visible.** A new configuration uses

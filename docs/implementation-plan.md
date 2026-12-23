@@ -271,15 +271,16 @@ R15 (سطح کنترل tray) یک capability پس از v1 است که در بخ�
 | A10/A11 | T5/T6، CLI/menu/launcher/desktop recovery در T7 |
 | A16 | R15، سطح کنترل tray: نگاشت actionها، اجرای تک‌کلیکی (D33)، pagination، حالت unavailable/stopped، sanitize/D21، restart و Quit/restore؛ check نهایی در R15-H |
 | A17 | R16، پوشش TUN: helper/setup، dual-stack، TCP→router/pool، sniffing، DNS مستقیم/UDP غیرDNS طبق `udp_mode` (محدودیت‌ها در `on-block`)، fail-closed، persistence، tray/icon، D21؛ check نهایی در R16-A/H و `contracts.md §۱۰.۸` |
-| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷ پیشنهاد design/contract گرفت، در ۲۰۲۶-۱۲-۱۸ تحقیق جامع/شاهد runtime گرفت و در ۲۰۲۶-۱۲-۱۹ طرح/۱۶ تصمیم آن با D80/A25 تأیید شد؛ پیاده‌سازی‌نشده است و runtime verification آن فقط با fixture محلی در milestone پیاده‌سازی انجام می‌شود |
+| A18 | R16-J، pilot UDP: `udp_mode` سه‌حالتی، ماتریس سیاست، ECH/QUIC sniff، سقف/D13/D21 و status/CLI؛ J-2 مسیر SOCKS/engine، J-3 مسیر TUN/`tun.configure`/flush و J-4 transport/exit + ماتریس runtime را پیاده/اثبات کردند؛ J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد؛ **A18 Accepted with limits و R16-J کامل است.** R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷ پیشنهاد design/contract گرفت، در ۲۰۲۶-۱۲-۱۸ تحقیق جامع/شاهد runtime گرفت و در ۲۰۲۶-۱۲-۱۹ طرح/۱۶ تصمیم آن با D80/A25 تأیید شد؛ A..F در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ پیاده/با fixture محلی اثبات و Ready شدند و G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor است |
 | A19 | R25 (D49–D53): env سه‌حالتی/فایل‌های managed/اتمیک و تراکنشی/revert روی stop/restore point `0600` و رد symlink؛ آیکن سه‌لایه + halo و بازخوانی ۲۰s؛ radio/checkbox و `rules.set-kind` (D13)؛ آلیاس‌ها؛ desktop entry در tarball/`.deb`/RPM و user-level؛ D21. checkها و محدودیت‌های واقعی در بخش R25 ثبت شده‌اند |
 | A21 | R27 (D70): هشدار/نگهبان بر پایهٔ exit اثبات‌شده: ماتریس `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped؛ یک notification در هر episode و recovery یک‌باره بدون flapping؛ sweep سالم‌محور bounded با cadence ۶۰s و همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion/direct fallback؛ تأیید/لغو all-proxy در CLI/tray؛ status additive `usable_count`/`healthy_count`/`alert.reason` و tray/tooltip؛ D21 و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance). محدودیت: تأیید واقعی host tray و مسیر تعاملی CLI روی TTY اجرا نشد؛ acceptance فقط مسیر غیرتعاملی/`--json` را می‌سنجد |
 | A14 | **مجوز/ممیزی/بسته (R3+R8):** Apache-2.0، ممیزی ۶۸ ماژول، بستهٔ release با checksum و source offer؛ طبق تصمیم کاربر بررسی رسمی نام لازم نیست، ایمیل committer قابل‌انتشار است، و push مجاز است — ./release-readiness.md |
-| A25/A-DNS | R16-I-1/D80: DNS-through-pool طبق `contracts.md §۱۲`؛ تأییدشده در ۲۰۲۶-۱۲-۱۹ (طرح/۱۶ تصمیم)، milestone پیاده‌سازی R16-I-1A..G در بخش R16-I-1 تعریف شده و پیاده‌سازی‌نشده؛ checkها بعد از پیاده‌سازی با fixture محلی/لوپ‌بک (relay سرویس TUN، `tun.configure` زنده، lease/adopt و سازگاری fail-closed helper قدیمی باید اثبات شوند؛ بدون resolver عمومی/real-exit probe) |
+| A25/A-DNS | R16-I-1/D80: DNS-through-pool طبق `contracts.md §۱۲`؛ A..F در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ پیاده، بازبینی و `Ready` شدند (A `82ca93f`/`cb516f2`، B `c88f3aa`/`e78399c`، D `34f0565`/`a428586`، C `7807153`/`81aea48`/`c4ae9a5`، E `0fa982b`/`7360855`، F `aab549c`/`694f987`/`c4da76d` + `75e64de`)؛ F فقط fixture محلی/کانتینر `--internal` و `resolv.conf` لوپ‌بک (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`) و full suite `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` روی ۳۴ پکیج ok؛ محدودیت‌ها: systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان limit نه fail-closed، tray فقط offline-unit، سازگاری helper قدیمی با fixture/seam؛ G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor |
 
 DNS-through-pool (D30/R16-I-1) در ۲۰۲۶-۱۲-۱۹ با D80/A25 معیار A و قرارداد
-`contracts.md §۱۲` گرفت؛ طرح پیش از کد نوشته شد و runtime verification
-آن فقط fixture محلی/loopback است. پوشش UDP پس از R16-J-1 معیار A18 دارد، پیش از
+`contracts.md §۱۲` گرفت؛ طرح پیش از کد نوشته شد و A..F آن در ۲۰۲۶-۱۲-۲۱ با
+fixture محلی/loopback اثبات و Ready شدند؛ G مستندات/انتشار در انتظار بازبینی و تست
+مستقل نهایی است. پوشش UDP پس از R16-J-1 معیار A18 دارد، پیش از
 کد نوشته شد (D42) و به A17 اضافه نمی‌شود.
 
 دادهٔ dev ساخته‌شده برای بازبینی دستی حذف نشود. import قدیمی read-only؛ upgrade
@@ -297,8 +298,9 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
 
+**DNS-through-pool (D80/A25؛ R16-I-1؛ ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱؛ پیاده/تست/مستند؛ در انتظار بازبینی/تست مستقل نهایی G و انتشار minor).** واحدهای A..F پیاده، بازبینی و با verdict `Ready` بسته شدند: A قرارداد/schema/validation (`82ca93f`، `cb516f2`)، B forwarder DoH (`c88f3aa`، `e78399c`)، D سرویس TUN/relay/lease (`34f0565`، `a428586`)، C exception DNS-egress/lifecycle (`7807153`، `81aea48`، `c4ae9a5`)، E CLI/ترمینال/tray/help (`0fa982b`، `7360855`) و F اثبات runtime/fixture/acceptance (`aab549c`، `694f987`، `c4da76d`؛ commit پشتیبان `75e64de`). شاهد F: `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md` و `matrix.tsv` (۳۴۰ PASS/۰ FAIL/۰ BLOCKED، گروه‌های S0–S9؛ فقط fixture محلی/`--internal` و `resolv.conf` لوپ‌بک، بدون resolver عمومی/real-exit) و `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` روی ۳۴ پکیج ok؛ گیت‌های `internal/tun` (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`)، `internal/acceptance` (`RL_ACCEPT_DNS_TEST=1`) و tray offline-unit سبز شدند. محدودیت‌های ثبت‌شده: systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان limit نه fail-closed، tray فقط offline-unit (GUI اجرا نشد)، سازگاری helper قدیمی با fixture/seam، و probes گذار bound به `rl-tun0`. G مستندات زنده/راهنما (`docs/usage.md`، `docs/security.md`، `docs/contracts.md`، `docs/architecture.md`، `docs/README.md`، `README.md`، `docs/release-readiness.md`) و سرصفحهٔ وضعیت `docs/r16-i-1-dns-through-pool.md` در همین commit (R16-I-1G؛ docs-only) ثبت شد؛ یادداشت انتشار طبق D60 باید بخش دقیق `## Post-install / migration commands` با `sudo routelatch tun setup` برای کاربران TUN موجود داشته باشد (helper root-owned با upgrade جایگزین نمی‌شود؛ همان یوزر/unit/داده) و release انتظار `minor` است. **قدم بعد:** بازبینی و تست مستقل G، سپس انتشار minor طبق گیت‌های `AGENTS.md`/مجوز ایستاده؛ D81/A26 جداگانه دست‌نخورده است.
 **شناسایی خودکار timeoutهای متناوب مستقیم (D81/A26؛ ۲۰۲۶-۱۲-۲۰؛ درخواست کاربر؛ طرح/اعداد تأییدشده؛ پیاده‌سازی و تست شد؛ بازبینی مستقل در انتظار).** کاربر گزارش داد مقصد HTTPS عمومی در مرورگر با `ERR_TIMED_OUT` باز نمی‌شود ولی در پیشنهادها نمی‌آید؛ `diagnose` موفق بود و بازتولید نشان داد TCP/TLS probe موفق است در حالی که تونل کاربر پس از `CONNECT 200` در TLS stall می‌ماند (خرابی متناوب). طبق D81/A26: ledger درون‌حافظه و bounded مشاهده‌های timeout واجد شرایط (coalescing ۵s، پنجرهٔ ۱۰m، آستانهٔ ۲، سقف ۶۴ مقصد، پاک‌شدن با disable/close، بدون persist/log/status)؛ retry خودکار probe تا ۳ دور با فاصلهٔ ۱s و توقف روی اولین شاهد/تغییر mode یا rule/disable/cancel؛ evidence جدید `observed_direct_timeout` با `probe_kind` خالی و `outcome=timeout` و note شفاف؛ معافیت cooldown per-kind فقط برای `TriggerFailure` direct probe با حفظ cooldown دستی/بین‌job؛ عدم شمردن IP-literal/pool_endpoint/mode/class/HTTP-status/EOF/cancel. فایل‌های تغییریافته: `internal/contract/{limits,probe}.go`، `internal/diagnostics/{manager,probe}.go`، `internal/probes/engine.go`، `internal/proposals/proposals.go`، تست‌های diagnostics/probes/proposals/control، و `README.md`/`docs/{requirements,contracts,architecture,security,usage}.md`. **checkهای اجراشده:** `gofmt -l internal cmd` خالی؛ `git diff --check` تمیز؛ `go test -count=1 ./internal/diagnostics ./internal/proposals ./internal/probes` سبز؛ overlay `go test -count=1 ./internal/control ./cmd/routelatch` سبز؛ overlay full suite `go test -count=1 -p 1 -timeout=15m ./...` سبز (acceptance ۱۳۵٫۰۸۵s؛ همهٔ پکیج‌ها ok). **محدودیت/قدم بعد:** بازبینی مستقل این تغییر قرارداد/رفتار و سپس به‌روزرسانی همین entry با verdict؛ آزمون زنده روی سرویس نصب‌شده اجرا نشد (تغییر فقط در worktree است).
-**رفع یافته‌های بازبینی پیش‌پیاده‌سازی DNS-through-pool (R16-I-1؛ ۲۰۲۶-۱۲-۱۹؛ docs-only؛ approved؛ پیاده‌نشده).** بازبینی مستقل verdict
+**رفع یافته‌های بازبینی پیش‌پیاده‌سازی DNS-through-pool (R16-I-1؛ ۲۰۲۶-۱۲-۱۹؛ docs-only؛ approved؛ رکورد تاریخی پیش از پیاده‌سازی).** بازبینی مستقل verdict
 `Ready with findings` داد؛ یافته‌های D60/helper-copy، §۱۲-supersedes/مالکیت
 R16-I-1D، relay binding/swap/bind-failure، resolver persistشده،
 warnings/state mapping، DoH path، version skew/lease token، D21 surfaces و
@@ -306,7 +308,7 @@ unmap/validation در `contracts.md §۱۰/§۱۲`، `r16-i-1-dns-through-pool.m
 `requirements.md` A25، `usage.md`/`security.md` و واحدهای A..G رفع شدند. هیچ
 کد/تست/رفتار/سرویس/شبکه تغییر نکرد؛ **قدم بعد همان R16-I-1A است.**
 
-**تأیید طرح DNS-through-pool و تصمیم‌های R16-I-1 (D80/A25؛ ۲۰۲۶-۱۲-۱۹؛ docs-only؛ تأییدشده برای پیاده‌سازی؛ milestone پیاده‌سازی R16-I-1A..G تعریف شد؛ پیاده‌سازی‌نشده).**
+**تأیید طرح DNS-through-pool و تصمیم‌های R16-I-1 (D80/A25؛ ۲۰۲۶-۱۲-۱۹؛ docs-only؛ تأییدشده برای پیاده‌سازی؛ milestone پیاده‌سازی R16-I-1A..G تعریف شد؛ رکورد تاریخی پیش از پیاده‌سازی).**
 کاربر در جلسهٔ «شروع و ادامهٔ کار DNS تا پایان» پیشنهاد
 `docs/r16-i-1-dns-through-pool.md` و هر ۱۶ تصمیم
 `spike/tun/R16-I-2-DNS-RESEARCH.md §۳` را **به‌صورت توصیه‌شده** تأیید کرد و
@@ -734,7 +736,7 @@ Release run `47381561219` موفق و Release عمومی id `469462944` منتش
 دانلودشده خط `SHA256SUMS` را پاس کرد و `RouteLatch v1.21.2` روی commit
 `28f8e94` را گزارش داد؛ بخش D60 لازم نبود. قدم بعد: R43 (پس از تصمیم/مجوز).
 
-**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 در ۲۰۲۶-۱۲-۰۶ با R43-1b تکمیل شد (نمونهٔ اول باطل شد؛ یک exit SS AEAD و یک VMess عبور کردند)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-3 در ۲۰۲۶-۱۲-۰۷ با همین batch انجام و با `v1.24.0` منتشر شد؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 انجام شد (verdict تعویق TPROXY/cgroup و تعویق/رد Windows/macOS/Android)؛ R43-4 در ۲۰۲۶-۱۲-۰۷ با D69 (passive-only) انجام شد و با `v1.25.0` منتشر شد؛ R43-8 در ۲۰۲۶-۱۲-۰۷ انجام شد (verdict: پیش‌فرض‌ها برای بارهای آزمون‌شده ثابت)؛ R43-5 در ۲۰۲۶-۱۲-۰۷ به‌صورت runtime ایزوله انجام شد (hysteria2/QUIC روی UDP/443، IPv6 و payload ۱۴۵۲، و Vision `-udp443` روی TCP/443 با مقصد UDP/443)؛ نمونهٔ provider/exit واقعی همچنان unproven است. R16-I-1 در ۲۰۲۶-۱۲-۱۹ با D80/A25 برای پیاده‌سازی تأیید شد (پیاده‌نشده) و R27 (D70) با `v1.26.0` منتشر شد).**
+**گسترش پوشش UDP/QUIC (R43؛ پیشنهاد ۲۰۲۶-۱۲-۰۴؛ R43-11 انجام شد ۲۰۲۶-۱۲-۰۵؛ R43-1 در ۲۰۲۶-۱۲-۰۶ با R43-1b تکمیل شد (نمونهٔ اول باطل شد؛ یک exit SS AEAD و یک VMess عبور کردند)؛ R43-2 انجام و با `v1.23.0` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-3 در ۲۰۲۶-۱۲-۰۷ با همین batch انجام و با `v1.24.0` منتشر شد؛ R43-6 انجام شد ۲۰۲۶-۱۲-۰۶؛ R43-7 انجام و با `v1.22.1` منتشر شد ۲۰۲۶-۱۲-۰۶؛ R43-9 انجام شد ۲۰۲۶-۱۲-۰۶ با verdict رد (D67)؛ R43-10 در ۲۰۲۶-۱۲-۰۷ با D68 انجام شد (verdict تعویق TPROXY/cgroup و تعویق/رد Windows/macOS/Android)؛ R43-4 در ۲۰۲۶-۱۲-۰۷ با D69 (passive-only) انجام شد و با `v1.25.0` منتشر شد؛ R43-8 در ۲۰۲۶-۱۲-۰۷ انجام شد (verdict: پیش‌فرض‌ها برای بارهای آزمون‌شده ثابت)؛ R43-5 در ۲۰۲۶-۱۲-۰۷ به‌صورت runtime ایزوله انجام شد (hysteria2/QUIC روی UDP/443، IPv6 و payload ۱۴۵۲، و Vision `-udp443` روی TCP/443 با مقصد UDP/443)؛ نمونهٔ provider/exit واقعی همچنان unproven است. R16-I-1 در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأیید و A..F آن در ۲۰۲۶-۱۲-۲۱ پیاده/با fixture محلی اثبات و Ready شد (G مستندات/انتشار در انتظار بازبینی و تست مستقل نهایی) و R27 (D70) با `v1.26.0` منتشر شد).**
 این بخش یک **نقشهٔ task پیشنهادی** است، نه مجوز شروع. مبنا `v1.21.2` (HEAD
 `28f8e94`) و شاهدهای موجود است: ماتریس loopback در R16-J-4/J-6 PASS، نمونهٔ
 exit واقعی در R16-J-5 صفر از ده (`0/10`) و محدودیت‌های مستند. هدف، بیشترین
@@ -3247,7 +3249,7 @@ engine ۵۴٫۷۱۳s، app ۲۰٫۵۱۷s). **تحویل:** commit `5ff581d` رو
 CI run `48089029340` هر ۶ job را سبز کرد (Test step ۴m۱۵s). batch فقط
 CI/تست/مستندات است، پس طبق `AGENTS.md` تگ/ریلیز ندارد. **قدم بعد:** ندارد.
 
-### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I-1 = design/contract approved for implementation 2026-12-19 (D80/A25), implementation milestone R16-I-1A..G defined, not implemented; R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 design approved 2026-12-19, implementation milestone defined (R16-I-1A..G), not implemented; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
+### R16 — پوشش TUN (تعریف ۲۰۲۶-۱۱-۲۶؛ R16-A/B/C/D/E/F/G/H انجام شدند؛ A17 Accepted with limits؛ v1.2.0 و v1.2.1 (patch) منتشر شدند؛ TUN-active واقعی host روی یک Plasma/X11 PASS؛ R16-I/J research: `Ready for decision`؛ R16-I-1 = design/contract approved for implementation 2026-12-19 (D80/A25), R16-I-1A..F implemented and reviewed Ready 2026-12-21 with local-fixture runtime proof (340 PASS/0 FAIL/0 BLOCKED), G docs in this commit awaiting final independent review/testing and minor release; R16-J-1 = contract/acceptance written, reviewed Ready and user-approved 2026-11-29; R16-J-2 = engine/frontend UDP path implemented and reviewed Ready 2026-11-29; R16-J-3 = TUN UDP route/configure/flush implemented, runtime-verified and reviewed Ready with findings 2026-11-30; R16-J-4 = transport/exit UDP and payload matrix implemented, runtime-proven per matrix and reviewed Ready with findings 2026-11-30; R16-J-5 = real-pool sample run 2026-11-30, 0/10 exits carried UDP (evidence `spike/tun/R16-J-5-REAL-POOL.md`); R16-J-6 = A18 acceptance matrix run 2026-11-30, 20/20 PASS with documented limits, A18 accepted with limits and R16-J complete (evidence `spike/tun/R16-J-6-A18-ACCEPTANCE.md`), independent review of the J-6 docs batch reviewed Ready with findings; R16-I-1 design approved 2026-12-19, A..F implemented and reviewed Ready 2026-12-21, G docs awaiting final independent review/testing and minor release; releases v1.5.0–v1.8.0 published; R30 (2026-12-02) fixed the direct path's endpoint-independent mapping for STUN/ICE)
 
 **وضعیت واحد (a): R16 در ۲۰۲۶-۱۱-۲۶ فقط تعریف شد؛ هیچ کد، تست، TUN، route،
 سرویس، unit، tray icon یا بسته تغییر نکرد و هیچ فرمان میزبان اجرا نشد.**
@@ -3278,8 +3280,9 @@ checkها در همین بخش ثبت می‌شود.
   sniff است؛ ECH/غیرTLS فقط IP/CIDR.
 - **DNS-through-pool و UDP بخش A17 نیستند (D30):** هر کدام یک task تحقیقی جدا
   (R16-I/R16-J) پس از H گرفتند؛ DNS یک switch مستقل و جدا از mode/سایر ترافیک
-  خواهد داشت. D80/A25 در ۲۰۲۶-۱۲-۱۹ طرح DNS را برای پیاده‌سازی تأیید کرد ولی
-  هنوز پیاده نشده (milestone R16-I-1A..G تعریف شد) و DNS مستقیم می‌ماند؛ UDP در D32/D42/D44 تکمیل شد.
+  خواهد داشت. D80/A25 در ۲۰۲۶-۱۲-۱۹ طرح DNS را تأیید کرد و R16-I-1A..F در
+  ۲۰۲۶-۱۲-۲۱ پیاده/با fixture محلی اثبات و Ready شدند (G مستندات در انتظار
+  بازبینی/تست مستقل نهایی و انتشار minor)؛ تا انتشار DNS مستقیم پیش‌فرض است؛ UDP در D32/D42/D44 تکمیل شد.
 - IPv6 هم capture می‌شود (dual-stack). fail-closed تا زنده‌بودن سرویس TUN؛
   خرابی/restart خود سرویس یک پنجرهٔ کوتاه fail-open دارد.
 - انتخاب TUN ماندگار است و پس از restart/Login خودکار فعال می‌شود؛ نبود helper
@@ -3727,8 +3730,9 @@ checks، و گزارش passed/failed/not-run. انتشار فقط طبق `AGENTS
   واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰؛ شاهد
   `spike/tun/R16-J-5-REAL-POOL.md`). **R16-J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را
   ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته شد؛ R16-J کامل است.**
-  R16-I-1 (DNS) در ۲۰۲۶-۱۲-۱۹ با D80/A25 برای پیاده‌سازی تأیید شد؛
-  milestone پیاده‌سازی R16-I-1A..G در همین سند تعریف شد و پیاده‌سازی‌نشده و قدم بعد است. نمونهٔ واقعی pool فقط در R16-J-5 مجاز بود و
+  R16-I-1 (DNS) در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأیید شد و A..F آن در ۲۰۲۶-۱۲-۲۱ با
+  fixture محلی پیاده/اثبات و Ready شدند؛ G مستندات در همین commit و بازبینی/تست
+  مستقل نهایی G و انتشار minor قدم بعد است. نمونهٔ واقعی pool فقط در R16-J-5 مجاز بود و
   اجرا شد (بدون شاهد عبور).
 
 **به‌روزرسانی ۲۰۲۶-۱۱-۲۷ (R16-H/R-28 post-release — انجام شد؛ v1.2.1 منتشر شد):**
@@ -3822,7 +3826,7 @@ checks، و گزارش passed/failed/not-run. انتشار فقط طبق `AGENTS
   موارد backlog (Wayland/GNOME، Login/autostart، fail-open in-gap، arm64،
   D21 debug) باز و آزمون‌نشده‌اند.
 
-#### R16-I — DNS-through-pool و switch مستقل (D80/A25؛ طرح ۲۰۲۶-۱۲-۱۹ تأییدشده برای پیاده‌سازی؛ milestone پیاده‌سازی R16-I-1A..G تعریف شد؛ پیاده‌سازی‌نشده)
+#### R16-I — DNS-through-pool و switch مستقل (D80/A25؛ طرح ۲۰۲۶-۱۲-۱۹ تأییدشده؛ R16-I-1A..F پیاده/اثبات‌شده با fixture محلی و Ready؛ G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor)
 
 **وابستگی:** R16-A برای واقعیت‌های TUN، و R16-H برای پذیرش فاز اول. این task
 **بخشی از A17 نیست** و تا verdict آن، رفتار DNS مستقیم/UDP بلاک دست‌نخورده
@@ -3917,7 +3921,7 @@ D31 revision برای hostname-via-exit در صورت انتخاب، و ۱۶ ت�
 proposal؛ به‌ویژه ۱۳ (systemd/D15-D29) و ۱۶ (single-attempt). **next (تاریخی):**
 پاسخ کاربر به تصمیم‌ها و سپس contract/milestone پیاده‌سازی جدا.
 
-**به‌روزرسانی ۲۰۲۶-۱۲-۱۹ (R16-I-1 — طرح و هر ۱۶ تصمیم تأیید شدند؛ D80/A25؛ docs-only؛ پیاده‌سازی‌نشده):**
+**به‌روزرسانی ۲۰۲۶-۱۲-۱۹ (R16-I-1 — طرح و هر ۱۶ تصمیم تأیید شدند؛ D80/A25؛ docs-only؛ رکورد تاریخی پیش از پیاده‌سازی):**
 کاربر در جلسهٔ «شروع و ادامهٔ کار DNS تا پایان» پیشنهاد
 `docs/r16-i-1-dns-through-pool.md` و هر ۱۶ تصمیم تحقیق §۳ را به‌صورت توصیه‌شده
 تأیید کرد (resolver فقط IP-literal DoH بدون default و بدون hostname-via-exit/
@@ -3939,14 +3943,14 @@ fail-closed طراحی/اثبات شود؛ `config set dns.resolver` مسیر ap
 (resolver/switch) در backup/restore نیست (R-43). هیچ کار باز v1 وجود ندارد؛
 R16-I-1 تنها کار باز R16 است.
 
-**به‌روزرسانی ۲۰۲۶-۱۲-۱۹ (R16-I-1 — milestone پیاده‌سازی تعریف شد؛ approved؛ پیاده‌نشده):**
+**به‌روزرسانی ۲۰۲۶-۱۲-۱۹ (R16-I-1 — milestone پیاده‌سازی تعریف شد؛ approved؛ وضعیت آن تاریخ پیش از پیاده‌سازی):**
 واحدهای پیاده‌سازی در بخش `R16-I-1` پایین‌تر تعریف شدند
 (`R16-I-1A..G`؛ ترتیب `A → (B ∥ D) → C → E → F → G`). طرح/قرارداد همچنان
-تأییدشده و پیاده‌نشده است؛ DNS مستقیم رفتار فعلی می‌ماند و verification این
+تأییدشده بود و پیاده‌سازی هنوز آغاز نشده بود؛ DNS مستقیم رفتار فعلی می‌ماند و verification این
 milestone فقط fixture محلی/کانتینر لوپ‌بک با مجوز محیط است (بدون resolver عمومی
 یا real-exit probe).
 
-**به‌روزرسانی ۲۰۲۶-۱۲-۱۹ (R16-I-1 — رفع یافته‌های بازبینی پیش‌پیاده‌سازی؛ docs-only؛ approved؛ پیاده‌نشده):**
+**به‌روزرسانی ۲۰۲۶-۱۲-۱۹ (R16-I-1 — رفع یافته‌های بازبینی پیش‌پیاده‌سازی؛ docs-only؛ approved؛ رکورد تاریخی پیش از پیاده‌سازی):**
 بازبینی مستقل pre-implementation طرح/پلن (commits `e104194`/`c575e46`) verdict
 `Ready with findings` داد؛ همهٔ یافته‌ها در محدودهٔ D80/A25 و بدون بازکردن
 تصمیم‌ها اعمال شدند: D60 و اجرای دوبارهٔ `sudo routelatch tun setup` برای
@@ -3959,7 +3963,10 @@ diagnostics؛ و unmap/`0.0.0.0/8` در validation. هیچ کد/تست/رفتا�
 سیستم، سرویس یا شبکه تغییر نکرد. **check:** grepهای consistency و
 `git diff --check`؛ **next:** R16-I-1A.
 
-#### R16-I-1 — milestone پیاده‌سازی DNS-through-pool (D80/A25؛ approved؛ تعریف‌شده ۲۰۲۶-۱۲-۱۹؛ پیاده‌نشده)
+**به‌روزرسانی ۲۰۲۶-۱۲-۲۱ (R16-I-1 — پیاده‌سازی/اثبات A..F و مستندات G؛ آمادهٔ بازبینی/تست مستقل نهایی و انتشار minor):**
+واحدهای A تا F پیاده، بازبینی و با verdict `Ready` بسته شدند: A (`82ca93f`، رفع `cb516f2`)، B (`c88f3aa`، رفع `e78399c`)، D (`34f0565`، رفع `a428586`)، C (`7807153`، اصلاح `81aea48`، `c4ae9a5`)، E (`0fa982b`، رفع `7360855`) و F (`aab549c`، اصلاح harness `694f987`، تازه‌سازی شاهد `c4da76d`؛ commit پشتیبان تست `75e64de`). اثبات runtime F فقط با fixture محلی/کانتینر `--internal` و `resolv.conf` لوپ‌بک انجام شد: `spike/tun/evidence/r16i3-2026-12-21/matrix.tsv` ۳۴۰ PASS/۰ FAIL/۰ BLOCKED در گروه‌های S0–S9، `90-full-go-test.txt` و `RESULTS.md`؛ `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` روی ۳۴ پکیج سبز است؛ گیت‌های `internal/tun` (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`)، `internal/acceptance` (`RL_ACCEPT_DNS_TEST=1`) و تست‌های offline tray نیز سبز شدند. **محدودیت‌ها (ثبت صادقانه نه شکست پنهان):** systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful‌اند؛ پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 محدودیت است نه fail-closed؛ tray GUI اجرا نشد و فقط offline-unit آزموده شد؛ سازگاری helper قدیمی با fixture/seam آزموده شد؛ probeهای گذار به `rl-tun0` bound بودند؛ D21 در schema موجود (نام نمایشی pool در state/backup) طبق تصمیم مستند رفتار می‌کند. **G (docs-only؛ همین commit):** `docs/usage.md`، `docs/security.md`، `docs/contracts.md` (فقط وضعیت/زبان/منو؛ معنای §۱۲ دست‌نخورده)، `docs/architecture.md`، `docs/README.md`، `README.md`، `docs/release-readiness.md` و سرصفحهٔ `docs/r16-i-1-dns-through-pool.md`؛ یادداشت آیندهٔ انتشار طبق D60 باید بخش دقیق `## Post-install / migration commands` را با `sudo routelatch tun setup` برای کاربران TUN موجود (root-owned helper با upgrade جایگزین نمی‌شود؛ همان user/unit/data-dir و گام‌های اختیاری علامت‌دار) داشته باشد. **checkهای G:** grepهای consistency (`A25`، `D80`، `§۱۲`/`§12`، `R16-I-1A..G`، نبود وضعیت کهنه در بخش‌های باز/قدم بعد، بخش D60)، `git diff --check` و اسکن D21/secret/مسیر شخصی. **قدم بعد:** بازبینی و تست مستقل G و سپس push/tag/release minor طبق گیت‌های `AGENTS.md` و مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶.
+
+#### R16-I-1 — milestone پیاده‌سازی DNS-through-pool (D80/A25؛ approved؛ تعریف‌شده ۲۰۲۶-۱۲-۱۹؛ A..F انجام و Ready؛ G مستندات در همین commit؛ در انتظار بازبینی/تست مستقل نهایی و انتشار minor)
 
 **وضعیت:** طرح/قرارداد `docs/r16-i-1-dns-through-pool.md` و `docs/contracts.md §۱۲`
 با D80/A25 تأیید شده و این milestone فقط توالی، مالکیت فایل‌ها، دروازه‌ها و
@@ -3971,6 +3978,11 @@ resolver عمومی یا real-exit probe نیست (پلهٔ گیت‌شدهٔ ج
 پس از پیاده‌سازی، `gofmt`/build/vet و تست‌های هدفمند/مرتبط خود را اجرا می‌کند و
 **بازبینی مستقل و تست مستقل** پیش از پذیرش آن ثبت می‌شود؛ یافتهٔ مادی یا شکست
 دروازه به همان واحد برمی‌گردد و بی‌صدا ضعیف نمی‌شود.
+
+**وضعیت اجرا (۲۰۲۶-۱۲-۲۱):** A..F پیاده، بازبینی و Ready شدند و G مستندات در همین
+commit است؛ شاهد F (۳۴۰ PASS/۰ FAIL/۰ BLOCKED با fixture محلی و full suite ۳۴ پکیج)
+و محدودیت‌ها در به‌روزرسانی بالاتر ثبت‌اند؛ فقط بازبینی/تست مستقل نهایی G و انتشار
+minor باقی است.
 
 **ترتیب و مالکیت فایل‌های مشترک:**
 
@@ -4440,31 +4452,9 @@ capability gap مستند) تفسیر و ثبت شده است.
   `v1.5.0` (minor) منتشر شد؛ جزئیات در بخش R16-J-6 بالا آمده است.
   **دروازه:** همهٔ موارد قبل گذشتند؛ کاهش دامنه صریح و مستند است، نه بی‌صدا.
 
-#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۲-۱۹؛ R16-J-1 تا J-6 انجام شدند؛ طرح R16-I-1 با D80/A25 تأیید شد و milestone پیاده‌سازی R16-I-1A..G تعریف شد؛ پیاده‌سازی‌نشده)
+#### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۲-۲۱؛ R16-J-1 تا J-6 انجام شدند؛ R16-I-1A..F پیاده/Ready و G مستندات انجام شد؛ فقط بازبینی/تست مستقل نهایی G و انتشار minor باز است)
 
-- **R16-I-1 — DNS-through-pool (D80/A25؛ approved؛ milestone پیاده‌سازی تعریف شد؛ پیاده‌سازی‌نشده).** طرح/قرارداد در
-  `docs/r16-i-1-dns-through-pool.md`، `contracts.md §۱۲`، `architecture.md §۳/§۹`
-  و `requirements.md` (D80/A25) ثبت شد و پاسخ کاربر به همهٔ ۱۶ تصمیم
-  `spike/tun/R16-I-2-DNS-RESEARCH.md §۳` «به‌صورت توصیه‌شده» با concretizationها
-  آمد (IP-literal DoH only/no default/no hostname-via-exit/no D31 revision؛
-  D15/D29 بدون تغییر/بدون systemd-resolved integration؛ DoH-only؛ EDNS
-  `min(client,1232)`/TC/no ECS/document client ECS؛ transport تک‌تلاش
-  Go 1.27 `NewClientConn`+`ClientConn.RoundTrip`، `Proxy:nil`، dial سفارشی،
-  body یک‌بارمصرف، تست GOAWAY/REFUSED_STREAM). **گام بعد:** شروع واحد
-  R16-I-1A از milestone R16-I-1A..G در بخش R16-I-1 همین سند؛ relay لوپ‌بک
-  سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt که اکنون در کد محصول
-  وجود ندارند باید با fixture محلی/container لوپ‌بک runtime-proven شوند؛
-  verification این milestone فقط fixture محلی/لوپ‌بک است و resolver عمومی یا
-  real-exit probe ندارد (پلهٔ گیت‌شدهٔ جدا با مجوز صریح). الزام‌های پیاده‌سازی:
-  سازگاری fail-closed با helper/lease قدیمی (`readLease` فیلد ناشناخته را نادیده
-  می‌گیرد و فقط `desired=on|off` را می‌پذیرد؛ lease pool با توکن خارج از این
-  مجموعه نوشته می‌شود و نباید direct adopt شود)؛ مسیر apply/invalidation
-  صریح برای `config set dns.resolver` و باطل‌شدن DNS upstream روی تغییر
-  selector/exit/policy؛ TUN با `engine.external` سازگار نیست و این exclusion به
-  DNS-through-pool ارث می‌رسد؛ backup فعلی فقط State است و Config
-  (resolver/switch) در backup/restore نیست (R-43). **هیچ کار باز v1 وجود ندارد؛**
-  R16-I-1 تنها کار باز R16 است و milestone پیاده‌سازی آن (R16-I-1A..G) تعریف شده
-  ولی هنوز پیاده نشده است.
+- **R16-I-1 — DNS-through-pool (D80/A25؛ A..F انجام و Ready؛ G مستندات در همین commit؛ در انتظار بازبینی/تست مستقل نهایی و انتشار minor).** طرح/قرارداد در `docs/r16-i-1-dns-through-pool.md`، `contracts.md §۱۲`، `architecture.md §۳/§۹` و `requirements.md` (D80/A25) ثبت شد و A..F با fixture محلی پیاده/اثبات شدند: A `82ca93f`/`cb516f2`، B `c88f3aa`/`e78399c`، D `34f0565`/`a428586`، C `7807153`/`81aea48`/`c4ae9a5`، E `0fa982b`/`7360855`، F `aab549c`/`694f987`/`c4da76d` + `75e64de`. شاهد F `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md` (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛ `matrix.tsv` گروه‌های S0–S9؛ `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` ۳۴ پکیج ok) فقط fixture محلی/`--internal` و `resolv.conf` لوپ‌بک است (بدون resolver عمومی یا real-exit probe). محدودیت‌ها: systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان limit نه fail-closed، tray فقط offline-unit، سازگاری helper قدیمی با fixture/seam، probeهای گذار bound به `rl-tun0`. G مستندات زنده/راهنما و `release-readiness` در این commit است؛ یادداشت انتشار آیندهٔ minor طبق D60 بخش دقیق `## Post-install / migration commands` با `sudo routelatch tun setup` برای کاربران TUN موجود (root-owned helper با upgrade جایگزین نمی‌شود؛ همان user/unit/data-dir) دارد. **قدم بعد:** بازبینی و تست مستقل G، سپس انتشار minor طبق گیت‌های `AGENTS.md` و مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶؛ هیچ کار باز v1 تازه‌ای نیست.
 - **R16-J-1 — contract/acceptance برای pilot UDP (مدل سه‌حالتی D44، بدون کد): نوشته شد
   (۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ تأیید کاربر ۲۰۲۶-۱۱-۲۹).** ورودی‌ها:
   `spike/tun/R16-J-UDP-RESEARCH.md`، D30/D32، `contracts.md §۱۰` و A17. خروجی
@@ -4534,7 +4524,7 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
                     │              ├──► R16-D ──► R16-E ──► R16-F ──► R16-H
                     └──────────────┘                     └──► R16-G ──┘
                                                                      │
-                                          R16-I-1 (DNS؛ D80/A25 تأییدشده؛ milestone R16-I-1A..G تعریف‌شده؛ پیاده‌نشده)
+                                          R16-I-1 (DNS؛ D80/A25؛ A..F پیاده/Ready، G مستندات؛ در انتظار بازبینی/تست مستقل نهایی و انتشار minor)
                                                                      │
                                           R16-J-1 (contract، انجام/تأیید ۲۰۲۶-۱۱-۲۹)
                                                                      │
@@ -4558,9 +4548,9 @@ R16-A (gate) ──► R16-B ──► R16-C ──┐
   flush را پیاده و runtime-verified کرد (`Ready with findings`)؛ J-4
   transport/exit و ماتریس payload را پیاده و runtime-verified کرد (`Ready with
   findings`)؛ **J-5 اجرا شد و شاهد real-exit نداد؛ J-6 ماتریس A18 را ۲۰/۲۰ با
-  limits پذیرفت و R16-J کامل است.** I-1 مستقل، approved (D80/A25) و milestone
-  پیاده‌سازی آن (R16-I-1A..G) در بخش R16-I-1 تعریف شده است؛ ترتیب
-  `A → (B ∥ D) → C → E → F → G` و هنوز پیاده‌نشده است؛ واحد بعدی A است.
+  limits پذیرفت و R16-J کامل است.** I-1 مستقل، approved (D80/A25)؛ A..F آن با
+  fixture محلی پیاده/اثبات و Ready شدند و G مستندات در همین commit است؛ ترتیب
+  `A → (B ∥ D) → C → E → F → G`؛ بازبینی/تست مستقل نهایی G و انتشار minor باز است.
 - هیچ taskی مجوز نصب واقعی systemd، تغییر شبکه، تست با خروجی عمومی یا انتشار
   نیست؛ این‌ها در R16-A/G/H/I/J با مجوز همان جلسه/محیط انجام می‌شوند. نمونهٔ
   واقعی pool فقط در J-5 و در مرز D42 مجاز است، نه زودتر.
@@ -5527,7 +5517,7 @@ user manager/linger، upgrade unit قدیمی، کلیک Quit و پلتفرم‌
 | انتشار `v1.2.0` | **انجام شد — پوشش TUN opt-in (۲۰۲۶-۱۱-۲۷):** تگ annotated `cda1fe352a2b1144633415f8b3071b2dcf542382` روی `a8ee4d3` (هر دو remote)؛ CI `45984462533` (attempt 2) سبز؛ `Release` `45985695347`؛ Release عمومی id `460485888` با ۱۷ دارایی و body آغازشده با «RouteLatch v1.2.0 — opt-in TUN coverage»؛ بدون draft/prerelease | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 | انتشار `v1.2.1` | **انجام شد — patch هشدار وضعیت R-28 (۲۰۲۶-۱۱-۲۷):** تگ annotated `0361006377656a70af94b4fd40401fadc4c2a7ba` روی `d90e17a` (هر دو remote)؛ CI `46037851906` سبز؛ `Release` `46038540738`؛ Release عمومی id `460876153` با ۱۷ دارایی، بدون draft/prerelease، منتشرشده در ۲۰۲۶-۱۱-۲۷T۱۷:۱۰:۱۱Z و body آغازشده با «RouteLatch v1.2.1 — R-28 status warning»؛ رفع `cd1c848`+`2d4da2a` با شاهد `d36361b`؛ بازبینی مستقل PASS؛ اجرای off-link ۳۶/۰/۰ و H addendum ۱۴/۲ | A14/A17 (انتشار) | مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶ |
 
-**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0`، `v1.2.1`، `v1.3.0` و `v1.4.0` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ R16-J-5 نمونهٔ واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ **R16-J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته شد؛ R16-J کامل است. تنها کار باز R16، پیاده‌سازی R16-I-1 (DNS؛ طرح D80/A25 در ۲۰۲۶-۱۲-۱۹ تأیید شد، milestone پیاده‌سازی R16-I-1A..G تعریف شده و پیاده‌نشده) است و هیچ کار باز v1 نمانده است.** رفتار منتشرشدهٔ `v1.4.0` همان بلاک UDP است؛ `v1.5.0` (minor)، `v1.5.1` (patch)، `v1.6.0` (سطح کنترل UDP)، `v1.7.0` (suffix خصوصی PSL) و `v1.8.0` (نگهبان
+**قاعدهٔ انتخاب:** R1–R8 و R10–R14 و انتشار بسته شدند؛ R9 (انتخاب کاربر) وجود ندارد؛ **`v1.0.0`، `v1.0.1`، `v1.1.0`، `v1.2.0`، `v1.2.1`، `v1.3.0` و `v1.4.0` منتشر شدند و R14 (اولین ریلیز ساخته‌شده در CI) کامل شد. هیچ کار باز v1 نمانده است.** R15 یک capability پس از v1 است که در ۲۰۲۶-۱۱-۲۵ تعریف شد؛ R15-0 تا R15-H انجام و `v1.1.0` در ۲۰۲۶-۱۱-۲۶ منتشر شد؛ هیچ کار باز R15 نمانده است. R16 در ۲۰۲۶-۱۱-۲۶ تعریف و A..H آن انجام شد؛ `v1.2.0` و patch `v1.2.1` در ۲۰۲۶-۱۱-۲۷ منتشر شدند. R16-J-1 در ۲۰۲۶-۱۱-۲۸ قرارداد/پذیرش pilot UDP را نوشت و در ۲۰۲۶-۱۱-۲۹ تأیید شد؛ R16-J-2 همان تاریخ مسیر UDP را در engine/frontend، R16-J-3 در ۲۰۲۶-۱۱-۳۰ مسیر TUN/configure/flush و R16-J-4 در همان تاریخ transport/exit و ماتریس runtime را پیاده/اثبات کردند؛ R16-J-5 نمونهٔ واقعی pool را اجرا کرد ولی عبور UDP را نشان نداد (۰/۱۰)؛ **R16-J-6 در ۲۰۲۶-۱۱-۳۰ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته شد؛ R16-J کامل است. R16-I-1A..F پیاده/با fixture محلی اثبات و Ready شدند و G مستندات در همین commit در انتظار بازبینی/تست مستقل نهایی و انتشار minor است؛ هیچ کار باز v1 نمانده است.** رفتار منتشرشدهٔ `v1.4.0` همان بلاک UDP است؛ `v1.5.0` (minor)، `v1.5.1` (patch)، `v1.6.0` (سطح کنترل UDP)، `v1.7.0` (suffix خصوصی PSL) و `v1.8.0` (نگهبان
 دسترس‌پذیری pool و هشدارهای ماندگار) منتشر شدند؛ `v1.9.0` (محیط پروکسی، آیکن
 چندلایه، set-kind، desktop entry و آلیاس‌ها)، `v1.10.0` (آلیاس‌ها و prefix
 مقدارهای CLI)، `v1.10.1`/`v1.10.2` (آیکن tray؛ نسخهٔ نهایی همان آیکن برنامه) و
@@ -5548,7 +5538,7 @@ UDP روی XHTTP برای VLESS/Trojan بدون flow) و `v1.25.0` (minor؛ نم
 `udp_capability` هر exit و failover opt-in)، patch `v1.25.1` (رفع رقابت درخواست
 restart دستی پس از ready) و `v1.26.0` (minor؛ هشدار/نگهبان healthy==0 و
 تأیید all-proxy) منتشر شدند؛ `v1.26.0` آخرین ریلیز عمومی
-است؛ تنها کار باز بعدی R16-I-1 (DNS؛ D80/A25 تأییدشده، milestone پیاده‌سازی R16-I-1A..G تعریف‌شده و پیاده‌نشده) است و R27 (D70) با `v1.26.0` منتشر شد.
+است؛ R16-I-1A..F پیاده/Ready و G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor است و R27 (D70) با `v1.26.0` منتشر شد.
 **R12 کاملاً بسته شد:** `.deb` بدون امضا + checksum و اسپک RPM چهار معماری، با نسخهٔ واحد و CIjob ساخت/بازرسی RPM. **هیچ فاز بازی از R12 نمانده است**؛ Windows `exe` تا implementation-ready شدن milestone ویندوز وارد نمیشود. تگ `v0.1.0` / ریلیز GitHub دستنخورده است.
 
 کارهای باز v1 و محدودیت‌های محیط/مجوز در بخش «تفکیک محدودیت‌ها» فهرست شده‌اند؛
@@ -5817,20 +5807,24 @@ NTP)؛ مسیر TUN تا exit واقعی unproven است؛ J-5 ۰/۱۰ معتب�
 
 ### نقطهٔ شروع جلسهٔ بعد
 
-**قدم بعد (۲۰۲۶-۱۲-۱۹): R16-I-1 (DNS-through-pool) طرح و هر ۱۶ تصمیم خود را با
-D80/A25 به‌صورت توصیه‌شده تأیید کرد (قرارداد `contracts.md §۱۲`)؛ milestone
-پیاده‌سازی آن با واحدهای R16-I-1A..G در بخش R16-I-1 همین سند تعریف شد و هنوز
-پیاده‌نشده است. واحد بعدی R16-I-1A (قرارداد/config/state schema و resolver
-validation) است. relay لوپ‌بک سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt
-در کد محصول وجود ندارند و باید با fixture محلی/loopback در همان milestone اثبات
-شوند؛ runtime verification آن فقط fixture محلی/لوپ‌بک است و resolver عمومی/real-exit
-probe ندارد. سازگاری fail-closed با helper/lease قدیمی، مسیر apply/invalidation
-صریح `config set dns.resolver`، exclusion موتور خارجی و محدودیت backup فقط-State
-نیز ثبت شده‌اند. انتشار batch پس از گیت‌ها minor خواهد بود (قابلیت جدید
-کاربرمحور) و طبق مجوز ایستادهٔ `AGENTS.md` push/tag/release می‌شود.
+**قدم بعد (۲۰۲۶-۱۲-۲۱): R16-I-1 (DNS-through-pool) A..F را پیاده و با fixture
+محلی/`--internal` و `resolv.conf` لوپ‌بک اثبات کرد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛
+`spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)؛ هر واحد بازبینی و `Ready` شد و
+full suite `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` روی ۳۴ پکیج سبز
+است. G مستندات زنده/راهنما و `release-readiness` در همین commit (docs-only) است.
+بازبینی و تست مستقل G سپس انتشار `minor` طبق گیت‌های `AGENTS.md` و مجوز ایستادهٔ
+۲۰۲۶-۱۱-۲۶ باز است؛ یادداشت انتشار باید بخش دقیق `## Post-install /
+migration commands` را با `sudo routelatch tun setup` برای کاربران TUN موجود
+(root-owned helper با upgrade جایگزین نمی‌شود؛ همان user/unit/data-dir) داشته باشد.
+محدودیت‌های اثبات (systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful،
+پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان limit نه fail-closed، tray فقط
+offline-unit، سازگاری helper قدیمی با fixture/seam، probeهای گذار bound به `rl-tun0`)
+و D21 طبق schema موجود ثبت شده‌اند. D81/A26 (intermittent direct timeout) جداگانه و
+دست‌نخورده است و بازبینی مستقل خود را می‌خواهد.**
+
 batch نشانه‌های DNS (D78) با `v1.28.0` و رد پیشنهاد خودکار IP-literal (D79) با
 `v1.28.1` منتشر شدند و آزمون runtime گیت‌شدهٔ DNS از TUN همچنان محدودیت مستند
-است؛ R27 (D70؛ A–D) با `v1.26.0` و batch D73–D77 با `v1.27.0` منتشر شدند.** شاهد اولیه (pool
+است؛ R27 (D70؛ A–D) با `v1.26.0` و batch D73–D77 با `v1.27.0` منتشر شدند. شاهد اولیه (pool
 با `usable > 0` و `healthy == 0`، پنجرهٔ all-proxy و قطعی `stopped`) و گزینه‌های
 A–D در بخش R27 همین سند ثبت شده‌اند. R29 (D57؛ مدیریت healthy و بازبینی egress) در همین تاریخ پس از
 دو دور بازبینی و verdict نهایی `Ready` با `v1.13.0` منتشر شد؛ R28 (پاسخ‌گویی tray
@@ -5839,7 +5833,7 @@ A–D در بخش R27 همین سند ثبت شده‌اند. R29 (D57؛ مدی�
 R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده/تست و با
 بازبینی مستقل بسته شدند و همراه با `v1.14.0` (minor) منتشر شدند. R38 (D62؛
 گسترش env proxy) در ۲۰۲۶-۱۲-۰۳ پیاده/تست و یافته‌های بازبینی مستقل آن رفع شده
-است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. R39 (بازنگری D56؛ انتخاب exit در طول probe jobها) در همان روز پیاده/تست و با `v1.18.1` (patch) منتشر شد. R40 (D63؛ آزمون همهٔ exitهای usable و `--limit`) هم در ۲۰۲۶-۱۲-۰۳ پس از دو دور رفع یافتهٔ بازبینی با verdict نهایی `Ready` و با `v1.19.0` (minor) منتشر شد. R41 (D64؛ فهرست مستقیم `bypass`) در ۲۰۲۶-۱۲-۰۳ پس از شش دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.20.0` (minor) منتشر شد. R42 (بازنگری D34؛ دامنهٔ registrable برای پذیرش suffix پیشنهاد) در ۲۰۲۶-۱۲-۰۴ پس از سه دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.21.0` (minor) منتشر شد. کار باز بعدی پیاده‌سازی R16-I-1 (DNS؛ D80/A25 تأییدشده؛ milestone پیاده‌سازی R16-I-1A..G تعریف‌شده و پیاده‌نشده) است؛ R27 (D70) با `v1.26.0` منتشر شد.
+است، بازبینی مستقل آن `Ready with findings` گرفت و با `v1.18.0` (minor) منتشر شد. R39 (بازنگری D56؛ انتخاب exit در طول probe jobها) در همان روز پیاده/تست و با `v1.18.1` (patch) منتشر شد. R40 (D63؛ آزمون همهٔ exitهای usable و `--limit`) هم در ۲۰۲۶-۱۲-۰۳ پس از دو دور رفع یافتهٔ بازبینی با verdict نهایی `Ready` و با `v1.19.0` (minor) منتشر شد. R41 (D64؛ فهرست مستقیم `bypass`) در ۲۰۲۶-۱۲-۰۳ پس از شش دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.20.0` (minor) منتشر شد. R42 (بازنگری D34؛ دامنهٔ registrable برای پذیرش suffix پیشنهاد) در ۲۰۲۶-۱۲-۰۴ پس از سه دور بازبینی مستقل با verdict نهایی `Ready` و با `v1.21.0` (minor) منتشر شد. R16-I-1A..F (DNS؛ D80/A25) پیاده/با fixture محلی اثبات و Ready شدند و G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor است؛ R27 (D70) با `v1.26.0` منتشر شد.
 
 1. `AGENTS.md` و همین بخش (مخصوصاً R15 برای تاریخ capability و R14 برای تاریخ انتشار) را
    بخوان؛ `git status` و `git log --oneline -5` را با HEAD ثبت‌شده مقایسه کن؛
@@ -5847,8 +5841,8 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
 2. وضعیت مرجع تا ۲۰۲۶-۱۲-۰۸ (تاریخی؛ به‌روزرسانی‌های بعدی در بالا و بخش R16-I-1 آمده‌اند): **`v1.26.0` آخرین ریلیز عمومی در آن تاریخ است و R1–R15 و
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
-   R16-I-1 تنها کار باز R16، approved (D80/A25) با milestone پیاده‌سازی R16-I-1A..G
-   تعریف‌شده و پیاده‌نشده است؛ هیچ کار باز v1 نمانده
+   R16-I-1A..F (DNS؛ D80/A25) پیاده/با fixture محلی اثبات و Ready شدند و G مستندات
+   در انتظار بازبینی/تست مستقل نهایی و انتشار minor است؛ هیچ کار باز v1 نمانده
    است. batch پس از `v1.7.0` (R22–R24) پیاده/تست و پس از بازبینی مستقل با
    `v1.8.0` (minor) منتشر شد؛ R21 با `v1.7.0` منتشر شد. batch R25 (D49–D53)
    پس از دو دور رفع یافتهٔ بازبینی و verdict نهایی `Ready` با `v1.9.0` (minor)
@@ -5872,7 +5866,7 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    (passive `udp_capability` و failover opt-in؛ D69) با `v1.25.0` (minor)،
    patch `v1.25.1` (رفع رقابت درخواست restart دستی پس از ready) و R27
    (D70؛ هشدار/نگهبان healthy==0 و تأیید all-proxy) با `v1.26.0` (minor) منتشر شد.
-   تنها کار باز R16-I-1 است (approved؛ milestone پیاده‌سازی R16-I-1A..G تعریف‌شده؛ پیاده‌نشده).**
+   R16-I-1A..F پیاده/Ready و G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor است.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
@@ -5897,7 +5891,8 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    تاریخ ماتریس A18 را ۲۰/۲۰ PASS با محدودیت‌های مستند اجرا کرد و A18 پذیرفته
    شد، پس R16-J کامل است و بازبینی مستقل batch J-6 نیز `Ready with findings`
    شد**؛ R16-I-1 تحقیق جامع/اصلاح‌شده دارد و در ۲۰۲۶-۱۲-۱۹ طرح/تصمیم‌های ۱–۱۶
-   آن با D80/A25 تأیید شد، ولی هنوز **پیاده‌سازی نشده است**؛ `v1.5.0` تا `v1.8.0` منتشر شدند. implementation
+   آن با D80/A25 تأیید شد؛ A..F پیاده/با fixture محلی اثبات و Ready شدند و G مستندات
+   در انتظار بازبینی/تست مستقل نهایی و انتشار minor است؛ `v1.5.0` تا `v1.8.0` منتشر شدند. implementation
    هر task قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
    `status.resume_requires_restart` و lifecycle restart سطح process را اضافه کرد:
    تگ annotated `7abe9704f66cbcc78fe6340093e8a365324b9407` روی
@@ -5977,8 +5972,8 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    configure/flush و R16-J-4 transport/exit و ماتریس runtime را پیاده کردند؛
    R16-J-5 نمونهٔ واقعی pool را اجرا کرد (۰/۱۰) و R16-J-6 ماتریس A18 را ۲۰/۲۰
    PASS با محدودیت‌های مستند پذیرفت؛ **R16-J کامل و A18 Accepted with limits است
-   و هیچ کار باز v1 نمانده است؛ تنها کار باز R16، R16-I-1 (approved؛ milestone
-   پیاده‌سازی R16-I-1A..G تعریف‌شده؛ پیاده‌نشده) است.** `v1.5.0`، `v1.5.1`، `v1.6.0`، `v1.7.0` و `v1.8.0` منتشر
+   و هیچ کار باز v1 نمانده است؛ R16-I-1A..F پیاده/Ready و G مستندات در انتظار
+   بازبینی/تست مستقل نهایی و انتشار minor است.** `v1.5.0`، `v1.5.1`، `v1.6.0`، `v1.7.0` و `v1.8.0` منتشر
    شدند؛ batch R22–R24 با `v1.8.0` (minor) منتشر شد؛ batch R25 (D49–D53) پیاده و
    تست شده، یافته‌های بازبینی مستقل آن رفع شده، و **در انتظار بازبینی مجدد و
    انتشار (minor) است**. محدودیت‌های ثبت‌شده در بخش R25 (env بدون login/systemd

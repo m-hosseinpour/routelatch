@@ -2395,6 +2395,10 @@ RouteLatch
     On — block pool limits (on-block)              radio
     On — direct fallback (on-fallback)             radio
     Unavailable: <fixed reason>                    disabled (only when blocked)
+  DNS ▸                                            submenu (key `dns`, D80/R16-I-1E)
+    DNS: Direct | DNS: Pool (DoH) | DNS: Pool unavailable  disabled (key `dns.status`)
+    DNS through the pool (DoH)                     checkbox (key `dns.toggle`; D51/D33)
+    Unavailable: <fixed reason>                    disabled (key `dns.reason`; only when blocked)
   Proposals (N) ▸
     <pending proposal> ▸
       Accept | Accept as domain suffix (<derived eTLD+1>) | Reject | Recheck
@@ -2600,6 +2604,30 @@ udp_failover` را می‌فرستد (D33). `udp status` فیلد additive `udp_
 فیلد `udp_capability` سه‌حالتی را اضافه می‌کند. هیچ‌کدام destination/port/domain
 یا credential ندارند و toggle زنده هیچ flow‌ای را نمی‌بندد.
 
+**DNS (D80/R16-I-1).** زیرمنوی ریشهٔ `DNS` (کلید گره `dns`) فقط نمای
+`status.dns` authoritative (با mirror کردن `status.tun.dns` وقتی payload قدیمی
+`status.dns` ندارد) را مصرف می‌کند و checkbox را به opهای `dns.on`/`dns.off`
+(اکشن‌های `ActionDNSEnable`/`ActionDNSDisable` با نام پایدار `dns.enable`/
+`dns.disable`) نگاشت می‌کند؛ resolver URL، query، دامنه، مقصد یا exit هرگز در
+خط وضعیت، checkbox، دلیل یا نتیجه نمایش داده نمی‌شود (D21) و ویرایش متنی resolver
+در CLI/`Terminal menu` می‌ماند. خط وضعیت (کلید `dns.status`) یکی از سه متن ثابت
+`DNS: Direct`، `DNS: Pool (DoH)` یا `DNS: Pool unavailable` است و مقدار
+ناشناخته/غایب هرگز `Direct` نمایش داده نمی‌شود. یک checkbox تک‌کلیکی با کلید
+`dns.toggle` و متن `DNS through the pool (DoH)` روی `desired=pool` علامت می‌خورد.
+Enabling تنها وقتی فعال است که resolver `configured` باشد، engine external نباشد،
+helper `installed` باشد و engine در حالت‌های starting/unavailable/restarting نباشد؛
+برای Enabling، نبود/نامعلوم‌بودن `status.dns` یا `status.tun`، `dns_pool_unsupported`
+در `status.warnings`، resolver غایب/نامعتبر/نامعلوم، external بودن engine یا
+helper غایب/ناسازگار/نامعلوم با ردیف `dns.reason` (`Unavailable: <fixed reason>`)
+disabled می‌شود. در TUN خاموش یا mode `stopped` enabling مسدود نمی‌شود؛ wish ذخیره و
+`dns_pool_requires_tun` گزارش می‌شود. Disable پس از معلوم‌بودن status از شرط‌های
+resolver/helper/unsupported/external آزاد است چون `dns off` همیشه موفق است، ولی
+engine در starting/unavailable/restarting و job انحصاری (restart، quit+restore،
+TUN/coverage transition، MAC؛ D56) آن را هم blocked می‌کنند. در طول jobهای بی‌ارتباط
+فعال می‌ماند و در loading زیرمنو ساخته نمی‌شود. نتیجه در
+«Last action»/notification متن ثابت بدون URL/query است و هرگز direct/off را وقتی
+تأیید نشده ادعا نمی‌کند.
+
 **Env proxy (D49).** زیرمنوی ریشهٔ `Env proxy` (کلید گره `envproxy`) بین
 `Desktop proxy` و `Diagnostics` قرار می‌گیرد و فقط نمای `env.status` و op
 `env.set` را مصرف می‌کند؛ هیچ حالت، مقدار یا فایل مستقلی در tray نیست. خط وضعیت
@@ -2752,6 +2780,8 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Mode: targeted/all-proxy/all-direct | `mode` با همان مقدار | نه |
 | Stop listening | `mode=stopped` | نه |
 | UDP mode: off/on-block/on-fallback | `udp.mode` با همان mode | نه |
+| DNS toggle (unchecked→checked) | `dns.on` (`ActionDNSEnable`) | نه (job نیست) |
+| DNS toggle (checked→unchecked) | `dns.off` (`ActionDNSDisable`) | نه (job نیست) |
 | TUN toggle (unchecked→checked) | `tun.enable` | بله |
 | TUN toggle (checked→unchecked) | `tun.disable` | بله |
 | Restart engine | pipe `restart-engine` به supervisor | بله (انتظار readiness) |
@@ -2932,7 +2962,8 @@ label/input. منوی rules/proposals مقصدها را به‌عنوان نما
 
 **خارج از دامنه.** GUI، i18n، مدیریت service/systemd، restore بکاپ دلخواه،
 افزودن/import pool و rule از داخل tray، diagnose با ورودی متن، `exec`،
-تغییر DNS-through-pool (R16-I-1) و هر actionی که نیازمند credential یا URL است. GNOME بدون
+ویرایش متنی resolver DNS (فقط CLI/`Terminal menu`) و هر actionی که نیازمند
+credential یا URL است. GNOME بدون
 extension/SSH همچنان tray ندارد و رفتار D26 تغییر نمی‌کند.
 
 ### ۷.۴ امنیت خروجی
@@ -4868,17 +4899,24 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
   می‌کند؛ `v1.5.0` (minor) پس از گیت‌های CI/آرتیفکت/notices منتشر می‌شود و تفاوت
   source و release باید در README/یادداشت‌ها صریح بماند.
 
-## ۱۲. DNS-through-pool (D80/R16-I-1؛ قرارداد تأییدشده ۲۰۲۶-۱۲-۱۹؛ پیاده‌سازی‌نشده)
+## ۱۲. DNS-through-pool (D80/R16-I-1؛ قرارداد تأییدشده ۲۰۲۶-۱۲-۱۹؛ پیاده‌سازی و اثبات محلی R16-I-1A..F؛ R16-I-1G در انتظار بازبینی نهایی/انتشار)
 
 **وضعیت:** این بخش قرارداد و پذیرش A25 (نام کاری `A-DNS`) را پس از تأیید کاربر در
 ۲۰۲۶-۱۲-۱۹ ثبت می‌کند: همهٔ ۱۶ تصمیم
 `spike/tun/R16-I-2-DNS-RESEARCH.md §۳` به‌صورت توصیه‌شده با concretizationهای D80
-پذیرفته شدند و `docs/r16-i-1-dns-through-pool.md` برای پیاده‌سازی تأیید شد. تا
-پیاده‌سازی، DNS مستقیم فاز اول رفتار منتشرشده است؛ D15/D21/D29/D30/D31 و A17 بدون
-تغییر می‌مانند (این بخش D29 را فقط برای سوئیچ opt-in مشخص می‌کند و
-systemd-resolved integration نمی‌افزاید). relay لوپ‌بک سرویس TUN، swap زندهٔ
-`tun.configure` و lease-adopt runtime-proven نیستند و باید در پیاده‌سازی اثبات
-شوند.
+پذیرفته شدند و `docs/r16-i-1-dns-through-pool.md` برای پیاده‌سازی تأیید شد. قرارداد
+زیر بدون تغییر است. پیاده‌سازی R16-I-1A..F در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ انجام و
+بازبینی مستقل آن‌ها `Ready` شد؛ runtime verification فقط با fixture محلی/کانتینر
+`--internal` و `resolv.conf` لوپ‌بک انجام شد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛
+`spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`) و relay لوپ‌بک سرویس TUN، swap
+زندهٔ `tun.configure` و lease-adopt اکنون runtime-proven هستند. پیش‌فرض همچنان
+خاموش و DNS مستقیم رفتار منتشرشدهٔ فعلی است تا انتشار این batch؛ D15/D21/D29/D30/D31
+و A17 بدون تغییر می‌مانند (این بخش D29 را فقط برای سوئیچ opt-in مشخص می‌کند و
+systemd-resolved integration نمی‌افزاید). محدودیت‌های اثبات (systemd-resolved/LAN/
+app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان
+limit نه fail-closed، tray فقط offline-unit، سازگاری helper قدیمی با fixture/seam)
+و مستندات کاربر/انتشار R16-I-1G ثبت شده‌اند؛ بازبینی/تست مستقل نهایی G و انتشار
+minor در انتظار است.
 
 ### ۱۲.۱ مدل و مرز
 

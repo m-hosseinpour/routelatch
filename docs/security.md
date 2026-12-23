@@ -27,9 +27,14 @@ connection, and no hidden fallback listener exists.
   mode `0600` in a `0700` directory, protected by a same-uid `SO_PEERCRED`
   check. That protects against other users, not against root or another process
   running as you.
-- **DNS is unchanged.** Direct destinations use your system resolver. A hostname
-  sent through the pool is resolved at the exit (only the exit server's own name
-  is resolved locally), so the exit and its resolver see that name.
+- **DNS is unchanged by default.** Direct destinations use your system
+  resolver. A hostname sent through the pool is resolved at the exit (only the
+  exit server's own name is resolved locally), so the exit and its resolver see
+  that name. The opt-in **DNS-through-pool** switch is the one explicit
+  exception for DNS: captured plain DNS queries go to a DoH resolver you
+  configure, through the pool; see
+  [DNS through the pool](usage.md#dns-through-the-pool). It never changes the
+  system resolver, installs a root CA or intercepts TLS.
 - **No access log.** Destinations carried through the app are not written to the
   log, state, config, backups or a proposal history. The same redaction applies
   to `diagnose`/`doctor` output and helper diagnostics output: they expose fixed
@@ -73,6 +78,33 @@ connection, and no hidden fallback listener exists.
   probe or proposal, because an address alone has no durable destination
   identity; an explicit `diagnose ip:port` and `proposals recheck` remain
   available for addresses and can still create IP proposals.
+- **DNS through the pool (opt-in, D80).** Off by default; while off, plain DNS
+  stays direct and the system resolver is untouched. When on, plain DNS queries
+  captured by TUN are sent to a DoH resolver you configure (IP-literal `https`
+  URL, no built-in default) through the pool. Trust boundary: the configured
+  resolver sees every captured query name and answer, as any resolver would,
+  while the exit carries only an ordinary TLS connection to the resolver IP (no
+  plaintext DNS, DoT or DoQ) and does not learn the query name; the resolver
+  dial uses the current pool selector through one explicit DNS-egress
+  exception, changes no health, ranking or selection, and is never replayed to
+  another resolver or exit. No MITM, root CA, TLS-verification downgrade or
+  system DNS change: `/etc/resolv.conf`, `systemd-resolved`, `resolvectl`,
+  `nsswitch.conf` and the desktop proxy are left alone. The DNS path fails
+  closed with no direct fallback and no residual cache (one attempt per query,
+  no stale answers); the only recorded fail-open window is the documented
+  TUN-service teardown/restart (~1.2 s, D29/R-25). The resolver URL is explicit
+  config: stored only in Config (State backups do not include Config) and
+  displayed only by `config get`; status, `dns status`, tray, logs, `diagnose`,
+  `doctor` and helper output carry fixed identifiers, never the URL, a query,
+  domain, destination or exit. Coverage is limited to queries that enter TUN:
+  `systemd-resolved` per-link pinning (source-faithful simulation: IPv4 UDP
+  bypasses direct, IPv6 UDP is recaptured, TCP fails), resolvers on the
+  connected subnet, application or browser DoH/DoT, captive portals and
+  split-horizon DNS are outside it. D15 and D29 are unchanged and there is no
+  systemd-resolved integration. Re-run `sudo routelatch tun setup` after
+  upgrading an existing TUN install; the release note lists it under the exact
+  heading `## Post-install / migration commands` (D60).
+
 
 RouteLatch cannot make you anonymous, and it cannot protect traffic that never
 reaches its listeners or log data produced by your OS, resolver, firewall or
@@ -190,8 +222,12 @@ substitute for TUN or traffic encryption.
   CA or system DNS change. To turn the pilot off, set `udp_mode=off`. The published
   v1.8.0 assets include the pilot, its CLI/tray/menu controls and the private-PSL
   suffix rules.
-- **No system DNS change** and no fake DNS. Plain DNS (port 53) remains outside
-  the tunnel, so resolver queries are still visible to your resolver and network.
+- **No system DNS change** and no fake DNS. The system resolver is never
+  modified. By default plain DNS (port 53) goes direct, so resolver queries are
+  visible to your resolver and network; only the explicit opt-in
+  `routelatch dns on` sends TUN-captured plain DNS through the pool to your
+  configured DoH resolver, and it leaves `/etc/resolv.conf` and
+  `systemd-resolved` untouched.
 - **TLS fragmentation is not concealment.** It changes only the first TCP writes
   on eligible TLS/REALITY exits. It hides no SNI, adds no padding, does not cover
   QUIC/UDP, and can cost latency or be blocked; it is not a fingerprinting
@@ -219,8 +255,9 @@ substitute for TUN or traffic encryption.
   `udp_mode=off` as the rollback; v1.6.0 adds the CLI/tray/menu controls,
   v1.7.0 adds suffix rules for private PSL namespaces, and v1.8.0 adds the pool
   availability guard and durable alerts.
-  DNS-through-pool remains separate design work (D30/R16-I-1) with its own
-  independent switch and will not silently change the routing mode.
+  DNS-through-pool (D80/R16-I-1) is an independent opt-in switch that never
+  changes the routing mode; it is off by default and documented in
+  [DNS through the pool](usage.md#dns-through-the-pool).
 
 ## Verified status
 
@@ -363,8 +400,14 @@ Three different kinds of gap are kept separate:
   shipped opt-in in v1.2.0 ([release 460485888](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.2.0))
   and remains in the published releases (v1.5.1 id `463090665`, v1.6.0 id
   `463342326`, v1.7.0 id `463567620`, v1.8.0 id `463882232`).
-  R16-H accepted A17 with the environmental limits listed above; DNS-through-
-  pool remains later design work (D30/R16-I-1). The UDP pilot still lacks real
+  R16-H accepted A17 with the environmental limits listed above. DNS-through-pool
+  (D80/R16-I-1) is implemented in this source revision as an off-by-default
+  switch and verified only with local fixtures and loopback containers
+  (340 PASS, 0 FAIL, 0 BLOCKED; evidence
+  `spike/tun/evidence/r16i3-2026-12-21/`); no public resolver or real exit was
+  used, `systemd-resolved`/LAN/app-DoH coverage is documented as source-level
+  limits, and the ~1.2 s TUN-service restart window is recorded as a limit, not
+  fail-closed. The UDP pilot still lacks real
   public-exit evidence (J-5: 0/10) and a deployed hysteria2/QUIC run; the
   isolated loopback hysteria2/QUIC and privileged UDP/443 run is R43-5.
   Real-exit XHTTP, ECH-only identity and per-app routing remain limits (XHTTP
