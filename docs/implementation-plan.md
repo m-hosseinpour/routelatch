@@ -5855,8 +5855,8 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    R16-A..H از نظر پیاده‌سازی/پذیرش بسته‌اند؛ R16-J-1 تا R16-J-6 انجام شدند؛
    J-5 شاهد real-exit نداد (۰/۱۰) و J-6 ماتریس A18 را ۲۰/۲۰ با limits پذیرفت؛
    R16-I-1A..F (DNS؛ D80/A25) پیاده/با fixture محلی اثبات و Ready شدند؛ G مستندات
-   نهایی/بازبینی‌شده است و D81/A26 در `6eaaf5c` ادغام شد؛ انتشار `v1.29.0` در انتظار
-   push/CI/tag/release است؛ هیچ کار باز v1 نمانده است. batch پس از `v1.7.0` (R22–R24) پیاده/تست و پس از بازبینی مستقل با
+   نهایی/بازبینی‌شده است و D81/A26 در `6eaaf5c` ادغام شد؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳
+   روی `3060e15` منتشر شد؛ هیچ کار باز v1 نمانده است. batch پس از `v1.7.0` (R22–R24) پیاده/تست و پس از بازبینی مستقل با
    `v1.8.0` (minor) منتشر شد؛ R21 با `v1.7.0` منتشر شد. batch R25 (D49–D53)
    پس از دو دور رفع یافتهٔ بازبینی و verdict نهایی `Ready` با `v1.9.0` (minor)
    منتشر شد، batch R26 (D54؛ آلیاس‌های CLI) با `v1.10.0` (minor)، آیکن
@@ -5879,7 +5879,7 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    (passive `udp_capability` و failover opt-in؛ D69) با `v1.25.0` (minor)،
    patch `v1.25.1` (رفع رقابت درخواست restart دستی پس از ready) و R27
    (D70؛ هشدار/نگهبان healthy==0 و تأیید all-proxy) با `v1.26.0` (minor) منتشر شد.
-   R16-I-1A..F پیاده/Ready و G مستندات نهایی/بازبینی‌شده است (`Ready with findings`؛ minors بسته شد)؛ D81/A26 در `6eaaf5c` ادغام شد و انتشار `v1.29.0` در انتظار push/CI/tag/release است.**
+   R16-I-1A..F پیاده/Ready و G مستندات نهایی/بازبینی‌شده است (`Ready with findings`؛ minors بسته شد)؛ D81/A26 در `6eaaf5c` ادغام شد و `v1.29.0` در ۲۰۲۶-۱۲-۲۳ روی `3060e15` منتشر شد.**
    **R16-A تا R16-H انجام، بازبینی و پذیرفته
    شدند (A17 = Accepted with limits؛ F: کد/KDE گیت‌شده؛ G: setup/packaging/docs؛
    code fixes `7ff128c`؛ H `a8ee4d3`). tag annotated `v1.2.0` (object
@@ -5905,8 +5905,8 @@ R31 (REALITY) و R32 (Shadowsocks/VMess) هم در ۲۰۲۶-۱۲-۰۲ پیاده
    شد، پس R16-J کامل است و بازبینی مستقل batch J-6 نیز `Ready with findings`
    شد**؛ R16-I-1 تحقیق جامع/اصلاح‌شده دارد و در ۲۰۲۶-۱۲-۱۹ طرح/تصمیم‌های ۱–۱۶
    آن با D80/A25 تأیید شد؛ A..F پیاده/با fixture محلی اثبات و Ready شدند و G مستندات
-   نهایی/بازبینی‌شده است؛ D81/A26 در `6eaaf5c` ادغام شد و انتشار `v1.29.0` در انتظار
-   push/CI/tag/release است؛ `v1.5.0` تا `v1.8.0` منتشر شدند. implementation
+   نهایی/بازبینی‌شده است؛ D81/A26 در `6eaaf5c` ادغام شد و `v1.29.0` در ۲۰۲۶-۱۲-۲۳
+   روی `3060e15` منتشر شد؛ `v1.5.0` تا `v1.8.0` منتشر شدند. implementation
    هر task قرارداد/پذیرش و تأیید جدا می‌خواهد. `v1.1.0` سطح کنترل tray (R15)،
    `status.resume_requires_restart` و lifecycle restart سطح process را اضافه کرد:
    تگ annotated `7abe9704f66cbcc78fe6340093e8a365324b9407` روی
