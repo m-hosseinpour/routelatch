@@ -1738,10 +1738,15 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 **retry محدود probe خودکار (D81).** job تشخیصی خودکارِ triggerشده تا
 `DiagnosticProbeAttempts` (۳) دور plan مستقل (TCP، سپس TLS در پورت ۴۴۳) را با فاصلهٔ
 `DiagnosticProbeRetryDelay` (۱s) تکرار می‌کند و در اولین شاهد بازتولیدشده متوقف
-می‌شود. mode/rule change بین دورها، disable، close یا cancel دورهای بعدی را متوقف
-می‌کند. فقط direct probe با `Trigger=TriggerFailure` از cooldown مقصد per-kind معاف
+می‌شود. mode/rule change پیش/در/پس از wait و disable، close یا cancel دورهای بعدی را
+متوقف می‌کند و ثبت evidence/مشاهده پس از probe هم eligibility جاری را دوباره
+می‌سنجد. فقط direct probe با `Trigger=TriggerFailure` از cooldown مقصد per-kind معاف
 است؛ `diagnose`/`recheck` دستی و probeهای زمان‌بندی‌شده cooldown را نگه می‌دارند و
-cooldown بین jobهای خودکار هم برقرار است.
+cooldown بین jobهای خودکار هم برقرار است. plan فقط وقتی clean است که همهٔ probeهای
+آن `OutcomeSuccess` باشند و evidence نسازند؛ `tls_failure` و هر نتیجهٔ غیرموفق clean
+نیست و clean قبلی را باطل می‌کند. `diagnose`/`recheck` دستی هم `cleanAt` همان مقصد
+را به‌روز/باطل می‌کند و evidence بازتولیدشده ledger مشاهده را پاک می‌کند؛ پنجرهٔ
+`ObservedFailureWindow` هنگام ثبت evidence دوباره روی stampها اعمال می‌شود.
 
 **هدف‌های egress (D41).** سه شکل پذیرفته می‌شود: `host:port` و `tcp://host:port`
 منتظر اولین بایت downlink می‌مانند (رفتار قبلی)، و `tls://host:port` یک handshake

@@ -185,7 +185,10 @@ RouteLatch never silently falls back to direct for approved traffic.
   retried up to 3 rounds, 1 second apart; if every round succeeds, 2 separate
   observed timeout episodes within 10 minutes (bursts within 5 seconds count
   once) create a proposal with `observed_direct_timeout` evidence whose note
-  says the independent probe did not reproduce the failure. Observations are
+  says the independent probe did not reproduce the failure. A probe plan is
+  clean only when every probe in it succeeded (`tls_failure` is not clean);
+  manual `diagnose`/`recheck` update or invalidate this state too, and the
+  window is re-applied when evidence is recorded. Observations are
   kept only in memory (at most 64 destinations) and are cleared when
   diagnostics are disabled or the service stops.
   `proposals clear --all` discards every proposal, including pending
