@@ -168,7 +168,7 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
-## DNS through the pool (R16-I-1, D80/A25; unreleased; expected minor release)
+## DNS through the pool and D81/A26 (R16-I-1, D80/A25; D81/A26; unreleased; expected minor release v1.29.0)
 
 R16-I-1 adds an independent opt-in `dns` switch (`routelatch dns status|on|off`,
 plus `config set dns.resolver` and `config get`) that routes plain DNS captured by
@@ -179,24 +179,44 @@ rules, bypass, exit selection, TCP/UDP routing or system DNS, and stays off by
 default (direct DNS remains the published default until this release). The tray
 exposes only `DNS: Direct`/`DNS: Pool (DoH)`/`DNS: Pool unavailable` and one
 single-click checkbox, never the resolver URL, query, domain, destination or exit.
+The v1.29.0 batch also carries the reviewed D81/A26 intermittent direct-timeout
+work (`1ad1665` implementation, `9b198ba` review fixes, record `818d673`),
+merged with the DNS-through-pool branch at `6eaaf5c` with user approval before
+release.
 
 - **Status:** R16-I-1A..F implemented, independently reviewed and tested with
-  verdict `Ready`; R16-I-1G is the docs-only commit (this commit) and still needs
-  the final independent review/test before release.
+  verdict `Ready`; G docs finalized in `93fed5c`/`d9b469b`. The final independent
+  review of `d9b469b`+`6eaaf5c` returned `Ready with findings` (no
+  release-blocking findings; non-blocking minors closed in this docs commit).
+  D81/A26 was reviewed `Ready` on its branch and merged at `6eaaf5c`. This docs
+  commit is the tagged revision candidate.
 - **Commits:** A contract/schema/validation `82ca93f`, fix `cb516f2`; B loopback
   DoH forwarder `c88f3aa`, fix `e78399c`; D TUN relay/fixed redirect/live swap/
   lease compatibility `34f0565`, fix `a428586`; C DNS-egress exception and
   control lifecycle `7807153`, fixes `81aea48`/`c4ae9a5`; E CLI/Terminal/tray/help
   `0fa982b`, fix `7360855`; F local-fixture runtime proof and gated tests
   `aab549c`, harness fix `694f987`, evidence refresh `c4da76d`, supporting
-  discriminating test `75e64de`. The D81/A26 intermittent-timeout work
-  (`1ad1665`) is separate and untouched by this batch.
-- **Evidence and checks:** local-fixture/`--internal` container run with
+  discriminating test `75e64de`; G docs `93fed5c`/`d9b469b`; D81/A26
+  `1ad1665`/`9b198ba`, record `818d673`; merge `6eaaf5c`.
+- **Evidence and checks:** G docs fix `d9b469b`; merge `6eaaf5c`.
+  Independent final review at `d9b469b`+`6eaaf5c`: `Ready with findings`
+  (non-blocking minors closed in this docs commit). Independent tester at
+  `6eaaf5c`: overlay setup; `gofmt -l cmd internal` empty; `git diff --check`
+  clean; `CGO_ENABLED=0 go build ./...` and `go vet ./...` exit 0; full
+  `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` with CI overlay
+  GOFLAGS: run 1 33 ok/1 fail/5 no-test (flake
+  `TestStalePoolEndpointProposalIsRedactedAndRecheckable` — `${expires_at}`
+  fractional digits matched `8443`; isolated rerun PASS), run 2 33 ok/1 fail/
+  5 no-test (known flake `TestSessionBusHandshakeHonoursDeadline/tray_probe`;
+  isolated rerun PASS), run 3 34 ok/0 fail/5 no-test green;
+  `CGO_ENABLED=1 go test -race -count=1 ./internal/diagnostics
+  ./internal/control ./internal/proposals ./internal/probes` 4/4 ok. No
+  host/network/DNS/live verification was performed (offline scope). Earlier
+  local-fixture evidence: local-fixture/`--internal` container run with
   loopback-only `resolv.conf` and no public resolver or real-exit probe:
   `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`, `matrix.tsv` (340 PASS /
-  0 FAIL / 0 BLOCKED, groups S0–S9) and `90-full-go-test.txt`; full suite
-  `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` green on 34 packages;
-  gated `internal/tun` (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`),
+  0 FAIL / 0 BLOCKED, groups S0–S9) and `90-full-go-test.txt`; gated
+  `internal/tun` (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`),
   `internal/acceptance` (`RL_ACCEPT_DNS_TEST=1`) and tray offline-unit tests
   green.
 - **Limits:** systemd-resolved, LAN resolvers and application/browser DoH are
@@ -207,13 +227,14 @@ single-click checkbox, never the resolver URL, query, domain, destination or exi
   transition probes were bound to `rl-tun0`. D21 keeps resolver URL out of
   status/tray/logs/helper output (only explicit Config and `config get` show it),
   and existing pool `display_name` state/State backup behavior is unchanged.
-- **Publication gates and next step:** expected **minor** release because this is
-  a new user-facing capability. After final independent review/testing of G and
-  G's docs commit: green CI on the tagged commit, reproducible artifacts with
-  checksums, updated release notes/notices, no secrets or private connection
-  data, and no new remotes/publication change; then push/tag/release under the
-  standing authorization in `AGENTS.md` (2026-11-26). Push the docs commit even
-  if release waits for review.
+- **Publication gates and next step:** expected **minor** release `v1.29.0`
+  covering both DNS-through-pool and D81/A26. This docs commit is the tagged
+  revision candidate. Next steps: push `main`, get a green GitHub CI run on the
+  tagged commit, create the annotated `v1.29.0` tag with the required D60
+  section, and run the Release workflow; all are still pending at this commit.
+  Then verify reproducible artifacts with checksums, updated release notes/
+  notices, no secrets or private connection data, and no new remotes/publication
+  change, under the standing authorization in `AGENTS.md` (2026-11-26).
 - **D60 — required release-note section:** because the package/tarball upgrade
   does not replace the root-owned helper copy under `/usr/libexec/routelatch/`,
   the annotated tag message that becomes the public release body MUST include a

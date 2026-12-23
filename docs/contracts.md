@@ -4023,7 +4023,9 @@ layout/معنای setup و uninstall با fake paths/systemctl)، R16-F (tray) �
 ۲۰۲۶-۱۱-۲۷ روی `7ff128c` A17 را با limits پذیرفت (CI `45974444673` سبز)؛
 release طبق گیت‌های `AGENTS.md` است. **R16-I-1 (DNS-through-pool) با D80/A25
 (۲۰۲۶-۱۲-۱۹) تأیید و در R16-I-1A..F پیاده/با fixture محلی اثبات شد؛ R16-I-1G
-مستندات در انتظار بازبینی نهایی/انتشار است (§۱۲).** R16-J-1
+نهایی و بازبینی مستقل نهایی `d9b469b`+`6eaaf5c` با verdict `Ready with findings`
+(بدون یافتهٔ blocking؛ minors در commit نهایی مستندات بسته شدند)؛ انتشار `v1.29.0`
+(minor) در انتظار push/CI/tag/release است (§۱۲).** R16-J-1
 (contract/acceptance UDP) در ۲۰۲۶-۱۱-۲۸ نوشته، بازبینی و در ۲۰۲۶-۱۱-۲۹ با شرط
 پوشش حداکثری تأیید شد؛ R16-J-2 مسیر UDP را در engine/frontend، R16-J-3
 (۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush و R16-J-4 transport/exit و ماتریس
@@ -4159,8 +4161,10 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   اگر engine کاملاً قطع شود، TUN برای UDP مسیر direct را انتخاب می‌کند؛ TCP
   همچنان fail-closed است. این یک transport fallback در سرویس TUN است، نه
   سیاست مقصد جدید.
-- DNS/53، local/LAN/multicast/broadcast و `*.localhost` در هر سه حالت مستقیم‌اند؛
-  Self refuse. TCP، registry و D13 خارج از این سوئیچ‌اند و رفتارشان تغییر نمی‌کند.
+- DNS/53 (وقتی سوئیچ `dns` خاموش است؛ پیش‌فرض؛ با `dns on` زیر TUN مسیر مستقل
+  §۱۲ اعمال می‌شود)، local/LAN/multicast/broadcast و `*.localhost` در هر سه حالت
+  مستقیم‌اند؛ Self refuse. TCP، registry و D13 خارج از این سوئیچ‌اند و رفتارشان
+  تغییر نمی‌کند.
 - سرویس TUN هیچ سیاست مقصدی ندارد؛ `udp_mode` فقط انتخاب مسیر ثابت UDP است
   (direct/SOCKS) و با enum معتبر از engine می‌آید. مالک سیاست همچنان engine است.
 - مدل per-app/per-UID خارج از دامنه است (R-24): انتخاب host-wide است و یک برنامهٔ
@@ -4333,9 +4337,13 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
 | Local/LAN/multicast/broadcast | direct | direct | direct |
 | Approved، دامنهٔ sniff‌شده یا IP/CIDR | **pool** | **pool** | direct |
 | Other public (شامل IP-only/ECH) | direct | **pool** | direct |
-| DNS/53 | direct | direct | direct |
+| DNS/53* | direct | direct | direct |
 | `stopped` | بدون listener/TUN | بدون listener/TUN | بدون listener/TUN |
 
+> \* ردیف DNS/53 حالت پیش‌فرض (سوئیچ `dns` خاموش، §۱۲.۱) را نشان می‌دهد؛ با
+> `dns on` و TUN فعال مسیر مستقل DNS-through-pool (§۱۲) اعمال می‌شود و DNS/53
+> هرگز از UDP pool استفاده نمی‌کند.
+>
 > در ستون‌های **pool**، `on-block` در هر محدودیت block/drop می‌کند و
 > `on-fallback` همان flow را با `udp_direct_fallback` مستقیم می‌فرستد. در
 > `off` کل ماتریس برای UDP غیرDNS به **direct** تبدیل می‌شود (Self همچنان
@@ -4379,7 +4387,7 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
 R16-J-3):
 
 1. TCP همه → `rl-tun-socks` (بدون تغییر).
-2. TCP/UDP پورت 53 → `rl-tun-dns` (direct، بدون تغییر).
+2. TCP/UDP پورت 53 → `rl-tun-dns` (طبق §۱۲؛ با سوئیچ `dns` خاموش — پیش‌فرض — direct و بدون تأثیر `udp_mode`).
 3. UDP غیر 53 (Self/listener/relay portها قبل از این rule → `rl-block`):
    - `off` → `rl-tun-udp-direct` (freedom، bind به interface فیزیکی)؛
    - `on-block` → `rl-tun-socks`؛ اگر engine مرده/ناسازگار → `rl-block`؛
@@ -4523,7 +4531,8 @@ engine زنده ولی relay UDP ناسازگار هم یک limitation است: �
   capability نمایشی، health/ranking/cooldown، `state.SelectedExit` و pin دستی را
   تغییر نمی‌دهد و در restart خالی است.
 - **DNS/53:** در مسیر TUN قبل از engine و در engine هم (وقتی DNS switch خاموش
-  است) مستقیم است؛ هرگز pool نمی‌شود.
+  است، پیش‌فرض) مستقیم است؛ با `dns on` زیر TUN مسیر مستقل §۱۲ اعمال می‌شود و
+  DNS/53 هرگز از UDP pool استفاده نمی‌کند.
 - **IPv6:** dual-stack با همان قاعده؛ اگر exit IPv6 UDP نداشته باشد در
   `on-fallback`/`off` مستقیم و در `on-block` drop می‌شود؛ به IPv4 سوییچ
   نمی‌شود. IPv6 UDP از exit واقعی تا R16-J-5 آزمون‌نشده ماند و در J-5 هم نمونه
@@ -4806,8 +4815,8 @@ XHTTP در `internal/engine/udp_xhttp_test.go` (`TestUDPXHTTPTransportMatrix`) �
 - هیچ MITM، root CA، کاهش TLS، تغییر DNS سیستم، firewall/NAT، LAN listener،
   engine با root یا rule/pool مستقل در سرویس TUN مجاز نیست. sidecar log
   خاموش و core TUN در `logLevel/access/error=none` می‌ماند.
-- پورت 53 هرگز به pool نمی‌رود و سوئیچ UDP آن را نمی‌گیرد؛ DoH/DoT روی TCP
-  مسیر عادی TCP را دارند.
+- پورت 53 هرگز به pool UDP نمی‌رود و سوئیچ `udp_mode` آن را نمی‌گیرد (مسیر
+  مستقل DNS-through-pool در §۱۲ جداست)؛ DoH/DoT روی TCP مسیر عادی TCP را دارند.
 
 ### ۱۱.۸ منابع، سقف‌ها و عملیات
 
@@ -4848,7 +4857,7 @@ association) در J-6
 | --- | --- |
 | 1 | پیش‌فرض `on-block`: UDP ASSOCIATE پذیرفته می‌شود؛ engine-down هم drop + `blocked_engine_down` + `tun_udp_blocked` می‌دهد؛ targeted تأییدشده→pool و غیرتأییدشده→direct؛ هر محدودیت pool/exit/pin/payload→block/drop + counter `blocked_*` + warning `udp_blocked` (نه timeout بی‌صدا)؛ A12/A17 برای همین حالت بازنگری‌شده |
 | 2 | `off`: TUN همهٔ UDP غیرDNS (تأییدشده و غیرتأییدشده) را مستقیم می‌فرستد؛ SOCKS UDP `0x07` بدون سوکت؛ warning `udp_direct`؛ هیچ pool/engine UDP؛ `tun.udp=direct` |
-| 3 | `on-block` targeted: دامنهٔ تأییدشده با QUIC sniff → pool و exit همان IP datagram را می‌گیرد (بدون resolve دوباره)؛ IP/CIDR تأییدشده → pool؛ غیرتأییدشده → direct؛ local/LAN → direct؛ Self refuse؛ DNS/53 مستقیم |
+| 3 | `on-block` targeted: دامنهٔ تأییدشده با QUIC sniff → pool و exit همان IP datagram را می‌گیرد (بدون resolve دوباره)؛ IP/CIDR تأییدشده → pool؛ غیرتأییدشده → direct؛ local/LAN → direct؛ Self refuse؛ DNS/53 مستقیم (سوئیچ `dns` خاموش؛ پیش‌فرض) |
 | 4 | `on-fallback` targeted: مثل ۳، ولی pool/exit/pin/payload → direct fallback با `udp_direct_fallback`/reason؛ Class Other/ECH reason جدا؛ TCP تأییدشده در همان سناریو fail-closed |
 | 5 | ECH/نسخهٔ ناشناس/Initial split که در سقف ۴ datagram/۸KiB/۱۰ms کامل نشود: فقط IP/CIDR (Initial split کامل‌شده در همان سقف دامنه می‌دهد)؛ در targeted بدون قانون IP → direct/`udp_ech_ip_only`؛ outer SNI استفاده نمی‌شود |
 | 6 | all-proxy: `on-block` pool و محدودیت→block، `on-fallback` pool و محدودیت→direct، `off` همه direct؛ local/LAN direct؛ all-direct direct؛ stopped بدون پوشش |
@@ -4908,7 +4917,7 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
   می‌کند؛ `v1.5.0` (minor) پس از گیت‌های CI/آرتیفکت/notices منتشر می‌شود و تفاوت
   source و release باید در README/یادداشت‌ها صریح بماند.
 
-## ۱۲. DNS-through-pool (D80/R16-I-1؛ قرارداد تأییدشده ۲۰۲۶-۱۲-۱۹؛ پیاده‌سازی و اثبات محلی R16-I-1A..F؛ R16-I-1G در انتظار بازبینی نهایی/انتشار)
+## ۱۲. DNS-through-pool (D80/R16-I-1؛ قرارداد تأییدشده ۲۰۲۶-۱۲-۱۹؛ پیاده‌سازی و اثبات محلی R16-I-1A..F؛ R16-I-1G نهایی/بازبینی‌شده؛ انتشار `v1.29.0` در انتظار push/CI/tag/release)
 
 **وضعیت:** این بخش قرارداد و پذیرش A25 (نام کاری `A-DNS`) را پس از تأیید کاربر در
 ۲۰۲۶-۱۲-۱۹ ثبت می‌کند: همهٔ ۱۶ تصمیم
@@ -4924,8 +4933,10 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
 systemd-resolved integration نمی‌افزاید). محدودیت‌های اثبات (systemd-resolved/LAN/
 app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان
 limit نه fail-closed، tray فقط offline-unit، سازگاری helper قدیمی با fixture/seam)
-و مستندات کاربر/انتشار R16-I-1G ثبت شده‌اند؛ بازبینی/تست مستقل نهایی G و انتشار
-minor در انتظار است.
+و مستندات کاربر/انتشار R16-I-1G ثبت شده‌اند؛ بازبینی مستقل نهایی `d9b469b`+`6eaaf5c`
+verdict `Ready with findings` داد (non-blocking minors در commit نهایی مستندات بسته
+شدند) و تست مستقل در `6eaaf5c` (offline؛ بدون host/network/DNS/live) گذشت؛ انتشار
+`v1.29.0` (minor) در انتظار push/CI/tag/release است.
 
 ### ۱۲.۱ مدل و مرز
 

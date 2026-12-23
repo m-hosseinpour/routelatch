@@ -191,8 +191,10 @@ substitute for TUN or traffic encryption.
   carry it; `on-fallback` serves it the same way but falls back to direct with a
   fixed warning; `off` refuses SOCKS5 `UDP ASSOCIATE` with `0x07` and sends TUN
   UDP direct. In `on-block`/`on-fallback`, approved destinations follow the same
-  policy as TCP, while local/LAN and DNS port 53 stay direct; `BIND` is always
-  refused. This path uses the SOCKS5 listener plus the optional TUN route, with
+  policy as TCP, while local/LAN stays direct and DNS port 53 stays direct when
+  the `dns` switch is off (the default; with `dns on` under TUN it follows the
+  independent DNS-through-pool path below); `BIND` is always refused. This path
+  uses the SOCKS5 listener plus the optional TUN route, with
   VLESS (plain/XUDP, and Vision with the `xtls-rprx-vision-udp443` flow), Trojan,
   Shadowsocks (AEAD/SS2022 methods only, no plugins) and VMess (`alterId = 0`,
   allowed ciphers only) through the pinned core, SOCKS5 exit nodes through our

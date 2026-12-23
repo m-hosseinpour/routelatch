@@ -114,7 +114,8 @@ embedded است و این حالت جای آن را فقط وقتی می‌گی�
   تغییر نمی‌کنند و hint شاهد تشخیص یا ورودی مسیریابی نیست.
 - سوئیچ جدا و opt-in **DNS-through-pool** (D80/R16-I-1) در ۲۰۲۶-۱۲-۱۹ تأیید شد و
   R16-I-1A..F آن در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ با fixture محلی پیاده/اثبات شد
-  (R16-I-1G مستندات)؛ تا انتشار، پیش‌فرض همچنان خاموش و DNS مستقیم است. مرز فنی
+  (R16-I-1G نهایی و بازبینی‌شده؛ انتشار `v1.29.0` در انتظار push/CI/tag/release)؛
+  تا انتشار، پیش‌فرض همچنان خاموش و DNS مستقیم است. مرز فنی
   آن (relay سرویس TUN و exception DNS-egress متعلق به engine/control) در §۹ آمده
   و قرارداد بدون تغییر در `contracts.md §۱۲` است. D15/D29 برای این milestone
   تغییر نمی‌کنند (بدون integration با systemd-resolved).
@@ -482,7 +483,7 @@ unit/tmpfiles/helper ندارد و TUN-active واقعی روی یک هاست Pl
 helper و رویدادهای D-Bus منوی tray تأیید شد (کلیک فیزیکی pointer/panel و
 Wayland/GNOME آزمون‌نشده‌اند؛ `spike/tun/H-TRAY-HOST.md`).
 
-## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل؛ R16-I-1 DNS-through-pool: D80/A25 تأییدشده ۲۰۲۶-۱۲-۱۹؛ R16-I-1A..F پیاده/اثبات‌شده با fixture محلی، R16-I-1G مستندات؛ در انتظار بازبینی/تست مستقل و انتشار)
+## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل؛ R16-I-1 DNS-through-pool: D80/A25 تأییدشده ۲۰۲۶-۱۲-۱۹؛ R16-I-1A..F پیاده/اثبات‌شده با fixture محلی، R16-I-1G نهایی/بازبینی‌شده با verdict `Ready with findings` (minors بسته شد)، انتشار `v1.29.0` در انتظار push/CI/tag/release)
 
 **مرز.** TUN یک **حالت پنجم نیست**؛ یک لایهٔ پوشش روی `targeted`/`all-proxy`/
 `all-direct` است. جدول تصمیم §۳، فهرست تأییدشده، انتخاب exit، registry، D11 و
@@ -499,7 +500,7 @@ D13 تغییر نمی‌کنند. TUN فقط ترافیک برنامه‌های�
         │  UDP غیر53 در on-* (IP به engine؛ QUIC sniff در engine)
         └──────────────► SOCKS5 loopback ──► router/registry ──► direct | pool
                               │
-        DNS/53 ──► freedom (bind به interface فیزیکی) ──► resolver مستقیم
+        DNS/53 با سوئیچ dns خاموش (پیش‌فرض) ──► freedom (bind به interface فیزیکی) ──► resolver مستقیم
         UDP غیر53 در off ──► freedom (bind به interface فیزیکی) ──► direct
         UDP غیر53 در on-block با engine مرده ──► rl-block
         UDP غیر53 در on-fallback با engine مرده ──► freedom (direct)
@@ -555,13 +556,17 @@ unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. 
   می‌شود (پایین، «مرز DNS-through-pool»)؛ وقتی سوئیچ خاموش است مسیر همان فاز اول
   است.
 
-**DNS و UDP.** DNS سیستم تغییر نمی‌کند (D15). کوئری plain DNS (TCP/UDP پورت 53)
-توسط Xray TUN دریافت می‌شود؛ به‌طور پیش‌فرض (سوئیچ D80 خاموش یا TUN off/stopped)
-از طریق `freedom` bind‌شده به interface فیزیکی مستقیم فرستاده می‌شود و نام‌ها در
-شبکهٔ محلی/resolver دیده می‌شوند و «proxied» نیستند. با `dns on` و TUN فعال، همین
-کوئری‌ها به‌جای مسیر مستقیم از relay لوپ‌بک سرویس TUN می‌گذرند و resolver DoH
-پیکربندی‌شده روی pool حل می‌کند (پایین، «مرز DNS-through-pool»؛ محدودیت
-systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful مستند است). پاسخ‌های
+**DNS و UDP.** DNS سیستم تغییر نمی‌کند (D15). وقتی TUN فعال است، کوئری plain DNS
+(TCP/UDP پورت 53) توسط Xray TUN دریافت می‌شود؛ با سوئیچ D80 خاموش (پیش‌فرض) از
+طریق `freedom` bind‌شده به interface فیزیکی مستقیم فرستاده می‌شود و نام‌ها در
+شبکهٔ محلی/resolver دیده می‌شوند و «proxied» نیستند. با TUN off/stopped هیچ
+بسته‌ای وارد Xray TUN نمی‌شود و listener/forwarder DNS فعال نیست؛ DNS سیستم
+همان رفتار خود را دارد. با `dns on` و TUN فعال، همین کوئری‌ها به‌جای مسیر مستقیم
+از relay لوپ‌بک سرویس TUN می‌گذرند و resolver DoH پیکربندی‌شده روی pool حل
+می‌کند (پایین، «مرز DNS-through-pool»). پوشش این قابلیت فقط بسته‌های واردشده به
+TUN است: systemd-resolved per-link، resolver روی LAN و DoH/DoT برنامه/مرورگر
+پوشش داده نمی‌شوند؛ رفتار systemd-resolved/LAN فقط با شبیه‌سازی source-faithful
+بررسی شده است (روش شاهد، نه ادعای پوشش). پاسخ‌های
 مسیر مستقیم به‌صورت passive روی writer لینک مشاهده می‌شوند تا یک نقشهٔ کوتاه‌عمر
 IP→نام در حافظهٔ سرویس TUN فقط برای برچسب نمایشی پیشنهاد IP بسازند (D78، §۱۱)؛
 پیشنهاد خودکار IP-literal ساخته نمی‌شود و این برچسب برای پیشنهاد IP حاصل از
@@ -570,8 +575,9 @@ IP→نام در حافظهٔ سرویس TUN فقط برای برچسب نمای
 پاک می‌شود. DoH/DoT روی TCP مسیر عادی SOCKS/pool را طی می‌کنند.
 
 **مرز DNS-through-pool (D80/R16-I-1؛ تأییدشده ۲۰۲۶-۱۲-۱۹؛ R16-I-1A..F
-پیاده/اثبات‌شده با fixture محلی، R16-I-1G مستندات؛ در انتظار بازبینی/تست مستقل
-و انتشار).** این یک سوئیچ opt-in و مستقل از mode/`udp_mode` است و DNS
+پیاده/اثبات‌شده با fixture محلی، R16-I-1G نهایی/بازبینی‌شده با verdict `Ready with
+findings` (minors بسته شد)؛ انتشار `v1.29.0` در انتظار push/CI/tag/release).**
+این یک سوئیچ opt-in و مستقل از mode/`udp_mode` است و DNS
 سیستم را تغییر نمی‌دهد؛ پیش‌فرض خاموش و رفتار off/TUN-off/stopped همان فاز اول
 است. مالکیت بین دو جزء تقسیم می‌شود: **سرویس TUN** مالک capture، route و یک
 relay کوچک loopback برای DNS خام است، چون `redirect` outbound در سند ثابت core
@@ -736,9 +742,9 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 **مسیر DNS/UDP (D30/D31/D32/D42/D80).** DNS-through-pool و پوشش UDP در فاز اول
 نبودند و هر کدام یک task جدا گرفتند. طرح DNS-through-pool در ۲۰۲۶-۱۲-۱۹ با
 D80/A25 تأیید و در R16-I-1A..F پیاده شد؛ relay/live configure/lease-adopt با
-fixture محلی/کانتینر `--internal` اثبات شدند (بدون resolver عمومی/real-exit) و
-مستندات/انتشار R16-I-1G در انتظار بازبینی/تست مستقل و انتشار minor است؛ تا
-انتشار پیش‌فرض خاموش و DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به
+fixture محلی/کانتینر `--internal` اثبات شدند (بدون resolver عمومی/real-exit)؛
+R16-I-1G نهایی/بازبینی‌شده است و انتشار `v1.29.0` در انتظار push/CI/tag/release
+است؛ تا انتشار پیش‌فرض خاموش و DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به
 pilot جداگانهٔ opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش
 را نوشت.
 R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4

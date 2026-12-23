@@ -46,9 +46,10 @@ verdict هر دو `Ready for decision` بود؛ D31 مسیر DNS را «design/c
 بدون کد» تعیین کرد و D80 در ۲۰۲۶-۱۲-۱۹ طرح و هر ۱۶ تصمیم آن را برای پیاده‌سازی
 تأیید کرد؛ R16-I-1A..F در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ پیاده و با fixture محلی/کانتینر
 `--internal` و `resolv.conf` لوپ‌بک اثبات شدند (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛
-`spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)، G مستندات در همین commit است و
-فقط بازبینی/تست مستقل نهایی و انتشار minor باقی است؛ تا انتشار پیش‌فرض DNS مستقیم
-است. D32 UDP را به «pilot جداگانهٔ opt-in با قرارداد/پذیرش
+`spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)، G مستندات نهایی و بازبینی مستقل
+نهایی `Ready with findings` است (non-blocking minors بسته شد) و فقط انتشار
+`v1.29.0` (minor؛ همراه D81/A26 ادغام‌شده در `6eaaf5c`) در انتظار push/CI/tag/release
+است؛ تا انتشار پیش‌فرض DNS مستقیم است. D32 UDP را به «pilot جداگانهٔ opt-in با قرارداد/پذیرش
 جدید» برد و D42 در ۲۰۲۶-۱۱-۲۸ دامنهٔ pilot را با پاسخ‌های کاربر ثبت کرد:
 `udp_mode` سه‌حالتی با پیش‌فرض `on-block`، هم‌ارزی کامل با ماتریس TCP، پوشش حداکثری transport
 (hysteria2/VLESS/XUDP/Vision-udp443/Trojan/SOCKS5)، QUIC sniff در engine با guard ECH،
@@ -117,8 +118,10 @@ restart دستی مشاهده‌شده پس از ready) و `v1.26.0` (minor؛ ه
 و `v1.26.0` آخرین ریلیز عمومی است. R16-I-1 (DNS) در ۲۰۲۶-۱۲-۰۷
 پیشنهاد design/contract گرفت (`r16-i-1-dns-through-pool.md`) و در ۲۰۲۶-۱۲-۱۹
 با D80/A25 برای پیاده‌سازی تأیید شد؛ A..F آن در ۲۰۲۶-۱۲-۲۱ پیاده/با fixture محلی
-اثبات و Ready شدند و G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor
-است؛ تا انتشار DNS مستقیم پیش‌فرض می‌ماند. کاربران TUN موجود پس از ارتقای باینری
+اثبات و Ready شدند و G مستندات نهایی/بازبینی‌شده است (verdict `Ready with findings`؛
+non-blocking minors بسته شد)؛ انتشار `v1.29.0` (minor؛ همراه D81/A26 ادغام‌شده در
+`6eaaf5c`) در انتظار push/CI/tag/release است؛ تا انتشار DNS مستقیم پیش‌فرض می‌ماند.
+کاربران TUN موجود پس از ارتقای باینری
 باید `sudo routelatch tun setup` را دوباره اجرا کنند (helper root-owned با upgrade
 جایگزین نمی‌شود؛ D60).
 
@@ -187,7 +190,7 @@ probeی که همین بودجه قطعش کند canceled/بدون شاهد اس
 | [نیازمندی‌ها](requirements.md) | تصمیم‌های کاربر، رفتار محصول و معیارهای پذیرش |
 | [معماری](architecture.md) | مرز اجزا، امنیت و «چرا»ی تصمیم‌ها |
 | [قراردادها](contracts.md) | مدل مقصد، ماتریس مسیر، تاکسونومی خطا، state، pool/import، probe، CLI و `internal/contract` |
-| [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طرح/قرارداد R16-I-1؛ در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأییدشده؛ A..F پیاده/با fixture محلی اثبات‌شده و G مستندات در انتظار بازبینی/تست مستقل نهایی و انتشار minor؛ تا انتشار پیش‌فرض DNS مستقیم |
+| [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طرح/قرارداد R16-I-1؛ در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأییدشده؛ A..F پیاده/با fixture محلی اثبات‌شده و G مستندات نهایی/بازبینی‌شده (`Ready with findings`؛ minors بسته شد)؛ انتشار `v1.29.0` در انتظار push/CI/tag/release؛ تا انتشار پیش‌فرض DNS مستقیم |
 | [شواهد](research.md) | قابلیت‌های بررسی‌شده، منابع، نسخه‌ها و محدودیت تحقیق |
 | [مجوز و ممیزی](licensing.md) | تصمیم Apache-2.0، روش ممیزی باینری، تعهد MPL/LGPL و مجوزهای ثالث |
 | [آمادگی انتشار](release-readiness.md) | اسکن تاریخچه، بستهٔ release و checksum، بررسی نام، و تصمیم‌های باز پیش از انتشار |
