@@ -3475,7 +3475,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-20 | پنجرهٔ migration فقط مسیرهای legacy شناخته‌شدهٔ R12 را probe/نگه می‌دارد؛ engine قدیمی default با `XDG_RUNTIME_DIR` سفارشی/غیرقابل‌حدس ممکن است دیده نشود (instanceهای `--data-dir` فقط lock همان data-dir را می‌بینند) | migration صریحاً old unit را stop/disable می‌کند؛ پس از یک نسخه سازگاری حذف می‌شود؛ `doctor` مسیر lockهای resolve‌شده را نشان می‌دهد |
 | R-21 | حالت اپ برای teardown ایمن به `pidfd_open` **مجاز** نیاز دارد (Linux ≥5.3 و مسدودنشده با seccomp/EPERM)؛ در غیر این صورت `run` پیش‌فرض و `autostart enable` با `unsupported`/`7` و دلیل `pidfd_unavailable` refuse می‌کنند | `run --headless` مستقل از pidfd است؛ ارتقای kernel/رفع seccomp یا استفاده از سرویس opt-in |
 | R-22 | پوشش TUN به `CAP_NET_ADMIN` (سرویس جدا) و برای bypass غیرroot به `SO_BINDTODEVICE` بدون capability (Linux ≥5.7) و systemd system manager نیاز دارد؛ در محیط‌های بدون این‌ها `tun on` با `unsupported` و دلیل امن refuse می‌شود | helper/systemd به‌عنوان پیش‌نیاز مستند؛ TUN بخشی از v1 نیست و fallback بی‌صدا یا اجرای root engine ندارد |
-| R-23 | plain DNS مستقیم است (سیستم resolver تغییر نمی‌کند) و در `udp_mode=on-block` پیش‌فرض، محدودیت‌های UDP/QUIC غیرDNS بلاک می‌شوند؛ با `on-fallback`/`off` طبق §۱۱/D44 مسیر می‌شوند | DNS-through-pool همچنان R16-I-1 جدا است؛ status/README محدودیت پیش‌فرض و دامنهٔ pilot را صریح نشان می‌دهند |
+| R-23 | plain DNS به‌طور پیش‌فرض مستقیم است (سیستم resolver تغییر نمی‌کند؛ سوئیچ opt-in D80/R16-I-1 در §۱۲ آن را با TUN فعال از pool می‌فرستد) و در `udp_mode=on-block` پیش‌فرض، محدودیت‌های UDP/QUIC غیرDNS بلاک می‌شوند؛ با `on-fallback`/`off` طبق §۱۱/D44 مسیر می‌شوند | DNS-through-pool (R16-I-1/D80) در §۱۲ پیاده/مستند است؛ status/README محدودیت پیش‌فرض و دامنهٔ pilot را صریح نشان می‌دهند |
 | R-24 | TUN کل ترافیک host را می‌گیرد، از جمله ترافیک کاربران دیگر؛ نصب helper با sudo و هشدار صریح است و یک TUN در هر host بیشتر مجاز نیست | مدل چندکاربره/per-UID خارج از فاز اول؛ helper فقط uid مجاز را می‌پذیرد و conflict را رد می‌کند |
 | R-25 | fail-closed فقط تا زمانی معتبر است که سرویس TUN زنده باشد؛ crash/restart خود سرویس یک پنجرهٔ کوتاه fail-open دارد و یک kill-switch دائمی وجود ندارد | lease در `/run` و restart خودکار سرویس پنجره را کم می‌کند (R16-A: ~۱۱۷۰ms؛ ۲۲ms teardown + ۱۱۴۷ms systemd restart)؛ kill-switch تصمیم جدا و نیازمند firewall/privileged watchdog است |
 | R-26 | دامنه برای TCP فقط با TLS/HTTP و برای UDP فقط با QUIC Initial v1/v2/draft29 (در engine، opt-in §۱۱) قابل بازیابی است؛ ECH، نسخهٔ ناشناس، Initial ناقص و پروتکل‌های بدون SNI/Host فقط IP/CIDR دارند و outer/cover SNI هرگز هویت مقصد نیست. وقتی دامنه sniff شود اولویت با domain است و IP/CIDR همان flow اعمال نمی‌شود؛ دامنه فقط هویت سیاست است و dial target در QUIC همان IP datagram می‌ماند | محدودیت sniffing در status/docs؛ FakeIP/DNS capture برای حفظ هم‌زمان دامنه و IP تصمیم جدا می‌خواهد (R16-I-1) |
@@ -3494,7 +3494,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-39 | **D43/D44** در `on-fallback` برای UDP غیرDNS، در صورت نبود مسیر pool (pool مرده/exit ناتوان/pin ناتوان/payload بزرگ) direct fallback می‌دهد؛ بنابراین مقصد تأییدشده ممکن است IP واقعی را ببیند. در `on-block` همان موارد drop می‌شوند (fail-closed) و در `off` UDP از ابتدا direct است. این استثنا با `udp_direct_fallback`/`udp_blocked` و reason ثابت دیده می‌شود؛ TCP fail-closed است؛ fallback به exit دیگر یا fallback بی‌صدا مجاز نیست (تنها استثنا retry opt-in پیش از ارسال D69 است) | تصمیم D43/D44 و §۱۱.۳–۱۱.۴؛ acceptance 7/18/20؛ docs/status این پیامد را صریح نشان می‌دهند |
 | R-40 | در `on-block`، UDP پس از پذیرش ASSOCIATE هیچ کانال خطای پروتکلی ندارد؛ یک محدودیت فقط timeout در برنامه دیده می‌شود. برای اینکه fail-closed پیش‌فرض «بی‌صدا» نباشد، counters بدون مقصد (`blocked_*`) و warning `udp_blocked` و `tun_udp_blocked` الزام‌اند؛ `0x07` فقط پیش از پذیرش. این با D11 برای TCP (خطای روشن) متفاوت است و مستند می‌شود | §۱۱.۲/§۱۱.۴؛ acceptance 1/7/8؛ docs/status |
 | R-41 | DNS-through-pool (D80) فقط کوئری‌هایی را می‌گیرد که وارد TUN شده‌اند؛ systemd-resolved per-link (شبیه‌سازی source-faithful: IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، resolver روی subnet متصل، DoH/DoT برنامه/مرورگر، captive portal و split-horizon بیرون از پوشش‌اند. D15/D29 برای این milestone تغییر نمی‌کنند و integration با systemd-resolved مجاز نیست | §۱۲.۴؛ limitation در docs/status؛ هر integration تصمیم جدا D15/D29 می‌خواهد |
-| R-42 | طراحی D80 تأیید شده ولی پیاده‌سازی نشده است؛ relay لوپ‌بک سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt در کد محصول وجود ندارند و هنوز runtime-proven نیستند و باید در milestone پیاده‌سازی با fixture محلی اثبات شوند؛ verification آن milestone فقط fixture محلی/container لوپ‌بک است و resolver عمومی/real-exit probe مجوز و بخشی از آن نیست. lease/helper compatibility برای DNS mode نیز باید fail-closed طراحی/اثبات شود | §۱۲.۳/§۱۲.۷؛ گیت‌های runtime پیاده‌سازی؛ پلهٔ real-exit گیت‌شده و جدا |
+| R-42 | DNS-through-pool (D80) در R16-I-1A..F پیاده شد؛ relay لوپ‌بک سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt در کد محصول هستند و R16-I-1F آن‌ها را فقط با fixture محلی/کانتینر loopback `--internal` و `resolv.conf` لوپ‌بک runtime-اثبات کرد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)؛ سازگاری lease/helper قدیمی با fixture/seam اثبات شد و helper قدیمی lease pool را adopt نمی‌کند. هیچ resolver عمومی یا real-exit probe اجرا نشد و آن پلهٔ گیت‌شدهٔ جدا با مجوز صریح است؛ محدودیت‌های systemd-resolved/LAN/app-DoH (فقط شبیه‌سازی source-faithful)، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 (limit نه fail-closed) و tray (فقط offline-unit) مستندند | §۱۲.۳/§۱۲.۷؛ شاهد R16-I-1F؛ پلهٔ real-exit گیت‌شده و جدا |
 | R-43 | backup فعلی فقط `State` را می‌گیرد (`internal/store/backup.go`)، نه `Config`؛ پس `dns_via_pool`/`dns_resolver` در backup نیستند و restore، config زنده را دست نمی‌زند. هیچ قابلیت config-backup تازه‌ای در این milestone ساخته نمی‌شود | §۱۲.۲/§۱۲.۸؛ مستندسازی limitation؛ حفاظت resolver/switch با config خود کاربر است |
 | R-44 | TUN با `engine.external` اجرا نمی‌شود؛ DNS-through-pool که به TUN وابسته است این exclusion را به ارث می‌برد و با external فعال در دسترس نیست | exclusion موجود engine/TUN؛ §۱۲.۴؛ `dns on` رد؛ desired=pool ذخیره‌شده `actual=unavailable`/`state=error` با `dns_pool_unsupported`؛ docs |
 
@@ -3954,7 +3954,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   مقصد نمی‌آیند؛ فقط برچسب نمایشی زندهٔ پیشنهاد می‌تواند آن‌ها را نشان دهد.
 - TUN تمام ترافیک host را می‌گیرد، از جمله کاربران دیگر؛ setup با sudo و هشدار
   صریح است. یک TUN در هر host؛ مدل per-UID/per-app خارج از فاز اول (R-24).
-- plain DNS مستقیم است و «proxied» ادعا نمی‌شود؛ در `udp_mode=on-block` پیش‌فرض
+- plain DNS به‌طور پیش‌فرض مستقیم است و «proxied» ادعا نمی‌شود (سوئیچ opt-in
+  D80/R16-I-1 در §۱۲ با TUN فعال آن را از pool می‌فرستد)؛ در `udp_mode=on-block` پیش‌فرض
   محدودیت‌های UDP/QUIC غیرDNS بلاک است (R-23)؛ در `on-fallback`/`off` طبق D44
   مسیر می‌شود. دامنه برای
   ECH/غیرTLS و QUIC ناشناس در دسترس نیست؛ QUIC v1/v2/draft29 فقط با sniff
@@ -4015,8 +4016,9 @@ layout/معنای setup و uninstall با fake paths/systemctl)، R16-F (tray) �
 (نصب/readiness/rollback، بسته‌بندی و مستندات کاربر) پیاده، تست و commit شده‌اند
 (`8a8ec72`، `b0438f2`، `7729205`، `c678f20`، `c575d6d`، `5144cbf`). R16-H در
 ۲۰۲۶-۱۱-۲۷ روی `7ff128c` A17 را با limits پذیرفت (CI `45974444673` سبز)؛
-release طبق گیت‌های `AGENTS.md` است. **R16-I-1 (design/contract DNS) تعریف شده،
-شروع نشده و تنها کار باز R16 است؛ شروعش تصمیم/تأیید جدا می‌خواهد.** R16-J-1
+release طبق گیت‌های `AGENTS.md` است. **R16-I-1 (DNS-through-pool) با D80/A25
+(۲۰۲۶-۱۲-۱۹) تأیید و در R16-I-1A..F پیاده/با fixture محلی اثبات شد؛ R16-I-1G
+مستندات در انتظار بازبینی نهایی/انتشار است (§۱۲).** R16-J-1
 (contract/acceptance UDP) در ۲۰۲۶-۱۱-۲۸ نوشته، بازبینی و در ۲۰۲۶-۱۱-۲۹ با شرط
 پوشش حداکثری تأیید شد؛ R16-J-2 مسیر UDP را در engine/frontend، R16-J-3
 (۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush و R16-J-4 transport/exit و ماتریس
@@ -4031,9 +4033,11 @@ v1.2.0 (release `460485888`) آن را opt-in اضافه کرد.
 ### ۱۰.۹ DNS hints passive (D78؛ ۲۰۲۶-۱۲-۱۵)
 
 این بخش قرارداد hintهای DNS برای برچسب نمایشی پیشنهاد است و **DNS-through-pool
-نیست**: D15 و D30/D31 بدون تغییرند، سیستم DNS عوض نمی‌شود و plain DNS (TCP/UDP
-پورت ۵۳) همچنان از `rl-tun-dns` (freedom bind‌شده به interface فیزیکی) مستقیم
-می‌رود.
+نیست**: D15/D29/D30/D31 و D80 بدون تغییرند، سیستم DNS عوض نمی‌شود و در مسیر
+مستقیم (سوئیچ D80 خاموش یا TUN off) plain DNS (TCP/UDP پورت ۵۳) از `rl-tun-dns`
+(freedom bind‌شده به interface فیزیکی) مستقیم می‌رود؛ با `dns on` و TUN فعال،
+relay/pool طبق §۱۲ مسیر را می‌گیرد و مشاهدهٔ passive این بخش فقط مسیر مستقیم را
+می‌بیند.
 
 - **مشاهده.** پاسخ‌های DNS روی مسیر مستقیم موجود به‌صورت passive روی
   `buf.Writer` لینک TUN مشاهده می‌شوند (نه wrapping `net.Conn`) تا packet/buffer
@@ -5056,7 +5060,8 @@ minor در انتظار است.
    (`internal/control/ops_status.go`) config را بدون مسیر snapshot/policy publish
    می‌نویسد؛ `config set dns.resolver` باید مسیر apply/invalidation صریح برای
    forwarder داشته باشد و هر تغییر selector/exit/policy نیز queryهای upstream DNS
-   را باطل کند؛ این رفتار در milestone پیاده‌سازی طراحی و اثبات می‌شود.
+   را باطل کند؛ این رفتار در R16-I-1A..F پیاده و در R16-I-1F با fixture محلی/کانتینر
+   لوپ‌بک اثبات شد.
 8. **crash engine با TUN روشن:** lease قاعدهٔ pool و target relay را نگه می‌دارد؛
    queryهای ضبط‌شده fail-closed با timeout/connection failure (relay SERVFAIL
    نمی‌سازد؛ D80 تصمیم ۴) و هرگز direct نمی‌شوند. status `dns_pool_unavailable`/
@@ -5077,7 +5082,8 @@ minor در انتظار است.
    فیلدهای ناشناخته را نادیده می‌گیرد؛ بنابراین lease که DNS pool می‌خواهد باید
    توکن `desired` خارج از `on|off` (مثلاً `on-pool`) بنویسد تا helper قدیمی آن را
    رد/رها کند و هرگز DNS مستقیم فاز اول را adopt نکند؛ lease فاز اول با
-   `desired=on` سازگار می‌ماند (§۱۲.۸). این مورد هنوز runtime-proven نیست.
+   `desired=on` سازگار می‌ماند (§۱۲.۸). این مورد در R16-I-1F با fixture/seam
+   helper قدیمی runtime-اثبات شد.
 10. **روشن‌کردن با TUN خاموش/stopped:** wish ذخیره می‌شود، `dns.actual=direct` و
     `dns.state=off` با `dns_pool_requires_tun` گزارش می‌شود، listenerی ساخته
     نمی‌شود و DNS سیستم دست نمی‌خورد؛ در اولین `tun enable` موفق اعمال می‌شود. تغییر mode
@@ -5197,7 +5203,7 @@ routelatch config get
 | 11 | CLI/status: config قدیمی `false` decode می‌کند؛ JSON/text status، warningها (فقط در `status.warnings` سطح بالا و نه `status.dns.warnings`)، exit codeها و downgrade مطابق قرارداد؛ backup/restore فقط `State` را پوشش می‌دهد و Config (شامل resolver/switch) را تغییر نمی‌دهد؛ `status.tun.dns` برابر `direct\|pool\|unavailable` است و هرگز state ناشناخته را direct پنهان نمی‌کند |
 | 12 | URL با hostname رد می‌شود (حالت hostname در این milestone پذیرفته نشده) و IP-literal تنها شکل پذیرفته است؛ path خالی/`/` = `/dns-query` و query string رد؛ IP پیش از قوانین IPv4 `Unmap`/normalize می‌شود (IPv4-mapped مثل `::ffff:127.0.0.1` رد) و `0.0.0.0/8`/loopback/link-local/multicast/zoned و site-local `fec0::/10`/IPv4-compatible `::/96` رد؛ ECS اضافه نمی‌شود؛ EDNS/ECS کلاینت و سقف پاسخ UDP (`min(client,1232)`/TC) طبق pin رفتار می‌کنند |
 | 13 | پوشش صادقانه: شبیه‌سازی source-faithful systemd-resolved per-link (IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، LAN resolver bypass و DoH برنامه/مرورگر بیرون از capture تحت D15/D29 ثبت می‌شود؛ integration با systemd-resolved در این milestone انجام نمی‌شود |
-| 14 | verification این milestone فقط با fixture محلی/container loopback است و هیچ resolver عمومی یا real-exit probe ندارد؛ آن نمونه پلهٔ گیت‌شدهٔ جدا با مجوز صریح است. relay سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt باید در همین پیاده‌سازی runtime-proven شوند |
+| 14 | verification این milestone فقط با fixture محلی/container loopback است و هیچ resolver عمومی یا real-exit probe ندارد؛ آن نمونه پلهٔ گیت‌شدهٔ جدا با مجوز صریح است. relay سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt در R16-I-1A..F runtime-proven شدند |
 
 ### ۱۲.۸ مهاجرت، rollback، سازگاری و downgrade
 

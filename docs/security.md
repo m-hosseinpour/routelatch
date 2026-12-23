@@ -245,9 +245,12 @@ substitute for TUN or traffic encryption.
 - **No automatic system-wide "covers everything" mode.** `all-proxy` keeps the
   documented loopback/private exception; the opt-in TUN coverage layer
   (D29/R16, v1.2.0+) sits on top of the existing modes rather than adding a
-  fifth mode. Plain DNS remains direct. Non-DNS UDP through TUN is proxied in
-  `on-block`/`on-fallback` (direct in `on-fallback` when the engine is down) and
-  direct in `off`; the loopback matrix proves VLESS/Trojan over `raw`, `tls`,
+  fifth mode. Plain DNS stays direct by default; with the opt-in `dns on`
+  switch active under TUN it goes through the configured DoH resolver via the
+  pool (see above for the systemd-resolved/LAN/app-DoH limits). Non-DNS UDP
+  through TUN is proxied in `on-block`/`on-fallback` (direct in `on-fallback`
+  when the engine is down) and direct in `off`; the loopback matrix proves
+  VLESS/Trojan over `raw`, `tls`,
   `ws`, `grpc` and XHTTP (H2 TLS/REALITY/H3, R43-3), plus SOCKS5 and hysteria2
   sidecar UDP, but real public exits remain outside that evidence (R16-J-5
   carried 0/10). The pilot is

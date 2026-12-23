@@ -234,8 +234,10 @@ copy under `/usr/libexec/routelatch/tun-service`:
 
 Run it as the same invoking user that originally ran setup (setup records that
 uid) for the system TUN unit `routelatch-tun.service`/`routelatch-tun.socket`.
-This command writes root-owned files under `/etc/routelatch` and `/usr/libexec/routelatch`;
-your user data directory (`~/.local/share/routelatch` by default, or the custom
+This command writes the root-owned system TUN unit/socket under `/etc/systemd/system`
+(`routelatch-tun.service`/`routelatch-tun.socket`), `/etc/routelatch/tun.json`, the
+`/etc/tmpfiles.d/routelatch-tun.conf` entry and the root-owned helper under
+`/usr/libexec/routelatch/`; your user data directory (`~/.local/share/routelatch` by default, or the custom
 `--data-dir <path>` you use for your RouteLatch commands) is not rewritten. If
 you use a custom `--data-dir`, keep passing it to your `routelatch` commands
 (e.g. `routelatch --data-dir <path> dns status`).
