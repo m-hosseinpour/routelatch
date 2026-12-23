@@ -114,8 +114,8 @@ embedded است و این حالت جای آن را فقط وقتی می‌گی�
   تغییر نمی‌کنند و hint شاهد تشخیص یا ورودی مسیریابی نیست.
 - سوئیچ جدا و opt-in **DNS-through-pool** (D80/R16-I-1) در ۲۰۲۶-۱۲-۱۹ تأیید شد و
   R16-I-1A..F آن در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ با fixture محلی پیاده/اثبات شد
-  (R16-I-1G نهایی و بازبینی‌شده؛ انتشار `v1.29.0` در انتظار push/CI/tag/release)؛
-  تا انتشار، پیش‌فرض همچنان خاموش و DNS مستقیم است. مرز فنی
+  (R16-I-1G نهایی و بازبینی‌شده؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد)؛
+  پیش‌فرض همچنان خاموش و DNS مستقیم است. مرز فنی
   آن (relay سرویس TUN و exception DNS-egress متعلق به engine/control) در §۹ آمده
   و قرارداد بدون تغییر در `contracts.md §۱۲` است. D15/D29 برای این milestone
   تغییر نمی‌کنند (بدون integration با systemd-resolved).
@@ -483,7 +483,7 @@ unit/tmpfiles/helper ندارد و TUN-active واقعی روی یک هاست Pl
 helper و رویدادهای D-Bus منوی tray تأیید شد (کلیک فیزیکی pointer/panel و
 Wayland/GNOME آزمون‌نشده‌اند؛ `spike/tun/H-TRAY-HOST.md`).
 
-## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل؛ R16-I-1 DNS-through-pool: D80/A25 تأییدشده ۲۰۲۶-۱۲-۱۹؛ R16-I-1A..F پیاده/اثبات‌شده با fixture محلی، R16-I-1G نهایی/بازبینی‌شده با verdict `Ready with findings` (minors بسته شد)، انتشار `v1.29.0` در انتظار push/CI/tag/release)
+## ۹. پوشش TUN (D29؛ تعریف ۲۰۲۶-۱۱-۲۶؛ R16-C: سرویس و lifecycle، R16-D: اتصال engine و bypass، R16-E: CLI، R16-F: tray، R16-G: setup/packaging/docs و R16-H: پذیرش؛ A17 = Accepted with limits؛ R16-J: A18 = Accepted with limits، R16-J کامل؛ R16-I-1 DNS-through-pool: D80/A25 تأییدشده ۲۰۲۶-۱۲-۱۹؛ R16-I-1A..F پیاده/اثبات‌شده با fixture محلی، R16-I-1G نهایی/بازبینی‌شده با verdict `Ready with findings` (minors بسته شد)، `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد)
 
 **مرز.** TUN یک **حالت پنجم نیست**؛ یک لایهٔ پوشش روی `targeted`/`all-proxy`/
 `all-direct` است. جدول تصمیم §۳، فهرست تأییدشده، انتخاب exit، registry، D11 و
@@ -576,7 +576,7 @@ IP→نام در حافظهٔ سرویس TUN فقط برای برچسب نمای
 
 **مرز DNS-through-pool (D80/R16-I-1؛ تأییدشده ۲۰۲۶-۱۲-۱۹؛ R16-I-1A..F
 پیاده/اثبات‌شده با fixture محلی، R16-I-1G نهایی/بازبینی‌شده با verdict `Ready with
-findings` (minors بسته شد)؛ انتشار `v1.29.0` در انتظار push/CI/tag/release).**
+findings` (minors بسته شد)؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد).**
 این یک سوئیچ opt-in و مستقل از mode/`udp_mode` است و DNS
 سیستم را تغییر نمی‌دهد؛ پیش‌فرض خاموش و رفتار off/TUN-off/stopped همان فاز اول
 است. مالکیت بین دو جزء تقسیم می‌شود: **سرویس TUN** مالک capture، route و یک
@@ -743,8 +743,8 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 نبودند و هر کدام یک task جدا گرفتند. طرح DNS-through-pool در ۲۰۲۶-۱۲-۱۹ با
 D80/A25 تأیید و در R16-I-1A..F پیاده شد؛ relay/live configure/lease-adopt با
 fixture محلی/کانتینر `--internal` اثبات شدند (بدون resolver عمومی/real-exit)؛
-R16-I-1G نهایی/بازبینی‌شده است و انتشار `v1.29.0` در انتظار push/CI/tag/release
-است؛ تا انتشار پیش‌فرض خاموش و DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به
+R16-I-1G نهایی/بازبینی‌شده است و `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد؛
+پیش‌فرض خاموش و DNS مستقیم می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به
 pilot جداگانهٔ opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش
 را نوشت.
 R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4

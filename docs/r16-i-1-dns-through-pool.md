@@ -7,9 +7,9 @@ resolved as recommended. Implemented and local-fixture runtime-proven in R16-I-1
 R16-I-1G docs finalized (`93fed5c`/`d9b469b`). The final independent review of
 `d9b469b`+`6eaaf5c` returned `Ready with findings` (non-blocking minors closed in
 the final docs commit); merge `6eaaf5c` also carries reviewed D81/A26
-(`1ad1665`+`9b198ba`, record `818d673`). Release v1.29.0 (minor) is pending
-push/CI/tag/release.
-Default stays off/direct until release; existing TUN users must re-run `sudo routelatch
+(`1ad1665`+`9b198ba`, record `818d673`). Released in `v1.29.0` (minor) on
+2026-12-23 (annotated tag `b37364a8…` on `3060e15`); DNS remains off/direct by
+default. Existing TUN users must re-run `sudo routelatch
 tun setup` after upgrading (root-owned helper is not replaced by the package upgrade;
 D60 release-note section `## Post-install / migration commands`).
 **Inputs:** `spike/tun/R16-I-DNS-RESEARCH.md` (2026-11-27 historical input),

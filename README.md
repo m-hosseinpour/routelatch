@@ -14,8 +14,8 @@ back to direct for approved traffic.
 
 ## Status
 
-`v1.26.0` is the current public release: 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.26.0)
+`v1.29.0` is the current public release: 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.29.0)
 (four Linux tarballs, four `.deb` packages, four RPM `.spec` files, four binary
 RPMs and `SHA256SUMS`). The project is a working Linux v1, not a finished
 multi-platform product. Only `amd64` has been executed in testing; `arm64`,
@@ -93,8 +93,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.26.0-linux-amd64.tar.gz
-cd routelatch-v1.26.0-linux-amd64
+tar xzf routelatch-v1.29.0-linux-amd64.tar.gz
+cd routelatch-v1.29.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
@@ -103,8 +103,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.25.0_amd64.deb
-sudo rpm -i routelatch-1.25.0-1.x86_64.rpm
+sudo apt install ./routelatch_1.29.0_amd64.deb
+sudo rpm -i routelatch-1.29.0-1.x86_64.rpm
 ```
 
 Full installation paths, desktop menu and icon setup, source builds, package

@@ -67,16 +67,26 @@ failover` preference; its evidence is in "Passive UDP capability and opt-in
 failover (v1.25.0, 2026-12-07)" below. **v1.25.1** is a patch that fixes a
 manual restart request race: a request observed after `ready` was published was
 dropped as queued during restart, so the engine was never replaced; its evidence
-is in "Manual restart request race (v1.25.1, 2026-12-07)" below. **v1.26.0**,
-the current public release, is a minor release that warns and runs a bounded
-guardian sweep while targeted/all-proxy has usable exits but no proven healthy
-exit, asks for a cancelable all-proxy confirmation, and shows usable and healthy
-counts separately (R27, D70); its evidence is in "Zero healthy exits: alert,
-guardian and confirmation (v1.26.0, 2026-12-08)" below. **v1.26.1** renders the
-tray icon natively at 22/44/88px, **v1.26.2** adds the exact device sizes for
-scaled panels, and **v1.26.3**, the current public release, fixes the remaining
-small-size softness and alpha fringe (D72); their evidence is in the tray-icon
-sections below.
+is in "Manual restart request race (v1.25.1, 2026-12-07)" below. **v1.26.0**
+is a minor release that warns and runs a bounded guardian sweep while
+targeted/all-proxy has usable exits but no proven healthy exit, asks for a
+cancelable all-proxy confirmation, and shows usable and healthy counts separately
+(R27, D70); its evidence is in "Zero healthy exits: alert, guardian and
+confirmation (v1.26.0, 2026-12-08)" below. **v1.26.1** renders the tray icon
+natively at 22/44/88px, **v1.26.2** adds the exact device sizes for scaled
+panels, and **v1.26.3** fixes the remaining small-size softness and alpha fringe
+(D72); their evidence is in the tray-icon sections below. **v1.27.0** added the
+opt-in external Xray engine, engine release checks and verified installs,
+reversible MAC randomization, TLS fingerprint policy with opt-in ClientHello
+fragmentation, and proposal redaction plus an opt-in UDP avoid list (D73–D77);
+its evidence is in the 2026-12-14 batch section below. **v1.28.0** added passive
+DNS display hints for proposal labels (D78), and **v1.28.1** made automatic
+diagnostics skip IP-literal destinations (D79/A24); their evidence is in the
+concise records below. **v1.29.0** is the current public release: it adds the
+independent opt-in DNS-through-pool switch (D80/A25, R16-I-1) and the bounded
+intermittent direct-timeout diagnostics work (D81/A26); its evidence and release
+verification are in "DNS through the pool and D81/A26 (v1.29.0; R16-I-1,
+D80/A25; D81/A26; released 2026-12-23)" below.
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,
@@ -168,7 +178,51 @@ published body was corrected through the GitHub API. Create release tags with
 `git for-each-ref --format='%(contents)'` and check that the exact heading is
 present before pushing.
 
-## DNS through the pool and D81/A26 (R16-I-1, D80/A25; D81/A26; unreleased; expected minor release v1.29.0)
+## DNS display hints for IP-literal proposals (v1.28.0, 2026-12-15)
+
+Minor release `v1.28.0` from `v1.27.0` (D78/A23): passive observation of plain
+DNS answers on the existing direct port-53 TUN path labels IP-literal proposals
+with `domain (ip:port)` or `ip:port (IP only)`. Hints are in-memory,
+short-lived, cleared on TUN disable/stop, never persisted/logged or exposed in
+public status, and are display-only (accepting still creates the stored IP
+rule; routing, policy and the DNS path are unchanged).
+
+- **Limits:** only plain DNS through TUN is observed (not DoH/DoT, upstreams
+  that bypass TUN, or failures before DNS/SNI); real TUN DNS traffic was not
+  exercised in this batch. Verification used focused tests, patched-handler
+  tests and the full offline suite.
+- **Checks and review:** full suite `go test -count=1 -p 1 -timeout=15m ./...`
+  green; `go build` and `go vet` green; focused `-race` on `internal/tun`;
+  independent reviews closed `Ready` / `Ready with findings`.
+- **Publication (completed 2026-12-15):** annotated tag `70ac44b0…` on commit
+  `d80126d`; CI main run `49390948810`, CI tag run `49392169030` and Release
+  workflow `49392169926` succeeded; public Release id `482303670` has 17 assets
+  and is neither draft nor prerelease. The downloaded amd64 tarball passed its
+  `SHA256SUMS` line and reported `RouteLatch v1.28.0` on `d80126d`; D60
+  required no post-install section.
+
+## Refuse automatic IP-literal proposals (v1.28.1, 2026-12-18)
+
+Patch release `v1.28.1` from `v1.28.0` (D79/A24): automatic diagnostics refuse
+every IP-literal destination (IPv4/IPv6, any port) with reason `ip_literal`
+before queueing a probe, creating no probe, queue entry or proposal; the
+pool-exit endpoint guard keeps precedence. Manual `diagnose ip:port` and
+`proposals recheck` remain available, and D78 labels, Accept, retention, D21,
+routing and config keys are unchanged.
+
+- **Checks and review:** `gofmt` and `git diff --check` clean; overlay
+  `go build`/`go vet` green; `-race` on `internal/diagnostics` and
+  `internal/control`; full offline suite green (acceptance 136.971s);
+  independent review `Ready with findings`, with both Important findings closed
+  (`Ready`).
+- **Publication (completed 2026-12-18):** annotated tag `16ce65d0…` on commit
+  `808fed4`; CI main run `50370145032`, CI tag run `50371438334` and Release
+  workflow `50371438490` succeeded; public Release id `488385049` has 17 assets
+  and is neither draft nor prerelease. The downloaded amd64 tarball passed its
+  `SHA256SUMS` line and reported `RouteLatch v1.28.1` on `808fed4`; D60
+  required no post-install section.
+
+## DNS through the pool and D81/A26 (v1.29.0; R16-I-1, D80/A25; D81/A26; released 2026-12-23)
 
 R16-I-1 adds an independent opt-in `dns` switch (`routelatch dns status|on|off`,
 plus `config set dns.resolver` and `config get`) that routes plain DNS captured by
@@ -176,7 +230,8 @@ TUN through a user-supplied IP-literal DoH resolver over the existing pool. A
 small loopback relay in the TUN service hands captured port-53 UDP/TCP to an
 engine forwarder; it is not a routing mode or `udp_mode` value, does not change
 rules, bypass, exit selection, TCP/UDP routing or system DNS, and stays off by
-default (direct DNS remains the published default until this release). The tray
+default; direct DNS remains the default after this release, and the new switch
+is opt-in. The tray
 exposes only `DNS: Direct`/`DNS: Pool (DoH)`/`DNS: Pool unavailable` and one
 single-click checkbox, never the resolver URL, query, domain, destination or exit.
 The v1.29.0 batch also carries the reviewed D81/A26 intermittent direct-timeout
@@ -187,9 +242,10 @@ release.
 - **Status:** R16-I-1A..F implemented, independently reviewed and tested with
   verdict `Ready`; G docs finalized in `93fed5c`/`d9b469b`. The final independent
   review of `d9b469b`+`6eaaf5c` returned `Ready with findings` (no
-  release-blocking findings; non-blocking minors closed in this docs commit).
-  D81/A26 was reviewed `Ready` on its branch and merged at `6eaaf5c`. This docs
-  commit is the tagged revision candidate.
+  release-blocking findings; non-blocking minors closed in the final docs
+  commit). D81/A26 was reviewed `Ready` on its branch and merged at `6eaaf5c`.
+  The release record was finalized at commit `3060e15`, which is the tagged
+  commit.
 - **Commits:** A contract/schema/validation `82ca93f`, fix `cb516f2`; B loopback
   DoH forwarder `c88f3aa`, fix `e78399c`; D TUN relay/fixed redirect/live swap/
   lease compatibility `34f0565`, fix `a428586`; C DNS-egress exception and
@@ -227,14 +283,22 @@ release.
   transition probes were bound to `rl-tun0`. D21 keeps resolver URL out of
   status/tray/logs/helper output (only explicit Config and `config get` show it),
   and existing pool `display_name` state/State backup behavior is unchanged.
-- **Publication gates and next step:** expected **minor** release `v1.29.0`
-  covering both DNS-through-pool and D81/A26. This docs commit is the tagged
-  revision candidate. Next steps: push `main`, get a green GitHub CI run on the
-  tagged commit, create the annotated `v1.29.0` tag with the required D60
-  section, and run the Release workflow; all are still pending at this commit.
-  Then verify reproducible artifacts with checksums, updated release notes/
-  notices, no secrets or private connection data, and no new remotes/publication
-  change, under the standing authorization in `AGENTS.md` (2026-11-26).
+- **Publication (completed 2026-12-23):** minor release `v1.29.0` covering
+  both DNS-through-pool and D81/A26. The finalized release-record commit
+  `3060e1579a63f6e34cc5878e49c0ea103002523b` carries annotated tag object
+  `b37364a86b75889a35d11668ca0124433dc902f3`, pushed to both remotes. GitHub
+  CI run `51423747090` on `main` at that commit succeeded; the `Release`
+  workflow run `51425028593` succeeded and published GitHub Release id
+  `495164993`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v1.29.0) with 17
+  assets, neither draft nor prerelease. The release body includes
+  `RouteLatch v1.29.0` and the exact D60 heading
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  the published `SHA256SUMS` (`sha256sum --check` reported `OK`); the extracted
+  binary reported `RouteLatch v1.29.0`, commit
+  `3060e1579a63f6e34cc5878e49c0ea103002523b` and build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change.
 - **D60 — required release-note section:** because the package/tarball upgrade
   does not replace the root-owned helper copy under `/usr/libexec/routelatch/`,
   the annotated tag message that becomes the public release body MUST include a

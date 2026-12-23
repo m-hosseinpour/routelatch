@@ -4024,8 +4024,8 @@ layout/معنای setup و uninstall با fake paths/systemctl)، R16-F (tray) �
 release طبق گیت‌های `AGENTS.md` است. **R16-I-1 (DNS-through-pool) با D80/A25
 (۲۰۲۶-۱۲-۱۹) تأیید و در R16-I-1A..F پیاده/با fixture محلی اثبات شد؛ R16-I-1G
 نهایی و بازبینی مستقل نهایی `d9b469b`+`6eaaf5c` با verdict `Ready with findings`
-(بدون یافتهٔ blocking؛ minors در commit نهایی مستندات بسته شدند)؛ انتشار `v1.29.0`
-(minor) در انتظار push/CI/tag/release است (§۱۲).** R16-J-1
+(بدون یافتهٔ blocking؛ minors در commit نهایی مستندات بسته شدند)؛ `v1.29.0`
+(minor) در ۲۰۲۶-۱۲-۲۳ (§۱۲).** R16-J-1
 (contract/acceptance UDP) در ۲۰۲۶-۱۱-۲۸ نوشته، بازبینی و در ۲۰۲۶-۱۱-۲۹ با شرط
 پوشش حداکثری تأیید شد؛ R16-J-2 مسیر UDP را در engine/frontend، R16-J-3
 (۲۰۲۶-۱۱-۳۰) مسیر TUN/`tun.configure`/flush و R16-J-4 transport/exit و ماتریس
@@ -4917,7 +4917,7 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
   می‌کند؛ `v1.5.0` (minor) پس از گیت‌های CI/آرتیفکت/notices منتشر می‌شود و تفاوت
   source و release باید در README/یادداشت‌ها صریح بماند.
 
-## ۱۲. DNS-through-pool (D80/R16-I-1؛ قرارداد تأییدشده ۲۰۲۶-۱۲-۱۹؛ پیاده‌سازی و اثبات محلی R16-I-1A..F؛ R16-I-1G نهایی/بازبینی‌شده؛ انتشار `v1.29.0` در انتظار push/CI/tag/release)
+## ۱۲. DNS-through-pool (D80/R16-I-1؛ قرارداد تأییدشده ۲۰۲۶-۱۲-۱۹؛ پیاده‌سازی و اثبات محلی R16-I-1A..F؛ R16-I-1G نهایی/بازبینی‌شده؛ منتشرشده با `v1.29.0` در ۲۰۲۶-۱۲-۲۳)
 
 **وضعیت:** این بخش قرارداد و پذیرش A25 (نام کاری `A-DNS`) را پس از تأیید کاربر در
 ۲۰۲۶-۱۲-۱۹ ثبت می‌کند: همهٔ ۱۶ تصمیم
@@ -4928,7 +4928,7 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
 `--internal` و `resolv.conf` لوپ‌بک انجام شد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛
 `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`) و relay لوپ‌بک سرویس TUN، swap
 زندهٔ `tun.configure` و lease-adopt اکنون runtime-proven هستند. پیش‌فرض همچنان
-خاموش و DNS مستقیم رفتار منتشرشدهٔ فعلی است تا انتشار این batch؛ D15/D21/D29/D30/D31
+خاموش و DNS مستقیم رفتار منتشرشدهٔ فعلی است و D15/D21/D29/D30/D31
 و A17 بدون تغییر می‌مانند (این بخش D29 را فقط برای سوئیچ opt-in مشخص می‌کند و
 systemd-resolved integration نمی‌افزاید). محدودیت‌های اثبات (systemd-resolved/LAN/
 app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان
@@ -4936,7 +4936,7 @@ limit نه fail-closed، tray فقط offline-unit، سازگاری helper قدی
 و مستندات کاربر/انتشار R16-I-1G ثبت شده‌اند؛ بازبینی مستقل نهایی `d9b469b`+`6eaaf5c`
 verdict `Ready with findings` داد (non-blocking minors در commit نهایی مستندات بسته
 شدند) و تست مستقل در `6eaaf5c` (offline؛ بدون host/network/DNS/live) گذشت؛ انتشار
-`v1.29.0` (minor) در انتظار push/CI/tag/release است.
+`v1.29.0` (minor) در ۲۰۲۶-۱۲-۲۳ انجام شد.
 
 ### ۱۲.۱ مدل و مرز
 

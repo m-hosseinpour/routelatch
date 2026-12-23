@@ -78,12 +78,29 @@ one-rule coverage for private PSL namespaces such as `githubusercontent.com`;
 `v1.6.0` added the `routelatch udp` command and tray/menu UDP controls. Later
 releases added the managed proxy environment, tray/CLI and menu refinements,
 pool-health maintenance, the direct-UDP media fix, recoverable pool file sources
-and REALITY/Shadowsocks/VMess outbounds. `v1.26.0` is the current release: when
-targeted or all-proxy still has usable exits but none has proven egress, it keeps
-one persistent warning per episode (with one recovery notice), runs the existing
-bounded guardian sweep on that condition without changing mode, rules, selection
-or falling back direct, and asks for a cancelable confirmation before switching
-to all-proxy; `status` and the tray show usable and healthy counts separately.
+and REALITY/Shadowsocks/VMess outbounds. `v1.26.0` added a warning and bounded
+guardian sweep when targeted or all-proxy still has usable exits but none has
+proven egress: it keeps one persistent warning per episode (with one recovery
+notice), runs the sweep without changing mode, rules, selection or falling back
+direct, and asks for a cancelable confirmation before switching to all-proxy;
+`status` and the tray show usable and healthy counts separately. The
+`v1.26.1`–`v1.26.3` patches refine tray icon rendering at small and scaled panel
+sizes without changing routing or state. `v1.27.0` added the opt-in external
+Xray engine with engine release checks and verified installs, reversible MAC
+randomization, TLS fingerprint validation with opt-in ClientHello fragmentation,
+and proposal redaction plus an opt-in UDP avoid list. `v1.28.0` added passive
+DNS display hints for proposal labels from plain DNS answers observed on the
+direct TUN port-53 path (in-memory, not persisted, not routing evidence; the
+runtime proof covered only local fixtures). `v1.28.1` made automatic diagnostics
+skip IP-literal destinations (`ip_literal`) before queueing a probe; manual
+`diagnose ip:port` and `recheck` are unchanged. `v1.29.0` is the current
+release: it adds the independent opt-in `dns on|off` switch that carries
+TUN-captured plain DNS through a user-supplied IP-literal DoH resolver over the
+existing pool (off by default; DNS stays direct unless enabled, and mode, rules,
+`udp_mode` and system DNS are unchanged), and adds bounded detection and retry
+of intermittent direct timeouts in diagnostics (D81/A26). Existing TUN users
+must re-run `sudo routelatch tun setup` after upgrading because the root-owned
+helper is not replaced by the package upgrade (D60).
 `v1.25.1` is the patch that fixed a manual restart request race: a request
 observed after `ready` was published was dropped, so the engine was never
 replaced. `v1.25.0` added the passive per-exit `udp_capability` display
@@ -252,16 +269,16 @@ sweep finishes.
 
 ## Install
 
-The current published release, `v1.26.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.26.0):
+The current published release, `v1.29.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.29.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.26.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.26.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-1.29.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v1.29.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.26.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v1.29.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -292,7 +309,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.26.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.29.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -308,14 +325,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.26.0-linux-amd64.tar.gz
-cd routelatch-v1.26.0-linux-amd64
+tar xzf routelatch-v1.29.0-linux-amd64.tar.gz
+cd routelatch-v1.29.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.26.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v1.29.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -347,8 +364,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.25.0_amd64.deb
-sudo rpm -i routelatch-1.25.0-1.x86_64.rpm
+sudo apt install ./routelatch_1.29.0_amd64.deb
+sudo rpm -i routelatch-1.29.0-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under
