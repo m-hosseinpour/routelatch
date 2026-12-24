@@ -53,7 +53,10 @@ version-by-version detail.
   ASSOCIATE and TUN-captured non-DNS UDP, with documented per-protocol limits.
 - An independent opt-in **DNS through the pool** switch (`dns on|off`) for
   TUN-captured plain DNS, using your own IP-literal DoH resolver over the same
-  pool; it does not change modes, rules, UDP routing or system DNS.
+  pool; it does not change modes, rules, UDP routing or system DNS. A specified
+  but not yet released follow-up (D82/A27) adds hostname resolver URLs resolved
+  only at the exit, an optional TLS/HTTP server-name override, and bounded
+  redirects (at most three).
 - A CLI with `--json` output, a type-to-filter terminal menu, a tray control
   surface and documented exit codes. Offline `doctor`, `backup` and `restore`
   work without a running instance.
@@ -209,8 +212,9 @@ Plain DNS captured by TUN stays **direct** by default. An independent opt-in
 `dns` switch can route it through the same pool using a DoH resolver you
 supply (an IP-literal `https` URL; there is no default resolver). It is not a
 routing mode and does not change rules, bypass, exit selection, `udp_mode` or
-system DNS. The resolver sees each query name; the exit sees only TLS to the
-resolver IP.
+system DNS. The resolver sees each query name; in `v1.29.0` with an IP-literal
+resolver the exit sees only TLS to the resolver IP (the specified follow-up
+above adds hostname resolvers, whose hostname/SNI the exit then sees).
 
 ```sh
 routelatch config set dns.resolver https://203.0.113.10/dns-query
@@ -227,6 +231,18 @@ re-run `sudo routelatch tun setup` after upgrading an existing TUN install so
 the root-owned helper understands pool DNS. Coverage and limits are in
 [DNS through the pool](docs/usage.md#dns-through-the-pool) and
 [security](docs/security.md).
+
+**Planned DNS follow-up (D82/A27; specified 2026-12-24, not yet in a
+release).** The next release is specified to add hostname DoH resolver URLs
+resolved only by the exit (never local/system DNS), an optional
+`dns.resolver_server_name` override for IP-literal URLs, and bounded redirect
+following (at most three redirects, HTTPS-only targets, fresh pooled TLS per
+hop, same timeout, fail-closed with fixed `dns_resolver_redirect_invalid` on
+invalid/looping/cap-exceeded redirects). The exit then sees the resolver
+hostname/SNI, and a resolver can redirect a query to another allowed target.
+Config schema remains 2, D21 redaction is unchanged, and no helper/wire change
+is planned; see [contracts.md §12.9](docs/contracts.md) and
+[r16-i-3-dns-followup.md](docs/r16-i-3-dns-followup.md).
 
 ## Intermittent timeouts (D81)
 
@@ -312,8 +328,11 @@ and never use the pool. See
   resolver and a hostname sent through the pool is resolved at the exit, so the
   exit and its resolver see that name. The opt-in `dns` switch routes
   TUN-captured plain DNS through a DoH resolver you configure over the pool; it
-  never changes system DNS, and the resolver sees each query name while the
-  exit sees only TLS to the resolver IP.
+  never changes system DNS, and the resolver sees each query name while in
+  `v1.29.0` (IP-literal resolver) the exit sees only TLS to the resolver IP.
+  The specified follow-up (D82/A27, not yet released) allows hostname resolvers
+  resolved only at the exit, an optional server-name override, and bounded
+  redirects; then the exit also sees the resolver hostname/SNI.
 - **No access log.** Destinations carried through the app are not written to
   the log, state, config, backups or proposal history.
 - **Egress probes are visible.** A new configuration uses

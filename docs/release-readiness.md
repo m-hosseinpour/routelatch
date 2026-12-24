@@ -87,6 +87,17 @@ independent opt-in DNS-through-pool switch (D80/A25, R16-I-1) and the bounded
 intermittent direct-timeout diagnostics work (D81/A26); its evidence and release
 verification are in "DNS through the pool and D81/A26 (v1.29.0; R16-I-1,
 D80/A25; D81/A26; released 2026-12-23)" below.
+
+**Planned follow-up (spec-only, no release):** on 2026-12-24 D82/A27 and
+`docs/r16-i-3-dns-followup.md`/`docs/contracts.md §12.9` specified a
+DNS-through-pool follow-up for hostname resolver URLs resolved only at the exit,
+the optional `dns_resolver_server_name` override, and bounded redirect following
+(at most three hops). No code, test, runtime behaviour or artifact changed; the
+current public release remains `v1.29.0`, and independent review of the
+specification is required before implementation. The later qualifying release
+is expected to be minor `v1.30.0`; D60 is decided at release time (the design
+expects no helper/wire/lease change and therefore no manual post-install step).
+
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
 split Initials, legacy ECH, and bounded handling of corrupt input; routing,

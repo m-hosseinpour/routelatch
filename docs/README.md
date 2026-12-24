@@ -196,6 +196,7 @@ probeی که همین بودجه قطعش کند canceled/بدون شاهد اس
 | [معماری](architecture.md) | مرز اجزا، امنیت و «چرا»ی تصمیم‌ها |
 | [قراردادها](contracts.md) | مدل مقصد، ماتریس مسیر، تاکسونومی خطا، state، pool/import، probe، CLI و `internal/contract` |
 | [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طرح/قرارداد R16-I-1؛ در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأییدشده؛ A..F پیاده/با fixture محلی اثبات‌شده و G مستندات نهایی/بازبینی‌شده (`Ready with findings`؛ minors بسته شد)؛ منتشرشده با `v1.29.0` (۲۰۲۶-۱۲-۲۳؛ همراه D81/A26)؛ پیش‌فرض DNS خاموش/مستقیم |
+| [طرح follow-up DNS-through-pool](r16-i-3-dns-followup.md) | طرح/قرارداد R16-I-3 (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ spec-only و در انتظار بازبینی مستقل پیش از پیاده‌سازی): hostname resolver از طریق exit، `dns_resolver_server_name` اختیاری و bounded redirect؛ `contracts.md §۱۲.۹`؛ رفتار منتشرشدهٔ `v1.29.0` هنوز تغییر نکرده است |
 | [شواهد](research.md) | قابلیت‌های بررسی‌شده، منابع، نسخه‌ها و محدودیت تحقیق |
 | [مجوز و ممیزی](licensing.md) | تصمیم Apache-2.0، روش ممیزی باینری، تعهد MPL/LGPL و مجوزهای ثالث |
 | [آمادگی انتشار](release-readiness.md) | اسکن تاریخچه، بستهٔ release و checksum، بررسی نام، و تصمیم‌های باز پیش از انتشار |

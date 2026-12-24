@@ -1060,24 +1060,95 @@ routelatch dns status
 routelatch dns off
 ```
 
-`config set dns.resolver` and `dns on` validate a strict URL: `https` with an
-**IP-literal** host (IPv4 or bracketed IPv6), optional port and optional path;
-an empty path or `/` means `/dns-query`. Hostname URLs, query strings, fragments,
-userinfo and credentials are rejected, and loopback, link-local, unspecified
+In the current `v1.29.0` release, `config set dns.resolver` and `dns on`
+validate a strict URL: `https` with an **IP-literal** host (IPv4 or bracketed
+IPv6), optional port and optional path; an empty path or `/` means
+`/dns-query`. In `v1.29.0`, hostname URLs, query strings, fragments, userinfo
+and credentials are rejected, and loopback, link-local, unspecified
 (`0.0.0.0/8`, `::`), multicast, zoned and special-use IPv4/IPv6 resolver
 addresses are refused after IPv4-mapped addresses are unmapped. There is **no
-default resolver** and no hostname-via-exit mode in this release. The resolver
+default resolver**, and hostname-via-exit mode is not part of `v1.29.0`. The resolver
 URL is explicit user configuration: only `config get` displays it (and
 `config set` omits it from its echoed values); `status`, `dns status`, the tray,
 logs, `doctor` and helper output never show the URL, a query, a domain, a
 destination or an exit. The Terminal menu has `DNS status`, `DNS through the
 pool (on/off)` and a validated `Set DNS resolver (DoH URL)` prompt.
 
+### Follow-up specification (D82/A27; specified 2026-12-24, not yet released)
+
+The next DNS-through-pool follow-up is **specified only** in
+[contracts.md §12.9](contracts.md) and
+[r16-i-3-dns-followup.md](r16-i-3-dns-followup.md); `v1.29.0` does not
+implement it yet. Once released, it will extend the existing opt-in path
+without changing the default-off switch, DoH-only transport, no-cache policy,
+routing or system DNS:
+
+- **Hostname resolver URLs.** `config set dns.resolver` will also accept
+  `https://<hostname>[:port][/path]` with an ASCII DNS hostname: lowercase
+  canonical, dot-separated LDH labels (`a-z`, `0-9`, `-`; no leading/trailing
+  `-`, at least two labels, no trailing or empty label, final label not all
+  digits, each label at most 63 bytes and host at most 253 bytes), no
+  IDNA/Unicode mapping, no userinfo/query/fragment/backslash/zone. Port is
+  optional `1..65535`; an empty path or `/` still means `/dns-query`; existing
+  IP-literal validation and address rules are unchanged. The hostname is
+  resolved only by the exit as a domain destination through the same explicit
+  DNS-egress exception, pool selector/fence and fail-closed rules; the local
+  engine and OS resolver never resolve it, and no local/system DNS configuration
+  changes. TLS SNI/certificate verification and HTTP `Host`/`:authority` use the
+  hostname. The exit therefore sees the resolver hostname (and its SNI), and the
+  resolver sees the query and exit.
+- **Optional `dns.resolver_server_name`.** `config set
+  dns.resolver_server_name <hostname>` is valid only when `dns.resolver` is an
+  IP-literal URL. It is a DNS hostname, not an IP, and sets TLS SNI/certificate
+  verification and HTTP `Host`/`:authority` while the pooled dial still goes to
+  the configured IP. Absent with an IP-literal resolver keeps `v1.29.0`
+  IP-SAN/no-SNI behavior; it is rejected with a hostname resolver, missing or
+  invalid resolver, or invalid/empty value (use `config set
+  dns.resolver_server_name ''` to clear it explicitly and idempotently). Changing
+  `dns.resolver` to a hostname while an override is stored is rejected; change
+  the IP URL keeps a valid override; change from a hostname URL to an IP URL
+  leaves it absent. Invalid persisted combinations fail closed with
+  `dns_resolver_invalid`. It is explicit Config only: visible by `config get`,
+  omitted from `config set` echoes/status/tray/logs/state/backups/diagnostics/
+  helper output. Neither value appears in status other than the existing
+  `configured|missing|invalid` enum.
+- **Bounded redirects.** The forwarder will follow only `301`, `302`, `303`,
+  `307` and `308`, at most **three followed redirects per query** (one initial
+  request plus up to three hops, four requests total). Every hop is a POST with
+  the same query body (rebuilt fresh per hop), a fresh connection and fresh TLS
+  handshake/verification through the same pool path (no cross-hop reuse,
+  session-cache resumption or HTTP/2 coalescing), and the same single bounded
+  query timeout (3–4 s) with no retry, replay, cache or direct fallback.
+  Relative `Location` is resolved per RFC 3986 and every target must pass the
+  same HTTPS-only validation (permitted IP or valid hostname, path rules; query
+  strings, fragments and credentials rejected); canonical visited URLs are
+  tracked to reject self/loop redirects. A response with no/empty/multiple
+  `Location` or an invalid/non-HTTPS/forbidden/looping/cap-exceeded target
+  fails closed with SERVFAIL and the new fixed reason
+  `dns_resolver_redirect_invalid`; target dial/timeout and TLS/SAN failures use
+  the existing `dns_pool_unavailable`/`dns_resolver_tls_invalid` reasons. The
+  `dns.resolver_server_name` override applies only to the original
+  IP-literal origin and same-origin redirects, never to another host/IP/port.
+  A resolver can therefore redirect a query to another allowed target; this is
+  explicit resolver trust, and no target URL/Location is logged, persisted or
+  shown in status (D21).
+- **Config/status/compat.** Config schema remains `2`; the new key is additive
+  and omitted when empty. Both resolver keys use the explicit DNS
+  apply/invalidation path: changes cancel in-flight queries, close upstream
+  connections, use `dns.state=applying` with no direct window, and do not bump
+  `PolicyVersion` or close non-DNS connections. Backup/restore remains
+  State-only. Downgrading with pool DNS enabled still requires `dns off` first.
+  No TUN helper, lease or wire change is planned; D60 is decided at release
+  time rather than assuming the `v1.29.0` helper setup step repeats.
+  Verification is local/loopback fixtures only; public resolver/real-exit
+  probes need separate explicit authorization.
+
 When `dns on` is active while TUN is on, the TUN service sends captured port-53
 UDP/TCP (IPv4 and IPv6) to a loopback relay; the engine forwards each query with
 one DoH request to your resolver through the pool, using the same pool selector
-as traffic. The resolver sees the query name; the exit sees only TLS to the
-resolver IP, not the query name (see [security.md](security.md)). The query path
+as traffic. The resolver sees the query name; in `v1.29.0` with an IP-literal
+resolver the exit sees only TLS to the resolver IP, not the query name (see
+[security.md](security.md)). The query path
 is independent of `targeted`, `all-proxy`, `all-direct` and `udp_mode`;
 
 - in `targeted` mode the resolver/exit can see unapproved destination names, so

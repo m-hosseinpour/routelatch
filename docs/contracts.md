@@ -2619,6 +2619,11 @@ udp_failover` را می‌فرستد (D33). `udp status` فیلد additive `udp_
 `DNS: Direct`، `DNS: Pool (DoH)` یا `DNS: Pool unavailable` است و مقدار
 ناشناخته/غایب هرگز `Direct` نمایش داده نمی‌شود. یک checkbox تک‌کلیکی با کلید
 `dns.toggle` و متن `DNS through the pool (DoH)` روی `desired=pool` علامت می‌خورد.
+**به‌روزرسانی D82/A27 (۲۰۲۶-۱۲-۲۴؛ spec-only):** پس از پیاده‌سازی follow-up،
+`Terminal menu` علاوه بر پرامپت resolver یک پرامپت set/clear برای
+`dns.resolver_server_name` دارد (ورودی خالی = clear)؛ tray/منوی `DNS` بدون ردیف
+یا مقدار جدید باقی می‌ماند و URL/hostname/server-name/redirect target هرگز در
+label/result/notification نمی‌آید. جزئیات و قواعد اعتبارسنجی/apply در §۱۲.۹ است.
 Enabling تنها وقتی فعال است که resolver `configured` باشد، engine external نباشد،
 helper `installed` باشد و engine در حالت‌های starting/unavailable/restarting نباشد؛
 برای Enabling، نبود/نامعلوم‌بودن `status.dns` یا `status.tun`، `dns_pool_unsupported`
@@ -3452,7 +3457,8 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | A18 | R16-J | pilot UDP طبق §۱۱/D44: `udp_mode` پیش‌فرض `on-block`؛ `off` همهٔ UDP غیرDNS را در TUN direct و SOCKS را `0x07` می‌کند؛ `on-block` ماتریس TCP و محدودیت‌ها→block/drop؛ `on-fallback` ماتریس TCP و محدودیت‌ها→direct fallback، با engine-down direct در TUN؛ TCP همیشه fail-closed؛ QUIC sniff/ECH؛ transport matrix؛ caps/idle/D13/D21؛ status/CLI بدون مقصد؛ نمونهٔ واقعی pool؛ پذیرش پس از پیاده‌سازی و بازبینی مستقل |
 | A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/IPv4 CIDR (exact domain و IPv6 prefix نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
 | A21 | R27/D70 | matrix `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped: هشدار فقط در دو mode pool، یک notification ماندگار در هر episode، بدون تکرار روی reason change، recovery یک‌باره؛ sweep سالم‌محور bounded با cadence ۶۰s، همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion یا direct fallback و بدون probe storm؛ C تأیید/لغو در CLI و tray با ارسال صفر request در Cancel؛ status additive `usable_count`/`healthy_count`/`alert.reason` و نمایش هر دو شمار در tray/tooltip؛ D21 canary و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance) |
-| A25/A-DNS | R16-I-1/D80 | قرارداد §۱۲: سوئیچ DNS مستقل با پیش‌فرض خاموش؛ DoH IP-literal روی pool با exception صریح DNS-egress؛ fail-closed بدون direct fallback/cache/replay؛ relay لوپ‌بک TUN + `tun.configure` زنده + lease/adopt؛ EDNS `min(client,1232)`/TC/ECS؛ transport تک‌تلاش؛ status/warnings/CLI/backup/D21؛ پذیرش با fixture محلی/لوپ‌بک و اثبات relay/configure/lease در پیاده‌سازی (§۱۲.۷) |
+| A25/A-DNS | R16-I-1/D80 | قرارداد §۱۲: سوئیچ DNS مستقل با پیش‌فرض خاموش؛ DoH IP-literal روی pool با exception صریح DNS-egress؛ fail-closed بدون direct fallback/cache/replay؛ relay لوپ‌بک TUN + `tun.configure` زنده + lease/adopt؛ EDNS `min(client,1232)`/TC/ECS؛ transport تک‌تلاش؛ status/warnings/CLI/backup/D21؛ پذیرش با fixture محلی/لوپ‌بک و اثبات relay/configure/lease در پیاده‌سازی (§۱۲.۷)؛ سابقهٔ منتشرشدهٔ `v1.29.0` |
+| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ spec-only تا بازبینی مستقل و پیاده‌سازی |
 
 ## ۹. محدودیت‌های ثبت‌شده و کار باز
 
@@ -3500,7 +3506,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-40 | در `on-block`، UDP پس از پذیرش ASSOCIATE هیچ کانال خطای پروتکلی ندارد؛ یک محدودیت فقط timeout در برنامه دیده می‌شود. برای اینکه fail-closed پیش‌فرض «بی‌صدا» نباشد، counters بدون مقصد (`blocked_*`) و warning `udp_blocked` و `tun_udp_blocked` الزام‌اند؛ `0x07` فقط پیش از پذیرش. این با D11 برای TCP (خطای روشن) متفاوت است و مستند می‌شود | §۱۱.۲/§۱۱.۴؛ acceptance 1/7/8؛ docs/status |
 | R-41 | DNS-through-pool (D80) فقط کوئری‌هایی را می‌گیرد که وارد TUN شده‌اند؛ systemd-resolved per-link (شبیه‌سازی source-faithful: IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، resolver روی subnet متصل، DoH/DoT برنامه/مرورگر، captive portal و split-horizon بیرون از پوشش‌اند. D15/D29 برای این milestone تغییر نمی‌کنند و integration با systemd-resolved مجاز نیست | §۱۲.۴؛ limitation در docs/status؛ هر integration تصمیم جدا D15/D29 می‌خواهد |
 | R-42 | DNS-through-pool (D80) در R16-I-1A..F پیاده شد؛ relay لوپ‌بک سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt در کد محصول هستند و R16-I-1F آن‌ها را فقط با fixture محلی/کانتینر loopback `--internal` و `resolv.conf` لوپ‌بک runtime-اثبات کرد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)؛ سازگاری lease/helper قدیمی با fixture/seam اثبات شد و helper قدیمی lease pool را adopt نمی‌کند. هیچ resolver عمومی یا real-exit probe اجرا نشد و آن پلهٔ گیت‌شدهٔ جدا با مجوز صریح است؛ محدودیت‌های systemd-resolved/LAN/app-DoH (فقط شبیه‌سازی source-faithful)، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 (limit نه fail-closed) و tray (فقط offline-unit) مستندند | §۱۲.۳/§۱۲.۷؛ شاهد R16-I-1F؛ پلهٔ real-exit گیت‌شده و جدا |
-| R-43 | backup فعلی فقط `State` را می‌گیرد (`internal/store/backup.go`)، نه `Config`؛ پس `dns_via_pool`/`dns_resolver` در backup نیستند و restore، config زنده را دست نمی‌زند. هیچ قابلیت config-backup تازه‌ای در این milestone ساخته نمی‌شود | §۱۲.۲/§۱۲.۸؛ مستندسازی limitation؛ حفاظت resolver/switch با config خود کاربر است |
+| R-43 | backup فعلی فقط `State` را می‌گیرد (`internal/store/backup.go`)، نه `Config`؛ پس `dns_via_pool`/`dns_resolver` (و در follow-up D82 `dns_resolver_server_name`) در backup نیستند و restore، config زنده را دست نمی‌زند. هیچ قابلیت config-backup تازه‌ای در این milestone ساخته نمی‌شود | §۱۲.۲/§۱۲.۸/§۱۲.۹؛ مستندسازی limitation؛ حفاظت resolver/switch/server-name با config خود کاربر است |
 | R-44 | TUN با `engine.external` اجرا نمی‌شود؛ DNS-through-pool که به TUN وابسته است این exclusion را به ارث می‌برد و با external فعال در دسترس نیست | exclusion موجود engine/TUN؛ §۱۲.۴؛ `dns on` رد؛ desired=pool ذخیره‌شده `actual=unavailable`/`state=error` با `dns_pool_unsupported`؛ docs |
 
 **تصمیم‌های باز برای کاربر:** فقط مجوز انتشار (remote/push/tag/release) و بستن
@@ -4923,7 +4929,9 @@ Windows/Android/GUI خارج از دامنه‌اند. بازبینی مستقل
 ۲۰۲۶-۱۲-۱۹ ثبت می‌کند: همهٔ ۱۶ تصمیم
 `spike/tun/R16-I-2-DNS-RESEARCH.md §۳` به‌صورت توصیه‌شده با concretizationهای D80
 پذیرفته شدند و `docs/r16-i-1-dns-through-pool.md` برای پیاده‌سازی تأیید شد. قرارداد
-زیر بدون تغییر است. پیاده‌سازی R16-I-1A..F در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ انجام و
+زیر برای `v1.29.0` بدون تغییر است؛ **به‌روزرسانی تطبیقی بعدی (D82/A27؛ ۲۰۲۶-۱۲-۲۴)
+در §۱۲.۹ آمده و برای milestone بعد از `v1.29.0` بر بخش‌های متعارض این بخش
+مقدم است.** پیاده‌سازی R16-I-1A..F در ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱ انجام و
 بازبینی مستقل آن‌ها `Ready` شد؛ runtime verification فقط با fixture محلی/کانتینر
 `--internal` و `resolv.conf` لوپ‌بک انجام شد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛
 `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`) و relay لوپ‌بک سرویس TUN، swap
@@ -5204,6 +5212,11 @@ routelatch config get
 
 ### ۱۲.۷ پذیرش A25 (نام کاری `A-DNS`؛ تأییدشده ۲۰۲۶-۱۲-۱۹)
 
+> **سابقهٔ منتشرشدهٔ `v1.29.0`:** این جدول رفتار همان release را ثبت می‌کند
+> (از جمله رد hostname و redirect به‌عنوان شکست). بازنگری بعدی D82/A27 در
+> `§۱۲.۹` و A27 `requirements.md` آمده و برای milestone بعد بر بندهای متعارض
+> این جدول مقدم است؛ اعداد/محدودیت‌های این بخش حفظ می‌شوند.
+
 | # | check حداقلی |
 | --- | --- |
 | 1 | پیش‌فرض خاموش: بدون forwarder/listener خدمت‌دهندهٔ DNS (سوکت relay در حالت خاموش فقط inert و drop/refuse بدون parse/forward/log)، بدون تغییر DNS سیستم، TCP/UDP 53 مستقیم مثل فاز اول؛ hash فایل `/etc/resolv.conf` بدون تغییر |
@@ -5263,3 +5276,236 @@ routelatch config get
   پس از ارتقا `sudo routelatch tun setup` را دوباره اجرا کنند و یادداشت انتشار
   این batch طبق D60 باید بخش `## Post-install / migration commands` را با همین
   دستور برای حالت TUN (یوزر فراخوان/دادهٔ همان نصب) داشته باشد.
+
+### ۱۲.۹ به‌روزرسانی D82/A27: hostname resolver، server-name override و bounded redirectها (۲۰۲۶-۱۲-۲۴؛ spec-only)
+
+**وضعیت و رابطه با سابقه:** این بخش قرارداد تطبیقی بعد از `v1.29.0` را ثبت
+می‌کند؛ `§۱۲.۱–§۱۲.۸` و A25 سابقهٔ منتشرشدهٔ `v1.29.0` (IP-literal-only و
+بدون redirect) هستند و حذف/بازنویسی نمی‌شوند. هرجا این بخش با §۱۲.۱–§۱۲.۸
+تعارض دارد، برای milestone بعد از `v1.29.0` این بخش حاکم است؛ رفتار منتشرشده
+تا پیاده‌سازی و انتشار `v1.30.0` تغییر نکرده است. طرح مرجع
+`docs/r16-i-3-dns-followup.md`، تصمیم D82 و پذیرش A27 در
+`docs/requirements.md` است. **گیت:** پیش از هر کد، این spec باید بازبینی مستقل
+read-only بگیرد و پیاده‌سازی فقط با مجوز عادی و پس از آن آغاز می‌شود.
+
+#### ۱۲.۹.۱ مدل، URL و hostname
+
+- **قواعد مشترک URL:** scheme دقیقاً lowercase `https`؛ فقط HTTPS؛ userinfo/
+  credential، query (حتی `?` خالی)، fragment (حتی `#` خالی)، backslash،
+  whitespace/control byte و zone رد می‌شوند؛ URL نباید `?`/`#`/`\` در هیچ‌جا
+  داشته باشد. port اختیاری decimal در `1..65535`؛ غایب یعنی `443` و port صریح
+  در URL canonical حفظ می‌شود. path باید با `/` شروع شود؛ path خالی یا `/` به
+  `/dns-query` default می‌شود و path صریح عیناً (با escaping حفظ‌شده) استفاده
+  می‌شود. IP-literal و قوانین آدرس موجود §۱۲.۲ بدون تغییرند: IPv4 dotted-quad
+  یا IPv6 bracket‌شده، بعد از Unmap، reject بازه‌های loopback/link-local/
+  unspecified/multicast/zone/special-use؛ RFC1918/ULA و documentation مثل قبل
+  پذیرفته می‌مانند.
+- **grammar دقیق hostname resolver:** فقط ASCII؛ IDNA/Unicode mapping انجام
+  نمی‌شود و بایت غیرASCII/percent-encoded/ظاهر Unicode رد می‌شود. labelهای
+  جداشده با `.`، بدون dot ابتدا/انتها و بدون label خالی (dot تکراری)، حداقل دو
+  label؛ هر label ۱–۶۳ بایت و کل host حداکثر ۲۵۳ بایت؛ هر label فقط
+  `A-Z a-z 0-9 -` و نه با `-` شروع/تمام شود. label آخر نباید تماماً رقمی باشد
+  (پس shorthand عددی/dotted-quad شبیه hostname رد و IPv4 باید literal باشد)؛
+  `localhost` و نام تک‌label رد می‌شوند. A-label مثل `xn--...` فقط به‌عنوان
+  label متنی ASCII پذیرفته می‌شود و معنای punycode آن decode/بررسی نمی‌شود.
+  حروف بزرگ برای config canonical، SNI، certificate verification، HTTP
+  authority و destination ارسالی به pool به lowercase canonical می‌شوند.
+  validation هیچ DNS lookup انجام نمی‌دهد. approved-destination/public-suffix
+  روی hostname resolver اعمال نمی‌شود (config صریح کاربر است، نه routing rule).
+- **حفظ مرز:** default همچنان خاموش، بدون resolver پیش‌فرض، DoH-only (بدون
+  DoT/DoQ/plain DNS/TCP از pool)، بدون FakeIP، بدون cache، بدون local/system
+  DNS و بدون integration با systemd-resolved. resolver/redirect target فقط از
+  exception DNS-egress و selector/fence فعلی pool dial می‌شود و در شکست هرگز
+  direct یا resolver/exit دیگر را امتحان نمی‌کند.
+
+#### ۱۲.۹.۲ hostname resolver از طریق pool/exit
+
+- وقتی host یک resolver معتبر hostname است، dial آن به‌عنوان **domain
+  destination** (`DestDomain`) انجام می‌شود: `internal/pool` / `DialDNS` و
+  مسیر control که destination را می‌سازد باید زیر exception DNS-egress هر دو
+  `DestIP` و `DestDomain` معتبر را بپذیرند. Dial همان selector و policy fence
+  فعلی را به کار می‌برد، health/ranking/selection را نمی‌خواند یا تغییر
+  نمی‌دهد و در شکست direct/exit/resolver جایگزین یا replay ندارد.
+- resolution فقط در exit انجام می‌شود؛ engine و هیچ کتابخانه/Go resolver/OS
+  resolver محلی نباید hostname را روی host حل کند. تست canary محلی/loopback
+  باید نبود lookup محلی را نشان دهد. exit نام resolver (و SNI روی wire) را
+  به‌عنوان destination می‌بیند که باید حل کند؛ resolver query و exit را
+  می‌بیند. این یک تصمیم صریح trust است و پوشش/حفاظت خارج از این مسیر را
+  ادعا نمی‌کند.
+- TLS certificate verification و SNI از hostname استفاده می‌کنند و HTTP
+  `Host` / `:authority` برابر hostname (با `:port` وقتی port مؤثر ۴۴۳ نیست)
+  است؛ path همان مسیر request target می‌ماند. تغییر resolver/selector/exit/
+  policy queryهای in-flight را cancel و اتصال‌های upstream را می‌بندد؛ hop
+  redirect روی شکست به resolver/exit دیگر retry نمی‌شود.
+
+#### ۱۲.۹.۳ `dns_resolver_server_name` (override اختیاری)
+
+- **شکل config:** فیلد additive `contract.Config` با JSON
+  `"dns_resolver_server_name"` (`omitempty`؛ پیش‌فرض خالی/غایب) و کلید CLI
+  `dns.resolver_server_name`؛ `schema_version` روی `2` می‌ماند. نام فیلد
+  داخلی Go اختیار پیاده‌سازی است ولی این دو نام بیرونی normativeاند.
+- **اعتبارسنجی:** غیرخالی باید DNS hostname با همان grammar دقیق §۱۲.۹.۱ و
+  lowercase canonical و حداکثر ۲۵۳ بایت باشد؛ IP literal (v4 یا v6 با/بدون
+  bracket) رد می‌شود. فقط وقتی `dns_resolver` یک URL معتبر IP-literal است معنا
+  دارد: مقدار غیرخالی با resolver غایب/نامعتبر یا hostname با usage error
+  ثابت بدون echo مقدار رد می‌شود.
+- **معنا:** با IP-literal و override معتبر، TCP destination همان IP
+  تنظیم‌شده از pool می‌ماند، اما TLS certificate verification و SNI برابر
+  server name است و HTTP `Host`/`:authority` همان name (با `:port` غیر443) است؛
+  گواهی resolver باید این name را پوشش دهد و شکست همان مسیر
+  `dns_resolver_tls_invalid` است. با IP-literal و override غایب، رفتار قبلی
+  §۱۲.۲/§۱۲.۳ حفظ می‌شود: بررسی IP SAN، بدون SNI و authority به‌شکل IP. با
+  hostname URL هیچ override پذیرفته نیست چون hostname خودش SNI/cert/Host را
+  تعیین می‌کند.
+- **default، پاک‌کردن و تغییر:** پیش‌فرض غایب/خالی است؛ configهای قدیمی بدون
+  فیلد بدون تغییر decode می‌شوند. مقدار نامعتبر persistشده (ویرایش دستی/config
+  کهنه) در store رد نمی‌شود اما ترکیب resolver/server-name `invalid` می‌شود و
+  DNS fail-closed با `dns_resolver_invalid` و قاعدهٔ pool/relay را نگه می‌دارد؛
+  هرگز override را بی‌صدا نادیده نمی‌گیرد یا به IP-SAN/بدون-SNI برنمی‌گردد.
+  `routelatch config set dns.resolver_server_name ''` (یا clear معادل در
+  Terminal menu) همیشه پذیرفته و idempotent است: با IP-literal به رفتار
+  بدون-override برمی‌گردد و با hostname URL از قبل غایب است. تغییر مقدار یا
+  پاک‌کردن از مسیر صریح apply/invalidation DNS استفاده می‌کند: اعتبارسنجی کل
+  ترکیب، cancel queryهای in-flight، بستن اتصال‌های upstream قدیمی،
+  `dns.state=applying` در swap بدون پنجرهٔ direct، سپس پارامترهای اتصال/TLS
+  تازه؛ `PolicyVersion` بالا نمی‌رود و اتصال‌های غیرDNS بسته نمی‌شوند.
+- **تغییر resolver:** تغییر `dns.resolver` به hostname URL وقتی
+  `dns_resolver_server_name` غیرخالی ذخیره است رد می‌شود (usage error، بدون
+  تغییر؛ کاربر باید اول override را پاک کند). تغییر URL IP-literal به
+  IP-literal دیگر override معتبر را حفظ و روی IP جدید اعمال می‌کند؛ تغییر از
+  hostname URL به IP-literal override را غایب نگه می‌دارد. هر تغییر پذیرفته‌شده
+  به‌صورت atomic و با اعتبارسنجی کل جفت اعمال می‌شود.
+- **D21:** هر دو `dns_resolver` و `dns_resolver_server_name` فقط در Config
+  ذخیره و فقط با `config get` صریح نمایش داده می‌شوند؛ `config set` حتی JSON
+  هیچ‌کدام را echo نمی‌کند؛ status/dns status/tray/log/state/lease/backup/
+  diagnostics/`diagnose`/`doctor`/helper output هرگز مقدار یا hostname/URL/
+  query/destination/exit را ندارند. server name به‌عنوان SNI به exit و
+  authority به resolver می‌رسد که واقعیت مرز شبکه است، نه استثنای logging.
+  تست‌های leak D21 باید هر دو مقدار را پوشش دهند. backup/restore همچنان فقط
+  State است و Config را دست نمی‌زند.
+
+#### ۱۲.۹.۴ دنبال‌کردن bounded redirectها
+
+- **روش/سقف:** forwarder خودش hop loop را اجرا می‌کند و نباید سیاست redirect
+  خودکار `http.Client` را به کار برد. فقط HTTP `301/302/303/307/308` دنبال
+  می‌شود، حداکثر **سه redirect دنبال‌شده برای هر query** (یک درخواست اولیه +
+  حداکثر سه hop؛ حداکثر چهار درخواست HTTP)؛ redirect چهارم پاسخ شکست است، نه
+  hop قابل‌دنبال‌کردن؛ دیگر 3xxها دنبال نمی‌شوند.
+- **متد/بدنه/timeout:** هر hop یک `POST` با همان wire bytes query (همان client
+  ID بازنویسی‌شده به `0`)، `Content-Type`/`Accept: application/dns-message` و
+  همان content length است؛ متد و body در همهٔ statusها حفظ می‌شود و body برای
+  هر hop به‌صورت reader یک‌بارمصرف تازه ساخته می‌شود (`GetBody=nil`، بدون
+  reader مشترک مصرف‌شده). body پاسخ redirect parse نمی‌شود، bounded/discard و
+  اتصال بسته می‌شود. همهٔ hopها همان یک timeout کران‌دار query (۳–۴ ثانیه) و
+  همان یک logical attempt را sharing می‌کنند؛ hop timeout تازه نمی‌گیرد؛
+  گذشت deadline قبل/در hop آن query را شکست می‌دهد. retry اضافه، retry خطای
+  redirect، resolver/exit جایگزین، cache و serve-stale وجود ندارد.
+- **اتصال/TLS تازه:** هر hop اتصال و TLS handshake/certificate verification
+  تازه از همان مسیر pool/DNS-egress باز می‌کند؛ اتصال بین hopها reuse نمی‌شود،
+  HTTP/2 connection coalescing استفاده نمی‌شود و client TLS session cache
+  خالی/nil است تا resumption verification تازه را رد نکند. شکست هر hop
+  (pool/exit، TLS، timeout یا HTTP) کل query را SERVFAIL می‌کند و هرگز direct/
+  resolver/exit دیگر/hop قبلی را retry نمی‌کند.
+- **Location/URL target:** پاسخ redirect باید دقیقاً یک هدر غیرخالی `Location`
+  (پس از trim فضای اختیاری HTTP) داشته باشد؛ غایب/خالی/چندگانه، control
+  character یا URL نامعتبر fail-closed است. `Location` نسبی طبق RFC 3986 نسبت
+  به URL درخواست فعلی حل می‌شود (شامل absolute-path، network-path و dot-segment).
+  URL مطلق حاصل باید همان اعتبارسنجی §۱۲.۹.۱ را بگذراند: فقط `https`؛ بدون
+  userinfo/credentials/query (حتی خالی)/fragment (حتی خالی)/whitespace/control/
+  backslash؛ port اختیاری `1..65535` (پیش‌فرض 443)؛ یا IP literal مجاز با همان
+  قوانین §۱۲.۲ یا hostname معتبر با grammar §۱۲.۹.۱؛ path با `/` شروع شود و
+  خالی/`/` به `/dns-query` default شود. `http`، scheme غیرHTTPS، IP در بازهٔ
+  ممنوع، shorthand عددی hostname و hostname نامعتبر پیش از هر درخواست رد
+  می‌شوند. query/fragment روی redirect target نیز رد می‌شوند (قرارداد resolver
+  query/fragment ندارد و پذیرش URL سمت‌سرور سطح metadata/D21 مبهم بدون نیاز
+  محصول نمی‌سازد).
+- **server-name override روی redirect:** `dns_resolver_server_name` فقط برای
+  origin اولیهٔ IP-literal تنظیم‌شده (scheme canonical + IP + effective port)
+  است؛ برای redirect relative/same-origin که دقیقاً همان origin را نگه می‌دارد
+  الزاماً اعمال می‌شود تا path redirect هویت TLS را از دست ندهد و هرگز به
+  host/IP/port متفاوت اعمال نمی‌شود. target hostname از hostname خودش برای SNI/cert/
+  authority استفاده می‌کند؛ target IP-literal غیر از همان origin اولیه رفتار
+  IP-SAN/no-SNI/بدون-override را دارد. هر target همچنان اتصال و verification
+  تازه می‌گیرد.
+- **Visited/loop:** مجموعهٔ canonical URLهای بازدیدشده از URL اولیهٔ resolver
+  شروع می‌شود. کلید canonical شامل `https`، hostname lowercase یا IP canonical،
+  effective port (غایب=443)، path نرمال‌شده با dot-segment (و default خالی/`/`
+  به `/dns-query`) و بدون query/fragment است. پیش از درخواست target، اگر کلیدش
+  در visited باشد، loop fail-closed است؛ self redirect یا `A → B → A` رد
+  می‌شوند و درخواست اضافه‌ای فرستاده نمی‌شود. visited فقط per query و کران‌دار
+  با سقف سه hop است.
+- **مرز trust:** resolver تنظیم‌شده می‌تواند query را به target مجاز دیگری
+  (hostname یا IP) redirect کند و query به آنجا از طریق pool/exit می‌رود. این
+  تصمیم resolver مورد اعتماد کاربر است؛ محصول target را با approved-destination
+  فیلتر نمی‌کند و مانع disclosure کنترل‌شدهٔ resolver نمی‌شود. exit target
+  hostname/IP و SNI hop را می‌بیند و target query را دریافت می‌کند. هیچ URL/
+  Location/target در log/state/backup/status/query metadata ذخیره یا نمایش
+  نمی‌شود (D21).
+
+#### ۱۲.۹.۵ خطا، status، CLI/menu و warning
+
+- **دلیل ثابت جدید:** `dns_resolver_redirect_invalid` به مجموعهٔ دلیل‌های
+  ثابت §۱۲.۵ اضافه می‌شود و فقط برای redirect با `Location` غایب/چندگانه/خالی،
+  target نامعتبر/غیرHTTPS/query/fragment/userinfo/بازهٔ ممنوع، سقف hop یا loop
+  استفاده می‌شود؛ SERVFAIL و بدون URL/Location/query/target در خروجی. target
+  معتبری که dial/timeout آن شکست بخورد همان `dns_pool_unavailable` و شکست
+  گواهی/IP-SAN/SNI همان `dns_resolver_tls_invalid` است؛ status/media-type بد،
+  پاسخ malformed/mismatched و خطاهای پروتکل upstream نگاشت ثابت قبلی را
+  دارند. هیچ شکستی retry/cache/direct نمی‌شود. config persistشدهٔ نامعتبر
+  (شامل override نامعتبر یا non-empty override با resolver hostname/غایب/
+  نامعتبر) همچنان `dns_resolver_invalid` است، نه خطای redirect.
+- **status/resolver:** شکل `status.dns`، `status.tun.dns`، warnings سطح بالا،
+  wrapper `{dns, warnings}` در `dns status`، رندر tray و exit codeها مثل
+  §۱۲.۵ می‌مانند (فقط `dns_resolver_redirect_invalid` مجاز اضافه می‌شود).
+  enum `status.dns.resolver` (`configured|missing|invalid`) از کل جفت مشتق
+  می‌شود: `missing` فقط وقتی هر دو خالی‌اند؛ `invalid` وقتی URL نامعتبر است یا
+  override نامعتبر است یا override غیرخالی با resolver غایب/نامعتبر/hostname
+  جفت شده؛ `configured` برای IP-literal معتبر با override غایب/معتبر یا
+  hostname معتبر با override غایب. هیچ فیلد عمومی جدید یا مقدار URL/hostname/
+  server-name اضافه نمی‌شود. `dns on` کل جفت را پیش از commit اعتبارسنجی
+  می‌کند؛ جفت نامعتبر persistشده با desired=pool و TUN فعال قاعدهٔ pool/relay
+  را نگه می‌دارد و `dns_resolver_invalid`/`actual=unavailable`/`state=error`
+  می‌دهد.
+- **CLI/menu/help:** سطح فرمان فقط `config set dns.resolver <url>` و
+  `config set dns.resolver_server_name <hostname|''>` (به‌علاوه `dns on|off|
+  status` موجود) است؛ هر دو مسیر apply/invalidation معتبر صریح دارند و از
+  قوانین تغییر config عمومی bypass نمی‌کنند. help باید hostname URL، قاعدهٔ
+  IP-literal-only override، پاک‌کردن با رشتهٔ خالی، سقف redirect و دلیل ثابت
+  جدید را توضیح دهد. Terminal menu پرامپت resolver و پرامپت set/clear معادل
+  server-name دارد؛ tray بدون تغییر است و این مقادیر را نمایش/ویرایش نمی‌کند.
+- **Persistence/compat:** config schema روی `2` می‌ماند و فیلد جدید additive است.
+  backup/restore فقط State است. state/lease/helper/wire contract تغییر نمی‌کند:
+  سرویس TUN همان loopback target و `dns_mode=direct|pool` را می‌گیرد، lease
+  token (`desired=on`/`on-pool`)، capability helper و فیلدهای `tun.enable`/
+  `tun.configure` بدون تغییرند. downgrade مثل §۱۲.۵/§۱۲.۸ نیازمند `dns off`
+  صریح پیش از تعویض باینری است چون build قدیمی schema-2 فیلد ناشناخته را نادیده
+  می‌گیرد و DNS مستقیم اجرا می‌کند؛ hostname URL/override فقط برای build
+  حاوی این قابلیت معنا دارد. هیچ مهاجرت/state schema change لازم نیست.
+  **D60:** این طرح هیچ تغییر helper/wire/lease پیش‌بینی نمی‌کند و بنابراین
+  انتظار ندارد یادداشت انتشار `v1.30.0` بخش `Post-install / migration commands`
+  داشته باشد؛ پیاده‌سازی باید نبود هرگونه تغییر helper/wire/lease را تأیید کند
+  و تصمیم D60 در زمان انتشار مستند شود. فرض قدیمیِ نیاز به `sudo routelatch
+  tun setup` از batch قبلی به این batch تعمیم داده نمی‌شود مگر تغییر واقعی
+  helper اثبات شود.
+
+#### ۱۲.۹.۶ ماتریس افزوده و گیت‌های اثبات A27
+
+| شرط | رفتار | status/warning | نشت/direct؟ |
+| --- | --- | --- | --- |
+| hostname resolver معتبر + exit/selector سالم | resolve فقط در exit به‌عنوان `DestDomain`؛ SNI/cert/Host از hostname | `resolver=configured`؛ status عادی | نه local DNS؛ exit نام/SNI را می‌بیند؛ resolver query را |
+| hostname resolver + pool/exit مرده یا dial ناموفق | SERVFAIL بعد از timeout مشترک؛ بدون resolver/exit جایگزین/direct | `dns_pool_unavailable` | نه |
+| IP resolver + override معتبر | dial به IP از pool؛ verify/SNI/Host از override | `resolver=configured`؛ مقدار نمایش داده نمی‌شود | exit IP+SNI؛ resolver authority/query |
+| IP resolver بدون override | رفتار قبلی IP-SAN/no-SNI | `resolver=configured` | نه |
+| override نامعتبر persistشده یا جفت بد | store load می‌کند؛ قاعده pool/relay می‌ماند؛ SERVFAIL؛ هرگز override نادیده یا direct | `dns_resolver_invalid`؛ روی TUN فعال `actual=unavailable`/`state=error` | نه |
+| redirect معتبر ۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸ با `Location` معتبر و ≤۳ hop | POST/body تازه؛ اتصال/TLS تازه هر hop از pool؛ visited/timeout مشترک | نگاشت عادی؛ target در خروجی نیست | resolver می‌تواند query را هدایت کند؛ target query را می‌بیند؛ بدون local DNS/log |
+| Location غایب/نامعتبر/غیرHTTPS/query/fragment/userinfo/loop/سقف | fail پیش از درخواست یا در loop/سقف؛ SERVFAIL؛ بدون retry | `dns_resolver_redirect_invalid` | بدون fallback direct |
+| dial/TLS target redirect ناموفق | SERVFAIL کل query؛ بدون retry hop/exit دیگر | `dns_pool_unavailable` / `dns_resolver_tls_invalid` | نه |
+| تغییر resolver/server-name در query | cancel in-flight، بستن همهٔ اتصال‌های hop upstream، swap اتمیک | `state=applying` در swap | بدون پنجرهٔ direct |
+| skew باینری/helper | بدون تغییر helper/wire در این طرح؛ قوانین §۱۲.۸ برقرار | `dns_pool_unsupported` در صورت لزوم | downgrade نیازمند `dns off` |
+
+A27 در `requirements.md` و §8 `docs/r16-i-3-dns-followup.md` همهٔ این رفتارها را
+پوشش می‌دهد: unit/integration/race/full-suite، redaction/secret scan و
+`git diff --check` برای کد؛ اثبات hostname resolution فقط با fixture
+DNS/exit محلی/loopback، redirect/TLS فقط با HTTPS fixture محلی، و بدون resolver
+عمومی/real-exit probe مگر با مجوز صریح جدا. شاهد و نتیجهٔ checkها باید در
+`implementation-plan.md` پیش از انتشار ثبت شود.

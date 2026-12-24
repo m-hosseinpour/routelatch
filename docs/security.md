@@ -84,30 +84,52 @@ connection, and no hidden fallback listener exists.
   available for addresses and can still create IP proposals.
 - **DNS through the pool (opt-in, D80).** Off by default; while off, plain DNS
   stays direct and the system resolver is untouched. When on, plain DNS queries
-  captured by TUN are sent to a DoH resolver you configure (IP-literal `https`
-  URL, no built-in default) through the pool. Trust boundary: the configured
-  resolver sees every captured query name and answer, as any resolver would,
-  while the exit carries only an ordinary TLS connection to the resolver IP (no
-  plaintext DNS, DoT or DoQ) and does not learn the query name; the resolver
-  dial uses the current pool selector through one explicit DNS-egress
-  exception, changes no health, ranking or selection, and is never replayed to
-  another resolver or exit. No MITM, root CA, TLS-verification downgrade or
-  system DNS change: `/etc/resolv.conf`, `systemd-resolved`, `resolvectl`,
-  `nsswitch.conf` and the desktop proxy are left alone. The DNS path fails
-  closed with no direct fallback and no residual cache (one attempt per query,
-  no stale answers); the only recorded fail-open window is the documented
-  TUN-service teardown/restart (~1.2 s, D29/R-25). The resolver URL is explicit
-  config: stored only in Config (State backups do not include Config) and
-  displayed only by `config get`; status, `dns status`, tray, logs, `diagnose`,
-  `doctor` and helper output carry fixed identifiers, never the URL, a query,
-  domain, destination or exit. Coverage is limited to queries that enter TUN:
-  `systemd-resolved` per-link pinning (source-faithful simulation: IPv4 UDP
-  bypasses direct, IPv6 UDP is recaptured, TCP fails), resolvers on the
-  connected subnet, application or browser DoH/DoT, captive portals and
-  split-horizon DNS are outside it. D15 and D29 are unchanged and there is no
-  systemd-resolved integration. Re-run `sudo routelatch tun setup` after
-  upgrading an existing TUN install; the release note lists it under the exact
-  heading `## Post-install / migration commands` (D60).
+  captured by TUN are sent to a DoH resolver you configure (in `v1.29.0`, an
+  IP-literal `https` URL, no built-in default) through the pool. Trust boundary:
+  the configured resolver sees every captured query name and answer, as any
+  resolver would, while in `v1.29.0` the exit carries only an ordinary TLS
+  connection to the resolver IP (no plaintext DNS, DoT or DoQ) and does not
+  learn the query name; the resolver dial uses the current pool selector through
+  one explicit DNS-egress exception, changes no health, ranking or selection,
+  and is never replayed to another resolver or exit. No MITM, root CA,
+  TLS-verification downgrade or system DNS change: `/etc/resolv.conf`,
+  `systemd-resolved`, `resolvectl`, `nsswitch.conf` and the desktop proxy are
+  left alone. The DNS path fails closed with no direct fallback and no residual
+  cache (one attempt per query, no stale answers); the only recorded fail-open
+  window is the documented TUN-service teardown/restart (~1.2 s, D29/R-25).
+  The resolver URL is explicit config: stored only in Config (State backups do
+  not include Config) and displayed only by `config get`; status, `dns status`,
+  tray, logs, `diagnose`, `doctor` and helper output carry fixed identifiers,
+  never the URL, a query, domain, destination or exit. Coverage is limited to
+  queries that enter TUN: `systemd-resolved` per-link pinning (source-faithful
+  simulation: IPv4 UDP bypasses direct, IPv6 UDP is recaptured, TCP fails),
+  resolvers on the connected subnet, application or browser DoH/DoT, captive
+  portals and split-horizon DNS are outside it. D15 and D29 are unchanged and
+  there is no systemd-resolved integration. Re-run `sudo routelatch tun setup`
+  after upgrading an existing TUN install; for `v1.29.0` the release note lists
+  it under the exact heading `## Post-install / migration commands` (D60).
+- **Planned DNS follow-up (D82/A27; specified 2026-12-24, not yet implemented
+  or released).** The next milestone adds hostname resolver URLs resolved only
+  by the exit as a domain destination, an optional `dns.resolver_server_name`
+  override for IP-literal resolver URLs, and at most three followed redirect
+  hops per query. This changes the trust boundary explicitly: with a hostname
+  URL the exit sees the resolver hostname and its TLS SNI and must resolve it
+  (never the local engine/OS resolver or local/system DNS); with a server-name
+  override the exit sees the configured IP with SNI for that name and the
+  resolver sees the configured authority name; a resolver can redirect a query
+  to another allowed target (same-hostname/IP rules, HTTPS only, no query/
+  fragment/userinfo), which is resolver-controlled disclosure by the
+  user-chosen resolver and not an approved-destination policy check. Each
+  redirect hop uses a fresh pooled connection and TLS/certificate verification
+  under the shared single-query timeout, with loop detection, no retry/replay/
+  cache/direct fallback, and fixed `dns_resolver_redirect_invalid` on invalid/
+  looping/cap-exceeded redirects. D21 is unchanged: neither configured value nor
+  any target URL/Location/query/answer appears in logs, state, backups, status,
+  tray, diagnostics or helper output except explicit Config/`config get`;
+  `config set` echoes neither value. Verification defaults to local/loopback
+  fixtures; public resolver or real-exit probes require separate authorization.
+  See [contracts.md §12.9](contracts.md) and
+  [r16-i-3-dns-followup.md](r16-i-3-dns-followup.md).
 
 
 RouteLatch cannot make you anonymous, and it cannot protect traffic that never
