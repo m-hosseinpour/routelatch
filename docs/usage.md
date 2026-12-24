@@ -1119,10 +1119,14 @@ routing or system DNS:
   handshake/verification through the same pool path (no cross-hop reuse,
   session-cache resumption or HTTP/2 coalescing), and the same single bounded
   query timeout (3–4 s) with no retry, replay, cache or direct fallback.
-  Relative `Location` is resolved per RFC 3986 and every target must pass the
-  same HTTPS-only validation (permitted IP or valid hostname, path rules; query
-  strings, fragments and credentials rejected); canonical visited URLs are
-  tracked to reject self/loop redirects. A response with no/empty/multiple
+  Relative `Location` is resolved per RFC 3986 §5.2 and every target must pass
+  the same HTTPS-only validation (permitted IP or valid hostname, path rules;
+  query strings, fragments and credentials rejected). One canonical path rule
+  (RFC 3986 dot-segment removal on the escaped path, uppercase percent-encoding
+  hex digits, significant trailing slash, empty/`/` → `/dns-query`) is applied
+  identically to the actual request target and to the visited-key path for the
+  initial URL and every redirect target; canonical visited URLs are tracked to
+  reject self/loop redirects. A response with no/empty/multiple
   `Location` or an invalid/non-HTTPS/forbidden/looping/cap-exceeded target
   fails closed with SERVFAIL and the new fixed reason
   `dns_resolver_redirect_invalid`; target dial/timeout and TLS/SAN failures use

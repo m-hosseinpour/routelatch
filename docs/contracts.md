@@ -3458,7 +3458,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/IPv4 CIDR (exact domain و IPv6 prefix نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
 | A21 | R27/D70 | matrix `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped: هشدار فقط در دو mode pool، یک notification ماندگار در هر episode، بدون تکرار روی reason change، recovery یک‌باره؛ sweep سالم‌محور bounded با cadence ۶۰s، همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion یا direct fallback و بدون probe storm؛ C تأیید/لغو در CLI و tray با ارسال صفر request در Cancel؛ status additive `usable_count`/`healthy_count`/`alert.reason` و نمایش هر دو شمار در tray/tooltip؛ D21 canary و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance) |
 | A25/A-DNS | R16-I-1/D80 | قرارداد §۱۲: سوئیچ DNS مستقل با پیش‌فرض خاموش؛ DoH IP-literal روی pool با exception صریح DNS-egress؛ fail-closed بدون direct fallback/cache/replay؛ relay لوپ‌بک TUN + `tun.configure` زنده + lease/adopt؛ EDNS `min(client,1232)`/TC/ECS؛ transport تک‌تلاش؛ status/warnings/CLI/backup/D21؛ پذیرش با fixture محلی/لوپ‌بک و اثبات relay/configure/lease در پیاده‌سازی (§۱۲.۷)؛ سابقهٔ منتشرشدهٔ `v1.29.0` |
-| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ spec-only تا بازبینی مستقل و پیاده‌سازی |
+| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/canonical path واحد در request و visited/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ spec-only تا بازبینی مستقل و پیاده‌سازی |
 
 ## ۹. محدودیت‌های ثبت‌شده و کار باز
 
@@ -5294,9 +5294,20 @@ read-only بگیرد و پیاده‌سازی فقط با مجوز عادی و �
   credential، query (حتی `?` خالی)، fragment (حتی `#` خالی)، backslash،
   whitespace/control byte و zone رد می‌شوند؛ URL نباید `?`/`#`/`\` در هیچ‌جا
   داشته باشد. port اختیاری decimal در `1..65535`؛ غایب یعنی `443` و port صریح
-  در URL canonical حفظ می‌شود. path باید با `/` شروع شود؛ path خالی یا `/` به
-  `/dns-query` default می‌شود و path صریح عیناً (با escaping حفظ‌شده) استفاده
-  می‌شود. IP-literal و قوانین آدرس موجود §۱۲.۲ بدون تغییرند: IPv4 dotted-quad
+  در URL canonical حفظ می‌شود. path باید خالی یا با `/` شروع شود و هر `%` باید
+  escape معتبر `%XX` باشد؛ **قاعدهٔ واحد و normative canonical path** برای URL
+  تنظیم‌شده و هر redirect target، هم برای request target واقعی و هم کلید visited:
+  از RFC 3986 escaped path (بدون percent-decoding) شروع کن؛ RFC 3986 §5.2.4
+  `remove_dot_segments` را فقط روی segmentهای literal `.`/`..` اجرا کن (dot یا
+  slash با percent-encoding مثل `%2e`/`%2f` بایت معمولی segment می‌مانند و هرگز
+  dot segment یا جداکننده محسوب نمی‌شوند)؛ hex هر `%XX` را uppercase کن بی‌آنکه
+  escapeها decode یا کاراکترها دوباره encode شوند؛ trailing slash را حفظ کن
+  (معنادار است و جز خروجی `remove_dot_segments` اضافه/حذف نمی‌شود، مثلاً `/a/.`
+  به `/a/` می‌شود)؛ بعد از حذف dot segment، path خالی یا دقیقاً `/` به
+  `/dns-query` default می‌شود و در غیر این صورت همان نتیجه استفاده می‌شود.
+  forwarder همین path canonical را در request target می‌فرستد و visited key
+  دقیقاً همین path را نگه می‌دارد؛ normalization دومی وجود ندارد. IP-literal و
+  قوانین آدرس موجود §۱۲.۲ بدون تغییرند: IPv4 dotted-quad
   یا IPv6 bracket‌شده، بعد از Unmap، reject بازه‌های loopback/link-local/
   unspecified/multicast/zone/special-use؛ RFC1918/ULA و documentation مثل قبل
   پذیرفته می‌مانند.
@@ -5408,17 +5419,20 @@ read-only بگیرد و پیاده‌سازی فقط با مجوز عادی و �
   resolver/exit دیگر/hop قبلی را retry نمی‌کند.
 - **Location/URL target:** پاسخ redirect باید دقیقاً یک هدر غیرخالی `Location`
   (پس از trim فضای اختیاری HTTP) داشته باشد؛ غایب/خالی/چندگانه، control
-  character یا URL نامعتبر fail-closed است. `Location` نسبی طبق RFC 3986 نسبت
-  به URL درخواست فعلی حل می‌شود (شامل absolute-path، network-path و dot-segment).
-  URL مطلق حاصل باید همان اعتبارسنجی §۱۲.۹.۱ را بگذراند: فقط `https`؛ بدون
+  character یا URL نامعتبر fail-closed است. `Location` نسبی طبق RFC 3986 §5.2
+  نسبت به URL درخواست canonical فعلی حل می‌شود (شامل absolute-path، network-path
+  و حذف dot-segment). URL مطلق حاصل (برای `Location` مطلق هم) باید همان
+  اعتبارسنجی §۱۲.۹.۱ را بگذراند: فقط `https`؛ بدون
   userinfo/credentials/query (حتی خالی)/fragment (حتی خالی)/whitespace/control/
   backslash؛ port اختیاری `1..65535` (پیش‌فرض 443)؛ یا IP literal مجاز با همان
-  قوانین §۱۲.۲ یا hostname معتبر با grammar §۱۲.۹.۱؛ path با `/` شروع شود و
-  خالی/`/` به `/dns-query` default شود. `http`، scheme غیرHTTPS، IP در بازهٔ
-  ممنوع، shorthand عددی hostname و hostname نامعتبر پیش از هر درخواست رد
-  می‌شوند. query/fragment روی redirect target نیز رد می‌شوند (قرارداد resolver
-  query/fragment ندارد و پذیرش URL سمت‌سرور سطح metadata/D21 مبهم بدون نیاز
-  محصول نمی‌سازد).
+  قوانین §۱۲.۲ یا hostname معتبر با grammar §۱۲.۹.۱؛ path باید خالی یا با `/`
+  شروع شود و هر `%` escape معتبر باشد. پس از validation همان قاعدهٔ واحد
+  canonical path §۱۲.۹.۱ اعمال می‌شود (idempotent پس از حل RFC 3986) و همان path
+  هم در request target و هم در visited key استفاده می‌شود. `http`، scheme
+  غیرHTTPS، IP در بازهٔ ممنوع، shorthand عددی hostname و hostname نامعتبر پیش از
+  هر درخواست رد می‌شوند. query/fragment روی redirect target نیز رد می‌شوند
+  (قرارداد resolver query/fragment ندارد و پذیرش URL سمت‌سرور سطح metadata/D21
+  مبهم بدون نیاز محصول نمی‌سازد).
 - **server-name override روی redirect:** `dns_resolver_server_name` فقط برای
   origin اولیهٔ IP-literal تنظیم‌شده (scheme canonical + IP + effective port)
   است؛ برای redirect relative/same-origin که دقیقاً همان origin را نگه می‌دارد
@@ -5428,9 +5442,12 @@ read-only بگیرد و پیاده‌سازی فقط با مجوز عادی و �
   IP-SAN/no-SNI/بدون-override را دارد. هر target همچنان اتصال و verification
   تازه می‌گیرد.
 - **Visited/loop:** مجموعهٔ canonical URLهای بازدیدشده از URL اولیهٔ resolver
-  شروع می‌شود. کلید canonical شامل `https`، hostname lowercase یا IP canonical،
-  effective port (غایب=443)، path نرمال‌شده با dot-segment (و default خالی/`/`
-  به `/dns-query`) و بدون query/fragment است. پیش از درخواست target، اگر کلیدش
+  (پس از canonicalization §۱۲.۹.۱) شروع می‌شود. کلید canonical شامل `https`،
+  hostname lowercase یا IP canonical، effective port (غایب=443)، همان path
+  canonical واحد §۱۲.۹.۱ (dot-segment-normalized escaped path، hex uppercase
+  برای percent-encoding، trailing slash معنادار، و نتیجهٔ خالی/`/` با default
+  `/dns-query`) و بدون query/fragment است. همان path canonical در request target
+  اولیه و هر redirect target فرستاده می‌شود. پیش از درخواست target، اگر کلیدش
   در visited باشد، loop fail-closed است؛ self redirect یا `A → B → A` رد
   می‌شوند و درخواست اضافه‌ای فرستاده نمی‌شود. visited فقط per query و کران‌دار
   با سقف سه hop است.

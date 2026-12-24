@@ -60,17 +60,33 @@ https://<hostname>[:port][/path]
 - Port is optional and, when present, is a decimal integer in `1..65535`.
   Omitted port means 443. An explicit port is preserved in the canonical
   configured URL as in the current contract.
-- Path validation and defaulting are unchanged from §12.2: the path must start
-  with `/`, an empty path or `/` becomes `/dns-query`, and an explicit path is
-  used as written (escaped path preserved). No query or fragment is accepted.
+- Path validation and defaulting are unchanged from §12.2 except for the one
+  canonical path rule below: the path must be empty or start with `/`, every
+  `%` must begin a valid `%XX` escape, and no query or fragment is accepted.
+  **Canonical path rule (normative, one rule for the configured URL and every
+  redirect target, used both for the actual HTTP request target and for the
+  loop-detection visited key):** start from the RFC 3986 escaped path (no
+  percent-decoding); apply RFC 3986 §5.2.4 `remove_dot_segments` to literal
+  `.`/`..` segments only, so percent-encoded dots/slashes (`%2e`, `%2f`, etc.)
+  remain ordinary segment bytes and are never treated as dot segments or path
+  separators; normalize the hex digits of each `%XX` escape to uppercase
+  without decoding any escape or re-encoding any character; preserve trailing
+  slashes (they are significant and are never added or removed beyond what
+  `remove_dot_segments` produces, e.g. `/a/.` becomes `/a/`); after
+  dot-segment removal, an empty path or exactly `/` becomes `/dns-query`,
+  otherwise the result is used as-is. The forwarder sends this canonical path
+  in the request target, and the visited key stores this exact canonical path;
+  there is no second path normalization.
 - Existing IP-literal rules are unchanged: IPv4 dotted-quad or bracketed IPv6,
   no zone, IPv4-mapped addresses unmapped before range checks, and the existing
   forbidden ranges rejected (loopback, link-local, unspecified, multicast,
   special-use/documentation policy from §12.2). RFC1918/ULA and documentation
   addresses remain accepted as before.
 - Canonical persistence lowercases an accepted ASCII hostname; IP literals use
-  their canonical textual form. The canonical URL never contains credentials,
-  query or fragment.
+  their canonical textual form. The canonical URL stores the canonical path
+  from §2.1 (including an explicit port when present) and never contains
+  credentials, query or fragment. Previously stored config values are parsed
+  with the same canonical path rule when used.
 
 ### 2.2 ASCII hostname grammar
 
@@ -217,16 +233,19 @@ an automatic `http.Client` redirect policy.
   header after standard HTTP optional-whitespace trimming. Missing, empty or
   multiple `Location` values fail closed. Control characters and invalid URL
   syntax fail.
-- Relative `Location` values are resolved against the current request URL
-  according to RFC 3986 (including absolute-path, network-path and dot-segment
-  resolution). The resulting absolute URL must pass the same validation as §2:
-  literal `https` only, no userinfo/credentials, no query string (including
-  empty `?`), no fragment (including empty `#`), no whitespace/control/backslash,
-  optional port `1..65535` (default 443), and either an allowed IP literal under
-  the existing §12.2 address rules or a hostname under §2.2. Path rules and the
-  empty/`/` → `/dns-query` default are the same as the configured resolver URL.
-  `http`, non-HTTPS schemes, IP literals in forbidden ranges, numeric hostname
-  shorthand and invalid hostnames are rejected before any request is sent.
+- Relative `Location` values are resolved against the current canonical request
+  URL according to RFC 3986 §5.2 (including absolute-path, network-path and
+  dot-segment removal). The resulting absolute URL (also for an absolute
+  `Location`) must pass the same validation as §2: literal `https` only, no
+  userinfo/credentials, no query string (including empty `?`), no fragment
+  (including empty `#`), no whitespace/control/backslash, optional port
+  `1..65535` (default 443), and either an allowed IP literal under the existing
+  §12.2 address rules or a hostname under §2.2. After validation, apply the
+  single canonical path rule of §2.1 and use that exact canonical URL path as
+  both the HTTP request target and the visited-key path; applying the rule
+  after RFC 3986 resolution is idempotent. `http`, non-HTTPS schemes, IP
+  literals in forbidden ranges, numeric hostname shorthand and invalid
+  hostnames are rejected before any request is sent.
 - Query strings and fragments are rejected on redirect targets too. There is no
   query/fragment support in the resolver contract, and accepting server-supplied
   query/fragment URLs would add ambiguous metadata/D21 surface without a product
@@ -251,13 +270,17 @@ an automatic `http.Client` redirect policy.
 ### 5.3 Loop detection and canonical visited set
 
 Track canonical absolute URLs already visited, starting with the initial
-configured resolver URL. The canonical key uses `https`, canonical lowercase
-hostname or canonical IP literal, effective port (443 when omitted), the
-resolved dot-segment-normalized path (with empty/`/` defaulted to
-`/dns-query`), and no query/fragment. Before requesting a redirect target, if its
-canonical key is already in the visited set, fail closed as a loop. A self
-redirect or `A → B → A` is rejected and no additional request is sent. The
-visited set is bounded by the three-hop cap and is per query only.
+configured resolver URL after §2.1 canonicalization. The canonical key uses
+`https`, canonical lowercase hostname or canonical IP literal, effective port
+(443 when omitted), and the single canonical path from §2.1 (dot-segment
+normalization of the escaped path, uppercase percent-encoding hex digits,
+significant trailing slash, and an empty/`/` result defaulted to
+`/dns-query`), with no query/fragment. That same canonical path is the path sent
+in the HTTP request for both the initial URL and every redirect target. Before
+requesting a redirect target, if its canonical key is already in the visited
+set, fail closed as a loop. A self redirect or `A → B → A` is rejected and no
+additional request is sent. The visited set is bounded by the three-hop cap
+and is per query only.
 
 ### 5.4 Failure classification and vocabulary
 
@@ -342,9 +365,11 @@ visited set is bounded by the three-hop cap and is per query only.
 A27 requires all existing A25 invariants plus the following observable results:
 
 1. Valid hostname resolver URLs use ASCII LDH grammar (§2.2), default path and
-   port rules, canonical lowercase persistence, and reject Unicode/IDNA input,
-   trailing dot, numeric final labels/single-label/forbidden characters, query,
-   fragment, userinfo and invalid ports. IP-literal validation is unchanged.
+   port rules, canonical path normalization (§2.1), canonical lowercase
+   persistence, and reject Unicode/IDNA input, trailing dot, numeric final
+   labels/single-label/forbidden characters, query, fragment, userinfo and
+   invalid ports. IP-literal validation is unchanged except for the same §2.1
+   canonical path rule.
 2. Hostname resolvers are handed to the pool/control DNS-egress path as domain
    destinations under the same selector/fence/no-health/no-replay rules; the
    local dial path performs no local/system DNS lookup (verified with a local DNS
@@ -364,7 +389,9 @@ A27 requires all existing A25 invariants plus the following observable results:
    (four total requests), preserves POST/body per hop with fresh one-shot body
    readers, resolves relative Location against the current URL, validates every
    target under the same HTTPS/IP/hostname/path/no-query/no-fragment/no-userinfo
-   rules, detects canonical visited loops, applies the same-origin override rule
+   rules, applies the single canonical path rule (§2.1) consistently to the
+   actual request target and visited key for initial and redirect targets,
+   detects canonical visited loops, applies the same-origin override rule
    in §5.2, opens fresh pooled connections with fresh TLS/certificate verification
    and no session resumption/coalescing, and shares the original query deadline
    with no retry, replay, cache or direct fallback. Invalid/loop/cap failures use

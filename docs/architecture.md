@@ -621,7 +621,7 @@ resolver URL می‌تواند hostname ASCII معتبر داشته باشد؛ �
 `dns.resolver_server_name` اختیاری فقط برای URL IP-literal هویت TLS/HTTP را از
 یک hostname می‌گیرد در حالی که dial همچنان به همان IP از pool است؛ و forwarder
 redirectهای ۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸ را حداکثر سه hop با همان قواعد اعتبارسنجی،
-بازسازی body/POST، حل نسبی Location، loop detection، اتصال و TLS تازه و
+بازسازی body/POST، حل نسبی Location طبق RFC 3986 §5.2، قاعدهٔ واحد canonical path §۲.۱ برای request target و visited key در URL اولیه و redirectها، loop detection، اتصال و TLS تازه و
 timeout مشترک دنبال می‌کند. هر target/redirect از همان exception DNS-egress و
 same selector/fence بدون direct fallback می‌گذرد؛ resolver می‌تواند query را
 به target مجاز هدایت کند و این مرز trust صریح مستند است. D21 برای URL/hostname/

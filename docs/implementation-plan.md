@@ -298,7 +298,8 @@ fixture، report یا سرویس بیرونی قرار نگیرد.
 نصب سرویس، تغییر شبکه/دسکتاپ و انتشار به مقصد جدید/تغییر remote مجوز جدا می‌خواهند؛ انتشار batch واجد شرایط طبق سیاست `AGENTS.md` (مجوز ایستادهٔ ۲۰۲۶-۱۱-۲۶) بدون درخواست جدا مجاز است.
 
 
-**DNS-through-pool follow-up / R16-I-3 (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ spec-only؛ در انتظار بازبینی مستقل spec؛ هیچ کد/تست/انتشار تغییر نکرده).** طرح `docs/r16-i-3-dns-followup.md`، D82/A27 در `requirements.md`، §۱۲.۹ در `contracts.md`، به‌روزرسانی `architecture.md §۳/§۹` و مستندات زنده ثبت شدند: hostname resolver ASCII با resolve فقط در exit (`DestDomain`) از exception DNS-egress، کلید `dns.resolver_server_name` اختیاری فقط برای URL IP-literal، و bounded redirect (301/302/303/307/308؛ حداکثر ۳ hop = ۴ درخواست؛ POST/body تازه؛ target با همان validation؛ loop detection؛ اتصال/TLS تازه؛ timeout مشترک؛ fail-closed) با دلیل ثابت جدید `dns_resolver_redirect_invalid`. **قدم بعد:** بازبینی مستقل read-only این spec پیش از هر پیاده‌سازی؛ سپس پس از تأیید/مجوز عادی واحدهای R16-I-3A..E طبق بخش R16-I-3 همین سند با fixture محلی/loopback و بدون resolver عمومی/real-exit probe. انتشار `v1.30.0` (minor) در صورت تحقق گیت‌ها و طبق مجوز ایستاده؛ D60 در زمان انتشار تصمیم‌گیری می‌شود (طرح تغییری در helper/wire/lease پیش‌بینی نمی‌کند). سابقهٔ `v1.29.0` زیر دست‌نخورده می‌ماند.
+**DNS-through-pool follow-up / R16-I-3 (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ spec-only؛ سه یافتهٔ بازبینی مستقل spec رفع‌شده؛ در انتظار re-review؛ هیچ کد/تست/انتشار تغییر نکرده).** طرح `docs/r16-i-3-dns-followup.md`، D82/A27 در `requirements.md`، §۱۲.۹ در `contracts.md`، به‌روزرسانی `architecture.md §۳/§۹` و مستندات زنده ثبت شدند: hostname resolver ASCII با resolve فقط در exit (`DestDomain`) از exception DNS-egress، کلید `dns.resolver_server_name` اختیاری فقط برای URL IP-literal، و bounded redirect (301/302/303/307/308؛ حداکثر ۳ hop = ۴ درخواست؛ POST/body تازه؛ target با همان validation؛ loop detection؛ اتصال/TLS تازه؛ timeout مشترک؛ fail-closed) با دلیل ثابت جدید `dns_resolver_redirect_invalid`. **قدم بعد:** بازبینی مستقل read-only این spec پیش از هر پیاده‌سازی؛ سپس پس از تأیید/مجوز عادی واحدهای R16-I-3A..E طبق بخش R16-I-3 همین سند با fixture محلی/loopback و بدون resolver عمومی/real-exit probe. انتشار `v1.30.0` (minor) در صورت تحقق گیت‌ها و طبق مجوز ایستاده؛ D60 در زمان انتشار تصمیم‌گیری می‌شود (طرح تغییری در helper/wire/lease پیش‌بینی نمی‌کند). سابقهٔ `v1.29.0` زیر دست‌نخورده می‌ماند.
+**رفع یافته‌های بازبینی مستقل پیش‌پیاده‌سازی R16-I-3 (۲۰۲۶-۱۲-۲۴؛ docs-only؛ spec-fix).** سه یافتهٔ بازبینی رفع شدند: (۱) مالکیت/وابستگی در پلن صریح شد — ثابت `dns_resolver_redirect_invalid` در `internal/contract/dns.go` و تست‌هایش متعلق به A است، افزودن `FailureReason`/`Valid()` و تست‌ها در `internal/dnsforwarder/forwarder.go` متعلق به B است، مصرف warning/mapping/status/doctor متعلق به C است، و ترتیب `A → B → C` بدون وابستگی موازی به API لندنشده ثبت شد؛ (۲) هدف منقضی TUI حذف و فایل‌های واقعی `cmd/routelatch/menu.go`/`execute.go`/`help.go` برای D21/menu/help مشخص و دست‌نخورده‌بودن عمدی `internal/trayui` ثبت شد؛ (۳) یک قاعدهٔ واحد normative canonical path برای URL اولیه و redirectها (RFC 3986 §5.2.4 روی escaped path، عدم percent-decoding، uppercase hex، trailing slash معنادار، empty/`/`→`/dns-query`) هم برای request target واقعی و هم visited key در طرح و `contracts.md §۱۲.۹`/`requirements.md` D82/A27/معماری/مستندات زنده هم‌تراز شد. **قدم بعد:** re-review مستقل read-only همان spec پیش از هر کد.
 **DNS-through-pool (D80/A25؛ R16-I-1؛ ۲۰۲۶-۱۲-۱۹ تا ۲۰۲۶-۱۲-۲۱؛ پیاده/تست/مستند؛ G نهایی/بازبینی‌شده؛ ادغام با D81/A26 در `6eaaf5c`؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳ با annotated tag `b37364a8…` روی `3060e15` منتشر شد).** واحدهای A..F پیاده، بازبینی و با verdict `Ready` بسته شدند: A قرارداد/schema/validation (`82ca93f`، `cb516f2`)، B forwarder DoH (`c88f3aa`، `e78399c`)، D سرویس TUN/relay/lease (`34f0565`، `a428586`)، C exception DNS-egress/lifecycle (`7807153`، `81aea48`، `c4ae9a5`)، E CLI/ترمینال/tray/help (`0fa982b`، `7360855`) و F اثبات runtime/fixture/acceptance (`aab549c`، `694f987`، `c4da76d`؛ commit پشتیبان `75e64de`). شاهد F: `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md` و `matrix.tsv` (۳۴۰ PASS/۰ FAIL/۰ BLOCKED، گروه‌های S0–S9؛ فقط fixture محلی/`--internal` و `resolv.conf` لوپ‌بک، بدون resolver عمومی/real-exit) و `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` روی ۳۴ پکیج ok؛ گیت‌های `internal/tun` (`RL_TUN_TEST=1 RL_TUN_ISOLATED_NETNS=1`)، `internal/acceptance` (`RL_ACCEPT_DNS_TEST=1`) و tray offline-unit سبز شدند. محدودیت‌های ثبت‌شده: systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان limit نه fail-closed، tray فقط offline-unit (GUI اجرا نشد)، سازگاری helper قدیمی با fixture/seam، و probes گذار bound به `rl-tun0`. G مستندات زنده/راهنما (`docs/usage.md`، `docs/security.md`، `docs/contracts.md`، `docs/architecture.md`، `docs/README.md`، `README.md`، `docs/release-readiness.md`) و سرصفحهٔ وضعیت `docs/r16-i-1-dns-through-pool.md` در `93fed5c`/`d9b469b` (R16-I-1G؛ docs-only) نهایی شد. بازبینی مستقل نهایی `d9b469b`+`6eaaf5c` verdict `Ready with findings` داد (بدون یافتهٔ blocking؛ minors غیر-blocking در commit نهایی مستندات بسته شدند). تست مستقل روی `6eaaf5c`: overlay setup، `gofmt -l cmd internal` خالی، `git diff --check` تمیز، `CGO_ENABLED=0 go build ./...` و `go vet ./...` exit 0؛ full suite با CI overlay GOFLAGS سه بار: run1 33 ok/1 fail/5 no-test (flake `TestStalePoolEndpointProposalIsRedactedAndRecheckable` — `${expires_at}` fractional digits matched `8443`؛ isolated rerun PASS)، run2 33 ok/1 fail/5 no-test (flake شناخته‌شدهٔ `TestSessionBusHandshakeHonoursDeadline/tray_probe`؛ isolated rerun PASS)، run3 34 ok/0 fail/5 no-test سبز؛ و `CGO_ENABLED=1 go test -race -count=1 ./internal/diagnostics ./internal/control ./internal/proposals ./internal/probes` 4/4 ok. بدون بررسی host/network/DNS/live (محدودهٔ offline). D81/A26 (`1ad1665` پیاده‌سازی، `9b198ba` رفع یافته‌ها، رکورد `818d673`) با verdict `Ready` و با تأیید کاربر پیش از انتشار در `6eaaf5c` روی main ادغام شد؛ scope `v1.29.0` (minor) شامل DNS-through-pool و D81/A26 است. یادداشت انتشار طبق D60 باید بخش دقیق `## Post-install / migration commands` با `sudo routelatch tun setup` برای کاربران TUN موجود داشته باشد (helper root-owned با upgrade جایگزین نمی‌شود؛ همان یوزر/unit/داده) را در خود دارد. **انتشار (۲۰۲۶-۱۲-۲۳):** commit `3060e15` با annotated tag object `b37364a86b75889a35d11668ca0124433dc902f3` به هر دو remote push شد؛ CI GitHub run `51423747090` روی `main` در همان commit سبز شد؛ Release workflow run `51425028593` موفق شد و GitHub Release عمومی id `495164993` (https://github.com/m-hosseinpour/routelatch/releases/tag/v1.29.0) با ۱۷ دارایی، بدون draft/prerelease، منتشر شد؛ body شامل `RouteLatch v1.29.0` و heading دقیق D60 است. tarball دانلودشدهٔ amd64 با `SHA256SUMS` منتشرشده تطبیق کرد (`sha256sum --check` نتیجهٔ `OK`) و باینری استخراج‌شده `RouteLatch v1.29.0`، commit `3060e1579a63f6e34cc5878e49c0ea103002523b` و build date `2023-11-14T22:13:20Z` را گزارش کرد. **قدم بعد:** ندارد؛ هیچ کار باز v1 نمانده است.
 **شناسایی خودکار timeoutهای متناوب مستقیم (D81/A26؛ ۲۰۲۶-۱۲-۲۰؛ درخواست کاربر؛ طرح/اعداد تأییدشده؛ پیاده‌سازی و تست شد؛ بازبینی مستقل دور اول یافته‌ها را گرفت، رفع و در دور دوم `Ready` شد).** کاربر گزارش داد مقصد HTTPS عمومی در مرورگر با `ERR_TIMED_OUT` باز نمی‌شود ولی در پیشنهادها نمی‌آید؛ `diagnose` موفق بود و بازتولید نشان داد TCP/TLS probe موفق است در حالی که تونل کاربر پس از `CONNECT 200` در TLS stall می‌ماند (خرابی متناوب). طبق D81/A26: ledger درون‌حافظه و bounded مشاهده‌های timeout واجد شرایط (coalescing ۵s، پنجرهٔ ۱۰m، آستانهٔ ۲، سقف ۶۴ مقصد، پاک‌شدن با disable/close، بدون persist/log/status)؛ retry خودکار probe تا ۳ دور با فاصلهٔ ۱s و توقف روی اولین شاهد/تغییر mode یا rule/disable/cancel؛ evidence جدید `observed_direct_timeout` با `probe_kind` خالی و `outcome=timeout` و note شفاف؛ معافیت cooldown per-kind فقط برای `TriggerFailure` direct probe با حفظ cooldown دستی/بین‌job؛ عدم شمردن IP-literal/pool_endpoint/mode/class/HTTP-status/EOF/cancel. فایل‌های تغییریافته: `internal/contract/{limits,probe}.go`، `internal/diagnostics/{manager,probe}.go`، `internal/probes/engine.go`، `internal/proposals/proposals.go`، تست‌های diagnostics/probes/proposals/control، و `README.md`/`docs/{requirements,contracts,architecture,security,usage}.md`. **checkهای اجراشده:** `gofmt -l internal cmd` خالی؛ `git diff --check` تمیز؛ `go test -count=1 ./internal/diagnostics ./internal/proposals ./internal/probes` سبز؛ overlay `go test -count=1 ./internal/control ./cmd/routelatch` سبز؛ overlay full suite `go test -count=1 -p 1 -timeout=15m ./...` سبز (acceptance ۱۳۵٫۰۸۵s؛ همهٔ پکیج‌ها ok). **محدودیت/قدم بعد:** یافته‌های Important/Blocking بازبینی دور اول (clean نبودن TLSFailure، توقف/گیت eligibility دورهای retry و ثبت evidence، ledger probe دستی، اعمال دوبارهٔ پنجره هنگام ثبت، تست pending برای disable) رفع شدند؛ full overlay suite دوم سبز (acceptance ۱۳۳٫۴۴۱s) و `-race` روی diagnostics/control/proposals/probes/cmd سبز. **بازبینی دور دوم verdict `Ready` داد** (همهٔ پنج یافته Closed؛ بدون یافتهٔ جدید). commitهای این task: `1ad1665` (پیاده‌سازی) و `9b198ba` (رفع یافته‌ها، rebase‌شده روی `7807153`). پس از rebase روی commit DNS R16-I-1C، full overlay suite سوم سبز شد (acceptance ۱۳۳٫۳۲۱s؛ همهٔ پکیج‌ها ok). آزمون زنده روی سرویس نصب‌شده/مرورگر اجرا نشد؛ `1ad1665`/`9b198ba` اکنون در `6eaaf5c` روی main ادغام شده‌اند (merge با تأیید کاربر پیش از انتشار)؛ `v1.29.0` همراه batch DNS در ۲۰۲۶-۱۲-۲۳ منتشر شد.
 **رفع یافته‌های بازبینی پیش‌پیاده‌سازی DNS-through-pool (R16-I-1؛ ۲۰۲۶-۱۲-۱۹؛ docs-only؛ approved؛ رکورد تاریخی پیش از پیاده‌سازی).** بازبینی مستقل verdict
@@ -4324,62 +4325,109 @@ DoT/DoQ/plain DNS از pool، IDNA/Unicode hostname، query/fragment در resolv
 redirect URL، query/fragment در target، retry/HTTP2 replay، DNS سیستم،
 systemd-resolved، public resolver/real-exit probe بدون مجوز جدا.
 
-**گراف وابستگی/مالکیت:** `spec review → R16-I-3A → (R16-I-3B ∥ R16-I-3C) →
+**گراف وابستگی/مالکیت:** `spec review → R16-I-3A → R16-I-3B → R16-I-3C →
 R16-I-3D → R16-I-3E`. هر واحد یک مالک پیاده‌سازی، یک بازبین read-only مستقل
-(جدا از implementer) و یک تست/اثبات مستقل جدا دارد؛ B و C پس از تثبیت قرارداد A
-می‌توانند موازی اجرا شوند ولی تغییر مشترک contract فقط از A می‌آید. D پس از
-هر دو B/C و E فقط پس از Ready شدن A..D.
+(جدا از implementer) و یک تست/اثبات مستقل جدا دارد. B و C موازی نیستند: A
+قرارداد/parser/canonical path و ثابت warning مشترک را می‌نشاند؛ B forwarder را
+با همان قرارداد A می‌سازد؛ C پس از B، pool/control/config/CLI/menu را با
+API/failure reasonهای لندشدهٔ B و قرارداد A اعمال می‌کند. تغییر contract مشترک
+فقط از A می‌آید، هیچ واحدی فایل واحد دیگر را ویرایش نمی‌کند و هیچ واحدی به
+مقدار/API لندنشدهٔ واحد بعد وابسته نیست. D پس از C و E فقط پس از Ready شدن
+A..D.
 
 - **R16-I-3A — قرارداد، config schema، parser/validation و apply rules.**
   افزودن `dns_resolver_server_name` به `contract.Config` (omitempty، schema ۲)،
-  پذیرش hostname در `ParseDNSResolver` با grammar دقیق §۲.۲ طرح (ASCII/LDH/
+  افزودن ثابت مشترک `DNSWarningResolverRedirectInvalid = "dns_resolver_redirect_invalid"`
+  به `DNSWarning`/`DNSWarnings`/`DNSReason` و تست‌های vocabulary/Valid (تنها
+  مالک این vocabulary؛ B/C آن را مصرف می‌کنند و ویرایشش نمی‌کنند)، پذیرش
+  hostname در `ParseDNSResolver` با grammar دقیق §۲.۲ طرح (ASCII/LDH/
   lowercase canonical/حداقل دو label/بدون trailing dot/label آخر غیرعددی/
-  ≤۲۵۳ بایت/port/path/no-query/no-fragment/no-userinfo)، اعتبارسنجی جدول
-  server-name (فقط IP-literal معتبر، خود hostname نه IP)، محاسبهٔ ترکیبی
+  ≤۲۵۳ بایت/port/no-query/no-fragment/no-userinfo) و پیاده‌سازی helper مشترک
+  canonical path §۲.۱ طرح (RFC 3986 §5.2.4 `remove_dot_segments` فقط روی `.`/`..`
+  literal روی escaped path، uppercase کردن hex هر `%XX` بدون decode/re-encode،
+  حفظ trailing slash معنادار، empty/`/`→`/dns-query`) که همان path canonical را
+  برای parser/URL اولیه و (برای B) targetهای redirect برمی‌گرداند؛ اعتبارسنجی
+  جدول server-name (فقط IP-literal معتبر، خود hostname نه IP)، محاسبهٔ ترکیبی
   `configured|missing|invalid`، reject تغییر به hostname با override ذخیره‌شده،
   clear با `''`، و fail-closed ذخیره‌شده. **فایل‌ها:** `internal/contract/dns.go`،
-  `internal/contract/state.go` و تست‌های contract/store/config. **acceptance:**
-  A27 بندهای URL/override/invalid/schema/D21 persistence. **check:** `gofmt`،
-  `go test -count=1 ./internal/contract ./internal/store`، تست‌های table-driven
-  منفی/مثبت، `go vet`, `go build ./...`. **مالک/بازبینی:** پیاده‌سازی A فقط
-  قرارداد را تغییر می‌دهد؛ بازبینی مستقل و تست جدا الزامی است.
+  `internal/contract/state.go`، تست‌های contract/store/config. **acceptance:**
+  A27 بندهای URL/override/invalid/schema/D21 persistence و canonical path/
+  config warning constant. **check:** `gofmt`، `go test -count=1
+  ./internal/contract ./internal/store`، تست‌های table-driven منفی/مثبت برای
+  hostname/server-name، canonical path (dot-segment/`%2e` literal/hex case/
+  trailing slash/default) و `dns_resolver_redirect_invalid` در `DNSWarnings`/
+  `Valid`/`DNSReason`؛ `go vet`, `go build ./...`. **مالک/بازبینی:** پیاده‌سازی A
+  فقط قرارداد/helper را تغییر می‌دهد؛ بازبینی مستقل و تست جدا الزامی است. B و C
+  به این قرارداد/helper لندشده وابسته‌اند و آن را ویرایش نمی‌کنند.
 
 - **R16-I-3B — forwarder DoH: hostname/TLS authority، server-name، redirect
-  loop و دسته‌بندی خطا.** پیاده‌سازی hop loop دستی (بدون redirect خودکار
-  `http.Client`) برای 301/302/303/307/308 تا سه hop، POST/body یک‌بارمصرف تازه،
-  Location یکتا/trim/relative RFC 3986/dot-segment، اعتبارسنجی target با همان
-  parser/قواعد A، canonical visited loop، ممنوعیت query/fragment/userinfo/
+  loop، FailureReason و دسته‌بندی خطا.** **وابستگی:** فقط پس از Ready شدن A؛ از
+  parser/helper canonical path و ثابت `contract.DNSWarningResolverRedirectInvalid`
+  لندشده A استفاده می‌کند، contract را ویرایش نمی‌کند و C پس از آن API/failure
+  reasonهای این واحد را مصرف می‌کند. پیاده‌سازی hop loop دستی (بدون redirect
+  خودکار `http.Client`) برای 301/302/303/307/308 تا سه hop، POST/body
+  یک‌بارمصرف تازه، Location یکتا/trim/حل relative طبق RFC 3986 §5.2، اعمال همان
+  canonical path واحد A بر request target و visited key، اعتبارسنجی target با
+  همان parser/helper A، canonical visited loop، ممنوعیت query/fragment/userinfo/
   non-HTTPS/بازهٔ ممنوع، اتصال و TLS/cert verification تازه هر hop با
   session cache nil و بدون coalescing/ reuse، shared timeout (۳–۴s) و بدون
   retry/replay/cache/direct، SNI/cert/Host authority از hostname یا override،
-  `dns_resolver_redirect_invalid` و نگاشت `dns_pool_unavailable`/
-  `dns_resolver_tls_invalid`. **فایل‌ها:** `internal/dnsforwarder/doh.go` و
-  تست‌های آن (fixture HTTPS محلی/loopback). **acceptance:** A27 بند redirect/
-  SNI/server-name/failure. **check:** `go test -count=1 ./internal/dnsforwarder`،
-  `-race`، تست‌های hop=3/4، loop/self/relative/query/fragment/non-HTTPS/expired
-  timeout/TLS failure/fresh-connection؛ `go vet`, `go build ./...`.
+  و نگاشت `dns_pool_unavailable`/`dns_resolver_tls_invalid`/redirect invalid.
+  **فایل‌ها:** `internal/dnsforwarder/forwarder.go` (خطوط ۳۱–۴۵: افزودن
+  `FailureRedirectInvalid` به `FailureReason` و `Valid()` تا `report` در خطوط
+  ۴۴۳–۴۴۵ شکست redirect را به `dns_pool_unavailable` تنزل ندهد؛ به‌روزرسانی
+  توضیح/سازنده/options در صورت نیاز برای hostname/override)،
+  `internal/dnsforwarder/doh.go` (loop/TLS/authority/classification و بازگرداندن
+  `FailureRedirectInvalid`) و تست‌های `internal/dnsforwarder` (fixture HTTPS
+  محلی/loopback). **acceptance:** A27 بند redirect/SNI/server-name/failure و
+  canonical path/request-visited equality. **check:** `go test -count=1
+  ./internal/dnsforwarder`، `-race`، تست‌های hop=3/4،
+  loop/self/relative/absolute/query/fragment/non-HTTPS/expired timeout/TLS
+  failure/fresh-connection، canonical path (dot-segment/`%2e`/hex case/trailing
+  slash/default) یکسان در request و visited، و `FailureRedirectInvalid.Valid()`
+  بدون تنزل به `dns_pool_unavailable`؛ `go vet`, `go build ./...`.
 
-- **R16-I-3C — pool/control/config/CLI/menu/help و D21.** پذیرش `DestDomain` در
+- **R16-I-3C — pool/control/config/CLI/menu/help و D21.** **وابستگی:** فقط پس از
+  Ready شدن A و B؛ parser/helper/ثابت warning A و API/FailureReasonهای B را مصرف
+  می‌کند، contract و `internal/dnsforwarder` را ویرایش نمی‌کند و
+  `internal/trayui` عمداً دست‌نخورده می‌ماند. پذیرش `DestDomain` در
   `pool.Dialer.DialDNS`/fenced path تحت exception DNS-egress با حفظ selector/
   fence/no-health/no-replay/no-direct؛ به‌روزرسانی مسیر control که destination
-  می‌سازد (hostname به‌عنوان `DestDomain`، IP به‌عنوان `DestIP`)؛ اعمال
-  apply/invalidation صریح resolver/server-name (cancel in-flight، بستن upstream،
-  `state=applying` بدون direct، عدم bump `PolicyVersion`)؛ `config set
-  dns.resolver`/`dns.resolver_server_name` و clear با `''`، echo redaction؛
-  status/resolver enum و warning جدید؛ Terminal menu پرامپت/clear معادل؛ help.
-  **فایل‌ها:** `internal/pool`، `internal/control` (ops DNS/status/config)،
-  `internal/tui`/menu، CLI help، تست‌های مربوط. **acceptance:** A27 بندهای
-  pool/control/config/CLI/menu/status/D21/PolicyVersion. **check:** تست‌های
-  هدفمند pool/control/CLI/menu، D21 canary برای هر دو مقدار و target redirect،
-  تست invalid persisted + resolver-change rejection + clear idempotent + hostname
-  dial destination؛ `gofmt`, `go vet`, `go build ./...`.
+  می‌سازد (hostname به‌عنوان `DestDomain`، IP به‌عنوان `DestIP`) و عبور
+  server-name/hostname به forwarder؛ اعمال apply/invalidation صریح
+  resolver/server-name (cancel in-flight، بستن upstream، `state=applying` بدون
+  direct، عدم bump `PolicyVersion`)؛ `config set dns.resolver`/
+  `dns.resolver_server_name` و clear با `''`، echo redaction؛ status/resolver
+  enum از کل جفت و mapping/نمایش warning ثابت A یعنی
+  `dns_resolver_redirect_invalid` در status/doctor/warnings (بدون تنزل به
+  `dns_pool_unavailable` و بدون فیلد عمومی جدید)؛ Terminal menu پرامپت resolver
+  (پذیرش hostname و canonical path) و پرامپت set/clear معادل server-name با
+  validation ثابت بدون echo مقدار؛ help. **فایل‌ها:** `internal/pool`،
+  `internal/control` (ops DNS/status/config/service)، `cmd/routelatch/menu.go`
+  (ردیف menu، `menuArgs` برای `dns.resolver_server_name`، `promptDNSResolver`/
+  `validateDNSResolverInput` و prompt/clear جدید server-name با validation ثابت)،
+  `cmd/routelatch/execute.go` (`redactJSONResolver` خطوط ۴۶۲–۴۸۹ باید هر دو
+  `dns_resolver` و `dns_resolver_server_name` را از echo های JSON همهٔ فرمان‌ها
+  جز `config get` حذف کند و نمایش human `config get` خطوط ۸۸۲–۸۸۷ هر دو مقدار
+  را صریح نشان دهد)، `cmd/routelatch/help.go` (hostname resolver/server-name/
+  clear/redirect/canonical path/warning جدید)، و تست‌های مربوط
+  pool/control/CLI/menu. **acceptance:** A27 بندهای pool/control/config/CLI/
+  menu/status/D21/PolicyVersion و warning mapping. **check:** تست‌های هدفمند
+  pool/control/CLI/menu، D21 canary برای هر دو مقدار و target redirect، تست
+  invalid persisted + resolver-change rejection + clear idempotent + hostname
+  dial destination + `dns_resolver_redirect_invalid` در status/doctor/warning
+  mapping و help/menu parity؛ `gofmt`, `go vet`, `go build ./...`.
 
-- **R16-I-3D — اثبات runtime، harness محلی و تست‌های گیت‌شده.** گسترش harness
-  محلی/loopback (`spike/tun/r16i3/` یا fixture جدا) برای اثبات: hostname resolver
-  فقط در exit resolve می‌شود و canary resolver محلی hit صفر دارد؛ HTTPS fixture
-  محلی redirect/TLS/SNI/Host/authority و hop تازه؛ timeout مشترک، loop/سقف،
-  fail-closed با pool مرده و بدون direct؛ swap/apply بدون پنجرهٔ direct؛
-  relay/TUN/lease موجود بدون regression؛ D21/redaction. تست‌ها فقط fixture
+- **R16-I-3D — اثبات runtime، harness محلی و تست‌های گیت‌شده.** **وابستگی:**
+  پس از Ready شدن A..C؛ API/قرارداد لندشده را مصرف می‌کند و فایل هیچ واحد دیگری
+  را ویرایش نمی‌کند. گسترش harness محلی/loopback (`spike/tun/r16i3/` یا fixture
+  جدا) برای اثبات: hostname resolver فقط در exit resolve می‌شود و canary
+  resolver محلی hit صفر دارد؛ HTTPS fixture محلی redirect/TLS/SNI/Host/authority
+  و hop تازه؛ timeout مشترک، loop/سقف؛ یکسان بودن canonical path در request
+  target واقعی و visited key (dot-segment/`%2e`/hex case/trailing slash/default)
+  برای URL اولیه و redirect؛ fail-closed با pool مرده و بدون direct؛
+  mapping `dns_resolver_redirect_invalid` تا status؛ swap/apply بدون پنجرهٔ
+  direct؛ relay/TUN/lease موجود بدون regression؛ D21/redaction. تست‌ها فقط fixture
   محلی/کانتینر loopback و gateشده‌اند؛ **هیچ resolver عمومی یا real-exit probe
   بدون مجوز صریح جدا اجرا نمی‌شود.** **check:** تست‌های گیت‌شدهٔ
   `internal/tun`/`internal/acceptance` در محیط مجاز، `go test -race` روی
@@ -4393,7 +4441,11 @@ R16-I-3D → R16-I-3E`. هر واحد یک مالک پیاده‌سازی، یک
   `contracts.md`/`architecture.md`/`r16-i-3-dns-followup.md` با واقعیت پیاده‌شده؛
   ثبت checkها/verdictهای مستقل در همین پلن؛ grepهای consistency
   (`D82`, `A27`, `R16-I-3`, `dns_resolver_server_name`, `dns_resolver_redirect_invalid`,
-  `§۱۲.۹`، نبود ادعای کد پیش از پیاده‌سازی، D60)؛ `git diff --check` و اسکن
+  `§۱۲.۹`، قاعدهٔ واحد canonical path (dot-segment/percent-encoding/trailing
+  slash)، مالکیت warning در `internal/contract/dns.go` و FailureReason/Valid در
+  `internal/dnsforwarder/forwarder.go`، نبود هدف منقضی TUI، فایل‌های D21
+  `cmd/routelatch/menu.go`/`execute.go`، نبود ادعای کد پیش از پیاده‌سازی، D60)؛
+  `git diff --check` و اسکن
   secret/مسیر شخصی. **انتشار:** batch قابلیت کاربرمحور است و در صورت تحقق
   گیت‌ها release **minor `v1.30.0`** طبق مجوز ایستادهٔ `AGENTS.md` است؛
   **D60 در زمان انتشار تصمیم‌گیری می‌شود:** طرح هیچ تغییر helper/wire/lease
@@ -4404,9 +4456,10 @@ R16-I-3D → R16-I-3E`. هر واحد یک مالک پیاده‌سازی، یک
 
 **acceptance کل:** A27 در `requirements.md` و §۸ طرح؛ همهٔ A25 invariants
 دست‌نخورده. **checkهای پایانی:** هر واحد بازبینی/تست مستقل جدا، D21 canary،
-full suite، race، `gofmt`, `go vet`, `go build`, `git diff --check`, secret/
-private-path scan، grepهای consistency و شاهد fixture محلی. هر شکست گیت یا
-یافتهٔ مادی مانع عبور به واحد بعد/انتشار است.
+canonical path واحد در request/visited، مالکیت ثابت warning/FailureReason و
+نبود ویرایش موازی فایل‌ها، full suite، race، `gofmt`, `go vet`, `go build`,
+`git diff --check`, secret/private-path scan، grepهای consistency و شاهد fixture
+محلی. هر شکست گیت یا یافتهٔ مادی مانع عبور به واحد بعد/انتشار است.
 
 #### R16-J — پوشش UDP/QUIC (تحقیق؛ بعد از H)
 
