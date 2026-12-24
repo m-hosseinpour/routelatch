@@ -23,8 +23,13 @@ const (
 )
 
 // ErrDNSResolverInvalid is the fixed validation error for a resolver URL
-// outside §12.2. It never echoes the rejected URL, query string or text.
-var ErrDNSResolverInvalid = errors.New("dns_resolver must be an https IP-literal DoH URL")
+// outside §12.2/§12.9.1. It never echoes the rejected URL, query string or text.
+var ErrDNSResolverInvalid = errors.New("dns_resolver must be an https IP-literal or hostname DoH URL")
+
+// ErrDNSResolverServerNameInvalid is the fixed validation error for an invalid
+// optional server-name override or a non-empty override paired with a missing,
+// invalid or hostname resolver. It never echoes the rejected value.
+var ErrDNSResolverServerNameInvalid = errors.New("dns_resolver_server_name must be a DNS hostname used only with an IP-literal dns_resolver")
 
 // DNSMode is the desired DNS path (status.dns.desired and the TUN control
 // dns_mode input): direct|pool. It is not a Mode and not a udp_mode value.
@@ -152,41 +157,66 @@ func (s DNSResolverState) Valid() bool {
 	}
 }
 
-// DNSResolverStateFor classifies a persisted or configured resolver without
-// exposing its text. Empty is missing; a value rejected by ParseDNSResolver is
-// invalid; anything else is configured.
+// DNSResolverStateFor classifies a persisted or configured resolver alone
+// without exposing its text. Empty is missing; a value rejected by
+// ParseDNSResolver is invalid; anything else is configured. Status derivation
+// from a complete config pair uses DNSResolverStateForPair.
 func DNSResolverStateFor(raw string) DNSResolverState {
-	if raw == "" {
+	return DNSResolverStateForPair(raw, "")
+}
+
+// DNSResolverStateForPair classifies the complete resolver and optional
+// server-name pair without exposing either value (docs/contracts.md §12.9.5).
+// Missing is only an empty resolver with an empty server name; an invalid URL
+// or override, or a non-empty override paired with a missing, invalid or
+// hostname resolver, is invalid; a valid pair is configured.
+func DNSResolverStateForPair(resolverURL, serverName string) DNSResolverState {
+	if resolverURL == "" && serverName == "" {
 		return DNSResolverMissing
 	}
-	if _, err := ParseDNSResolver(raw); err != nil {
+	if _, _, err := ValidateDNSResolverPair(resolverURL, serverName); err != nil {
 		return DNSResolverInvalid
 	}
 	return DNSResolverConfigured
 }
 
-// DNSResolver is one parsed, validated, normalized IP-literal DoH resolver
-// endpoint (docs/contracts.md §12.2). It never carries userinfo, a query
-// string, a fragment, a hostname, a zone, a credential or a private-CA
-// setting; TLS verification is always on for the caller's dialer.
+// DNSResolver is one parsed, validated, normalized DoH resolver endpoint
+// (docs/contracts.md §12.2/§12.9.1): either a canonical IP literal or a
+// lowercase ASCII DNS hostname, never both. It never carries userinfo, a query
+// string, a fragment, a zone, a credential or a private-CA setting; TLS
+// verification is always on for the caller's dialer.
 type DNSResolver struct {
 	// Addr is the normalized resolver IP. IPv4-mapped IPv6 is unmapped before
-	// the forbidden-range rules are applied.
+	// the forbidden-range rules are applied. It is invalid for a hostname.
 	Addr netip.Addr `json:"-"`
+	// Hostname is the canonical lowercase ASCII resolver hostname; empty for an
+	// IP-literal resolver. Validation never resolves it locally.
+	Hostname string `json:"-"`
 	// Port is the explicit port or DefaultDNSResolverPort when omitted.
 	Port uint16 `json:"-"`
 	// PortExplicit records whether the URL carried a port, so String preserves
 	// the user's explicit choice.
 	PortExplicit bool `json:"-"`
-	// Path is the DoH POST path, defaulted to DefaultDNSResolverPath for an
-	// empty or "/" path.
+	// Path is the canonical DoH POST path from CanonicalDNSResolverPath.
 	Path string `json:"-"`
 }
 
 // Valid reports whether r is a normalized, allowed resolver endpoint.
 func (r DNSResolver) Valid() bool {
-	if !r.Addr.IsValid() || r.Addr.Zone() != "" || !validDNSResolverAddr(r.Addr) {
+	hasAddr := r.Addr.IsValid()
+	hasHost := r.Hostname != ""
+	if hasAddr == hasHost {
 		return false
+	}
+	if hasAddr {
+		if r.Addr.Is4In6() || r.Addr.Zone() != "" || !validDNSResolverAddr(r.Addr) {
+			return false
+		}
+	} else {
+		host, ok := parseDNSHostname(r.Hostname)
+		if !ok || host != r.Hostname {
+			return false
+		}
 	}
 	if r.Port == 0 || (!r.PortExplicit && r.Port != DefaultDNSResolverPort) {
 		return false
@@ -194,17 +224,31 @@ func (r DNSResolver) Valid() bool {
 	if !validDNSResolverPath(r.Path) {
 		return false
 	}
+	if canonical, err := CanonicalDNSResolverPath(r.Path); err != nil || canonical != r.Path {
+		return false
+	}
 	return true
 }
 
-// HostPort returns the canonical dial address for the resolver (IP literal and
-// explicit or default port). It returns "" for an invalid value rather than
-// substituting a port and masking the validation failure.
+// IsHostname reports whether the resolver host is a DNS hostname rather than
+// an IP literal. It is used to choose DestDomain and TLS/authority behavior.
+func (r DNSResolver) IsHostname() bool {
+	return r.Hostname != ""
+}
+
+// HostPort returns the canonical dial address for the resolver (canonical IP
+// literal or lowercase hostname and explicit or default port). It returns ""
+// for an invalid value rather than substituting a port and masking the
+// validation failure.
 func (r DNSResolver) HostPort() string {
 	if !r.Valid() {
 		return ""
 	}
-	return net.JoinHostPort(r.Addr.String(), strconv.FormatUint(uint64(r.Port), 10))
+	host := r.Hostname
+	if host == "" {
+		host = r.Addr.String()
+	}
+	return net.JoinHostPort(host, strconv.FormatUint(uint64(r.Port), 10))
 }
 
 // String reconstructs the normalized resolver URL. It returns "" for an
@@ -213,9 +257,12 @@ func (r DNSResolver) String() string {
 	if !r.Valid() {
 		return ""
 	}
-	host := r.Addr.String()
-	if r.Addr.Is6() {
-		host = "[" + host + "]"
+	host := r.Hostname
+	if host == "" {
+		host = r.Addr.String()
+		if r.Addr.Is6() {
+			host = "[" + host + "]"
+		}
 	}
 	port := ""
 	if r.PortExplicit {
@@ -224,14 +271,16 @@ func (r DNSResolver) String() string {
 	return "https://" + host + port + r.Path
 }
 
-// ParseDNSResolver validates and normalizes an IP-literal DoH resolver URL
-// according to §12.2:
+// ParseDNSResolver validates and normalizes a DoH resolver URL according to
+// §12.2/§12.9.1:
 //
 //   - scheme exactly https and a literal https:// prefix;
-//   - IPv4 or bracketed IPv6 literal host only (no hostname, no zone);
+//   - IPv4 or bracketed IPv6 literal host, or an ASCII DNS hostname under the
+//     §12.9.1 grammar, with no zone or percent-encoded host bytes;
 //   - optional port 1..65535;
 //   - no userinfo, query string (even empty), fragment (even empty), or
-//     backslash; path must start "/" and empty or "/" defaults to /dns-query;
+//     backslash; path must be empty or start "/", every % must start a valid
+//     %XX escape, and the canonical §12.9.1 path rule is applied;
 //   - the address is unmapped/normalized before forbidden-range rules reject
 //     loopback, link-local, unspecified (0.0.0.0/8 and ::), multicast and
 //     reserved ranges.
@@ -265,6 +314,7 @@ func ParseDNSResolver(raw string) (DNSResolver, error) {
 	}
 	host := u.Host
 	var addr netip.Addr
+	hostname := ""
 	port := DefaultDNSResolverPort
 	portExplicit := false
 	if strings.HasPrefix(host, "[") {
@@ -306,35 +356,261 @@ func ParseDNSResolver(raw string) (DNSResolver, error) {
 		if hostOnly == "" {
 			return DNSResolver{}, ErrDNSResolverInvalid
 		}
-		parsed, err := netip.ParseAddr(hostOnly)
-		if err != nil || !parsed.Is4() || parsed.Zone() != "" {
+		if parsed, err := netip.ParseAddr(hostOnly); err == nil {
+			if !parsed.Is4() || parsed.Zone() != "" {
+				return DNSResolver{}, ErrDNSResolverInvalid
+			}
+			addr = parsed
+		} else {
+			canonical, ok := parseDNSHostname(hostOnly)
+			if !ok {
+				return DNSResolver{}, ErrDNSResolverInvalid
+			}
+			hostname = canonical
+		}
+	}
+	if hostname == "" {
+		addr = addr.Unmap()
+		if addr.Zone() != "" || !validDNSResolverAddr(addr) {
 			return DNSResolver{}, ErrDNSResolverInvalid
 		}
-		addr = parsed
 	}
-	addr = addr.Unmap()
-	if addr.Zone() != "" || !validDNSResolverAddr(addr) {
+	path, err := CanonicalDNSResolverPath(u.EscapedPath())
+	if err != nil {
 		return DNSResolver{}, ErrDNSResolverInvalid
 	}
-	path := u.EscapedPath()
-	if path == "" || path == "/" {
-		path = DefaultDNSResolverPath
-	} else if !strings.HasPrefix(path, "/") {
-		return DNSResolver{}, ErrDNSResolverInvalid
-	}
-	resolver := DNSResolver{Addr: addr, Port: port, PortExplicit: portExplicit, Path: path}
+	resolver := DNSResolver{Addr: addr, Hostname: hostname, Port: port, PortExplicit: portExplicit, Path: path}
 	if !resolver.Valid() {
 		return DNSResolver{}, ErrDNSResolverInvalid
 	}
 	return resolver, nil
 }
 
-// ValidateDNSResolver reports whether raw is a valid IP-literal DoH resolver
-// URL without exposing parsed values. Errors are the fixed, input-free
-// ErrDNSResolverInvalid.
+// ValidateDNSResolver reports whether raw is a valid IP-literal or hostname
+// DoH resolver URL without exposing parsed values. Errors are the fixed,
+// input-free ErrDNSResolverInvalid.
 func ValidateDNSResolver(raw string) error {
 	_, err := ParseDNSResolver(raw)
 	return err
+}
+
+// parseDNSHostname applies the exact §12.9.1 ASCII hostname grammar and
+// returns the lowercase canonical form. It performs no IDNA/Unicode mapping,
+// no DNS lookup and no public-suffix or numeric normalization.
+func parseDNSHostname(raw string) (string, bool) {
+	if raw == "" || len(raw) > 253 {
+		return "", false
+	}
+	if strings.HasPrefix(raw, ".") || strings.HasSuffix(raw, ".") || strings.Contains(raw, "..") {
+		return "", false
+	}
+	labels := strings.Split(raw, ".")
+	if len(labels) < 2 {
+		return "", false
+	}
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return "", false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+				return "", false
+			}
+		}
+	}
+	last := labels[len(labels)-1]
+	allDigits := true
+	for i := 0; i < len(last); i++ {
+		if last[i] < '0' || last[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return "", false
+	}
+	return strings.ToLower(raw), true
+}
+
+// ParseDNSResolverServerName validates and normalizes the optional
+// dns_resolver_server_name override (docs/contracts.md §12.9.3). Empty is
+// accepted as an explicit clear and returns "". Non-empty must be an ASCII
+// DNS hostname under the same §12.9.1 grammar as a hostname resolver and is
+// not an IP literal; it returns the lowercase canonical form. Errors are the
+// fixed, input-free ErrDNSResolverServerNameInvalid.
+func ParseDNSResolverServerName(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	canonical, ok := parseDNSHostname(raw)
+	if !ok {
+		return "", ErrDNSResolverServerNameInvalid
+	}
+	return canonical, nil
+}
+
+// ValidateDNSResolverServerName reports whether raw is an accepted optional
+// server-name value without exposing it.
+func ValidateDNSResolverServerName(raw string) error {
+	_, err := ParseDNSResolverServerName(raw)
+	return err
+}
+
+// ValidateDNSResolverPair validates a complete resolver URL and optional
+// server-name override as one configuration pair. A non-empty override must
+// be a valid hostname paired with a valid IP-literal resolver; it is rejected
+// with ErrDNSResolverServerNameInvalid when the resolver is missing, invalid
+// or a hostname. It returns the parsed resolver and canonical server name.
+func ValidateDNSResolverPair(resolverURL, serverName string) (DNSResolver, string, error) {
+	name, err := ParseDNSResolverServerName(serverName)
+	if err != nil {
+		return DNSResolver{}, "", err
+	}
+	resolver, err := ParseDNSResolver(resolverURL)
+	if err != nil {
+		if name != "" {
+			return DNSResolver{}, "", ErrDNSResolverServerNameInvalid
+		}
+		return DNSResolver{}, "", err
+	}
+	if name != "" && resolver.IsHostname() {
+		return DNSResolver{}, "", ErrDNSResolverServerNameInvalid
+	}
+	return resolver, name, nil
+}
+
+// ValidateDNSResolverUpdate validates a proposed resolver URL against the
+// stored optional server-name override. Changing to a hostname URL while a
+// non-empty override is stored is rejected with ErrDNSResolverServerNameInvalid;
+// changing between IP-literal URLs keeps a valid override. It returns the
+// parsed resolver and canonical server name to persist.
+func ValidateDNSResolverUpdate(newResolverURL, storedServerName string) (DNSResolver, string, error) {
+	name, err := ParseDNSResolverServerName(storedServerName)
+	if err != nil {
+		return DNSResolver{}, "", err
+	}
+	resolver, err := ParseDNSResolver(newResolverURL)
+	if err != nil {
+		return DNSResolver{}, "", err
+	}
+	if name != "" && resolver.IsHostname() {
+		return DNSResolver{}, "", ErrDNSResolverServerNameInvalid
+	}
+	return resolver, name, nil
+}
+
+// CanonicalDNSResolverPath applies the single normative §12.9.1 canonical
+// path rule to an escaped URL path. It works on the escaped path without
+// percent-decoding: literal "." and ".." segments are removed per RFC 3986
+// §5.2.4 (so %2e/%2f stay ordinary segment bytes), the hex digits of every
+// %XX escape become uppercase without decoding or re-encoding, significant
+// trailing slashes are preserved, and an empty or "/" result defaults to
+// DefaultDNSResolverPath. It returns ErrDNSResolverInvalid for an invalid path
+// and is idempotent on its own result.
+func CanonicalDNSResolverPath(path string) (string, error) {
+	if path == "" {
+		return DefaultDNSResolverPath, nil
+	}
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#\\") {
+		return "", ErrDNSResolverInvalid
+	}
+	for _, r := range path {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", ErrDNSResolverInvalid
+		}
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] != '%' {
+			continue
+		}
+		if i+2 >= len(path) || !isHexDigit(path[i+1]) || !isHexDigit(path[i+2]) {
+			return "", ErrDNSResolverInvalid
+		}
+		i += 2
+	}
+	normalized := uppercasePercentHex(path)
+	removed := removeDotSegments(normalized)
+	if removed == "" || removed == "/" {
+		return DefaultDNSResolverPath, nil
+	}
+	if !validDNSResolverPath(removed) {
+		return "", ErrDNSResolverInvalid
+	}
+	return removed, nil
+}
+
+func uppercasePercentHex(path string) string {
+	var b strings.Builder
+	b.Grow(len(path))
+	for i := 0; i < len(path); i++ {
+		if path[i] != '%' || i+2 >= len(path) {
+			b.WriteByte(path[i])
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(upperHex(path[i+1]))
+		b.WriteByte(upperHex(path[i+2]))
+		i += 2
+	}
+	return b.String()
+}
+
+func upperHex(c byte) byte {
+	if c >= 'a' && c <= 'f' {
+		return c - 'a' + 'A'
+	}
+	return c
+}
+
+// removeDotSegments implements RFC 3986 §5.2.4 on a literal path. It only
+// recognizes literal "." and ".." segments; percent-encoded dots/slashes are
+// already ordinary bytes and are never decoded.
+func removeDotSegments(input string) string {
+	output := ""
+	for input != "" {
+		switch {
+		case strings.HasPrefix(input, "../"):
+			input = input[3:]
+		case strings.HasPrefix(input, "./"):
+			input = input[2:]
+		case strings.HasPrefix(input, "/./"):
+			input = "/" + input[3:]
+		case input == "/.":
+			input = "/"
+		case strings.HasPrefix(input, "/../"):
+			input = "/" + input[4:]
+			output = removeLastPathSegment(output)
+		case input == "/..":
+			input = "/"
+			output = removeLastPathSegment(output)
+		case input == "." || input == "..":
+			input = ""
+		default:
+			idx := 0
+			if strings.HasPrefix(input, "/") {
+				idx = 1
+			}
+			if next := strings.IndexByte(input[idx:], '/'); next >= 0 {
+				idx += next
+			} else {
+				idx = len(input)
+			}
+			output += input[:idx]
+			input = input[idx:]
+		}
+	}
+	return output
+}
+
+func removeLastPathSegment(path string) string {
+	if idx := strings.LastIndexByte(path, '/'); idx >= 0 {
+		return path[:idx]
+	}
+	return ""
 }
 
 func parseDNSResolverPort(text string) (uint16, bool, error) {
@@ -433,15 +709,16 @@ func isHexDigit(c byte) bool {
 type DNSWarning string
 
 const (
-	DNSWarningPoolRequiresTun       DNSWarning = "dns_pool_requires_tun"
-	DNSWarningPoolUnavailable       DNSWarning = "dns_pool_unavailable"
-	DNSWarningPoolUnsupported       DNSWarning = "dns_pool_unsupported"
-	DNSWarningResolverMissing       DNSWarning = "dns_resolver_missing"
-	DNSWarningResolverInvalid       DNSWarning = "dns_resolver_invalid"
-	DNSWarningResolverTLSInvalid    DNSWarning = "dns_resolver_tls_invalid"
-	DNSWarningPoolUnapprovedVisible DNSWarning = "dns_pool_unapproved_visible"
-	DNSWarningPoolAllDirect         DNSWarning = "dns_pool_all_direct"
-	DNSWarningPoolModeMismatch      DNSWarning = "dns_pool_mode_mismatch"
+	DNSWarningPoolRequiresTun         DNSWarning = "dns_pool_requires_tun"
+	DNSWarningPoolUnavailable         DNSWarning = "dns_pool_unavailable"
+	DNSWarningPoolUnsupported         DNSWarning = "dns_pool_unsupported"
+	DNSWarningResolverMissing         DNSWarning = "dns_resolver_missing"
+	DNSWarningResolverInvalid         DNSWarning = "dns_resolver_invalid"
+	DNSWarningResolverTLSInvalid      DNSWarning = "dns_resolver_tls_invalid"
+	DNSWarningResolverRedirectInvalid DNSWarning = "dns_resolver_redirect_invalid"
+	DNSWarningPoolUnapprovedVisible   DNSWarning = "dns_pool_unapproved_visible"
+	DNSWarningPoolAllDirect           DNSWarning = "dns_pool_all_direct"
+	DNSWarningPoolModeMismatch        DNSWarning = "dns_pool_mode_mismatch"
 )
 
 // DNSReason is the fixed status.dns.last_error vocabulary; it is the same
@@ -458,6 +735,7 @@ func DNSWarnings() []DNSWarning {
 		DNSWarningResolverMissing,
 		DNSWarningResolverInvalid,
 		DNSWarningResolverTLSInvalid,
+		DNSWarningResolverRedirectInvalid,
 		DNSWarningPoolUnapprovedVisible,
 		DNSWarningPoolAllDirect,
 		DNSWarningPoolModeMismatch,

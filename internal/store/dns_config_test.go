@@ -23,8 +23,9 @@ func TestDNSConfigOldAndInvalidLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load old config: %v", err)
 	}
-	if snap.Config.DNSViaPool || snap.Config.DNSResolver != "" {
-		t.Fatalf("old config DNS fields = (%v, %q), want false/empty", snap.Config.DNSViaPool, snap.Config.DNSResolver)
+	if snap.Config.DNSViaPool || snap.Config.DNSResolver != "" || snap.Config.DNSResolverServerName != "" {
+		t.Fatalf("old config DNS fields = (%v, %q, %q), want false/empty/empty",
+			snap.Config.DNSViaPool, snap.Config.DNSResolver, snap.Config.DNSResolverServerName)
 	}
 	if snap.Config.SchemaVersion != contract.SchemaVersionCurrent {
 		t.Fatalf("schema_version = %d, want %d", snap.Config.SchemaVersion, contract.SchemaVersionCurrent)
@@ -38,14 +39,19 @@ func TestDNSConfigOldAndInvalidLoad(t *testing.T) {
 	}
 
 	cases := []struct {
-		raw      string
-		resolver string
+		raw        string
+		resolver   string
+		serverName string
+		state      contract.DNSResolverState
 	}{
-		{`{"schema_version":2,"dns_via_pool":true}`, ""},
-		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"http://203.0.113.10/dns-query"}`, "http://203.0.113.10/dns-query"},
-		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"https://dns.example/dns-query?token=secret"}`, "https://dns.example/dns-query?token=secret"},
-		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"not a url"}`, "not a url"},
-		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"https://127.0.0.1/dns-query"}`, "https://127.0.0.1/dns-query"},
+		{`{"schema_version":2,"dns_via_pool":true}`, "", "", contract.DNSResolverMissing},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"http://203.0.113.10/dns-query"}`, "http://203.0.113.10/dns-query", "", contract.DNSResolverInvalid},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"https://dns.example/dns-query?token=secret"}`, "https://dns.example/dns-query?token=secret", "", contract.DNSResolverInvalid},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"not a url"}`, "not a url", "", contract.DNSResolverInvalid},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"https://127.0.0.1/dns-query"}`, "https://127.0.0.1/dns-query", "", contract.DNSResolverInvalid},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"https://203.0.113.10/dns-query","dns_resolver_server_name":"dns.example"}`, "https://203.0.113.10/dns-query", "dns.example", contract.DNSResolverConfigured},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver":"https://dns.example/dns-query","dns_resolver_server_name":"dns.example"}`, "https://dns.example/dns-query", "dns.example", contract.DNSResolverInvalid},
+		{`{"schema_version":2,"dns_via_pool":true,"dns_resolver_server_name":"bad name"}`, "", "bad name", contract.DNSResolverInvalid},
 	}
 	for _, tc := range cases {
 		s := newTestStore(t)
@@ -54,8 +60,12 @@ func TestDNSConfigOldAndInvalidLoad(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load config %s: %v", tc.raw, err)
 		}
-		if !snap.Config.DNSViaPool || snap.Config.DNSResolver != tc.resolver {
-			t.Fatalf("loaded config %s = via_pool %v resolver %q", tc.raw, snap.Config.DNSViaPool, snap.Config.DNSResolver)
+		if !snap.Config.DNSViaPool || snap.Config.DNSResolver != tc.resolver || snap.Config.DNSResolverServerName != tc.serverName {
+			t.Fatalf("loaded config %s = via_pool %v resolver %q server_name %q",
+				tc.raw, snap.Config.DNSViaPool, snap.Config.DNSResolver, snap.Config.DNSResolverServerName)
+		}
+		if state := contract.DNSResolverStateForPair(snap.Config.DNSResolver, snap.Config.DNSResolverServerName); state != tc.state {
+			t.Fatalf("loaded config %s pair state = %q, want %q", tc.raw, state, tc.state)
 		}
 		if snap.Config.SchemaVersion != contract.SchemaVersionCurrent {
 			t.Fatalf("schema_version = %d, want %d", snap.Config.SchemaVersion, contract.SchemaVersionCurrent)
@@ -80,6 +90,7 @@ func TestDNSConfigWriteShape(t *testing.T) {
 	if _, err := s.MutateConfig(ctx, func(cfg *contract.Config) error {
 		cfg.DNSViaPool = false
 		cfg.DNSResolver = ""
+		cfg.DNSResolverServerName = ""
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -98,21 +109,26 @@ func TestDNSConfigWriteShape(t *testing.T) {
 	if _, present := stored["dns_resolver"]; present {
 		t.Fatalf("stored config = %s, want dns_resolver omitted when empty", raw)
 	}
+	if _, present := stored["dns_resolver_server_name"]; present {
+		t.Fatalf("stored config = %s, want dns_resolver_server_name omitted when empty", raw)
+	}
 	if stored["schema_version"] != float64(contract.SchemaVersionCurrent) {
 		t.Fatalf("stored config = %s, want schema_version %d", raw, contract.SchemaVersionCurrent)
 	}
 
 	const resolver = "https://203.0.113.10:8443/custom"
+	const serverName = "dns.example"
 	snap, err := s.MutateConfig(ctx, func(cfg *contract.Config) error {
 		cfg.DNSViaPool = true
 		cfg.DNSResolver = resolver
+		cfg.DNSResolverServerName = serverName
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snap.Config.DNSViaPool || snap.Config.DNSResolver != resolver {
-		t.Fatalf("mutated config = (%v, %q)", snap.Config.DNSViaPool, snap.Config.DNSResolver)
+	if !snap.Config.DNSViaPool || snap.Config.DNSResolver != resolver || snap.Config.DNSResolverServerName != serverName {
+		t.Fatalf("mutated config = (%v, %q, %q)", snap.Config.DNSViaPool, snap.Config.DNSResolver, snap.Config.DNSResolverServerName)
 	}
 	raw, err = os.ReadFile(s.Paths().Config)
 	if err != nil {
@@ -121,15 +137,36 @@ func TestDNSConfigWriteShape(t *testing.T) {
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored["dns_via_pool"] != true || stored["dns_resolver"] != resolver {
+	if stored["dns_via_pool"] != true || stored["dns_resolver"] != resolver || stored["dns_resolver_server_name"] != serverName {
 		t.Fatalf("stored config = %s", raw)
 	}
 	reloaded, err := s.Load(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reloaded.Config.DNSViaPool || reloaded.Config.DNSResolver != resolver {
-		t.Fatalf("reloaded config = (%v, %q)", reloaded.Config.DNSViaPool, reloaded.Config.DNSResolver)
+	if !reloaded.Config.DNSViaPool || reloaded.Config.DNSResolver != resolver || reloaded.Config.DNSResolverServerName != serverName {
+		t.Fatalf("reloaded config = (%v, %q, %q)", reloaded.Config.DNSViaPool, reloaded.Config.DNSResolver, reloaded.Config.DNSResolverServerName)
+	}
+	cleared, err := s.MutateConfig(ctx, func(cfg *contract.Config) error {
+		cfg.DNSResolverServerName = ""
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Config.DNSResolverServerName != "" || cleared.Config.DNSResolver != resolver {
+		t.Fatalf("cleared config = (%q, %q)", cleared.Config.DNSResolver, cleared.Config.DNSResolverServerName)
+	}
+	raw, err = os.ReadFile(s.Paths().Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clearedStored map[string]any
+	if err := json.Unmarshal(raw, &clearedStored); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := clearedStored["dns_resolver_server_name"]; present {
+		t.Fatalf("stored config = %s, want dns_resolver_server_name omitted after clear", raw)
 	}
 }
 
@@ -140,9 +177,11 @@ func TestDNSBackupRestoreLeavesConfigUntouched(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	const oldResolver = "https://203.0.113.10/dns-query"
+	const serverName = "dns.example"
 	if _, err := s.MutateConfig(ctx, func(cfg *contract.Config) error {
 		cfg.DNSViaPool = true
 		cfg.DNSResolver = oldResolver
+		cfg.DNSResolverServerName = serverName
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -162,16 +201,18 @@ func TestDNSBackupRestoreLeavesConfigUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{oldResolver, "203.0.113.10", "dns-query", `"dns_resolver"`, `"dns_via_pool"`} {
+	for _, banned := range []string{oldResolver, serverName, "203.0.113.10", "dns-query", `"dns_resolver"`, `"dns_resolver_server_name"`, `"dns_via_pool"`} {
 		if strings.Contains(string(backupRaw), banned) {
 			t.Fatalf("backup contains resolver/config material %q: %s", banned, backupRaw)
 		}
 	}
 
 	const newResolver = "https://198.51.100.20/custom"
+	const newServerName = "other.example"
 	if _, err := s.MutateConfig(ctx, func(cfg *contract.Config) error {
 		cfg.DNSViaPool = false
 		cfg.DNSResolver = newResolver
+		cfg.DNSResolverServerName = newServerName
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -187,8 +228,9 @@ func TestDNSBackupRestoreLeavesConfigUntouched(t *testing.T) {
 	if restored.State.Mode != contract.ModeDirectAll {
 		t.Fatalf("restored state mode = %q, want all-direct", restored.State.Mode)
 	}
-	if restored.Config.DNSViaPool || restored.Config.DNSResolver != newResolver {
-		t.Fatalf("restore changed live config: (%v, %q)", restored.Config.DNSViaPool, restored.Config.DNSResolver)
+	if restored.Config.DNSViaPool || restored.Config.DNSResolver != newResolver || restored.Config.DNSResolverServerName != newServerName {
+		t.Fatalf("restore changed live config: (%v, %q, %q)",
+			restored.Config.DNSViaPool, restored.Config.DNSResolver, restored.Config.DNSResolverServerName)
 	}
 	configAfter, err := os.ReadFile(s.Paths().Config)
 	if err != nil {
@@ -201,7 +243,7 @@ func TestDNSBackupRestoreLeavesConfigUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{newResolver, "198.51.100.20", "dns-query", `"dns_resolver"`, `"dns_via_pool"`} {
+	for _, banned := range []string{newResolver, newServerName, "198.51.100.20", "dns-query", `"dns_resolver"`, `"dns_resolver_server_name"`, `"dns_via_pool"`} {
 		if strings.Contains(string(stateRaw), banned) {
 			t.Fatalf("state contains resolver/config material %q: %s", banned, stateRaw)
 		}

@@ -54,14 +54,23 @@ type Config struct {
 	// not change. The field is always emitted, like tun_enabled; it is a wish,
 	// not proof that captured DNS uses the pool (docs/contracts.md §12.2).
 	DNSViaPool bool `json:"dns_via_pool"`
-	// DNSResolver is the optional user-supplied IP-literal DoH resolver URL.
-	// It is additive and omitted when empty; schema_version does not change.
-	// The store loads it verbatim and never rejects a persisted missing or
-	// invalid value; config set and dns on validate at their boundaries. This
-	// explicit user config is the only stored resolver location and never
-	// appears in status, state, backup, logs, diagnostics or queries
-	// (docs/contracts.md §12.2).
+	// DNSResolver is the optional user-supplied IP-literal or hostname DoH
+	// resolver URL. It is additive and omitted when empty; schema_version does
+	// not change. The store loads it verbatim and never rejects a persisted
+	// missing or invalid value; config set and dns on validate at their
+	// boundaries. This explicit user config is the only stored resolver location
+	// and never appears in status, state, backup, logs, diagnostics or queries
+	// (docs/contracts.md §12.2/§12.9.1).
 	DNSResolver string `json:"dns_resolver,omitempty"`
+	// DNSResolverServerName is the optional ASCII DNS hostname override for
+	// TLS verification, SNI and HTTP Host/authority when DNSResolver is an
+	// IP-literal URL. It is additive, omitted when empty and schema_version
+	// stays 2. Like DNSResolver it is stored verbatim and only validated at
+	// config set/dns on boundaries; a persisted invalid pair fails closed as
+	// dns_resolver_invalid. It is explicit user config displayed only by
+	// config get and never appears in status, state, backup, logs or
+	// diagnostics (docs/contracts.md §12.9.3, D21).
+	DNSResolverServerName string `json:"dns_resolver_server_name,omitempty"`
 	// Updates holds the opt-in release-check preference. It is additive: an
 	// older config without the key decodes to the DefaultConfig value (check
 	// on, auto-install off), and schema_version does not change.
