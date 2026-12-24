@@ -10,50 +10,116 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"routelatch/internal/contract"
 )
 
-type dohURL = url.URL
+const (
+	dnsMediaType = "application/dns-message"
+	// maxDoHRedirects is the number of followed redirect hops per query. One
+	// initial request plus this many redirect requests is the hard cap of four.
+	maxDoHRedirects = 3
+	// redirectBodyLimit bounds how much of a redirect response body is
+	// discarded before the connection is closed.
+	redirectBodyLimit = 64 << 10
+)
 
-const dnsMediaType = "application/dns-message"
+// dohTarget is one validated, canonical DoH request destination. The base URL
+// keeps the canonical resolver origin/path (never the server-name override),
+// while authority/TLS use the effective hostname or override.
+type dohTarget struct {
+	resolver      contract.DNSResolver
+	baseURL       *url.URL
+	dialAddr      string
+	authority     string
+	tlsServerName string
+	key           string
+}
 
-// newDoHClient builds the dedicated DoH transport. Proxy is explicitly nil
-// (never ProxyFromEnvironment), TLS verification is always on with system
-// roots and ServerName set to the IP-literal resolver (Go verifies the IP SAN
-// and sends no SNI for an IP literal), and DialContext is the injected
-// DNS-egress exception. Each query later opens a fresh connection through
-// NewClientConn so no stock retry loop or connection reuse is involved.
-func newDoHClient(resolver contract.DNSResolver, dial DialFunc, cfg options) (*http.Transport, *dohURL, error) {
-	rawURL := "https://" + resolver.HostPort() + resolver.Path
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
-		return nil, nil, contract.ErrDNSResolverInvalid
+// newDoHTarget validates a parsed resolver endpoint and optional server-name
+// override into a request target. override is non-empty only for an IP-literal
+// resolver (initially or on a same-origin redirect) and is never applied to a
+// hostname target.
+func newDoHTarget(resolver contract.DNSResolver, override string) (*dohTarget, error) {
+	if !resolver.Valid() {
+		return nil, contract.ErrDNSResolverInvalid
 	}
+	if resolver.IsHostname() {
+		if override != "" {
+			return nil, contract.ErrDNSResolverServerNameInvalid
+		}
+	} else if override != "" {
+		canonical, err := contract.ParseDNSResolverServerName(override)
+		if err != nil || canonical != override {
+			return nil, contract.ErrDNSResolverServerNameInvalid
+		}
+	}
+	baseURL, err := url.Parse(resolver.String())
+	if err != nil || baseURL.Scheme != "https" || baseURL.Host == "" || baseURL.User != nil ||
+		baseURL.RawQuery != "" || baseURL.ForceQuery || baseURL.Fragment != "" || baseURL.RawFragment != "" ||
+		baseURL.EscapedPath() != resolver.Path {
+		return nil, contract.ErrDNSResolverInvalid
+	}
+	var authorityHost, tlsServerName string
+	if resolver.IsHostname() {
+		authorityHost = resolver.Hostname
+		tlsServerName = resolver.Hostname
+	} else if override != "" {
+		authorityHost = override
+		tlsServerName = override
+	} else {
+		authorityHost = resolver.Addr.String()
+		if resolver.Addr.Is6() {
+			authorityHost = "[" + authorityHost + "]"
+		}
+		tlsServerName = resolver.Addr.String()
+	}
+	authority := authorityHost
+	if resolver.Port != contract.DefaultDNSResolverPort {
+		authority += ":" + strconv.FormatUint(uint64(resolver.Port), 10)
+	}
+	return &dohTarget{
+		resolver:      resolver,
+		baseURL:       baseURL,
+		dialAddr:      resolver.HostPort(),
+		authority:     authority,
+		tlsServerName: tlsServerName,
+		key:           "https://" + resolver.HostPort() + resolver.Path,
+	}, nil
+}
+
+// newDoHTransport builds a one-hop transport: fresh TLS verification with no
+// session cache and no connection reuse/coalescing across hops. Proxy is
+// explicitly nil (never ProxyFromEnvironment) and DialContext is the injected
+// DNS-egress exception.
+func newDoHTransport(dial DialFunc, timeout time.Duration, serverName string) *http.Transport {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
-	tr := &http.Transport{
+	return &http.Transport{
 		Proxy:       nil,
 		DialContext: dial,
 		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			ServerName: resolver.Addr.String(),
+			MinVersion:         tls.VersionTLS12,
+			ServerName:         serverName,
+			ClientSessionCache: nil,
 		},
 		ForceAttemptHTTP2:      true,
 		Protocols:              protocols,
-		TLSHandshakeTimeout:    cfg.queryTimeout,
-		ResponseHeaderTimeout:  cfg.queryTimeout,
+		TLSHandshakeTimeout:    timeout,
+		ResponseHeaderTimeout:  timeout,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: 64 << 10,
 	}
-	return tr, u, nil
 }
 
-func newDoHRequest(ctx context.Context, u *dohURL, body []byte) (*http.Request, error) {
+func newDoHRequest(ctx context.Context, target *dohTarget, body []byte) (*http.Request, error) {
+	u := *target.baseURL
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), io.NopCloser(bytes.NewReader(body)))
 	if err != nil {
 		return nil, err
@@ -61,6 +127,7 @@ func newDoHRequest(ctx context.Context, u *dohURL, body []byte) (*http.Request, 
 	// One-shot body: no GetBody, so neither HTTP/1 nor HTTP/2 can replay it.
 	req.GetBody = nil
 	req.ContentLength = int64(len(body))
+	req.Host = target.authority
 	req.Header.Set("Content-Type", dnsMediaType)
 	req.Header.Set("Accept", dnsMediaType)
 	return req, nil
@@ -107,58 +174,186 @@ func isDNSMediaType(value string) bool {
 	return strings.EqualFold(mediaType, dnsMediaType)
 }
 
-// dohExchange performs the single bounded DoH POST attempt for one query.
-// On failure it reports one fixed FailureReason unless the attempt was
-// canceled by Invalidate/Close (which already fail closed with SERVFAIL).
-func (f *Forwarder) dohExchange(ctx context.Context, query []byte) ([]byte, bool) {
-	cc, err := f.transport.NewClientConn(ctx, "https", f.resolver.HostPort())
-	if err != nil {
-		f.reportExchangeError(ctx, err)
+func isFollowableRedirect(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently,
+		http.StatusFound,
+		http.StatusSeeOther,
+		http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect:
+		return true
+	default:
+		return false
+	}
+}
+
+func validLocationText(raw string) bool {
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return !strings.ContainsAny(raw, "?#\\")
+}
+
+// resolveRedirectTarget validates the single trimmed Location value and
+// resolves it against the current canonical request URL per RFC 3986 §5.2. It
+// applies the same contract parser/canonical path to every target.
+func (f *Forwarder) resolveRedirectTarget(current *dohTarget, locations []string) (*dohTarget, bool) {
+	if len(locations) != 1 {
 		return nil, false
+	}
+	raw := strings.Trim(locations[0], " \t")
+	if raw == "" || !validLocationText(raw) {
+		return nil, false
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return nil, false
+	}
+	// net/url lowercases schemes; keep the contract's literal lowercase https
+	// requirement on the reference before resolving it.
+	if ref.Scheme != "" && !strings.HasPrefix(raw, "https://") {
+		return nil, false
+	}
+	resolved := current.baseURL.ResolveReference(ref)
+	resolver, err := contract.ParseDNSResolver(resolved.String())
+	if err != nil {
+		return nil, false
+	}
+	override := ""
+	if f.serverName != "" && !f.resolver.IsHostname() && !resolver.IsHostname() &&
+		resolver.Addr == f.resolver.Addr && resolver.Port == f.resolver.Port {
+		override = f.serverName
+	}
+	target, err := newDoHTarget(resolver, override)
+	if err != nil {
+		return nil, false
+	}
+	return target, true
+}
+
+type hopResponse struct {
+	body     []byte
+	redirect bool
+	location []string
+}
+
+type hopOutcome int
+
+const (
+	hopCompleted hopOutcome = iota
+	hopCanceled
+	hopFailed
+)
+
+func hopError(ctx context.Context, err error) (hopResponse, FailureReason, hopOutcome) {
+	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return hopResponse{}, "", hopCanceled
+	}
+	return hopResponse{}, classifyFailure(err), hopFailed
+}
+
+// dohHop performs one fresh-connection DoH POST. It validates the final
+// response body or returns the redirect Location values for the caller's hop
+// loop. The connection and per-hop transport are always closed before return.
+func (f *Forwarder) dohHop(ctx context.Context, target *dohTarget, upstreamQuery []byte) (hopResponse, FailureReason, hopOutcome) {
+	tr := newDoHTransport(f.dial, f.opts.queryTimeout, target.tlsServerName)
+	cc, err := tr.NewClientConn(ctx, "https", target.dialAddr)
+	if err != nil {
+		tr.CloseIdleConnections()
+		return hopError(ctx, err)
 	}
 	u := &upstreamConn{cc: cc}
 	if !f.trackUpstream(u, ctx) {
 		u.close()
-		return nil, false
+		tr.CloseIdleConnections()
+		return hopResponse{}, "", hopCanceled
 	}
-	defer f.untrackAndClose(u)
+	defer func() {
+		f.untrackAndClose(u)
+		tr.CloseIdleConnections()
+	}()
 
-	upstreamQuery := rewriteIDZero(query)
-	req, err := newDoHRequest(ctx, f.dohURL, upstreamQuery)
+	req, err := newDoHRequest(ctx, target, upstreamQuery)
 	if err != nil {
-		f.report(FailurePoolUnavailable)
-		return nil, false
+		return hopResponse{}, FailurePoolUnavailable, hopFailed
 	}
 	resp, err := cc.RoundTrip(req)
 	if err != nil {
-		f.reportExchangeError(ctx, err)
-		return nil, false
+		return hopError(ctx, err)
 	}
 	defer resp.Body.Close()
 
+	if isFollowableRedirect(resp.StatusCode) {
+		locations := append([]string(nil), resp.Header.Values("Location")...)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, redirectBodyLimit))
+		return hopResponse{redirect: true, location: locations}, "", hopCompleted
+	}
 	if resp.StatusCode != http.StatusOK ||
 		!isDNSMediaType(resp.Header.Get("Content-Type")) ||
 		resp.ContentLength > MaxResponseSize {
-		f.report(FailurePoolUnavailable)
-		return nil, false
+		return hopResponse{}, FailurePoolUnavailable, hopFailed
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseSize+1))
 	if err != nil {
-		f.reportExchangeError(ctx, err)
-		return nil, false
+		return hopError(ctx, err)
 	}
 	if len(body) > MaxResponseSize {
+		return hopResponse{}, FailurePoolUnavailable, hopFailed
+	}
+	return hopResponse{body: body}, "", hopCompleted
+}
+
+// dohExchange performs one logical DoH query attempt with a manual bounded
+// redirect hop loop. All hops share the query context/deadline and each opens
+// a fresh connection/TLS handshake. Failure reasons are fixed identifiers and
+// never include a URL, Location, hostname, server name or query.
+func (f *Forwarder) dohExchange(ctx context.Context, query []byte) ([]byte, bool) {
+	upstreamQuery := rewriteIDZero(query)
+	target := f.initialTarget
+	if target == nil {
 		f.report(FailurePoolUnavailable)
 		return nil, false
 	}
-	return body, true
-}
-
-func (f *Forwarder) reportExchangeError(ctx context.Context, err error) {
-	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return
+	visited := map[string]struct{}{target.key: {}}
+	redirects := 0
+	for {
+		if ctx.Err() != nil {
+			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, false
+			}
+			f.report(FailurePoolUnavailable)
+			return nil, false
+		}
+		resp, reason, outcome := f.dohHop(ctx, target, upstreamQuery)
+		switch outcome {
+		case hopCanceled:
+			return nil, false
+		case hopFailed:
+			f.report(reason)
+			return nil, false
+		}
+		if !resp.redirect {
+			return resp.body, true
+		}
+		if redirects >= maxDoHRedirects {
+			f.report(FailureRedirectInvalid)
+			return nil, false
+		}
+		next, ok := f.resolveRedirectTarget(target, resp.location)
+		if !ok {
+			f.report(FailureRedirectInvalid)
+			return nil, false
+		}
+		if _, seen := visited[next.key]; seen {
+			f.report(FailureRedirectInvalid)
+			return nil, false
+		}
+		visited[next.key] = struct{}{}
+		redirects++
+		target = next
 	}
-	f.report(classifyFailure(err))
 }
 
 func classifyFailure(err error) FailureReason {

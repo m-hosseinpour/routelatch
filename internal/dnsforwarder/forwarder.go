@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/http"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -32,17 +31,21 @@ type FailureReason string
 
 const (
 	// FailurePoolUnavailable covers unreachable resolver/exit, timeout,
-	// redirect, non-200 status, wrong media type, malformed/mismatched answer
-	// and other upstream or protocol failures.
+	// non-200 status, wrong media type, malformed/mismatched answer and other
+	// upstream or protocol failures.
 	FailurePoolUnavailable FailureReason = FailureReason(contract.DNSWarningPoolUnavailable)
-	// FailureResolverTLSInvalid covers certificate verification and IP SAN
-	// failures detected before an exchange.
+	// FailureResolverTLSInvalid covers certificate verification and IP SAN/
+	// hostname verification failures detected before an exchange.
 	FailureResolverTLSInvalid FailureReason = FailureReason(contract.DNSWarningResolverTLSInvalid)
+	// FailureRedirectInvalid covers a redirect with a missing, empty, multiple
+	// or invalid Location, an invalid or non-HTTPS target, a canonical visited
+	// loop or exceeding the redirect hop cap.
+	FailureRedirectInvalid FailureReason = FailureReason(contract.DNSWarningResolverRedirectInvalid)
 )
 
 // Valid reports whether r is one of the fixed forwarder failure identifiers.
 func (r FailureReason) Valid() bool {
-	return r == FailurePoolUnavailable || r == FailureResolverTLSInvalid
+	return r == FailurePoolUnavailable || r == FailureResolverTLSInvalid || r == FailureRedirectInvalid
 }
 
 // DialFunc dials one TCP connection to the resolver through the caller's
@@ -93,6 +96,12 @@ type Options struct {
 	// FailureReason after an upstream failure. It must return promptly and
 	// must not call Close on the forwarder.
 	OnFailure func(FailureReason)
+	// ServerName is the optional dns_resolver_server_name override for an
+	// IP-literal resolver URL. It selects TLS certificate verification/SNI and
+	// HTTP Host/:authority while the TCP dial still targets the resolver IP.
+	// It is rejected with a fixed error for invalid values or a hostname/missing
+	// resolver; it never appears in errors, status or logs.
+	ServerName string
 }
 
 type options struct {
@@ -109,14 +118,14 @@ type options struct {
 // it with Start, and stop it with Close. Invalidate cancels in-flight upstream
 // work and closes active upstream connections without stopping the listener.
 type Forwarder struct {
-	resolver    contract.DNSResolver
-	dial        DialFunc
-	unavailable bool
-	opts        options
-	transport   *http.Transport
-	dohURL      *dohURL
-	onFailure   func(FailureReason)
-	limiter     *rateLimiter
+	resolver      contract.DNSResolver
+	serverName    string
+	dial          DialFunc
+	unavailable   bool
+	opts          options
+	initialTarget *dohTarget
+	onFailure     func(FailureReason)
+	limiter       *rateLimiter
 
 	lastFailure atomic.Value
 
@@ -208,14 +217,15 @@ func normalizeOptions(opts Options) (options, error) {
 	return out, nil
 }
 
-// New validates the resolver URL, dial seam and options and constructs a
-// Forwarder. It does not bind the listener yet. The resolver must satisfy
-// contract.ParseDNSResolver (IP-literal https URL only); errors never echo the
-// rejected URL.
+// New validates the resolver URL/server-name pair, dial seam and options and
+// constructs a Forwarder. It does not bind the listener yet. The resolver must
+// satisfy contract.ValidateDNSResolverPair (https IP-literal or ASCII hostname
+// URL with an optional IP-literal-only server-name override); errors never
+// echo the rejected URL or server name.
 func New(resolverURL string, dial DialFunc, opts Options) (*Forwarder, error) {
-	resolver, err := contract.ParseDNSResolver(resolverURL)
+	resolver, serverName, err := contract.ValidateDNSResolverPair(resolverURL, opts.ServerName)
 	if err != nil {
-		return nil, contract.ErrDNSResolverInvalid
+		return nil, err
 	}
 	if dial == nil {
 		return nil, ErrDialRequired
@@ -224,29 +234,29 @@ func New(resolverURL string, dial DialFunc, opts Options) (*Forwarder, error) {
 	if err != nil {
 		return nil, err
 	}
-	transport, dohURL, err := newDoHClient(resolver, dial, cfg)
+	initialTarget, err := newDoHTarget(resolver, serverName)
 	if err != nil {
-		return nil, contract.ErrDNSResolverInvalid
+		return nil, err
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	genCtx, genCancel := context.WithCancel(baseCtx)
 	f := &Forwarder{
-		resolver:    resolver,
-		dial:        dial,
-		opts:        cfg,
-		transport:   transport,
-		dohURL:      dohURL,
-		onFailure:   opts.OnFailure,
-		limiter:     newRateLimiter(cfg.ratePerSecond, cfg.rateBurst),
-		baseCtx:     baseCtx,
-		baseCancel:  baseCancel,
-		genCtx:      genCtx,
-		genCancel:   genCancel,
-		upstreams:   make(map[*upstreamConn]struct{}),
-		udpQueue:    make(chan udpJob, cfg.maxQueue),
-		sem:         make(chan struct{}, cfg.maxConcurrent),
-		tcpSlots:    make(chan struct{}, cfg.maxTCPConnections),
-		clientConns: make(map[net.Conn]struct{}),
+		resolver:      resolver,
+		serverName:    serverName,
+		dial:          dial,
+		opts:          cfg,
+		initialTarget: initialTarget,
+		onFailure:     opts.OnFailure,
+		limiter:       newRateLimiter(cfg.ratePerSecond, cfg.rateBurst),
+		baseCtx:       baseCtx,
+		baseCancel:    baseCancel,
+		genCtx:        genCtx,
+		genCancel:     genCancel,
+		upstreams:     make(map[*upstreamConn]struct{}),
+		udpQueue:      make(chan udpJob, cfg.maxQueue),
+		sem:           make(chan struct{}, cfg.maxConcurrent),
+		tcpSlots:      make(chan struct{}, cfg.maxTCPConnections),
+		clientConns:   make(map[net.Conn]struct{}),
 	}
 	return f, nil
 }
@@ -422,9 +432,6 @@ func (f *Forwarder) Close() error {
 		}
 
 		f.wg.Wait()
-		if f.transport != nil {
-			f.transport.CloseIdleConnections()
-		}
 	})
 	return nil
 }

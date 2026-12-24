@@ -178,12 +178,14 @@ func queryA(t *testing.T, id uint16, name string) []byte {
 }
 
 type loggedRequest struct {
-	Proto      string
-	Path       string
-	RequestURI string
-	Host       string
-	Body       []byte
-	Message    dnsmessage.Message
+	Method        string
+	Proto         string
+	Path          string
+	RequestURI    string
+	Host          string
+	ContentLength int64
+	Body          []byte
+	Message       dnsmessage.Message
 }
 
 type requestLog struct {
@@ -195,12 +197,14 @@ func (l *requestLog) add(r *http.Request, msg dnsmessage.Message, body []byte) {
 	bodyCopy := append([]byte(nil), body...)
 	l.mu.Lock()
 	l.reqs = append(l.reqs, loggedRequest{
-		Proto:      r.Proto,
-		Path:       r.URL.EscapedPath(),
-		RequestURI: r.URL.RequestURI(),
-		Host:       r.Host,
-		Body:       bodyCopy,
-		Message:    msg,
+		Method:        r.Method,
+		Proto:         r.Proto,
+		Path:          r.URL.EscapedPath(),
+		RequestURI:    r.URL.RequestURI(),
+		Host:          r.Host,
+		ContentLength: r.ContentLength,
+		Body:          bodyCopy,
+		Message:       msg,
 	})
 	l.mu.Unlock()
 }

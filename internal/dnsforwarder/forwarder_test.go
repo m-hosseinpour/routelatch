@@ -191,13 +191,21 @@ func TestResolverPathsAndInvalidResolverErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("hostname-rejected", func(t *testing.T) {
+	t.Run("hostname-accepted-and-invalid-rejected", func(t *testing.T) {
 		rec := &dialRecorder{fn: dialToTarget(fixture.addr)}
-		if _, err := New("https://dns.example/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout}); err != contract.ErrDNSResolverInvalid {
-			t.Fatalf("New hostname URL error = %v, want ErrDNSResolverInvalid", err)
+		f, err := New("https://dns.example/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout})
+		if err != nil || f == nil {
+			t.Fatalf("New valid hostname URL error = %v, want accepted", err)
+		}
+		_ = f.Close()
+		if rec.Count() != 0 {
+			t.Fatalf("dial count = %d, want 0 before Start", rec.Count())
+		}
+		if _, err := New("https://localhost/dns-query", rec.Dial, Options{QueryTimeout: MinQueryTimeout}); err != contract.ErrDNSResolverInvalid {
+			t.Fatalf("New single-label hostname URL error = %v, want ErrDNSResolverInvalid", err)
 		}
 		if rec.Count() != 0 {
-			t.Fatalf("dial count = %d, want 0", rec.Count())
+			t.Fatalf("dial count = %d, want 0 for rejected hostname", rec.Count())
 		}
 	})
 }
@@ -461,31 +469,28 @@ func TestHTTPFailureClassification(t *testing.T) {
 		status int
 		ct     string
 		body   []byte
+		want   FailureReason
 	}{
-		{"redirect-302", http.StatusFound, dnsMediaType, nil},
-		{"redirect-301", http.StatusMovedPermanently, dnsMediaType, nil},
-		{"status-204", http.StatusNoContent, dnsMediaType, nil},
-		{"status-500", http.StatusInternalServerError, dnsMediaType, nil},
-		{"status-503", http.StatusServiceUnavailable, dnsMediaType, nil},
-		{"bad-media-json", http.StatusOK, "application/json", nil},
-		{"bad-media-empty", http.StatusOK, "", nil},
-		{"bad-media-text", http.StatusOK, "text/plain", nil},
+		{"redirect-302-missing-location", http.StatusFound, dnsMediaType, nil, FailureRedirectInvalid},
+		{"redirect-301-missing-location", http.StatusMovedPermanently, dnsMediaType, nil, FailureRedirectInvalid},
+		{"redirect-303-missing-location", http.StatusSeeOther, dnsMediaType, nil, FailureRedirectInvalid},
+		{"redirect-307-missing-location", http.StatusTemporaryRedirect, dnsMediaType, nil, FailureRedirectInvalid},
+		{"redirect-308-missing-location", http.StatusPermanentRedirect, dnsMediaType, nil, FailureRedirectInvalid},
+		{"status-300-not-followed", http.StatusMultipleChoices, dnsMediaType, nil, FailurePoolUnavailable},
+		{"status-304-not-followed", http.StatusNotModified, dnsMediaType, nil, FailurePoolUnavailable},
+		{"status-204", http.StatusNoContent, dnsMediaType, nil, FailurePoolUnavailable},
+		{"status-500", http.StatusInternalServerError, dnsMediaType, nil, FailurePoolUnavailable},
+		{"status-503", http.StatusServiceUnavailable, dnsMediaType, nil, FailurePoolUnavailable},
+		{"bad-media-json", http.StatusOK, "application/json", nil, FailurePoolUnavailable},
+		{"bad-media-empty", http.StatusOK, "", nil, FailurePoolUnavailable},
+		{"bad-media-text", http.StatusOK, "text/plain", nil, FailurePoolUnavailable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cert := testLeafCert(t, certIPs(testResolverV4), nil)
 			var hits atomic.Int64
-			var redirected atomic.Int64
 			handler := func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
-				if r.URL.Path == "/redirected" {
-					redirected.Add(1)
-					writeDNSFixtureResponse(w, []byte{
-						0, 0, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0,
-						7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1,
-					})
-					return
-				}
 				req, _, err := readDNSRequest(r)
 				if err != nil {
 					t.Errorf("bad request: %v", err)
@@ -497,14 +502,11 @@ func TestHTTPFailureClassification(t *testing.T) {
 				if tc.body != nil {
 					wire = tc.body
 				}
-				if tc.status == http.StatusFound || tc.status == http.StatusMovedPermanently {
-					w.Header().Set("Location", "/redirected")
-				}
 				if tc.ct != "" {
 					w.Header().Set("Content-Type", tc.ct)
 				}
 				w.WriteHeader(tc.status)
-				if tc.status == http.StatusOK || tc.status == http.StatusFound || tc.status == http.StatusMovedPermanently {
+				if tc.status == http.StatusOK || isFollowableRedirect(tc.status) {
 					_, _ = w.Write(wire)
 				}
 			}
@@ -515,16 +517,13 @@ func TestHTTPFailureClassification(t *testing.T) {
 			got := mustUDPExchange(t, target, query)
 			assertServFail(t, got, 0x5555)
 			if hits.Load() != 1 {
-				t.Fatalf("upstream HTTP hits = %d, want 1 (no redirect/replay)", hits.Load())
-			}
-			if redirected.Load() != 0 {
-				t.Fatalf("redirect target hit %d times, want 0", redirected.Load())
+				t.Fatalf("upstream HTTP hits = %d, want 1 (no followable redirect)", hits.Load())
 			}
 			if rec.Count() != 1 {
 				t.Fatalf("dial count = %d, want 1", rec.Count())
 			}
-			if f.LastFailure() != FailurePoolUnavailable {
-				t.Fatalf("LastFailure = %q, want %q", f.LastFailure(), FailurePoolUnavailable)
+			if f.LastFailure() != tc.want {
+				t.Fatalf("LastFailure = %q, want %q", f.LastFailure(), tc.want)
 			}
 		})
 	}
