@@ -46,7 +46,7 @@ PASS	S2 local SOCKS exits imported
 PASS	S2 both local exits have ids
 PASS	S2 pinned local exit alpha
 PASS	S2 tun on with pool wish exits 0
-PASS	S2 concurrent query started before tun enable entered TUN and failed closed or used the pool ({"attempts": 13, "bad": [], "entered": 11, "failed_closed": 0, "parse_errors": 0, "pooled": 11, "pre_link": 2})
+PASS	S2 concurrent query started before tun enable entered TUN and failed closed or used the pool ({"attempts": 14, "bad": [], "entered": 12, "failed_closed": 0, "parse_errors": 0, "pooled": 12, "pre_link": 2})
 PASS	S2 zero direct canary across the tun enable transition window
 PASS	S2 status.dns actual=pool
 PASS	S2 status.dns state=applied
@@ -87,9 +87,9 @@ PASS	S3 custom-path pooled query succeeds
 PASS	S3 custom path is used verbatim
 PASS	S3 in-flight slow query reached the old resolver before swap
 PASS	S3 in-flight query fails closed with SERVFAIL during resolver swap
-PASS	S3 in-flight query cancelled promptly (212ms, well below 3500ms forwarder timeout)
+PASS	S3 in-flight query cancelled promptly (273ms, well below 3500ms forwarder timeout)
 PASS	S3 fixture observed client abort/close for the cancelled slow query
-PASS	S3 fixture abort elapsed 209ms is bounded below forwarder timeout
+PASS	S3 fixture abort elapsed 269ms is bounded below forwarder timeout
 PASS	S3 slow query hit the old resolver exactly once (no replay)
 PASS	S3 slow query never appears in new resolver log (no replay)
 PASS	S3 resolver swap slow query zero direct canary
@@ -225,7 +225,7 @@ PASS	S5 adopt with dead engine target fails closed
 PASS	S5 adopt dead target zero direct canary
 PASS	S5 engine ready after adopt applies pool
 PASS	S5 pooled DNS after adopt + engine ready
-PASS	S5 concurrent query started before lease adopt entered TUN and failed closed or used the pool ({"attempts": 10, "bad": [], "entered": 8, "failed_closed": 8, "parse_errors": 0, "pooled": 0, "pre_link": 2})
+PASS	S5 concurrent query started before lease adopt entered TUN and failed closed or used the pool ({"attempts": 23, "bad": [], "entered": 21, "failed_closed": 8, "parse_errors": 0, "pooled": 13, "pre_link": 2})
 PASS	S5 zero direct canary across the lease adopt transition window
 PASS	S5 adopt-ready query zero direct canary
 PASS	S6 dns off does not bump PolicyVersion
@@ -310,7 +310,12 @@ PASS	S7 D21 state.json has no query name
 PASS	S7 D21 state.json has no answer IP
 PASS	S7 D21 state.json has no resolver URL
 PASS	S7 D21 lease has no resolver URL
-PASS	S7 logLevel none log file is empty (no query metadata)
+PASS	S7 state scan target is non-empty schema-2 state
+PASS	S7 lease scan target is a real on-pool lease
+PASS	S7 helper log scan target is non-empty
+PASS	S7 engine log scan target is non-empty
+PASS	S7 logLevel none log file exists and is empty (no query metadata)
+PASS	S7 logLevel none log content is empty (no query metadata)
 PASS	S7 backup produced a path
 PASS	S7 backup has no query name
 PASS	S7 backup has no answer IP
@@ -325,6 +330,7 @@ PASS	S7 restore left Config (resolver/switch) untouched
 PASS	S7 restore kept the changed resolver in Config
 PASS	S7 post-restore query still uses pool DNS
 PASS	S7 post-restore query used the unchanged Config resolver
+PASS	S10 log_level info enabled for non-empty D21 log scan
 PASS	S10 local canary DNS fixture listens at 127.0.0.1:53 inside disposable container
 PASS	S10 local follow-up DoH (:8450/:8451) and mapped exit (:1083) fixtures listen
 PASS	S10 mapped follow-up exit imported into pool
@@ -359,14 +365,14 @@ PASS	S10 backup has no dns_resolver_server_name key
 PASS	S10 State-only restore exits 0
 PASS	S10 State-only restore leaves Config with resolver/override untouched
 PASS	S10 explicit empty-string server-name clear accepted
-PASS	S10 clearing server-name swaps without a direct-fallback window ({"attempts": 12, "bad": [], "entered": 12, "failed_closed": 0, "parse_errors": 0, "pooled": 12, "pre_link": 0})
+PASS	S10 clearing server-name swaps without a direct-fallback window ({"attempts": 13, "bad": [], "entered": 13, "failed_closed": 1, "parse_errors": 0, "pooled": 12, "pre_link": 0})
 PASS	S10 server-name clear did not bump PolicyVersion
 PASS	S10 cleared server name is empty/absent
 PASS	S10 server-name clear zero direct canary
 PASS	S10 hostname resolver accepted with uppercase input
 PASS	S10 hostname resolver set echo hides URL/host
 PASS	S10 hostname resolver set echo hides canonical host
-PASS	S10 hostname resolver change swaps without a direct-fallback window ({"attempts": 11, "bad": [], "entered": 11, "failed_closed": 0, "parse_errors": 0, "pooled": 11, "pre_link": 0})
+PASS	S10 hostname resolver change swaps without a direct-fallback window ({"attempts": 14, "bad": [], "entered": 14, "failed_closed": 0, "parse_errors": 0, "pooled": 14, "pre_link": 0})
 PASS	S10 hostname resolver change did not bump PolicyVersion
 PASS	S10 hostname resolver canonical lowercase persisted
 PASS	S10 hostname resolver has no server-name override
@@ -403,8 +409,12 @@ PASS	S10 cross-host redirect succeeds
 PASS	S10 cross-host redirect initial hop uses override
 PASS	S10 cross-host redirect target uses its own hostname SNI/authority
 PASS	S10 cross-host redirect exit receives target hostname (DestDomain ATYP3)
+PASS	S10 override-active invalid redirect fails closed while logging
+PASS	S10 override-active log is non-empty
+PASS	S10 override-active log hides override
+PASS	S10 override-active log hides resolver URL
 PASS	S10 override cleared before hostname testing
-PASS	S10 clearing IP-resolver override swaps without direct window ({"attempts": 12, "bad": [], "entered": 12, "failed_closed": 0, "parse_errors": 0, "pooled": 12, "pre_link": 0})
+PASS	S10 clearing IP-resolver override swaps without direct window ({"attempts": 13, "bad": [], "entered": 13, "failed_closed": 1, "parse_errors": 0, "pooled": 12, "pre_link": 0})
 PASS	S10 override clear did not bump PolicyVersion
 PASS	S10 redirect status 301 resolves through exit
 PASS	S10 status 301 follows redirect preserving POST/body/Host/SNI with fresh handshake per hop
@@ -447,6 +457,8 @@ PASS	S10 parent-relative Location redirect succeeds
 PASS	S10 parent-relative Location resolves with dot-segment removal
 PASS	S10 absolute HTTPS Location redirect succeeds
 PASS	S10 absolute Location resolves to canonical target path
+PASS	S10 OWS-trimmed Location redirect succeeds
+PASS	S10 OWS-trimmed Location resolves to trimmed target path
 PASS	S10 omitted resolver path canonicalizes to /dns-query in config
 PASS	S10 default-path resolver query succeeds
 PASS	S10 default path sends /dns-query as actual request target
@@ -492,7 +504,7 @@ PASS	S10 A->B->A loop status state error
 PASS	S10 A->B->A loop warns dns_resolver_redirect_invalid
 PASS	S10 A->B->A loop not downgraded to pool unavailable
 PASS	S10 shared timeout across redirect hops returns SERVFAIL
-PASS	S10 shared timeout bounded ~3.5s (3615ms), not a fresh per-hop timeout
+PASS	S10 shared timeout bounded ~3.5s (3668ms), not a fresh per-hop timeout
 PASS	S10 shared timeout aborted second hop; only two requests, no retry
 PASS	S10 shared timeout maps to dns_pool_unavailable
 PASS	S10 shared timeout warns dns_pool_unavailable
@@ -504,6 +516,9 @@ PASS	S10 TLS-failing redirect target never receives an HTTP request
 PASS	S10 redirect target TLS failure maps dns_resolver_tls_invalid
 PASS	S10 TLS-failing redirect target reached exit as hostname DestDomain
 PASS	S10 TLS-failing redirect target rejected before HTTP exchange
+PASS	S10 oversized redirect body is bounded and followed
+PASS	S10 oversized redirect body opens a fresh final hop
+PASS	S10 oversized redirect body was not drained (bounded discard)
 PASS	S10 redirect invalid redirbadmissing fails SERVFAIL
 PASS	S10 redirect invalid redirbadmissing sends only initial request (fresh connection)
 PASS	S10 redirect invalid redirbadmissing status last_error
@@ -627,6 +642,11 @@ PASS	S10 dns status has top-level redirect_invalid warning
 PASS	S10 dns status inner dns has no warnings field
 PASS	S10 dns status dns.last_error redirect_invalid
 PASS	S10 doctor reports redirect_invalid without Location
+PASS	S10 D21 diagnose cell entered targeted mode
+PASS	S10 diagnose succeeds in targeted mode
+PASS	S10 diagnose emits an eligible proposal
+PASS	S10 diagnose hides resolver hostname
+PASS	S10 D21 diagnose cell restored all-proxy
 PASS	S10 D21 status hides https://resolver-v2.r16i3d.test:8450/dns-query
 PASS	S10 D21 status hides resolver-v2.r16i3d.test
 PASS	S10 D21 status hides override-v2.r16i3d.test
@@ -730,7 +750,15 @@ PASS	S10 backup has no dns_resolver key
 PASS	S10 backup has no dns_resolver_server_name key
 PASS	S10 backup has no redirect Location canary
 PASS	S10 config get remains explicit resolver display
-PASS	S10 log file is empty at logLevel none (no resolver/query metadata)
+PASS	S10 D21 state scan target is non-empty schema-2 state
+PASS	S10 D21 lease scan target is a real on-pool lease
+PASS	S10 D21 log scan target is non-empty at log_level info
+PASS	S10 D21 log scan captured a DNS failure warning
+PASS	S10 D21 helper log scan target is non-empty
+PASS	S10 D21 engine log scan target is non-empty
+PASS	S10 D21 backup scan target exists and is non-empty
+PASS	S10 D21 backup scan target is a state envelope
+PASS	S10 config file is the explicit resolver exception
 PASS	S10 dead pool with hostname resolver fails SERVFAIL
 PASS	S10 dead pool actual=unavailable
 PASS	S10 dead pool state=error
@@ -752,6 +780,7 @@ PASS	S10 end-to-end local canary DNS received zero hits
 PASS	S10 product container /etc/resolv.conf unchanged after all swaps
 PASS	S10 exit container /etc/resolv.conf unchanged after all swaps
 PASS	S10 restored original IP resolver for later scenarios
+PASS	S10 restored log_level none for later scenarios
 PASS	S8 engine.external reports external mode
 PASS	S8 dns on refused under engine.external (unsupported/dns_pool_unsupported)
 PASS	S8 engine.external leaves desired direct after refused dns on

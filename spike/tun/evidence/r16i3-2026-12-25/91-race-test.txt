@@ -1,3 +1,10 @@
+$ go test -race -count=1 ./internal/contract ./internal/dnsforwarder ./internal/pool ./internal/control ./cmd/routelatch
+ok  	routelatch/internal/contract	1.044s
+ok  	routelatch/internal/dnsforwarder	11.171s
+ok  	routelatch/internal/pool	1.027s
+ok  	routelatch/internal/control	17.387s
+ok  	routelatch/cmd/routelatch	11.413s
+$ RL_ACCEPT_DNS_TEST=1 RL_ACCEPT_DNS_ISOLATED=1 go test -race -count=1 -v -run ^(TestR16I1FCLIStatusD21BackupAndMapping|TestR16I3DDNSFollowupCLIStatusD21Backup)$ ./internal/acceptance
 === RUN   TestR16I1FCLIStatusD21BackupAndMapping
 PASS R16I1F default off status.dns is direct/off/missing; dns on needs a resolver
     main_test.go:76: PASS R16I1F default off status.dns is direct/off/missing; dns on needs a resolver
@@ -15,21 +22,22 @@ PASS R16I1F persisted pool + TUN off and stopped map direct/off with top-level r
     main_test.go:76: PASS R16I1F persisted pool + TUN off and stopped map direct/off with top-level requires_tun; dns off succeeds in stopped mode
 PASS R16I1F stopped mode closes listeners and reports honest DNS/TUN status
     main_test.go:76: PASS R16I1F stopped mode closes listeners and reports honest DNS/TUN status
---- PASS: TestR16I1FCLIStatusD21BackupAndMapping (0.51s)
+--- PASS: TestR16I1FCLIStatusD21BackupAndMapping (1.26s)
 === RUN   TestR16I3DDNSFollowupCLIStatusD21Backup
 PASS R16I3D invalid hostname/URL resolver shapes are rejected with fixed errors
     main_test.go:76: PASS R16I3D invalid hostname/URL resolver shapes are rejected with fixed errors
 PASS R16I3D hostname resolver canonicalizes and is displayed only by config get
     main_test.go:76: PASS R16I3D hostname resolver canonicalizes and is displayed only by config get
-PASS R16I3D status/dns status/tun status/doctor hide resolver URL and server-name override
-    main_test.go:76: PASS R16I3D status/dns status/tun status/doctor hide resolver URL and server-name override
+PASS R16I3D status/dns status/tun status/doctor/diagnose/service output/state/log/backup hide resolver URL and server-name override
+    main_test.go:76: PASS R16I3D status/dns status/tun status/doctor/diagnose/service output/state/log/backup hide resolver URL and server-name override
 PASS R16I3D State-only backup/restore excludes and preserves resolver/server-name
     main_test.go:76: PASS R16I3D State-only backup/restore excludes and preserves resolver/server-name
 PASS R16I3D clear is accepted/idempotent and hostname resolver pair rules hold
     main_test.go:76: PASS R16I3D clear is accepted/idempotent and hostname resolver pair rules hold
 PASS R16I3D persisted invalid resolver/server-name pair is invalid fail-closed and clearable
     main_test.go:76: PASS R16I3D persisted invalid resolver/server-name pair is invalid fail-closed and clearable
---- PASS: TestR16I3DDNSFollowupCLIStatusD21Backup (0.79s)
+--- PASS: TestR16I3DDNSFollowupCLIStatusD21Backup (1.84s)
 PASS
-ok  	routelatch/internal/acceptance	15.302s
+ok  	routelatch/internal/acceptance	25.491s
+$ go test -race -count=1 -run ^$ ./spike/tun/r16i3/fixture
 ?   	routelatch/spike/tun/r16i3/fixture	[no test files]

@@ -9,23 +9,49 @@ import (
 	"time"
 )
 
+// requireIsolatedAcceptanceDNSEnv gates the shipped-binary DNS acceptance
+// cells. The product reaches fixed helper paths (/run/routelatch-tun and
+// /etc/routelatch/tun.json), so these cells must run only inside the
+// disposable --network none container harness. Ordinary runs skip without the
+// gate/marker, and even a marked host-like environment refuses when either
+// helper artifact is present.
+func requireIsolatedAcceptanceDNSEnv(t *testing.T) {
+	t.Helper()
+	if os.Getenv("RL_ACCEPT_DNS_TEST") != "1" {
+		t.Skip("set RL_ACCEPT_DNS_TEST=1 to run the shipped-binary DNS acceptance cell")
+	}
+	if os.Getenv("RL_ACCEPT_DNS_ISOLATED") != "1" {
+		t.Skip("set RL_ACCEPT_DNS_ISOLATED=1 only inside the disposable --network none container harness")
+	}
+	for _, path := range []string{"/run/routelatch-tun/control.sock", "/etc/routelatch/tun.json"} {
+		if _, err := os.Lstat(path); err == nil {
+			t.Fatalf("refusing gated DNS acceptance outside an isolated container: %s is present", path)
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("refusing gated DNS acceptance: cannot verify %s is absent: %v", path, err)
+		}
+	}
+}
+
 // R16-I-3D gated acceptance cell for the follow-up DNS surface, driven through
 // the shipped binary with TUN off (no helper). It proves hostname resolver
 // grammar/canonicalization/validation, the server-name override pair rules,
-// D21 on every non-config-get surface, State-only backup/restore, no
-// PolicyVersion bump for DNS-only changes, and the persisted-invalid-pair
-// fail-closed classification. The full TUN/pool/redirect data path runs in the
-// disposable-container r16i3 harness scenario 10.
+// D21 on the surfaces exercised here (config-set echoes, status/dns
+// status/tun status/doctor/diagnose, service output, state/log files and
+// State-only backup), State-only backup/restore, no PolicyVersion bump for
+// DNS-only changes, and the persisted-invalid-pair fail-closed classification.
+// The tray surface is covered by the internal/trayui offline unit tests, and
+// runtime log/helper/lease surfaces by the disposable-container r16i3 harness
+// scenario 10. The cell requires the container-only isolation marker above.
 func TestR16I3DDNSFollowupCLIStatusD21Backup(t *testing.T) {
-	if os.Getenv("RL_ACCEPT_DNS_TEST") != "1" {
-		t.Skip("set RL_ACCEPT_DNS_TEST=1 to run the shipped-binary DNS follow-up acceptance cell")
-	}
+	requireIsolatedAcceptanceDNSEnv(t)
 	r := report{t: t}
 	env := newTestEnv(t)
+	root := filepath.Dir(env.home)
 	dir := filepath.Join(env.home, "dns-followup")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("data dir: %v", err)
 	}
+	cfgPath := filepath.Join(dir, "config.json")
 	svc := startService(t, env, dir, serviceConfig{})
 	svc.mustOK("config", "set", "log_level", "none")
 
@@ -162,7 +188,18 @@ func TestR16I3DDNSFollowupCLIStatusD21Backup(t *testing.T) {
 		}
 		noValues(tc.name, res.stdout+res.stderr, leaks...)
 	}
-	r.pass("R16I3D", "status/dns status/tun status/doctor hide resolver URL and server-name override")
+	diag := svc.cli("diagnose", "127.0.0.1:1")
+	noValues("diagnose", diag.stdout+diag.stderr, leaks...)
+	noValues("service stdout/stderr", svc.Stdout()+svc.Stderr(), leaks...)
+	for _, leak := range leaks {
+		for _, hit := range filesContaining(t, root, leak) {
+			if hit == cfgPath {
+				continue
+			}
+			r.fail("R16I3D", "%s leaked into non-config file %s", leak, strings.TrimPrefix(hit, root))
+		}
+	}
+	r.pass("R16I3D", "status/dns status/tun status/doctor/diagnose/service output/state/log/backup hide resolver URL and server-name override")
 
 	// Changing resolver to a hostname while the override is stored is rejected
 	// without echo or change.
@@ -174,7 +211,6 @@ func TestR16I3DDNSFollowupCLIStatusD21Backup(t *testing.T) {
 
 	// State-only backup excludes both explicit DNS values and keys; restore
 	// leaves live Config untouched.
-	cfgPath := filepath.Join(dir, "config.json")
 	cfgBefore, err := os.ReadFile(cfgPath)
 	if err != nil {
 		t.Fatal(err)

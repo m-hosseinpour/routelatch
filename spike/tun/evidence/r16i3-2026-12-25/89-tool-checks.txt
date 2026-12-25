@@ -1,7 +1,22 @@
-$ gofmt -l spike/tun/r16i3/fixture/main.go internal/acceptance/r16i1f_dns_test.go internal/acceptance/r16i3d_dns_test.go
+$ gofmt -l internal/acceptance/r16i3d_dns_test.go internal/acceptance/r16i1f_dns_test.go spike/tun/r16i3/fixture/main.go
+(empty)
 $ bash -n spike/tun/r16i3/run.sh
 OK
 $ git diff --check
 OK
-$ GOFLAGS overlay go vet changed packages
+$ GOFLAGS overlay go vet changed packages (isolated container --network none, uid 1000, CGO_ENABLED=0)
+go vet ./cmd/routelatch ./internal/acceptance ./internal/contract ./internal/dnsforwarder ./internal/pool ./internal/control
 vet rc=0
+$ ordinary gated acceptance skip (isolated container --network none, uid 1000; RL_ACCEPT_DNS_TEST=1, no RL_ACCEPT_DNS_ISOLATED)
+=== RUN   TestR16I3DDNSFollowupCLIStatusD21Backup
+    r16i3d_dns_test.go:46: set RL_ACCEPT_DNS_ISOLATED=1 only inside the disposable --network none container harness
+--- SKIP: TestR16I3DDNSFollowupCLIStatusD21Backup (0.00s)
+PASS
+ok  	routelatch/internal/acceptance	5.232s
+$ gated acceptance refusal with marker and simulated helper artifact (isolated container --network none, uid 1000)
+=== RUN   TestR16I3DDNSFollowupCLIStatusD21Backup
+    r16i3d_dns_test.go:46: refusing gated DNS acceptance outside an isolated container: /run/routelatch-tun/control.sock is present
+--- FAIL: TestR16I3DDNSFollowupCLIStatusD21Backup (0.00s)
+FAIL
+FAIL	routelatch/internal/acceptance	2.419s
+FAIL

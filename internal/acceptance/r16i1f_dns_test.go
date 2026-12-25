@@ -67,9 +67,7 @@ func startDNSKeepConfig(t *testing.T, env *testEnv, dir string, cfg serviceConfi
 // data path runs in the disposable-container r16i3 harness and the gated
 // internal/tun test.
 func TestR16I1FCLIStatusD21BackupAndMapping(t *testing.T) {
-	if os.Getenv("RL_ACCEPT_DNS_TEST") != "1" {
-		t.Skip("set RL_ACCEPT_DNS_TEST=1 to run the shipped-binary DNS acceptance cell")
-	}
+	requireIsolatedAcceptanceDNSEnv(t)
 	r := report{t: t}
 	env := newTestEnv(t)
 	root := filepath.Dir(env.home)

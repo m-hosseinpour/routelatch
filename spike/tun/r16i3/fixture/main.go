@@ -794,6 +794,15 @@ func runDoHFollow(l *logger, addr, certFile, keyFile string) error {
 			default:
 				notFound()
 			}
+		case "relows":
+			switch path {
+			case "/base/start":
+				writeRedirect(w, http.StatusTemporaryRedirect, nil, "  /abs/trimmed  ")
+			case "/abs/trimmed":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
 		case "absnext":
 			switch path {
 			case "/base/dns-query":
@@ -962,12 +971,26 @@ func runDoHFollow(l *logger, addr, certFile, keyFile string) error {
 			case "/start":
 				w.Header().Set("Location", "/final")
 				w.WriteHeader(http.StatusFound)
+				flusher, _ := w.(http.Flusher)
 				chunk := bytes.Repeat([]byte("r"), 16<<10)
-				for i := 0; i < 8; i++ {
-					if _, err := w.Write(chunk); err != nil {
-						return
+				const chunks = 128
+				written := 0
+				complete := true
+				for i := 0; i < chunks; i++ {
+					n, err := w.Write(chunk)
+					written += n
+					if err != nil {
+						complete = false
+						break
+					}
+					if flusher != nil {
+						flusher.Flush()
 					}
 				}
+				l.event(map[string]any{
+					"event": "followup_redirect_body", "name": b.name, "behavior": b.label,
+					"bytes_written": written, "total_bytes": chunks * (16 << 10), "complete": complete,
+				})
 			case "/final":
 				writeAnswer(w, msg, b)
 			default:

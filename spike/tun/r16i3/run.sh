@@ -9,7 +9,10 @@
 # public resolver, real exit, subscription or credential is used.
 #
 # The gated Go tests (internal/tun and internal/acceptance) are run in the same
-# disposable container by run-gated-tests.sh so their evidence is captured too.
+# disposable containers so their evidence is captured too. The shipped-binary
+# acceptance DNS cells require both RL_ACCEPT_DNS_TEST=1 and the container-only
+# marker RL_ACCEPT_DNS_ISOLATED=1 (set only by the --network none invocation
+# below); the cells skip otherwise and refuse if fixed host helper paths exist.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -1208,8 +1211,13 @@ check_absent "S7 D21 state.json has no query name" "$STATE7" "$CANARY_Q"
 check_absent "S7 D21 state.json has no answer IP" "$STATE7" "$CANARY_A"
 check_absent "S7 D21 state.json has no resolver URL" "$STATE7" "$RESOLVER_URL"
 check_absent "S7 D21 lease has no resolver URL" "$LEASE7" "172.31.77.20:8443"
-if [ -z "$LOG7" ]; then pass "S7 logLevel none log file is empty (no query metadata)"; else fail "S7 log file not empty at logLevel none: ${#LOG7} bytes"; fi
-# Log file exists is not required; when present it was scanned above.
+check_eq "S7 state scan target is non-empty schema-2 state" "$STATE7" 'd.get("schema_version")' "2"
+check_eq "S7 lease scan target is a real on-pool lease" "$LEASE7" 'd["desired"]' "on-pool"
+if [ -n "$HELPERLOG" ]; then pass "S7 helper log scan target is non-empty"; else fail "S7 helper log scan target is empty"; fi
+if [ -n "$ENGINELOG" ]; then pass "S7 engine log scan target is non-empty"; else fail "S7 engine log scan target is empty"; fi
+if docker exec "$A" test -f /work/a-data/log/routelatch.log; then pass "S7 logLevel none log file exists and is empty (no query metadata)"; else fail "S7 logLevel none log file is missing"; fi
+if [ -z "$LOG7" ]; then pass "S7 logLevel none log content is empty (no query metadata)"; else fail "S7 log file not empty at logLevel none: ${#LOG7} bytes"; fi
+# S7 stays at log_level=none by design; non-empty log redaction is covered in S10 at info.
 
 # Backup covers State only; Config (resolver/switch) is untouched by backup+restore.
 CFG_BEFORE="$(docker exec "$A" cat /work/a-data/config.json)"
@@ -1246,6 +1254,8 @@ ensure_pool_on || fail "S7 pool not applied after restoring resolver"
 
 # ---------------------------------------------------------------- scenario 10: follow-up runtime proof
 log "scenario 10: follow-up hostname resolver, server-name override and bounded redirects"
+LOGSET="$(rl config set log_level info)"
+if [ "$(jval "$LOGSET" 'd["ok"]')" = "True" ]; then pass "S10 log_level info enabled for non-empty D21 log scan"; else fail "S10 log_level info failed: $LOGSET"; fi
 cat >"$WORK/followup_check.py" <<'PY'
 #!/usr/bin/env python3
 import json, sys
@@ -1321,6 +1331,12 @@ elif mode == "socks":
         "dial_targets": [e.get("dial_target") for e in hits],
         "events": [e.get("event") for e in hits],
     }, sort_keys=True))
+elif mode == "redirectbody":
+    log, q = sys.argv[2], sys.argv[3]
+    q = norm_name(q)
+    events = load(log)
+    ev = [e for e in events if e.get("event") == "followup_redirect_body" and norm_name(e.get("name")) == q]
+    print(json.dumps({"events": ev}, sort_keys=True))
 elif mode == "canary":
     hits = load(sys.argv[2])
     print(json.dumps({"count": len(hits), "hits": hits}, sort_keys=True))
@@ -1700,6 +1716,15 @@ followup_assert "S10 cross-host redirect initial hop uses override" /work/logs/d
 followup_assert "S10 cross-host redirect target uses its own hostname SNI/authority" /work/logs/doh-follow-2.jsonl "$Q" 1 "/final" "redirect-v2.r16i3d.test:8451" "redirect-v2.r16i3d.test"
 socks_assert "S10 cross-host redirect exit receives target hostname (DestDomain ATYP3)" /work/logs/socks-followup.jsonl "redirect-v2.r16i3d.test:8451" 1 "3" "true" "127.0.0.1:8451"
 
+# A failure while the override is active must produce a non-empty log line
+# without echoing the resolver URL or server-name override.
+Q="redirbadmissing.s10-override-log.canary-r16i.invalid"
+probe_check "S10 override-active invalid redirect fails closed while logging" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+LOG_OV="$(docker exec "$A" cat /work/a-data/log/routelatch.log 2>/dev/null || true)"
+check_contains "S10 override-active log is non-empty" "$LOG_OV" "dns.upstream_failed"
+check_absent "S10 override-active log hides override" "$LOG_OV" "override-v2.r16i3d.test"
+check_absent "S10 override-active log hides resolver URL" "$LOG_OV" "172.31.77.20:8450"
+
 start_transition_probe s10-override-clear
 sleep 0.05
 CLR="$(rl config set dns.resolver_server_name '')"
@@ -1769,6 +1794,9 @@ followup_assert "S10 parent-relative Location resolves with dot-segment removal"
 Q="absurl.s10-absurl.canary-r16i.invalid"
 probe_check "S10 absolute HTTPS Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
 followup_assert "S10 absolute Location resolves to canonical target path" "$HOPLOG" "$Q" 2 "/base/start,/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+Q="relows.s10-relows.canary-r16i.invalid"
+probe_check "S10 OWS-trimmed Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 OWS-trimmed Location resolves to trimmed target path" "$HOPLOG" "$Q" 2 "/base/start,/abs/trimmed" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
 
 # --- single canonical path rule in request target and visited key.
 set_resolver 'https://resolver-v2.r16i3d.test:8450'
@@ -1881,6 +1909,26 @@ check_eq "S10 redirect target TLS failure maps dns_resolver_tls_invalid" "$T" 'd
 socks_assert "S10 TLS-failing redirect target reached exit as hostname DestDomain" /work/logs/socks-followup.jsonl "tlsfail-v2.r16i3d.test:8444" 1 "3" "true" "127.0.0.1:8444"
 if docker exec "$B" grep -q "s10-targettls" /work/logs/doh-wrong.jsonl 2>/dev/null; then fail "S10 TLS-failing redirect target reached HTTP handler"; else pass "S10 TLS-failing redirect target rejected before HTTP exchange"; fi
 
+# --- oversized redirect body is bounded/discarded and followed over a fresh hop.
+Q="redirbigbody.s10-bigbody.canary-r16i.invalid"
+probe_check "S10 oversized redirect body is bounded and followed" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 5
+followup_assert "S10 oversized redirect body opens a fresh final hop" /work/logs/doh-follow-1.jsonl "$Q" 2 "/start,/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+BODY="$(docker exec "$B" python3 /work/followup_check.py redirectbody /work/logs/doh-follow-1.jsonl "$Q")"
+if SUM="$BODY" python3 - <<'PY'
+import json, os, sys
+try:
+    d = json.loads(os.environ["SUM"])
+except Exception:
+    sys.exit(1)
+ev = d.get("events") or []
+ok = len(ev) == 1
+ok = ok and ev[0].get("total_bytes") == (2 << 20)
+ok = ok and bool(ev[0].get("complete")) is False
+ok = ok and int(ev[0].get("bytes_written", 0)) < (2 << 20)
+sys.exit(0 if ok else 1)
+PY
+then pass "S10 oversized redirect body was not drained (bounded discard)"; else fail "S10 oversized redirect body summary=$BODY"; fi
+
 # --- invalid redirect Location/targets -> dns_resolver_redirect_invalid (no request beyond initial).
 set_resolver "$HOSTDNS"
 ensure_pool_on || fail "S10 invalid redirect resolver not applied"
@@ -1911,8 +1959,21 @@ check_eq "S10 dns status inner dns has no warnings field" "$D10" '"warnings" in 
 check_eq "S10 dns status dns.last_error redirect_invalid" "$D10" 'd["data"]["dns"].get("last_error","")' "dns_resolver_redirect_invalid"
 DOC10="$(rl doctor)"
 check_contains "S10 doctor reports redirect_invalid without Location" "$DOC10" "dns_resolver_redirect_invalid"
+# diagnose is always policy_denied in all-proxy; switch briefly to targeted so
+# the D21 scan covers a real successful diagnose/proposal rather than a refusal,
+# then restore all-proxy before the rest of S10.
+MODET="$(rl mode targeted)"
+if [ "$(jval "$MODET" 'd["ok"]')" = "True" ]; then pass "S10 D21 diagnose cell entered targeted mode"; else fail "S10 targeted mode for diagnose failed: $MODET"; fi
+sleep 0.3
+DIAG10="$(rl diagnose 203.0.113.53:23456)"
+check_eq "S10 diagnose succeeds in targeted mode" "$DIAG10" 'd["ok"]' "True"
+check_eq "S10 diagnose emits an eligible proposal" "$DIAG10" 'bool(d["data"].get("eligible")) and bool(d["data"].get("proposal_id"))' "True"
+check_absent "S10 diagnose hides resolver hostname" "$DIAG10" "resolver-v2.r16i3d.test"
+rl mode all-proxy >/dev/null 2>&1
+check_eq "S10 D21 diagnose cell restored all-proxy" "$(rl status)" 'd["data"]["mode"]' "all-proxy"
+ensure_pool_on || fail "S10 DNS not applied after diagnose mode restore"
+PV_S10="$(jval "$(rl status)" 'd["data"]["policy_version"]')"
 TUN10="$(rl tun status)"
-DIAG10="$(rl diagnose 127.0.0.1:8317)"
 LOG10="$(docker exec "$A" cat /work/a-data/log/routelatch.log 2>/dev/null || true)"
 STATE10="$(docker exec "$A" cat /work/a-data/state.json 2>/dev/null || true)"
 LEASE10="$(docker exec "$A" cat /run/routelatch-tun/lease.json 2>/dev/null || true)"
@@ -1944,7 +2005,16 @@ check_absent "S10 backup has no dns_resolver key" "$BKRAW10" '"dns_resolver"'
 check_absent "S10 backup has no dns_resolver_server_name key" "$BKRAW10" '"dns_resolver_server_name"'
 check_absent "S10 backup has no redirect Location canary" "$BKRAW10" "canary-r16i3d.invalid"
 check_contains "S10 config get remains explicit resolver display" "$GET10" "$HOSTDNS"
-if [ -z "$LOG10" ]; then pass "S10 log file is empty at logLevel none (no resolver/query metadata)"; else fail "S10 log file not empty at logLevel none: ${#LOG10} bytes"; fi
+# The absence scans above must cover real content, not missing or empty files.
+check_eq "S10 D21 state scan target is non-empty schema-2 state" "$STATE10" 'd.get("schema_version")' "2"
+check_eq "S10 D21 lease scan target is a real on-pool lease" "$LEASE10" 'd["desired"]' "on-pool"
+check_contains "S10 D21 log scan target is non-empty at log_level info" "$LOG10" "diagnose: kind=direct eligible=true"
+check_contains "S10 D21 log scan captured a DNS failure warning" "$LOG10" "dns.upstream_failed"
+if [ -n "$HELPERLOG10" ]; then pass "S10 D21 helper log scan target is non-empty"; else fail "S10 D21 helper log scan target is empty"; fi
+if [ -n "$ENGINELOG10" ]; then pass "S10 D21 engine log scan target is non-empty"; else fail "S10 D21 engine log scan target is empty"; fi
+if [ -n "$BKPATH10" ] && [ -n "$BKRAW10" ]; then pass "S10 D21 backup scan target exists and is non-empty"; else fail "S10 D21 backup scan target missing (path=$BKPATH10)"; fi
+check_contains "S10 D21 backup scan target is a state envelope" "$BKRAW10" '"checksum"'
+check_contains "S10 config file is the explicit resolver exception" "$CFG10" "$HOSTDNS"
 
 # --- dead pool fails closed through hostname resolver with zero direct fallback.
 docker exec "$B" sh -c 'pkill -f "[f]ixture socks" || true'
@@ -1992,6 +2062,8 @@ rl pool select "$AID" >/dev/null 2>&1 || true
 rl pool remove "$FID" >/dev/null 2>&1 || true
 BOOT10="$(rl config set dns.resolver "$RESOLVER_URL")"
 if [ "$(jval "$BOOT10" 'd["ok"]')" = "True" ]; then pass "S10 restored original IP resolver for later scenarios"; else fail "S10 restore resolver failed: $BOOT10"; fi
+LOGOFF="$(rl config set log_level none)"
+if [ "$(jval "$LOGOFF" 'd["ok"]')" = "True" ]; then pass "S10 restored log_level none for later scenarios"; else fail "S10 restore log_level failed: $LOGOFF"; fi
 ensure_pool_on || fail "S10 restore resolver not applied"
 docker exec "$A" sh -c 'pkill -f "[f]local_canary_dns.py" || true' >/dev/null 2>&1 || true
 
@@ -2187,17 +2259,17 @@ else
   fail "gated internal/tun relay bind / skew tests failed (see 80-gated-internal-tun.txt)"
 fi
 mkdir -p "$WORK/repo-build" "$WORK/accept-gocache"
-docker run --rm --network none \
+docker run --rm --init --user 1000:1000 --network none \
   -v "$REPO:/repo:ro" -v "$WORK/repo-build:/repo/.build" -v "$WORK/accept-gocache:/gocache" \
   -w /repo \
   -e PATH=/repo/.toolchain/go/bin:/usr/sbin:/usr/bin:/sbin:/bin -e GOTOOLCHAIN=local \
   -e GOMODCACHE=/repo/.toolchain/modcache -e GOCACHE=/gocache -e GOFLAGS= -e CGO_ENABLED=0 \
-  -e RL_ACCEPT_DNS_TEST=1 \
+  -e RL_ACCEPT_DNS_TEST=1 -e RL_ACCEPT_DNS_ISOLATED=1 \
   "$IMG" go test -count=1 -v -run '^(TestR16I1FCLIStatusD21BackupAndMapping|TestR16I3DDNSFollowupCLIStatusD21Backup)$' ./internal/acceptance >"$EVID/81-gated-acceptance.txt" 2>&1
-if grep -q '^ok' "$EVID/81-gated-acceptance.txt"; then
+if grep -q '^ok' "$EVID/81-gated-acceptance.txt" && grep -q '^PASS R16I3D' "$EVID/81-gated-acceptance.txt" && ! grep -qi 'SKIP' "$EVID/81-gated-acceptance.txt"; then
   pass "shipped-binary DNS acceptance cells pass (R16-I-1F mapping plus R16-I-3D CLI/status/D21/backup/server-name surface)"
 else
-  fail "gated acceptance DNS cell failed (see 81-gated-acceptance.txt)"
+  fail "gated acceptance DNS cell failed or skipped (see 81-gated-acceptance.txt)"
 fi
 ( cd "$REPO" && GOFLAGS= CGO_ENABLED=0 "$GO" test -count=1 -v -run '^TestDNSMenu' ./internal/trayui ) >"$EVID/82-tray-dns.txt" 2>&1
 if grep -q '^ok' "$EVID/82-tray-dns.txt"; then

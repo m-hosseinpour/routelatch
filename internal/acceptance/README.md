@@ -20,6 +20,16 @@ prober's hard-coded 60 s destination cooldown, and A07 waits one 30 s rotation
 tick to observe startup health. Run `-v -run TestEndToEnd` for the main flow, or
 `-v -run 'TestFailureAndLimits|TestResourceBaseline'` for the cheap checks.
 
+### Gated DNS follow-up shipped-binary cells (container-only)
+
+The R16-I-1F and R16-I-3D shipped-binary DNS cells drive the product's fixed
+helper paths (`/run/routelatch-tun` and `/etc/routelatch/tun.json`), so they
+are gated twice: `RL_ACCEPT_DNS_TEST=1` opts in, and
+`RL_ACCEPT_DNS_ISOLATED=1` asserts the disposable `--network none` container
+harness. Ordinary runs skip without them, and a marked run refuses if either
+fixed host helper artifact exists. The `spike/tun/r16i3/run.sh` harness sets
+both only for its container invocation.
+
 ### Gated read-only real-manager check
 
 The old gated cells that installed a temporary systemd user unit and ran the
