@@ -4458,11 +4458,14 @@ A..D.
   log در `log_level=info` غیرخالی و اسکن‌های absence غیرتهی‌اند؛ سلول گیت‌شدهٔ
   R16I3D در `log_level=info` با اسکن log غیرخالی و ورودی‌های startup اجرا
   می‌شود؛ بدنهٔ redirect ۲MiB (bounded discard/fresh hop) در S10 runtime پوشش
-  دارد؛ fixture `relows` یک `Location` با OWS padding می‌فرستد اما `net/http`
-  گو OWS را در نوشتن/خواندن trim می‌کند، پس S10 فقط رفتار suffix نسبی از پیش
-  trim‌شده را end-to-end اثبات می‌کند و trim خام OWS در تست واحد
+  دارد؛ fixture `relows` یک `Location` با OWS padding می‌فرستد؛ Go `net/http` در
+  نوشتن/خواندن هدر HTTP/1.1 OWS را trim می‌کند اما HTTP/2 whitespace ابتدا/انتهای
+  مقدار هدر را حفظ می‌کند؛ S10 روی HTTP/2 اجرا می‌شود، پس trim محصول در
+  `internal/dnsforwarder/doh.go` واقعاً end-to-end آزموده می‌شود
+  (`/base/start` -> `/abs/trimmed`) و تست واحد
   `TestDoHRedirectRelativeAndAbsoluteTargets/trimmed-ows` در
-  `internal/dnsforwarder/followup_test.go` پوشش دارد؛ `run.sh` با هر cell
+  `internal/dnsforwarder/followup_test.go` نیز از Go `net/http` عبور می‌کند و
+  منطق trim را همراه مسیر HTTP/2 E2E پوشش می‌دهد؛ `run.sh` با هر cell
   FAIL/BLOCKED پس از cleanup غیرصفر خارج می‌شود (تست منفی با cell تزریق‌شده:
   rc=1) و خلاصهٔ handshake در S10 با offset خطوط log قبل از هر probe فقط
   رخدادهای همان درخواست را می‌شمارد تا port بازاستفاده‌شده handshake قدیمی را

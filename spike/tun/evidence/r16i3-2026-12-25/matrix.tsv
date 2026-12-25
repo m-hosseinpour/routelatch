@@ -457,8 +457,8 @@ PASS	S10 parent-relative Location redirect succeeds
 PASS	S10 parent-relative Location resolves with dot-segment removal
 PASS	S10 absolute HTTPS Location redirect succeeds
 PASS	S10 absolute Location resolves to canonical target path
-PASS	S10 OWS-padded Location fixture resolves relative absolute-path target (Go net/http normalizes OWS; unit test covers raw OWS)
-PASS	S10 OWS-padded Location fixture follows trimmed target path end to end
+PASS	S10 OWS-padded Location fixture resolves relative absolute-path target (HTTP/2 preserves OWS; product trim exercised; unit test also covers)
+PASS	S10 OWS-padded Location fixture follows product-trimmed target path end to end
 PASS	S10 omitted resolver path canonicalizes to /dns-query in config
 PASS	S10 default-path resolver query succeeds
 PASS	S10 default path sends /dns-query as actual request target

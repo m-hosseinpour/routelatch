@@ -1827,8 +1827,8 @@ Q="absurl.s10-absurl.canary-r16i.invalid"
 probe_check "S10 absolute HTTPS Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
 followup_assert "S10 absolute Location resolves to canonical target path" "$HOPLOG" "$Q" 2 "/base/start,/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
 Q="relows.s10-relows.canary-r16i.invalid"
-probe_check "S10 OWS-padded Location fixture resolves relative absolute-path target (Go net/http normalizes OWS; unit test covers raw OWS)" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
-followup_assert "S10 OWS-padded Location fixture follows trimmed target path end to end" "$HOPLOG" "$Q" 2 "/base/start,/abs/trimmed" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+probe_check "S10 OWS-padded Location fixture resolves relative absolute-path target (HTTP/2 preserves OWS; product trim exercised; unit test also covers)" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 OWS-padded Location fixture follows product-trimmed target path end to end" "$HOPLOG" "$Q" 2 "/base/start,/abs/trimmed" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
 
 # --- single canonical path rule in request target and visited key.
 set_resolver 'https://resolver-v2.r16i3d.test:8450'

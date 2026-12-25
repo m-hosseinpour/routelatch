@@ -88,13 +88,15 @@ bind-failure seam and old-helper/lease unit seams; the raw gated outputs are
   redirect fails `dns_resolver_redirect_invalid` after exactly 4 requests; relative,
   parent-relative, absolute-path, network-path and absolute-URL `Location`
   resolution are covered end to end. The S10 `relows` fixture sends an OWS-padded
-  `Location`, but Go `net/http` trims OWS on server write and client parse, so
-  the cell proves the already-trimmed relative absolute-path suffix end to end
-  (`/base/start` -> `/abs/trimmed`); raw OWS trimming is covered by the unit
-  test `TestDoHRedirectRelativeAndAbsoluteTargets/trimmed-ows` in
-  `internal/dnsforwarder/followup_test.go`. A 302 with a 2 MiB chunked body
-  is bounded/discarded and followed over a fresh final hop with the fixture
-  observing an incomplete body write (not drained); 300 is not followed and
+  `Location`; Go `net/http` trims OWS on HTTP/1.1 header write/parse, but HTTP/2
+  preserves leading/trailing whitespace in header values. S10 runs HTTP/2, so
+  the cell exercises the product's OWS trim in `internal/dnsforwarder/doh.go`
+  end to end (`/base/start` -> `/abs/trimmed`); the unit test
+  `TestDoHRedirectRelativeAndAbsoluteTargets/trimmed-ows` in
+  `internal/dnsforwarder/followup_test.go` also passes through Go `net/http` and
+  covers the trim logic alongside the E2E HTTP/2 path. A 302 with a 2 MiB
+  chunked body is bounded/discarded and followed over a fresh final hop with the
+  fixture observing an incomplete body write (not drained); 300 is not followed and
   keeps `dns_pool_unavailable`.
 - **Canonical path and visited loop:** omitted/root path -> `/dns-query`;
   `/a/../b/./c%2e%2f%2F/` -> `/b/c%2E%2F%2F/` (dot removal, literal `%2e`,

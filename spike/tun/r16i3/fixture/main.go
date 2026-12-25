@@ -795,9 +795,9 @@ func runDoHFollow(l *logger, addr, certFile, keyFile string) error {
 				notFound()
 			}
 		case "relows":
-			// Go net/http trims this OWS padding when writing/parsing the
-			// header, so the end-to-end cell sees /abs/trimmed; raw OWS
-			// handling is unit-tested in internal/dnsforwarder.
+			// HTTP/2 preserves leading/trailing whitespace in header values
+			// (HTTP/1.1 trims OWS on write/parse), so the S10 HTTP/2 cell
+			// exercises the product's trim in internal/dnsforwarder.
 			switch path {
 			case "/base/start":
 				writeRedirect(w, http.StatusTemporaryRedirect, nil, "  /abs/trimmed  ")
