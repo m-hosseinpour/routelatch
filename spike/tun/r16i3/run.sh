@@ -33,6 +33,7 @@ export GOMODCACHE="${GOMODCACHE:-$REPO/.toolchain/modcache}"
 export GOCACHE="${GOCACHE:-/tmp/opencode/r16i3-gocache}"
 FAILS=0
 BLOCKED=0
+S10_CAPTURE=0
 
 HOST_TUN_PREEXISTING=0
 ip link show rl-tun0 >/dev/null 2>&1 && HOST_TUN_PREEXISTING=1
@@ -56,6 +57,9 @@ cleanup() {
   rc=$?
   set +e
   log "cleanup (exit $rc)"
+  if [ "$rc" -eq 0 ] && { [ "$FAILS" -ne 0 ] || [ "$BLOCKED" -ne 0 ]; }; then
+    rc=1
+  fi
   if [ "$KEEP" = "1" ]; then
     printf 'RL_R16I3_KEEP=1: %s %s %s kept\n' "$A" "$B" "$NET" >&2
   else
@@ -77,6 +81,7 @@ cleanup() {
   {
     echo "matrix summary: pass=$(grep -c '^PASS' "$EVID/matrix.tsv" 2>/dev/null || true) fail=$(grep -c '^FAIL' "$EVID/matrix.tsv" 2>/dev/null || true) blocked=$(grep -c '^BLOCKED' "$EVID/matrix.tsv" 2>/dev/null || true)"
     echo "fail=$FAILS blocked=$BLOCKED"
+    echo "exit_code=$rc"
   } >>"$EVID/99-final-cleanup.txt"
   if [ -d "$EVID" ]; then
     find "$EVID" -type f -print0 2>/dev/null |
@@ -394,6 +399,7 @@ probe() { docker exec "$A" python3 /work/probe.py "$@" 2>&1 || true; }
 
 probe_check() { # label want_rcode want_answer(optional '-') probe args...
   local label="$1" want_rc="$2" want_val="$3"; shift 3
+  if [ "${S10_CAPTURE:-0}" = "1" ]; then capture_doh_offsets; fi
   local out; out="$(probe "$@")"
   printf '%s\t%s\n' "$label" "$out" >>"$EVID/probes.tsv"
   if OUT="$out" WANT_RC="$want_rc" WANT_VAL="$want_val" python3 -c '
@@ -1260,11 +1266,13 @@ cat >"$WORK/followup_check.py" <<'PY'
 #!/usr/bin/env python3
 import json, sys
 
-def load(path):
+def load(path, offset=0):
     out = []
     try:
         with open(path) as f:
-            for raw in f:
+            for lineno, raw in enumerate(f):
+                if lineno < offset:
+                    continue
                 raw = raw.strip()
                 if not raw:
                     continue
@@ -1281,8 +1289,9 @@ def norm_name(value):
     return value.rstrip(".") if isinstance(value, str) else value
 if mode == "doh":
     log, q = sys.argv[2], sys.argv[3]
+    offset = int(sys.argv[4]) if len(sys.argv) > 4 else 0
     q = norm_name(q)
-    events = load(log)
+    events = load(log, max(0, offset))
     qs = [e for e in events if e.get("event") == "followup_query" and norm_name(e.get("name")) == q]
     remotes = []
     for e in qs:
@@ -1474,7 +1483,29 @@ print(json.dumps({"ok": True, "non_dns_echo": "preserved", "set_stdout": r.stdou
 PY
 chmod +x "$WORK/followup_check.py" "$WORK/local_canary_dns.py" "$WORK/hold_echo_sn.py"
 
-followup_summary() { docker exec "$B" python3 /work/followup_check.py doh "$1" "$2"; }
+DOH_OFF1=0
+DOH_OFF2=0
+capture_doh_offsets() {
+  local o1 o2
+  o1="$(docker exec "$B" sh -c 'if [ -f /work/logs/doh-follow-1.jsonl ]; then wc -l < /work/logs/doh-follow-1.jsonl; else echo 0; fi' 2>/dev/null | tr -d ' \r\n')"
+  o2="$(docker exec "$B" sh -c 'if [ -f /work/logs/doh-follow-2.jsonl ]; then wc -l < /work/logs/doh-follow-2.jsonl; else echo 0; fi' 2>/dev/null | tr -d ' \r\n')"
+  case "$o1" in ''|*[!0-9]*) o1=0;; esac
+  case "$o2" in ''|*[!0-9]*) o2=0;; esac
+  DOH_OFF1="$o1"
+  DOH_OFF2="$o2"
+}
+doh_offset_for_log() {
+  case "$1" in
+    *doh-follow-1.jsonl) printf '%s' "$DOH_OFF1";;
+    *doh-follow-2.jsonl) printf '%s' "$DOH_OFF2";;
+    *) printf '0';;
+  esac
+}
+followup_summary() {
+  local log="$1" q="$2" off="${3:-}"
+  [ -n "$off" ] || off="$(doh_offset_for_log "$log")"
+  docker exec "$B" python3 /work/followup_check.py doh "$log" "$q" "$off"
+}
 socks_summary() { docker exec "$B" python3 /work/followup_check.py socks "$1" "$2"; }
 canary_summary() { docker exec "$A" python3 /work/followup_check.py canary "$2" 2>/dev/null || echo '{"count":0,"hits":[]}'; }
 reset_socks_log() { docker exec "$B" sh -c ': > /work/logs/socks-followup.jsonl'; }
@@ -1586,6 +1617,7 @@ check_eq "S10 config get is the explicit IP resolver display" "$(rl config get)"
 ensure_pool_on || fail "S10 IP resolver not applied"
 check_eq "S10 DNS-only resolver set did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
 Q="s10-ip-plain.canary-r16i.invalid"
+S10_CAPTURE=1
 reset_socks_log
 probe_check "S10 IP resolver without override query succeeds via pool" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
 followup_assert "S10 IP-literal request has IP authority, empty SNI, POST/body, fresh connection" /work/logs/doh-follow-1.jsonl "$Q" 1 "/dns-query" "172.31.77.20:8450" ""
@@ -1795,8 +1827,8 @@ Q="absurl.s10-absurl.canary-r16i.invalid"
 probe_check "S10 absolute HTTPS Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
 followup_assert "S10 absolute Location resolves to canonical target path" "$HOPLOG" "$Q" 2 "/base/start,/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
 Q="relows.s10-relows.canary-r16i.invalid"
-probe_check "S10 OWS-trimmed Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
-followup_assert "S10 OWS-trimmed Location resolves to trimmed target path" "$HOPLOG" "$Q" 2 "/base/start,/abs/trimmed" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+probe_check "S10 OWS-padded Location fixture resolves relative absolute-path target (Go net/http normalizes OWS; unit test covers raw OWS)" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 OWS-padded Location fixture follows trimmed target path end to end" "$HOPLOG" "$Q" 2 "/base/start,/abs/trimmed" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
 
 # --- single canonical path rule in request target and visited key.
 set_resolver 'https://resolver-v2.r16i3d.test:8450'
@@ -1860,6 +1892,7 @@ check_redirect_invalid_status "S10 A->B->A loop"
 set_resolver 'https://resolver-v2.r16i3d.test:8450/start'
 ensure_pool_on || fail "S10 /start timeout resolver not applied"
 Q="slowhop.s10-slowhop.canary-r16i.invalid"
+capture_doh_offsets
 START_MS="$(date +%s%3N)"
 SLOWOUT="$(probe --server 203.0.113.53 --name "$Q" --qtype A --timeout 7)"
 END_MS="$(date +%s%3N)"
@@ -2058,6 +2091,7 @@ if [ "$(docker exec "$A" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RES
 if [ "$(docker exec "$B" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_B_BASE" ]; then pass "S10 exit container /etc/resolv.conf unchanged after all swaps"; else fail "S10 exit /etc/resolv.conf changed"; fi
 
 # Restore original IP resolver and pool selection for S8/S9.
+S10_CAPTURE=0
 rl pool select "$AID" >/dev/null 2>&1 || true
 rl pool remove "$FID" >/dev/null 2>&1 || true
 BOOT10="$(rl config set dns.resolver "$RESOLVER_URL")"
@@ -2280,3 +2314,7 @@ fi
 
 # ---------------------------------------------------------------- done
 log "done"
+if [ "$FAILS" -ne 0 ] || [ "$BLOCKED" -ne 0 ]; then
+  echo "harness failed: fail=$FAILS blocked=$BLOCKED" >&2
+  exit 1
+fi

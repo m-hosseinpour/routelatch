@@ -1,9 +1,9 @@
 # R16-I-3D runtime-proof results — 2026-12-25
 
-**Base product revision:** `784de43e6e8e9a593344bb0c014b4c8cc93dd0fa` (D landed on
-top of production A..C `e1df806a753d79fed214269905a6e56a303b752a`; this fix
-round changes only the local harness/fixture, gated DNS acceptance tests/docs,
-evidence and plan progress — production code is unchanged).
+**Product code revision:** `e1df806a753d79fed214269905a6e56a303b752a` (production
+A..C; unchanged). This fix round runs on top of `ae916b0` and changes only the
+local harness/fixture, gated DNS acceptance test, evidence and plan progress;
+production code is unchanged.
 
 ## Environment and scope
 
@@ -32,6 +32,16 @@ evidence and plan progress — production code is unchanged).
   `dns_resolver_redirect_invalid` instead of the old pool-unavailable
   downgrade; a persisted invalid server-name pair cell is present. Existing
   S0–S9 relay/TUN/lease/status/D21 cells were preserved and re-run.
+- **Harness correctness fixes:** `run.sh` now exits nonzero after cleanup when
+  any cell fails or blocks (a temporary-copy injected-`fail` negative test with
+  trailing `log "done"`/`exit 0` exited 1 and recorded `exit_code=1`), and the
+  S10 DoH handshake summary slices events from per-request log line offsets
+  captured before each probe, so reused client ports cannot match stale
+  handshakes from earlier scenarios or mask missing handshakes.
+- **Gated acceptance log scan:** the R16-I-3D shipped-binary cell runs at
+  `log_level=info` and asserts its `log/routelatch.log` scan target is non-empty
+  with startup entries before the D21 absence scan (output in
+  `81-gated-acceptance.txt`).
 - **Host-safety guard:** the gated shipped-binary acceptance DNS cells require
   `RL_ACCEPT_DNS_TEST=1` plus the container-only `RL_ACCEPT_DNS_ISOLATED=1`
   marker (set only by the harness `--network none --init --user 1000:1000`
@@ -76,8 +86,13 @@ bind-failure seam and old-helper/lease unit seams; the raw gated outputs are
   one-shot body hash, Content-Type/Accept, Host/`:authority`, fresh connection
   and fresh TLS handshake per hop; 3 redirects (4 requests) succeeds; 4th
   redirect fails `dns_resolver_redirect_invalid` after exactly 4 requests; relative,
-  parent-relative, OWS-trimmed `Location`, absolute-path, network-path and
-  absolute-URL `Location` resolution covered; a 302 with a 2 MiB chunked body
+  parent-relative, absolute-path, network-path and absolute-URL `Location`
+  resolution are covered end to end. The S10 `relows` fixture sends an OWS-padded
+  `Location`, but Go `net/http` trims OWS on server write and client parse, so
+  the cell proves the already-trimmed relative absolute-path suffix end to end
+  (`/base/start` -> `/abs/trimmed`); raw OWS trimming is covered by the unit
+  test `TestDoHRedirectRelativeAndAbsoluteTargets/trimmed-ows` in
+  `internal/dnsforwarder/followup_test.go`. A 302 with a 2 MiB chunked body
   is bounded/discarded and followed over a fresh final hop with the fixture
   observing an incomplete body write (not drained); 300 is not followed and
   keeps `dns_pool_unavailable`.
@@ -119,45 +134,66 @@ bind-failure seam and old-helper/lease unit seams; the raw gated outputs are
   explicit targeted/all-proxy diagnose-mode switches are separate mode/restore
   mutations, accounted for before the recovery check).
 - **Explicit swap windows:** transition probes bound to `rl-tun0` ran across
-  server-name clear, hostname-resolver change, and IP-override clear; every
-  entered probe was answered via pool with zero direct DNS canary and zero
-  `failed_closed`/bind-fail entries; no PolicyVersion bump.
+  server-name clear, hostname-resolver change, and IP-override clear. The
+  checker accepts `failed_closed` entries (SERVFAIL or a failed/unsent probe
+  while the interface swaps) as fail-closed and rejects `bad` entries (a direct
+  or unexpected answer). In the committed `matrix.tsv`, server-name clear
+  recorded `failed_closed: 1` of 12 entered (11 pooled), hostname-resolver
+  change recorded 0 of 11, and IP-override clear recorded 0 of 12, with
+  `bad: []` and `parse_errors: 0` in all three and zero direct DNS canary.
+  A repeat full harness run also recorded `failed_closed: 0` in all three
+  windows, so this fail-closed count can vary with swap timing and does not
+  indicate a direct fallback; no PolicyVersion bump occurred.
 
 ## Checks executed
 
 ```sh
-# R16-I-3D disposable loopback harness (new evidence; includes the
-# container-only gated cells):
+# R16-I-3D disposable loopback harness (final evidence run; containers only):
 spike/tun/r16i3/run.sh
-# -> 812 PASS / 0 FAIL / 0 BLOCKED; gated internal/tun, acceptance and tray cells pass.
+# -> rc 0; 812 PASS / 0 FAIL / 0 BLOCKED; gated internal/tun, acceptance and
+#    tray cells pass; 99-final-cleanup.txt records exit_code=0.
 
-# Full suite (exact test/overlay flags), isolated container --network none,
-# uid 1000, --init, repo read-only, pinned overlay:
+# Repeat full harness run to a fresh temporary evidence path:
+spike/tun/r16i3/run.sh
+# -> rc 0; same 812 PASS / 0 FAIL / 0 BLOCKED labels; the accepted fail-closed
+#    transition count varied between runs (see swap-window note above).
+
+# Focused failure-propagation negative test (temporary copy with injected fail
+# cell, trailing `log "done"` and normal exit 0):
+# -> rc 1; matrix recorded the injected FAIL; 99-final-cleanup.txt exit_code=1.
+
+# Full suite (isolated container --network none, --init, --user 1000, disposable
+# worktree at HEAD+working diff with copied .toolchain/.build; overlay regenerated
+# inside the container):
 docker run --rm --init --user 1000:1000 --network none \
-  -v "$WT:/repo:ro" -v <tmp>/full-build:/repo/.build \
-  -v <tmp>/full-gocache:/gocache -v <tmp>/full-home:/home/test \
+  -v "$WT:/repo" -v <tmp>/full-gocache:/gocache -v <tmp>/full-home:/home/test \
   -w /repo -e HOME=/home/test \
   -e PATH=/repo/.toolchain/go/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   -e GOTOOLCHAIN=local -e GOMODCACHE=/repo/.toolchain/modcache \
   -e GOCACHE=/gocache -e CGO_ENABLED=0 \
-  -e GOFLAGS="-modfile=/repo/.build/xray-core/overlay.mod -mod=readonly -trimpath -overlay=/repo/.build/xray-core/overlay.json" \
-  rl-tun-spike:base go test -count=1 -p 1 -timeout=15m ./...
-# -> all 34 tested packages ok (acceptance 139.719s; full output 90-full-go-test.txt).
+  rl-tun-spike:base sh -c \
+  'scripts/xray-overlay.sh .build/xray-core/overlay.json &&
+   export GOFLAGS="-modfile=/repo/.build/xray-core/overlay.mod -mod=readonly -trimpath -overlay=/repo/.build/xray-core/overlay.json" &&
+   go test -count=1 -p 1 -timeout=15m ./...'
+# -> all 34 tested packages ok (acceptance 130.441s; full output 90-full-go-test.txt).
 
-# Race checks (isolated network-none container, uid 1000, --init, CGO_ENABLED=1):
+# Race checks (isolated network-none container, uid 1000, --init, CGO_ENABLED=1,
+# same disposable worktree with overlay regenerated inside the container):
 go test -race -count=1 ./internal/contract ./internal/dnsforwarder ./internal/pool ./internal/control ./cmd/routelatch
 RL_ACCEPT_DNS_TEST=1 RL_ACCEPT_DNS_ISOLATED=1 go test -race -count=1 -v -run \
   '^(TestR16I1FCLIStatusD21BackupAndMapping|TestR16I3DDNSFollowupCLIStatusD21Backup)$' \
   ./internal/acceptance
 go test -race -count=1 -run '^$' ./spike/tun/r16i3/fixture
 # -> changed-package units pass under race instrumentation; the gated acceptance
-#    run instruments the acceptance test process while TestMain's product binary
-#    is built by plain `go build` (not race-instrumented); the fixture package has
-#    no tests, so its -race line is compile-only (`-run '^$'`). 91-race-test.txt.
+#    run instruments the acceptance test process (including its non-empty info
+#    log assertion) while TestMain's product binary is built by plain `go build`
+#    (not race-instrumented); the fixture package has no tests, so its -race
+#    line is compile-only (`-run '^$'`). 91-race-test.txt.
 
 # Tool/guard checks (89-tool-checks.txt): gofmt -l empty, bash -n run.sh OK,
-# git diff --check clean, go vet changed packages exit 0; gated acceptance skips
-# without RL_ACCEPT_DNS_ISOLATED=1 and refuses when a fixed helper artifact exists.
+# git diff --check clean, go vet changed packages exit 0, secret/private-path
+# scan clean; gated acceptance skips without RL_ACCEPT_DNS_ISOLATED=1 and
+# refuses when a fixed helper artifact exists.
 ```
 
 ## Honest limits and notes

@@ -4440,21 +4440,34 @@ A..D.
   acceptance به‌روزرسانی و `TestR16I3D...` اضافه شد. شاهد
   `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md` و `matrix.tsv`: **۸۱۲ PASS،
   ۰ FAIL، ۰ BLOCKED** (S10 شامل ۴۵۱ PASS؛ S0–S7 ۳۳۳، S8/S9 ۲۶، دو ردیف مستقل
-  گام‌شده) — DestDomain/ATYP3 فقط در exit و canary
+  گام‌شده؛ harness کامل دو بار در containerهای ایزوله اجرا شد و هر دو ۸۱۲
+  PASS/۰ FAIL/۰ BLOCKED و rc=0 دادند؛ شمارش مجاز `failed_closed` در پنجره‌های
+  transition بین دو اجرا 1/0 نوسان داشت) — DestDomain/ATYP3 فقط در exit و canary
   محلی صفر؛ SNI/Host/`:authority` برای hostname و IP+override؛ همهٔ
   redirectهای ۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸ با POST/body/اتصال+TLS تازه؛ سقف ۳ hop/۴
   request؛ timeout مشترک؛ canonical path یکسان در request target و visited
   (dot/`%2e`/hex case/trailing slash/default) و loop؛ fail-closed pool مرده و
   mapping `dns_resolver_redirect_invalid` تا status/doctor؛ swap/clear بدون
-  direct-fallback و بدون PolicyVersion bump؛ D21/backup State-only؛ S0–S9
-  relay/TUN/lease بدون regression. **رفع یافته‌های بازبینی/تست (۲۰۲۶-۱۲-۲۵،
-  فقط harness/تست/شاهد/سند؛ بدون تغییر محصول):** سلول‌های گام‌شدهٔ acceptance با
-  `RL_ACCEPT_DNS_ISOLATED=1` فقط در container ایزوله اجرا می‌شوند، بدون آن skip
-  و با وجود helper socket/config میزبان refuse می‌کنند؛ `diagnose` در S10 در
-  حالت targeted واقعاً proposal می‌سازد و log در `log_level=info` غیرخالی و
-  اسکن‌های absence غیرتهی‌اند؛ OWS `Location` و بدنهٔ redirect ۲MiB (bounded
-  discard/fresh hop) در S10 runtime پوشش دارند؛ شمارش‌ها و دامنهٔ `-race` با
-  واقعیت شاهد هم‌تراز شدند. full suite با overlay پین‌شده در container
+  direct-fallback (transition probe ممکن است ورودی fail-closed مجاز SERVFAIL/
+  unsent ثبت کند و `bad` صفر است) و بدون PolicyVersion bump؛ D21/backup
+  State-only؛ S0–S9 relay/TUN/lease بدون regression. **رفع یافته‌های
+  بازبینی/تست (۲۰۲۶-۱۲-۲۵، فقط harness/تست/شاهد/سند؛ بدون تغییر محصول):**
+  سلول‌های گام‌شدهٔ acceptance با `RL_ACCEPT_DNS_ISOLATED=1` فقط در container
+  ایزوله اجرا می‌شوند، بدون آن skip و با وجود helper socket/config میزبان
+  refuse می‌کنند؛ `diagnose` در S10 در حالت targeted واقعاً proposal می‌سازد و
+  log در `log_level=info` غیرخالی و اسکن‌های absence غیرتهی‌اند؛ سلول گیت‌شدهٔ
+  R16I3D در `log_level=info` با اسکن log غیرخالی و ورودی‌های startup اجرا
+  می‌شود؛ بدنهٔ redirect ۲MiB (bounded discard/fresh hop) در S10 runtime پوشش
+  دارد؛ fixture `relows` یک `Location` با OWS padding می‌فرستد اما `net/http`
+  گو OWS را در نوشتن/خواندن trim می‌کند، پس S10 فقط رفتار suffix نسبی از پیش
+  trim‌شده را end-to-end اثبات می‌کند و trim خام OWS در تست واحد
+  `TestDoHRedirectRelativeAndAbsoluteTargets/trimmed-ows` در
+  `internal/dnsforwarder/followup_test.go` پوشش دارد؛ `run.sh` با هر cell
+  FAIL/BLOCKED پس از cleanup غیرصفر خارج می‌شود (تست منفی با cell تزریق‌شده:
+  rc=1) و خلاصهٔ handshake در S10 با offset خطوط log قبل از هر probe فقط
+  رخدادهای همان درخواست را می‌شمارد تا port بازاستفاده‌شده handshake قدیمی را
+  نشمارد یا handshake گم‌شده پنهان نشود؛ شمارش‌ها و دامنهٔ `-race` با واقعیت
+  شاهد هم‌تراز شدند. full suite با overlay پین‌شده در container
   ایزولهٔ `--network none`/uid 1000/`--init` هر ۳۴ پکیج را ok کرد
   (`90-full-go-test.txt`؛ برای دوری از helper socket زندهٔ host؛ یک اجرای اولیهٔ
   گیت‌شدهٔ host موقتاً helper زنده را on-pool کرد و با `dns off` به direct/on

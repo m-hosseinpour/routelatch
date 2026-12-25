@@ -46,7 +46,7 @@ PASS	S2 local SOCKS exits imported
 PASS	S2 both local exits have ids
 PASS	S2 pinned local exit alpha
 PASS	S2 tun on with pool wish exits 0
-PASS	S2 concurrent query started before tun enable entered TUN and failed closed or used the pool ({"attempts": 14, "bad": [], "entered": 12, "failed_closed": 0, "parse_errors": 0, "pooled": 12, "pre_link": 2})
+PASS	S2 concurrent query started before tun enable entered TUN and failed closed or used the pool ({"attempts": 13, "bad": [], "entered": 10, "failed_closed": 0, "parse_errors": 0, "pooled": 10, "pre_link": 3})
 PASS	S2 zero direct canary across the tun enable transition window
 PASS	S2 status.dns actual=pool
 PASS	S2 status.dns state=applied
@@ -87,9 +87,9 @@ PASS	S3 custom-path pooled query succeeds
 PASS	S3 custom path is used verbatim
 PASS	S3 in-flight slow query reached the old resolver before swap
 PASS	S3 in-flight query fails closed with SERVFAIL during resolver swap
-PASS	S3 in-flight query cancelled promptly (273ms, well below 3500ms forwarder timeout)
+PASS	S3 in-flight query cancelled promptly (198ms, well below 3500ms forwarder timeout)
 PASS	S3 fixture observed client abort/close for the cancelled slow query
-PASS	S3 fixture abort elapsed 269ms is bounded below forwarder timeout
+PASS	S3 fixture abort elapsed 193ms is bounded below forwarder timeout
 PASS	S3 slow query hit the old resolver exactly once (no replay)
 PASS	S3 slow query never appears in new resolver log (no replay)
 PASS	S3 resolver swap slow query zero direct canary
@@ -225,7 +225,7 @@ PASS	S5 adopt with dead engine target fails closed
 PASS	S5 adopt dead target zero direct canary
 PASS	S5 engine ready after adopt applies pool
 PASS	S5 pooled DNS after adopt + engine ready
-PASS	S5 concurrent query started before lease adopt entered TUN and failed closed or used the pool ({"attempts": 23, "bad": [], "entered": 21, "failed_closed": 8, "parse_errors": 0, "pooled": 13, "pre_link": 2})
+PASS	S5 concurrent query started before lease adopt entered TUN and failed closed or used the pool ({"attempts": 10, "bad": [], "entered": 7, "failed_closed": 7, "parse_errors": 0, "pooled": 0, "pre_link": 3})
 PASS	S5 zero direct canary across the lease adopt transition window
 PASS	S5 adopt-ready query zero direct canary
 PASS	S6 dns off does not bump PolicyVersion
@@ -365,14 +365,14 @@ PASS	S10 backup has no dns_resolver_server_name key
 PASS	S10 State-only restore exits 0
 PASS	S10 State-only restore leaves Config with resolver/override untouched
 PASS	S10 explicit empty-string server-name clear accepted
-PASS	S10 clearing server-name swaps without a direct-fallback window ({"attempts": 13, "bad": [], "entered": 13, "failed_closed": 1, "parse_errors": 0, "pooled": 12, "pre_link": 0})
+PASS	S10 clearing server-name swaps without a direct-fallback window ({"attempts": 12, "bad": [], "entered": 12, "failed_closed": 1, "parse_errors": 0, "pooled": 11, "pre_link": 0})
 PASS	S10 server-name clear did not bump PolicyVersion
 PASS	S10 cleared server name is empty/absent
 PASS	S10 server-name clear zero direct canary
 PASS	S10 hostname resolver accepted with uppercase input
 PASS	S10 hostname resolver set echo hides URL/host
 PASS	S10 hostname resolver set echo hides canonical host
-PASS	S10 hostname resolver change swaps without a direct-fallback window ({"attempts": 14, "bad": [], "entered": 14, "failed_closed": 0, "parse_errors": 0, "pooled": 14, "pre_link": 0})
+PASS	S10 hostname resolver change swaps without a direct-fallback window ({"attempts": 11, "bad": [], "entered": 11, "failed_closed": 0, "parse_errors": 0, "pooled": 11, "pre_link": 0})
 PASS	S10 hostname resolver change did not bump PolicyVersion
 PASS	S10 hostname resolver canonical lowercase persisted
 PASS	S10 hostname resolver has no server-name override
@@ -414,7 +414,7 @@ PASS	S10 override-active log is non-empty
 PASS	S10 override-active log hides override
 PASS	S10 override-active log hides resolver URL
 PASS	S10 override cleared before hostname testing
-PASS	S10 clearing IP-resolver override swaps without direct window ({"attempts": 13, "bad": [], "entered": 13, "failed_closed": 1, "parse_errors": 0, "pooled": 12, "pre_link": 0})
+PASS	S10 clearing IP-resolver override swaps without direct window ({"attempts": 12, "bad": [], "entered": 12, "failed_closed": 0, "parse_errors": 0, "pooled": 12, "pre_link": 0})
 PASS	S10 override clear did not bump PolicyVersion
 PASS	S10 redirect status 301 resolves through exit
 PASS	S10 status 301 follows redirect preserving POST/body/Host/SNI with fresh handshake per hop
@@ -457,8 +457,8 @@ PASS	S10 parent-relative Location redirect succeeds
 PASS	S10 parent-relative Location resolves with dot-segment removal
 PASS	S10 absolute HTTPS Location redirect succeeds
 PASS	S10 absolute Location resolves to canonical target path
-PASS	S10 OWS-trimmed Location redirect succeeds
-PASS	S10 OWS-trimmed Location resolves to trimmed target path
+PASS	S10 OWS-padded Location fixture resolves relative absolute-path target (Go net/http normalizes OWS; unit test covers raw OWS)
+PASS	S10 OWS-padded Location fixture follows trimmed target path end to end
 PASS	S10 omitted resolver path canonicalizes to /dns-query in config
 PASS	S10 default-path resolver query succeeds
 PASS	S10 default path sends /dns-query as actual request target
@@ -504,7 +504,7 @@ PASS	S10 A->B->A loop status state error
 PASS	S10 A->B->A loop warns dns_resolver_redirect_invalid
 PASS	S10 A->B->A loop not downgraded to pool unavailable
 PASS	S10 shared timeout across redirect hops returns SERVFAIL
-PASS	S10 shared timeout bounded ~3.5s (3668ms), not a fresh per-hop timeout
+PASS	S10 shared timeout bounded ~3.5s (3604ms), not a fresh per-hop timeout
 PASS	S10 shared timeout aborted second hop; only two requests, no retry
 PASS	S10 shared timeout maps to dns_pool_unavailable
 PASS	S10 shared timeout warns dns_pool_unavailable

@@ -1,10 +1,10 @@
-repo revision: 784de43e6e8e9a593344bb0c014b4c8cc93dd0fa
+repo revision: ae916b01f555ae2728905bdefc639fea25f5e3b8
 product binary sha256: 75282c61dc64a96baf3fe5328068d16a2ea1fe347080e3a0d824e37ca2167eda
 product go version -m:
 xray module: github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0
 overlay modfile: .build/xray-core/overlay.mod
-overlay json sha256: e7335e9b0069d29e6f2e76d2ee0145bce45f9b5184073cfec080b08c1b657616
-fixture binary sha256: 742a22a4d018bc19669715982a28dd1a05da8d8dd383d78540ce2e429b02f927
+overlay json sha256: 995d94687cd6ede36e503602ddb498b60cf0741b71a0c8a57e0460a3eef5ee3f
+fixture binary sha256: eb17749d92614291723a39858d1aa9c54eb663b55f787e72eada4bae684e757f
 local image: rl-tun-spike:base sha256:4de113fb1bcebdc244131eb54b20c64d3aaedf0c943ebecd967c70e3dbd8ac3a
 host kernel: Linux <host> 7.3.0-23-generic #23-Ubuntu SMP PREEMPT_DYNAMIC Mon Dec  7 17:54:11 UTC 2026 x86_64 GNU/Linux
 docker client=29.10.1 server=29.10.1

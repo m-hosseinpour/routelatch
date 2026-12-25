@@ -36,12 +36,13 @@ func requireIsolatedAcceptanceDNSEnv(t *testing.T) {
 // the shipped binary with TUN off (no helper). It proves hostname resolver
 // grammar/canonicalization/validation, the server-name override pair rules,
 // D21 on the surfaces exercised here (config-set echoes, status/dns
-// status/tun status/doctor/diagnose, service output, state/log files and
-// State-only backup), State-only backup/restore, no PolicyVersion bump for
-// DNS-only changes, and the persisted-invalid-pair fail-closed classification.
-// The tray surface is covered by the internal/trayui offline unit tests, and
-// runtime log/helper/lease surfaces by the disposable-container r16i3 harness
-// scenario 10. The cell requires the container-only isolation marker above.
+// status/tun status/doctor/diagnose, service output, state, a non-empty
+// log_level=info log file and State-only backup), State-only backup/restore, no
+// PolicyVersion bump for DNS-only changes, and the persisted-invalid-pair
+// fail-closed classification. The tray surface is covered by the
+// internal/trayui offline unit tests, and runtime log/helper/lease surfaces by
+// the disposable-container r16i3 harness scenario 10. The cell requires the
+// container-only isolation marker above.
 func TestR16I3DDNSFollowupCLIStatusD21Backup(t *testing.T) {
 	requireIsolatedAcceptanceDNSEnv(t)
 	r := report{t: t}
@@ -53,7 +54,7 @@ func TestR16I3DDNSFollowupCLIStatusD21Backup(t *testing.T) {
 	}
 	cfgPath := filepath.Join(dir, "config.json")
 	svc := startService(t, env, dir, serviceConfig{})
-	svc.mustOK("config", "set", "log_level", "none")
+	svc.mustOK("config", "set", "log_level", "info")
 
 	dataMap := func(res cliResult) map[string]any {
 		t.Helper()
@@ -198,6 +199,17 @@ func TestR16I3DDNSFollowupCLIStatusD21Backup(t *testing.T) {
 			}
 			r.fail("R16I3D", "%s leaked into non-config file %s", leak, strings.TrimPrefix(hit, root))
 		}
+	}
+	logPath := filepath.Join(dir, "log", "routelatch.log")
+	logRaw, logErr := os.ReadFile(logPath)
+	if logErr != nil {
+		r.fail("R16I3D", "log scan target unreadable: %v", logErr)
+	} else if strings.TrimSpace(string(logRaw)) == "" {
+		r.fail("R16I3D", "log scan target is empty at log_level=info")
+	} else if !strings.Contains(string(logRaw), "service.init") && !strings.Contains(string(logRaw), "listeners.start") {
+		r.fail("R16I3D", "log scan target lacks startup log entries: %q", string(logRaw))
+	} else {
+		r.pass("R16I3D", "info log scan target is non-empty with startup entries")
 	}
 	r.pass("R16I3D", "status/dns status/tun status/doctor/diagnose/service output/state/log/backup hide resolver URL and server-name override")
 

@@ -5,6 +5,7 @@ host rl-tun0 route count before/after: 3/3
 host containers: 0
 host networks: 0
 host rl-r16i3 leftover workdirs: 0
-repo changed paths: 22
+repo changed paths: 4
 matrix summary: pass=812 fail=0 blocked=0
 fail=0 blocked=0
+exit_code=0

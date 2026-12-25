@@ -9,14 +9,30 @@ go vet ./cmd/routelatch ./internal/acceptance ./internal/contract ./internal/dns
 vet rc=0
 $ ordinary gated acceptance skip (isolated container --network none, uid 1000; RL_ACCEPT_DNS_TEST=1, no RL_ACCEPT_DNS_ISOLATED)
 === RUN   TestR16I3DDNSFollowupCLIStatusD21Backup
-    r16i3d_dns_test.go:46: set RL_ACCEPT_DNS_ISOLATED=1 only inside the disposable --network none container harness
+    r16i3d_dns_test.go:47: set RL_ACCEPT_DNS_ISOLATED=1 only inside the disposable --network none container harness
 --- SKIP: TestR16I3DDNSFollowupCLIStatusD21Backup (0.00s)
 PASS
-ok  	routelatch/internal/acceptance	5.232s
+ok  	routelatch/internal/acceptance	8.492s
 $ gated acceptance refusal with marker and simulated helper artifact (isolated container --network none, uid 1000)
 === RUN   TestR16I3DDNSFollowupCLIStatusD21Backup
-    r16i3d_dns_test.go:46: refusing gated DNS acceptance outside an isolated container: /run/routelatch-tun/control.sock is present
+    r16i3d_dns_test.go:47: refusing gated DNS acceptance outside an isolated container: /run/routelatch-tun/control.sock is present
 --- FAIL: TestR16I3DDNSFollowupCLIStatusD21Backup (0.00s)
 FAIL
-FAIL	routelatch/internal/acceptance	2.419s
+FAIL	routelatch/internal/acceptance	8.497s
 FAIL
+$ harness failure-propagation negative test (temporary copy with injected failing cell, trailing log "done", normal exit 0; containers untouched)
+negative rc=1
+FAIL	negative test injected failing cell
+matrix summary: pass=0 fail=1 blocked=0
+fail=1 blocked=0
+exit_code=1
+$ normal isolated harness runs (RL_R16I3_EVID=<tmp>/...; containers on internal bridge only)
+run 1: rc=0; 812 PASS / 0 FAIL / 0 BLOCKED; 99-final-cleanup exit_code=0; host containers/networks/workdirs 0; host rl-tun0 routes 3/3
+run 2 (repeat to fresh evidence path): rc=0; same 812 PASS / 0 FAIL / 0 BLOCKED labels; 99-final-cleanup exit_code=0; host containers/networks/workdirs 0
+(accepted fail-closed transition count varied 1/0 between runs; no direct fallback or bad entries)
+$ full suite (isolated container --network none, uid 1000, --init, disposable worktree, pinned overlay; see 90-full-go-test.txt)
+all 34 tested packages ok; acceptance 130.441s
+$ race checks (isolated container --network none, uid 1000, --init, CGO_ENABLED=1; see 91-race-test.txt)
+changed-package units ok; gated acceptance race ok with non-empty info log assertion; fixture compile-check ok
+$ secret/private-path scan on changed files (private home path, account email, tokens, real connection links)
+scan_files=20 hits=0

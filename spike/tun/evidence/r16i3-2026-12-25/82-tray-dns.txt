@@ -4,19 +4,19 @@
 === RUN   TestDNSMenuStatusLineMapsActualAndDesired/pool_applied
 === RUN   TestDNSMenuStatusLineMapsActualAndDesired/pool_unavailable
 === RUN   TestDNSMenuStatusLineMapsActualAndDesired/unknown_actual_never_becomes_direct
---- PASS: TestDNSMenuStatusLineMapsActualAndDesired (0.04s)
-    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/direct_off (0.01s)
-    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/pool_desired_while_TUN_off_stays_direct (0.01s)
-    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/pool_applied (0.01s)
-    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/pool_unavailable (0.01s)
-    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/unknown_actual_never_becomes_direct (0.01s)
+--- PASS: TestDNSMenuStatusLineMapsActualAndDesired (0.02s)
+    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/direct_off (0.00s)
+    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/pool_desired_while_TUN_off_stays_direct (0.00s)
+    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/pool_applied (0.00s)
+    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/pool_unavailable (0.00s)
+    --- PASS: TestDNSMenuStatusLineMapsActualAndDesired/unknown_actual_never_becomes_direct (0.00s)
 === RUN   TestDNSMenuUnknownAndMirrorsTunDNS
---- PASS: TestDNSMenuUnknownAndMirrorsTunDNS (0.02s)
+--- PASS: TestDNSMenuUnknownAndMirrorsTunDNS (0.01s)
 === RUN   TestDNSMenuDisableEveryEngineState
 === RUN   TestDNSMenuDisableEveryEngineState/targeted
 === RUN   TestDNSMenuDisableEveryEngineState/all-direct
 === RUN   TestDNSMenuDisableEveryEngineState/stopped
---- PASS: TestDNSMenuDisableEveryEngineState (0.04s)
+--- PASS: TestDNSMenuDisableEveryEngineState (0.03s)
     --- PASS: TestDNSMenuDisableEveryEngineState/targeted (0.01s)
     --- PASS: TestDNSMenuDisableEveryEngineState/all-direct (0.01s)
     --- PASS: TestDNSMenuDisableEveryEngineState/stopped (0.01s)
@@ -26,7 +26,7 @@
 === RUN   TestDNSMenuUnsupportedExternalAndBlockedReasons/invalid_resolver
 === RUN   TestDNSMenuUnsupportedExternalAndBlockedReasons/helper_missing
 === RUN   TestDNSMenuUnsupportedExternalAndBlockedReasons/unsupported_helper_warning
---- PASS: TestDNSMenuUnsupportedExternalAndBlockedReasons (0.05s)
+--- PASS: TestDNSMenuUnsupportedExternalAndBlockedReasons (0.03s)
     --- PASS: TestDNSMenuUnsupportedExternalAndBlockedReasons/external_engine (0.01s)
     --- PASS: TestDNSMenuUnsupportedExternalAndBlockedReasons/missing_resolver (0.01s)
     --- PASS: TestDNSMenuUnsupportedExternalAndBlockedReasons/invalid_resolver (0.01s)
@@ -61,6 +61,6 @@
     --- PASS: TestDNSMenuUnavailableResultNeverFalseDirect/disable_unavailable (0.00s)
     --- PASS: TestDNSMenuUnavailableResultNeverFalseDirect/disable_confirmed_direct (0.00s)
 === RUN   TestDNSMenuToggleRoundTripUpdatesTunMirror
---- PASS: TestDNSMenuToggleRoundTripUpdatesTunMirror (0.02s)
+--- PASS: TestDNSMenuToggleRoundTripUpdatesTunMirror (0.01s)
 PASS
-ok  	routelatch/internal/trayui	0.227s
+ok  	routelatch/internal/trayui	0.155s

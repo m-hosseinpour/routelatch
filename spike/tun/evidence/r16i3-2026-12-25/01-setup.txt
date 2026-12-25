@@ -1,27 +1,27 @@
 
 $ ss -lnt; echo ---udp---; ss -lun; echo ---addr---; ip addr show eth0; echo ---resolv---; cat /etc/resolv.conf; sha256sum /etc/resolv.conf
 State  Recv-Q Send-Q  Local Address:Port  Peer Address:Port
-LISTEN 0      5             0.0.0.0:9000       0.0.0.0:*
 LISTEN 0      32       203.0.113.53:53         0.0.0.0:*
+LISTEN 0      5             0.0.0.0:9000       0.0.0.0:*
 LISTEN 0      16          127.0.0.1:19090      0.0.0.0:*
-LISTEN 0      4096       127.0.0.11:35459      0.0.0.0:*
-LISTEN 0      4096                *:8443             *:*
-LISTEN 0      4096                *:8444             *:*
-LISTEN 0      4096                *:8445             *:*
-LISTEN 0      4096                *:8446             *:*
-LISTEN 0      4096                *:8447             *:*
-LISTEN 0      32     [2001:db8::53]:53            [::]:*
-LISTEN 0      4096                *:1080             *:*
+LISTEN 0      4096       127.0.0.11:41697      0.0.0.0:*
 LISTEN 0      4096                *:1081             *:*
+LISTEN 0      4096                *:1080             *:*
 LISTEN 0      4096                *:1082             *:*
+LISTEN 0      32     [2001:db8::53]:53            [::]:*
+LISTEN 0      4096                *:8445             *:*
+LISTEN 0      4096                *:8444             *:*
+LISTEN 0      4096                *:8447             *:*
+LISTEN 0      4096                *:8446             *:*
+LISTEN 0      4096                *:8443             *:*
 ---udp---
 State  Recv-Q Send-Q  Local Address:Port  Peer Address:Port
 UNCONN 0      0        203.0.113.53:53         0.0.0.0:*
-UNCONN 0      0          127.0.0.11:57671      0.0.0.0:*
+UNCONN 0      0          127.0.0.11:45435      0.0.0.0:*
 UNCONN 0      0      [2001:db8::53]:53            [::]:*
 ---addr---
-2: eth0@if52: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
-    link/ether ae:8b:9a:7c:1a:86 brd ff:ff:ff:ff:ff:ff link-netnsid 0
+2: eth0@if62: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
+    link/ether 5a:fc:f0:02:54:bf brd ff:ff:ff:ff:ff:ff link-netnsid 0
     inet 172.31.77.20/24 brd 172.31.77.255 scope global eth0
        valid_lft forever preferred_lft forever
     inet 203.0.113.53/32 scope global eth0
@@ -30,7 +30,7 @@ UNCONN 0      0      [2001:db8::53]:53            [::]:*
        valid_lft forever preferred_lft forever
     inet6 fd00:77::20/64 scope global nodad
        valid_lft forever preferred_lft forever
-    inet6 fe80::ac8b:9aff:fe7c:1a86/64 scope link proto kernel_ll
+    inet6 fe80::58fc:f0ff:fe02:54bf/64 scope link proto kernel_ll
        valid_lft forever preferred_lft forever
 ---resolv---
 nameserver 127.0.0.1
@@ -41,13 +41,13 @@ resolv_conf_sha256=1cd952be4455bf26a35a86fcfa416c5df0e48acde51ff86511e3aaaa74fe4
 $ ss -lnt | grep -E ":(1080|1081|8443|8444|8445|8446|8447|9000|19090) " || true; ss -lun | grep ":53 " || true; cat /work/logs/decoy-b.log 2>/dev/null || true
 LISTEN 0      5             0.0.0.0:9000       0.0.0.0:*
 LISTEN 0      16          127.0.0.1:19090      0.0.0.0:*
-LISTEN 0      4096                *:8443             *:*
-LISTEN 0      4096                *:8444             *:*
-LISTEN 0      4096                *:8445             *:*
-LISTEN 0      4096                *:8446             *:*
-LISTEN 0      4096                *:8447             *:*
-LISTEN 0      4096                *:1080             *:*
 LISTEN 0      4096                *:1081             *:*
+LISTEN 0      4096                *:1080             *:*
+LISTEN 0      4096                *:8445             *:*
+LISTEN 0      4096                *:8444             *:*
+LISTEN 0      4096                *:8447             *:*
+LISTEN 0      4096                *:8446             *:*
+LISTEN 0      4096                *:8443             *:*
 UNCONN 0      0        203.0.113.53:53         0.0.0.0:*
 UNCONN 0      0      [2001:db8::53]:53            [::]:*
 decoy_listening
