@@ -1,0 +1,10 @@
+=== RUN   TestServiceRelayBindFailureAbortsEnableAndAdopt
+--- PASS: TestServiceRelayBindFailureAbortsEnableAndAdopt (0.01s)
+=== RUN   TestClientOldHelperPhaseOneAndPoolSkew
+--- PASS: TestClientOldHelperPhaseOneAndPoolSkew (0.00s)
+=== RUN   TestLeaseDesiredTokenAndHelperCompatibility
+--- PASS: TestLeaseDesiredTokenAndHelperCompatibility (0.00s)
+=== RUN   TestR16I1FRelayBindFailureAbortsEnableAndAdoptWithRealCore
+--- PASS: TestR16I1FRelayBindFailureAbortsEnableAndAdoptWithRealCore (0.00s)
+PASS
+ok  	routelatch/internal/tun	0.026s

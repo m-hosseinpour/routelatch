@@ -1,0 +1,7 @@
+$ gofmt -l spike/tun/r16i3/fixture/main.go internal/acceptance/r16i1f_dns_test.go internal/acceptance/r16i3d_dns_test.go
+$ bash -n spike/tun/r16i3/run.sh
+OK
+$ git diff --check
+OK
+$ GOFLAGS overlay go vet changed packages
+vet rc=0

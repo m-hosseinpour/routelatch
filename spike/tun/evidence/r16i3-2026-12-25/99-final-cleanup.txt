@@ -1,0 +1,10 @@
+host rl-tun0 preexisting: 1
+host rl-tun0 after: 9: rl-tun0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 500
+    link/none
+host rl-tun0 route count before/after: 3/3
+host containers: 0
+host networks: 0
+host rl-r16i3 leftover workdirs: 0
+repo changed paths: 6
+matrix summary: pass=783 fail=0 blocked=0
+fail=0 blocked=0

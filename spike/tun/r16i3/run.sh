@@ -119,7 +119,7 @@ cat >"$WORK/server.ext" <<'CERT'
 basicConstraints=CA:FALSE
 keyUsage=digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=IP:172.31.77.20,IP:fd00:77::20
+subjectAltName=IP:172.31.77.20,IP:fd00:77::20,DNS:resolver-v2.r16i3d.test,DNS:redirect-v2.r16i3d.test,DNS:override-v2.r16i3d.test,DNS:other-v2.r16i3d.test
 CERT
 cat >"$WORK/wrong.ext" <<'CERT'
 basicConstraints=CA:FALSE
@@ -556,7 +556,9 @@ expect_cli_fail() { # label args...
   local out rc; out="$(rl "$@")"; rc=$?
   if [ "$rc" -ne 0 ]; then pass "$label rejected"; else fail "$label accepted (out=$out)"; fi
 }
-expect_cli_fail "S2 hostname resolver rejected" config set dns.resolver https://example.com/dns-query
+expect_cli_fail "S2 single-label hostname resolver rejected" config set dns.resolver https://localhost/dns-query
+expect_cli_fail "S2 trailing-dot hostname resolver rejected" config set dns.resolver https://example.com./dns-query
+expect_cli_fail "S2 numeric-shorthand hostname resolver rejected" config set dns.resolver https://1234/dns-query
 expect_cli_fail "S2 resolver query string rejected" config set dns.resolver 'https://172.31.77.20:8443/dns-query?q=1'
 expect_cli_fail "S2 resolver userinfo rejected" config set dns.resolver https://user@172.31.77.20:8443/dns-query
 expect_cli_fail "S2 resolver IPv4-mapped loopback rejected" config set dns.resolver https://[::ffff:127.0.0.1]:8443/dns-query
@@ -748,15 +750,15 @@ T="$(rl status)"
 check_eq "S4 NXDOMAIN/NODATA keep path applied" "$T" 'd["data"]["dns"]["state"]' "applied"
 if printf '%s' "$(jval "$T" '",".join(d["data"]["warnings"])')" | grep -q 'dns_pool_unavailable'; then fail "S4 NXDOMAIN/NODATA raised dns_pool_unavailable"; else pass "S4 NXDOMAIN/NODATA raise no failure warning"; fi
 
-# Protocol/HTTP failures: malformed, mismatched, redirect, bad status/media-type.
-for label in malformed wrongid wrongq redir status500 badtype; do
+# Protocol/HTTP failures: malformed, mismatched, bad status/media-type.
+for label in malformed wrongid wrongq status500 badtype; do
   probe_check "S4 $label response is rejected with SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$label.canary-r16i.invalid" --qtype A --timeout 4
 done
 T="$(rl status)"
 check_eq "S4 protocol failure status actual=unavailable" "$T" 'd["data"]["dns"]["actual"]' "unavailable"
 check_eq "S4 protocol failure status state=error" "$T" 'd["data"]["dns"]["state"]' "error"
 if printf '%s' "$(jval "$T" '",".join(d["data"]["warnings"])')" | grep -q 'dns_pool_unavailable'; then pass "S4 protocol failure warns dns_pool_unavailable"; else fail "S4 protocol failure missing dns_pool_unavailable warning"; fi
-if docker exec "$B" grep -Eq "(malformed|wrongid|wrongq|redir|status500|badtype)" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 protocol failures leaked direct"; else pass "S4 protocol failures zero direct canary"; fi
+if docker exec "$B" grep -Eq "(malformed|wrongid|wrongq|status500|badtype)" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 protocol failures leaked direct"; else pass "S4 protocol failures zero direct canary"; fi
 # no cache: badonce fails once then succeeds; every query reaches upstream.
 probe_check "S4 badonce first attempt SERVFAIL (no cache)" SERVFAIL - --server 203.0.113.53 --name badonce.canary-r16i.invalid --qtype A --timeout 4
 probe_check "S4 badonce second attempt succeeds (no stale failure)" NOERROR 203.0.113.201 --server 203.0.113.53 --name badonce.canary-r16i.invalid --qtype A --timeout 4
@@ -822,6 +824,19 @@ if docker exec "$B" grep -q socks_deny_ipv6 /work/logs/socks-v4only.jsonl 2>/dev
 if docker exec "$B" grep -Eq "s4-exit4only" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 IPv6 exit failure leaked direct"; else pass "S4 IPv6 exit failure zero direct canary"; fi
 rl pool select "$AID" >/dev/null 2>&1
 set_resolver https://172.31.77.20:8443/dns-query
+
+# Legacy fixture redirect returns the resolver's own canonical URL: under the
+# follow-up contract that is a canonical visited loop, so it fails closed with
+# the new fixed reason rather than the old pool-unavailable mapping.
+set_resolver https://172.31.77.20:8443/dns-query
+probe_check "S4 self-redirect loop is rejected SERVFAIL" SERVFAIL - --server 203.0.113.53 --name redir.canary-r16i.invalid --qtype A --timeout 4
+T="$(rl status)"
+check_eq "S4 redirect-invalid status actual=unavailable" "$T" 'd["data"]["dns"]["actual"]' "unavailable"
+check_eq "S4 redirect-invalid status state=error" "$T" 'd["data"]["dns"]["state"]' "error"
+check_eq "S4 redirect-invalid last_error" "$T" 'd["data"]["dns"]["last_error"]' "dns_resolver_redirect_invalid"
+if printf '%s' "$(jval "$T" '",".join(d["data"]["warnings"])')" | grep -q 'dns_resolver_redirect_invalid'; then pass "S4 redirect-invalid warns dns_resolver_redirect_invalid"; else fail "S4 redirect-invalid missing warning"; fi
+if printf '%s' "$(jval "$T" '",".join(d["data"]["warnings"])')" | grep -q 'dns_pool_unavailable'; then fail "S4 redirect-invalid downgraded to dns_pool_unavailable"; else pass "S4 redirect-invalid is not downgraded to pool unavailable"; fi
+if docker exec "$B" grep -q "redir.canary" /work/logs/direct-dns.log 2>/dev/null; then fail "S4 redirect-invalid leaked direct"; else pass "S4 redirect-invalid zero direct canary"; fi
 
 # Dead exit then empty pool: SERVFAIL, zero direct, honest status.
 docker exec "$B" sh -c 'pkill -f "[f]ixture socks -addr :1080" || true; pkill -f "[f]ixture socks -addr :1081" || true'
@@ -926,15 +941,17 @@ check_eq "S5 engine restart reconciles pool path" "$T" 'd["data"]["dns"]["state"
 probe_check "S5 pooled DNS after engine restart" NOERROR 203.0.113.201 --server 203.0.113.53 --name s5-engine-recovered.canary-r16i.invalid --qtype A --timeout 4
 
 # Persisted missing/invalid resolver with desired=pool and active TUN: SERVFAIL, zero direct, status error.
-edit_config_dns() { # resolver url (empty allowed)
+edit_config_dns() { # resolver url [optional server-name; "" clears]
   docker exec "$A" setpriv --reuid=1000 --regid=1000 --clear-groups python3 -c '
 import json, sys
 p = "/work/a-data/config.json"
 d = json.load(open(p))
 d["dns_via_pool"] = True
 d["dns_resolver"] = sys.argv[1]
+if len(sys.argv) > 2:
+    d["dns_resolver_server_name"] = sys.argv[2]
 open(p, "w").write(json.dumps(d, indent=2) + "\n")
-' "$1"
+' "$@"
 }
 stop_engine
 edit_config_dns ""
@@ -950,7 +967,7 @@ check_eq "S5 persisted missing resolver tun mirror=unavailable" "$T" 'd["data"][
 probe_check "S5 missing resolver gives SERVFAIL on pool rule" SERVFAIL - --server 203.0.113.53 --name s5-missing-resolver.canary-r16i.invalid --qtype A --timeout 4
 if docker exec "$B" grep -q "s5-missing-resolver" /work/logs/direct-dns.log 2>/dev/null; then fail "S5 missing resolver leaked direct"; else pass "S5 missing resolver zero direct canary"; fi
 stop_engine
-edit_config_dns "https://example.com/dns-query"
+edit_config_dns "https://localhost/dns-query"
 start_engine || die "engine did not start with invalid resolver"
 T="$(rl status)"
 check_eq "S5 persisted invalid resolver actual=unavailable" "$T" 'd["data"]["dns"]["actual"]' "unavailable"
@@ -959,8 +976,21 @@ check_eq "S5 persisted invalid resolver enum=invalid" "$T" 'd["data"]["dns"]["re
 check_contains "S5 persisted invalid resolver warning" "$(jval "$T" '",".join(d["data"]["warnings"])')" "dns_resolver_invalid"
 probe_check "S5 invalid resolver gives SERVFAIL on pool rule" SERVFAIL - --server 203.0.113.53 --name s5-invalid-resolver.canary-r16i.invalid --qtype A --timeout 4
 if docker exec "$B" grep -q "s5-invalid-resolver" /work/logs/direct-dns.log 2>/dev/null; then fail "S5 invalid resolver leaked direct"; else pass "S5 invalid resolver zero direct canary"; fi
+# Persisted invalid server-name override with a valid IP resolver fails closed
+# as dns_resolver_invalid and never reverts to IP-SAN/no-SNI.
 stop_engine
-edit_config_dns "https://172.31.77.20:8443/dns-query"
+edit_config_dns "https://172.31.77.20:8443/dns-query" "bad_name.example"
+start_engine || die "engine did not start with persisted invalid server-name pair"
+T="$(rl status)"
+check_eq "S5 persisted invalid server-name pair actual=unavailable" "$T" 'd["data"]["dns"]["actual"]' "unavailable"
+check_eq "S5 persisted invalid server-name pair state=error" "$T" 'd["data"]["dns"]["state"]' "error"
+check_eq "S5 persisted invalid server-name pair enum=invalid" "$T" 'd["data"]["dns"]["resolver"]' "invalid"
+check_contains "S5 persisted invalid server-name pair warning" "$(jval "$T" '",".join(d["data"]["warnings"])')" "dns_resolver_invalid"
+probe_check "S5 invalid server-name pair gives SERVFAIL" SERVFAIL - --server 203.0.113.53 --name s5-invalid-sn.canary-r16i.invalid --qtype A --timeout 4
+if docker exec "$B" grep -q "s5-invalid-sn" /work/logs/direct-dns.log 2>/dev/null; then fail "S5 invalid server-name pair leaked direct"; else pass "S5 invalid server-name pair zero direct canary"; fi
+check_absent "S5 status hides persisted invalid server-name value" "$T" "bad_name.example"
+stop_engine
+edit_config_dns "https://172.31.77.20:8443/dns-query" ""
 start_engine || die "engine did not restart with valid resolver"
 for _ in $(seq 1 100); do T="$(rl status)"; [ "$(jval "$T" 'd["data"]["dns"]["state"]')" = "applied" ] && break; sleep 0.15; done
 check_eq "S5 valid resolver restored applied" "$T" 'd["data"]["dns"]["state"]' "applied"
@@ -1191,6 +1221,7 @@ check_absent "S7 backup has no query name" "$BKRAW" "$CANARY_Q"
 check_absent "S7 backup has no answer IP" "$BKRAW" "$CANARY_A"
 check_absent "S7 backup has no resolver URL" "$BKRAW" "$RESOLVER_URL"
 check_absent "S7 backup has no DNS config keys" "$BKRAW" '"dns_resolver"'
+check_absent "S7 backup has no DNS server-name key" "$BKRAW" '"dns_resolver_server_name"'
 check_absent "S7 backup has no DNS switch key" "$BKRAW" '"dns_via_pool"'
 CFG_AFTER_BK="$(docker exec "$A" cat /work/a-data/config.json)"
 if [ "$CFG_BEFORE" = "$CFG_AFTER_BK" ]; then pass "S7 backup left Config untouched"; else fail "S7 backup changed Config"; fi
@@ -1212,6 +1243,757 @@ probe_check "S7 post-restore query still uses pool DNS" NOERROR 203.0.113.201 --
 if docker exec "$B" grep -q "s7-postrestore" /work/logs/doh-2.jsonl 2>/dev/null; then pass "S7 post-restore query used the unchanged Config resolver"; else fail "S7 post-restore query did not use the Config resolver"; fi
 rl config set dns.resolver "$RESOLVER_URL" >/dev/null 2>&1
 ensure_pool_on || fail "S7 pool not applied after restoring resolver"
+
+# ---------------------------------------------------------------- scenario 10: follow-up runtime proof
+log "scenario 10: follow-up hostname resolver, server-name override and bounded redirects"
+cat >"$WORK/followup_check.py" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+
+def load(path):
+    out = []
+    try:
+        with open(path) as f:
+            for raw in f:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    out.append(json.loads(raw))
+                except Exception:
+                    pass
+    except FileNotFoundError:
+        pass
+    return out
+
+mode = sys.argv[1]
+def norm_name(value):
+    return value.rstrip(".") if isinstance(value, str) else value
+if mode == "doh":
+    log, q = sys.argv[2], sys.argv[3]
+    q = norm_name(q)
+    events = load(log)
+    qs = [e for e in events if e.get("event") == "followup_query" and norm_name(e.get("name")) == q]
+    remotes = []
+    for e in qs:
+        if e.get("remote") not in remotes:
+            remotes.append(e.get("remote"))
+    hs = [e for e in events if e.get("event") == "followup_tls_handshake" and e.get("remote") in remotes]
+    q_sni = {e.get("remote"): e.get("sni") for e in qs}
+    h_sni = {}
+    h_count = {}
+    for e in hs:
+        r = e.get("remote")
+        h_count[r] = h_count.get(r, 0) + 1
+        h_sni[r] = e.get("sni")
+    print(json.dumps({
+        "count": len(qs),
+        "paths": [e.get("path") for e in qs],
+        "request_uris": [e.get("request_uri") for e in qs],
+        "hosts": [e.get("host") for e in qs],
+        "methods": [e.get("method") for e in qs],
+        "body_shas": [e.get("body_sha256") for e in qs],
+        "snis": [e.get("sni") for e in qs],
+        "protos": [e.get("proto") for e in qs],
+        "qids": [e.get("qid") for e in qs],
+        "content_types": [e.get("content_type") for e in qs],
+        "accepts": [e.get("accept") for e in qs],
+        "remotes": remotes,
+        "unique_remotes": len(remotes),
+        "remotes_one_each": all(sum(1 for x in qs if x.get("remote") == r) == 1 for r in remotes),
+        "handshakes": len(hs),
+        "handshake_snis": [e.get("sni") for e in hs],
+        "handshake_remotes": [e.get("remote") for e in hs],
+        "handshake_one_per_remote": all(h_count.get(r, 0) == 1 for r in remotes),
+        "remote_sni_match": all(h_sni.get(r) == q_sni.get(r) for r in remotes),
+        "slow_aborted": [e for e in events if e.get("event") == "followup_slow_aborted" and norm_name(e.get("name")) == q],
+        "slow_completed": [e for e in events if e.get("event") == "followup_slow_completed" and norm_name(e.get("name")) == q],
+        "total_queries": sum(1 for e in events if e.get("event") == "followup_query"),
+    }, sort_keys=True))
+elif mode == "socks":
+    log, target = sys.argv[2], sys.argv[3]
+    events = load(log)
+    hits = [e for e in events if e.get("event") in ("socks_connect", "socks_connect_failed") and e.get("target") == target]
+    print(json.dumps({
+        "count": len(hits),
+        "atyp": [e.get("atyp") for e in hits],
+        "mapped": [e.get("mapped") for e in hits],
+        "dial_targets": [e.get("dial_target") for e in hits],
+        "events": [e.get("event") for e in hits],
+    }, sort_keys=True))
+elif mode == "canary":
+    hits = load(sys.argv[2])
+    print(json.dumps({"count": len(hits), "hits": hits}, sort_keys=True))
+else:
+    raise SystemExit("unknown mode")
+PY
+cat >"$WORK/local_canary_dns.py" <<'PY'
+#!/usr/bin/env python3
+import json, socket, struct, sys, threading, time
+
+log = sys.argv[1]
+
+def qname(data):
+    try:
+        off = 12
+        labels = []
+        while off < len(data):
+            ln = data[off]
+            if ln == 0:
+                break
+            if ln & 0xC0:
+                break
+            labels.append(data[off + 1:off + 1 + ln].decode("latin1"))
+            off += 1 + ln
+        return ".".join(labels)
+    except Exception:
+        return ""
+
+def record(proto, src, data):
+    with open(log, "a") as f:
+        f.write(json.dumps({"proto": proto, "src": src, "name": qname(data), "bytes": len(data), "ts": time.time()}) + "\n")
+
+def nxdomain(data):
+    if len(data) < 12:
+        return b""
+    try:
+        off = 12
+        while off < len(data) and data[off] != 0:
+            if data[off] & 0xC0 == 0xC0:
+                off += 2
+                break
+            off += 1 + data[off]
+        if off < len(data) and data[off] == 0:
+            off += 1
+        end = off + 4
+    except Exception:
+        return b""
+    if end > len(data):
+        return b""
+    flags = struct.unpack("!H", data[2:4])[0]
+    flags = 0x8000 | (flags & 0x0100) | 0x0080 | 3
+    return data[:2] + struct.pack("!HHHHH", flags, 1, 0, 0, 0) + data[12:end]
+
+def udp_loop():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", 53))
+    while True:
+        data, addr = s.recvfrom(4096)
+        record("udp", "%s:%d" % addr, data)
+        try:
+            resp = nxdomain(data)
+            if resp:
+                s.sendto(resp, addr)
+        except OSError:
+            pass
+
+def tcp_loop():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", 53))
+    s.listen(8)
+    while True:
+        c, addr = s.accept()
+        try:
+            hdr = c.recv(2)
+            if len(hdr) == 2:
+                ln = struct.unpack("!H", hdr)[0]
+                data = b""
+                while len(data) < ln:
+                    chunk = c.recv(ln - len(data))
+                    if not chunk:
+                        break
+                    data += chunk
+                record("tcp", "%s:%d" % addr, data)
+                resp = nxdomain(data)
+                if resp:
+                    c.sendall(struct.pack("!H", len(resp)) + resp)
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+threading.Thread(target=tcp_loop, daemon=True).start()
+udp_loop()
+PY
+cat >"$WORK/hold_echo_sn.py" <<'PY'
+#!/usr/bin/env python3
+import json, os, socket, struct, subprocess
+
+def socks_connect(host, port):
+    s = socket.create_connection(("127.0.0.1", 8318), timeout=5)
+    s.sendall(b"\x05\x01\x00")
+    if s.recv(2) != b"\x05\x00":
+        raise SystemExit("socks greeting failed")
+    ip = socket.inet_aton(host)
+    s.sendall(b"\x05\x01\x00\x01" + ip + struct.pack("!H", port))
+    rep = s.recv(10)
+    if not rep or rep[1] != 0:
+        raise SystemExit("socks connect failed: %r" % rep)
+    return s
+
+env = os.environ.copy()
+env.update({
+    "HOME": "/work/a-home",
+    "XDG_CONFIG_HOME": "/work/a-xdg/config",
+    "XDG_STATE_HOME": "/work/a-xdg/state",
+    "XDG_RUNTIME_DIR": "/work/a-xdg/run",
+    "TMPDIR": "/work/a-tmp",
+})
+s = socks_connect("172.31.77.20", 9000)
+s.settimeout(5)
+s.sendall(b"before-server-name-change")
+if s.recv(64) != b"before-server-name-change":
+    raise SystemExit("before echo mismatch")
+cmd = ["/usr/local/bin/routelatch", "--json", "--data-dir", "/work/a-data",
+       "config", "set", "dns.resolver_server_name", "Override-V2.R16I3D.test"]
+r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
+if r.returncode != 0:
+    raise SystemExit("server-name change failed: " + r.stdout + r.stderr)
+s.sendall(b"after-server-name-change")
+if s.recv(64) != b"after-server-name-change":
+    raise SystemExit("connection broke across DNS-only server-name change")
+print(json.dumps({"ok": True, "non_dns_echo": "preserved", "set_stdout": r.stdout, "set_stderr": r.stderr}))
+PY
+chmod +x "$WORK/followup_check.py" "$WORK/local_canary_dns.py" "$WORK/hold_echo_sn.py"
+
+followup_summary() { docker exec "$B" python3 /work/followup_check.py doh "$1" "$2"; }
+socks_summary() { docker exec "$B" python3 /work/followup_check.py socks "$1" "$2"; }
+canary_summary() { docker exec "$A" python3 /work/followup_check.py canary "$2" 2>/dev/null || echo '{"count":0,"hits":[]}'; }
+reset_socks_log() { docker exec "$B" sh -c ': > /work/logs/socks-followup.jsonl'; }
+
+followup_assert() { # label log q want_count want_paths want_hosts want_snis
+  local label="$1" log="$2" q="$3" want_count="$4" want_paths="$5" want_hosts="$6" want_snis="$7"
+  local s; s="$(followup_summary "$log" "$q")"
+  if SUM="$s" WANT_COUNT="$want_count" WANT_PATHS="$want_paths" WANT_HOSTS="$want_hosts" WANT_SNIS="$want_snis" python3 - <<'PY'
+import json, os, sys
+try:
+    d = json.loads(os.environ["SUM"])
+except Exception:
+    sys.exit(1)
+ok = True
+ok &= d.get("count") == int(os.environ["WANT_COUNT"])
+ok &= ",".join(d.get("paths", [])) == os.environ["WANT_PATHS"]
+ok &= ",".join(d.get("hosts", [])) == os.environ["WANT_HOSTS"]
+ok &= ",".join(d.get("snis", [])) == os.environ["WANT_SNIS"]
+ok &= d.get("unique_remotes") == d.get("count")
+ok &= d.get("handshakes") == d.get("count")
+ok &= bool(d.get("remotes_one_each"))
+ok &= bool(d.get("handshake_one_per_remote"))
+ok &= bool(d.get("remote_sni_match"))
+ok &= all(m == "POST" for m in d.get("methods", []))
+ok &= all(str(qid) == "0" for qid in d.get("qids", []))
+ok &= all(c == "application/dns-message" for c in d.get("content_types", []))
+ok &= all(a == "application/dns-message" for a in d.get("accepts", []))
+ok &= len(set(d.get("body_shas", []))) == 1 and all(d.get("body_shas", []))
+sys.exit(0 if ok else 1)
+PY
+  then pass "$label"; else fail "$label (summary=$s)"; fi
+}
+
+socks_assert() { # label log target want_count want_atyp want_mapped want_dial
+  local label="$1" log="$2" target="$3" want_count="$4" want_atyp="$5" want_mapped="$6" want_dial="$7"
+  local s; s="$(socks_summary "$log" "$target")"
+  if SUM="$s" WANT_COUNT="$want_count" WANT_ATYP="$want_atyp" WANT_MAPPED="$want_mapped" WANT_DIAL="$want_dial" python3 - <<'PY'
+import json, os, sys
+try:
+    d = json.loads(os.environ["SUM"])
+except Exception:
+    sys.exit(1)
+ok = True
+ok &= d.get("count") == int(os.environ["WANT_COUNT"])
+ok &= ",".join(str(x) for x in d.get("atyp", [])) == os.environ["WANT_ATYP"]
+ok &= ",".join(str(x).lower() for x in d.get("mapped", [])) == os.environ["WANT_MAPPED"].lower()
+ok &= ",".join(str(x) for x in d.get("dial_targets", [])) == os.environ["WANT_DIAL"]
+ok &= all(e == "socks_connect" for e in d.get("events", []))
+sys.exit(0 if ok else 1)
+PY
+  then pass "$label"; else fail "$label (summary=$s)"; fi
+}
+
+canary_assert_zero() { # label log
+  local c; c="$(canary_summary "" "$2")"
+  if C="$c" python3 - <<'PY'
+import json, os, sys
+try:
+    d = json.loads(os.environ["C"])
+except Exception:
+    sys.exit(1)
+sys.exit(0 if d.get("count") == 0 else 1)
+PY
+  then pass "$1"; else fail "$1 (local canary hits: $c)"; fi
+}
+
+check_redirect_invalid_status() { # label
+  local label="$1" T W
+  T="$(rl status)"
+  check_eq "$label status last_error" "$T" 'd["data"]["dns"]["last_error"]' "dns_resolver_redirect_invalid"
+  check_eq "$label status actual unavailable" "$T" 'd["data"]["dns"]["actual"]' "unavailable"
+  check_eq "$label status state error" "$T" 'd["data"]["dns"]["state"]' "error"
+  W="$(jval "$T" '",".join(d["data"]["warnings"])')"
+  if printf '%s' "$W" | grep -q 'dns_resolver_redirect_invalid'; then pass "$label warns dns_resolver_redirect_invalid"; else fail "$label missing warning (warnings=$W)"; fi
+  if printf '%s' "$W" | grep -q 'dns_pool_unavailable'; then fail "$label warning downgraded to pool unavailable ($W)"; else pass "$label not downgraded to pool unavailable"; fi
+}
+
+RESOLV_B_BASE="$(docker exec "$B" sha256sum /etc/resolv.conf | awk '{print $1}')"
+CANARY_LOG="/work/a-logs/local-canary-dns.jsonl"
+docker exec "$A" rm -f "$CANARY_LOG"
+docker exec -d "$A" python3 /work/local_canary_dns.py "$CANARY_LOG"
+sleep 0.3
+if docker exec "$A" sh -c 'ss -lun | grep -q "127.0.0.1:53 " && ss -lnt | grep -q "127.0.0.1:53 "'; then pass "S10 local canary DNS fixture listens at 127.0.0.1:53 inside disposable container"; else fail "S10 local canary DNS fixture not listening"; fi
+start_b_proc /work/fixture doh-follow -addr :8450 -cert /work/server.pem -key /work/server.key -log /work/logs/doh-follow-1.jsonl
+start_b_proc /work/fixture doh-follow -addr :8451 -cert /work/server.pem -key /work/server.key -log /work/logs/doh-follow-2.jsonl
+start_b_proc /work/fixture socks -addr :1083 -map resolver-v2.r16i3d.test:8450=127.0.0.1:8450,redirect-v2.r16i3d.test:8451=127.0.0.1:8451,tlsfail-v2.r16i3d.test:8444=127.0.0.1:8444 -log /work/logs/socks-followup.jsonl
+sleep 1
+if docker exec "$B" sh -c 'ss -lnt | grep -Eq ":(8450|8451|1083) "'; then pass "S10 local follow-up DoH (:8450/:8451) and mapped exit (:1083) fixtures listen"; else fail "S10 follow-up fixtures not listening"; fi
+
+ADD="$(rl pool add 'socks5://172.31.77.20:1083#followup-exit')"
+if [ "$(jval "$ADD" 'd["ok"]')" = "True" ]; then pass "S10 mapped follow-up exit imported into pool"; else fail "S10 follow-up exit import failed: $ADD"; fi
+PLIST="$(rl pool list)"
+FID="$(jval "$PLIST" 'next(r["id"] for r in d["data"]["records"] if r["port"]==1083)')"
+if [ -n "$FID" ]; then pass "S10 follow-up exit has pool id"; else fail "S10 follow-up exit id missing"; fi
+rl pool select "$FID" >/dev/null 2>&1
+ensure_pool_on || fail "S10 follow-up exit pin not applied"
+PV_S10="$(jval "$(rl status)" 'd["data"]["policy_version"]')"
+LEASE_S10_PRE="$(docker exec "$A" cat /run/routelatch-tun/lease.json 2>/dev/null)"
+RELAY_S10_PRE="$(jval "$LEASE_S10_PRE" 'd.get("dns_relay_target","")')"
+check_eq "S10 pre-swap lease token on-pool" "$LEASE_S10_PRE" 'd["desired"]' "on-pool"
+check_eq "S10 pre-swap lease dns_mode=pool" "$LEASE_S10_PRE" 'd.get("dns_mode","")' "pool"
+
+# --- baseline IP-literal resolver, no server-name override.
+RIP="https://172.31.77.20:8450/dns-query"
+SET="$(rl config set dns.resolver "$RIP")"
+if [ "$(jval "$SET" 'd["ok"]')" = "True" ]; then pass "S10 IP-literal resolver :8450 accepted"; else fail "S10 IP-literal resolver rejected: $SET"; fi
+check_absent "S10 resolver set response hides URL" "$SET" "172.31.77.20:8450"
+check_eq "S10 config get is the explicit IP resolver display" "$(rl config get)" 'd["data"]["values"].get("dns_resolver","")' "$RIP"
+ensure_pool_on || fail "S10 IP resolver not applied"
+check_eq "S10 DNS-only resolver set did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+Q="s10-ip-plain.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 IP resolver without override query succeeds via pool" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 IP-literal request has IP authority, empty SNI, POST/body, fresh connection" /work/logs/doh-follow-1.jsonl "$Q" 1 "/dns-query" "172.31.77.20:8450" ""
+socks_assert "S10 exit sees IP-literal destination with ATYP IPv4" /work/logs/socks-followup.jsonl "172.31.77.20:8450" 1 "1" "false" "172.31.77.20:8450"
+
+# --- non-DNS connection survives a DNS-only server-name change.
+HE="$(docker exec "$A" setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/work/a-home python3 /work/hold_echo_sn.py 2>&1)"
+if printf '%s' "$HE" | grep -q '"ok": true'; then pass "S10 non-DNS connection untouched across DNS-only server-name change"; else fail "S10 non-DNS connection changed across server-name change: $HE"; fi
+check_absent "S10 server-name set echo hides uppercase override" "$HE" "Override-V2.R16I3D.test"
+check_absent "S10 server-name set echo hides override" "$HE" "override-v2.r16i3d.test"
+check_absent "S10 server-name set echo hides resolver URL" "$HE" "172.31.77.20:8450"
+GET="$(rl config get)"
+check_eq "S10 server-name canonical lowercase persisted" "$GET" 'd["data"]["values"].get("dns_resolver_server_name","")' "override-v2.r16i3d.test"
+check_eq "S10 server-name set preserves existing IP resolver" "$GET" 'd["data"]["values"].get("dns_resolver","")' "$RIP"
+ensure_pool_on || fail "S10 server-name override not applied"
+check_eq "S10 server-name set did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+Q="s10-ip-override.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 IP resolver with server-name override query succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 server-name override sets Host/authority and SNI on fresh connection" /work/logs/doh-follow-1.jsonl "$Q" 1 "/dns-query" "override-v2.r16i3d.test:8450" "override-v2.r16i3d.test"
+socks_assert "S10 override dial still targets configured resolver IP via exit" /work/logs/socks-followup.jsonl "172.31.77.20:8450" 1 "1" "false" "172.31.77.20:8450"
+ST="$(rl status)"
+DS="$(rl dns status)"
+check_absent "S10 status hides resolver URL" "$ST" "172.31.77.20:8450"
+check_absent "S10 status hides server-name override" "$ST" "override-v2.r16i3d.test"
+check_absent "S10 dns status hides resolver URL" "$DS" "172.31.77.20:8450"
+check_absent "S10 dns status hides server-name override" "$DS" "override-v2.r16i3d.test"
+
+# State-only backup with the override present carries neither value/key.
+CFG_BEFORE_OV="$(docker exec "$A" cat /work/a-data/config.json)"
+BK="$(rl backup)"
+BKPATH="$(jval "$BK" 'd["data"]["ref"]["path"]')"
+BKRAW="$(docker exec "$A" cat "$BKPATH" 2>/dev/null)"
+check_absent "S10 backup hides resolver URL" "$BKRAW" "172.31.77.20:8450"
+check_absent "S10 backup hides server-name override" "$BKRAW" "override-v2.r16i3d.test"
+check_absent "S10 backup has no dns_resolver key" "$BKRAW" '"dns_resolver"'
+check_absent "S10 backup has no dns_resolver_server_name key" "$BKRAW" '"dns_resolver_server_name"'
+RS="$(rl restore "$BKPATH")"; RC=$?
+if [ "$RC" -eq 0 ]; then pass "S10 State-only restore exits 0"; else fail "S10 restore failed: $RS"; fi
+if [ "$CFG_BEFORE_OV" = "$(docker exec "$A" cat /work/a-data/config.json)" ]; then pass "S10 State-only restore leaves Config with resolver/override untouched"; else fail "S10 restore changed Config"; fi
+PV_S10="$(jval "$(rl status)" 'd["data"]["policy_version"]')"
+
+# --- clearing override swaps with no direct window and no PolicyVersion bump.
+start_transition_probe s10-sn-clear
+sleep 0.05
+CLR="$(rl config set dns.resolver_server_name '')"
+if [ "$(jval "$CLR" 'd["ok"]')" = "True" ]; then pass "S10 explicit empty-string server-name clear accepted"; else fail "S10 clear server-name failed: $CLR"; fi
+ensure_pool_on || fail "S10 clear server-name not applied"
+sleep 0.2
+stop_transition_probe s10-sn-clear
+check_transition_window s10-sn-clear "S10 clearing server-name swaps without a direct-fallback window"
+check_eq "S10 server-name clear did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+GET="$(rl config get)"
+check_eq "S10 cleared server name is empty/absent" "$GET" 'd["data"]["values"].get("dns_resolver_server_name","")' ""
+if docker exec "$B" grep -q "s10-sn-clear-" /work/logs/direct-dns.log 2>/dev/null; then fail "S10 server-name clear leaked direct DNS"; else pass "S10 server-name clear zero direct canary"; fi
+
+# --- setting a hostname resolver swaps without direct window or PV bump.
+start_transition_probe s10-resolver-host
+sleep 0.05
+HOSTDNS="https://resolver-v2.r16i3d.test:8450/dns-query"
+SET="$(rl config set dns.resolver 'https://Resolver-V2.r16i3d.test:8450/dns-query')"
+if [ "$(jval "$SET" 'd["ok"]')" = "True" ]; then pass "S10 hostname resolver accepted with uppercase input"; else fail "S10 hostname resolver rejected: $SET"; fi
+check_absent "S10 hostname resolver set echo hides URL/host" "$SET" "Resolver-V2.r16i3d.test"
+check_absent "S10 hostname resolver set echo hides canonical host" "$SET" "resolver-v2.r16i3d.test"
+ensure_pool_on || fail "S10 hostname resolver not applied"
+sleep 0.2
+stop_transition_probe s10-resolver-host
+check_transition_window s10-resolver-host "S10 hostname resolver change swaps without a direct-fallback window"
+check_eq "S10 hostname resolver change did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+GET="$(rl config get)"
+check_eq "S10 hostname resolver canonical lowercase persisted" "$GET" 'd["data"]["values"].get("dns_resolver","")' "$HOSTDNS"
+check_eq "S10 hostname resolver has no server-name override" "$GET" 'd["data"]["values"].get("dns_resolver_server_name","")' ""
+if docker exec "$B" grep -q "s10-resolver-host-" /work/logs/direct-dns.log 2>/dev/null; then fail "S10 hostname resolver change leaked direct DNS"; else pass "S10 hostname resolver change zero direct canary"; fi
+Q="s10-host-baseline.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 hostname resolver baseline query succeeds via exit" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 hostname resolver sends hostname authority/SNI and fresh TLS" /work/logs/doh-follow-1.jsonl "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+socks_assert "S10 exit receives unresolved hostname destination (DestDomain ATYP3) and resolves it" /work/logs/socks-followup.jsonl "resolver-v2.r16i3d.test:8450" 1 "3" "true" "127.0.0.1:8450"
+canary_assert_zero "S10 hostname resolver query produced zero local canary DNS hits" "$CANARY_LOG"
+if [ "$(docker exec "$A" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_BASE" ]; then pass "S10 hostname resolver left /etc/resolv.conf unchanged"; else fail "S10 /etc/resolv.conf changed"; fi
+if [ "$(docker exec "$B" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_B_BASE" ]; then pass "S10 exit container /etc/resolv.conf unchanged (fixture map, no DNS lookup)"; else fail "S10 exit container /etc/resolv.conf changed"; fi
+
+# --- override/hostname pair validation.
+REJ="$(rl config set dns.resolver_server_name override-v2.r16i3d.test)"; RC=$?
+if [ "$RC" -ne 0 ]; then pass "S10 non-empty override rejected while resolver is a hostname"; else fail "S10 override accepted with hostname resolver"; fi
+check_absent "S10 rejected override hides its value" "$REJ" "override-v2.r16i3d.test"
+GET="$(rl config get)"
+check_eq "S10 rejected override left hostname resolver" "$GET" 'd["data"]["values"].get("dns_resolver","")' "$HOSTDNS"
+check_eq "S10 rejected override left server name empty" "$GET" 'd["data"]["values"].get("dns_resolver_server_name","")' ""
+
+IPS="https://172.31.77.20:8450/start"
+SET="$(rl config set dns.resolver "$IPS")"
+if [ "$(jval "$SET" 'd["ok"]')" = "True" ]; then pass "S10 IP resolver /start accepted"; else fail "S10 IP resolver /start rejected: $SET"; fi
+ensure_pool_on || fail "S10 IP /start not applied"
+SETSN="$(rl config set dns.resolver_server_name Override-V2.r16i3d.test)"
+if [ "$(jval "$SETSN" 'd["ok"]')" = "True" ]; then pass "S10 server-name override set on IP resolver"; else fail "S10 server-name set failed: $SETSN"; fi
+check_absent "S10 server-name set response hides override" "$SETSN" "Override-V2.r16i3d.test"
+check_absent "S10 server-name set response hides resolver URL" "$SETSN" "172.31.77.20:8450"
+ensure_pool_on || fail "S10 IP /start override not applied"
+REJ="$(rl config set dns.resolver 'https://resolver-v2.r16i3d.test:8450/dns-query')"; RC=$?
+if [ "$RC" -ne 0 ]; then pass "S10 hostname resolver rejected while override stored"; else fail "S10 hostname resolver accepted with stored override"; fi
+check_absent "S10 rejected hostname resolver hides hostname" "$REJ" "resolver-v2.r16i3d.test"
+check_absent "S10 rejected hostname resolver hides override" "$REJ" "override-v2.r16i3d.test"
+GET="$(rl config get)"
+check_eq "S10 rejected resolver change kept IP resolver" "$GET" 'd["data"]["values"].get("dns_resolver","")' "$IPS"
+check_eq "S10 rejected resolver change kept override" "$GET" 'd["data"]["values"].get("dns_resolver_server_name","")' "override-v2.r16i3d.test"
+check_eq "S10 rejected resolver change did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+
+# --- override applies to same-origin redirects and never to a different IP/port/hostname.
+Q="sameorigin.s10-sameorigin.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 same-origin path redirect with override succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 same-origin redirect keeps override Host/SNI and opens fresh connection" /work/logs/doh-follow-1.jsonl "$Q" 2 "/start,/final" "override-v2.r16i3d.test:8450,override-v2.r16i3d.test:8450" "override-v2.r16i3d.test,override-v2.r16i3d.test"
+socks_assert "S10 same-origin redirect dials configured IP through exit twice" /work/logs/socks-followup.jsonl "172.31.77.20:8450" 2 "1,1" "false,false" "172.31.77.20:8450,172.31.77.20:8450"
+
+Q="diffport.s10-diffport.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 cross-port redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 cross-port redirect initial hop uses override" /work/logs/doh-follow-1.jsonl "$Q" 1 "/start" "override-v2.r16i3d.test:8450" "override-v2.r16i3d.test"
+followup_assert "S10 cross-port redirect target drops override (IP authority, empty SNI)" /work/logs/doh-follow-2.jsonl "$Q" 1 "/final" "172.31.77.20:8451" ""
+socks_assert "S10 cross-port redirect dials initial IP" /work/logs/socks-followup.jsonl "172.31.77.20:8450" 1 "1" "false" "172.31.77.20:8450"
+socks_assert "S10 cross-port redirect dials new IP/port through exit" /work/logs/socks-followup.jsonl "172.31.77.20:8451" 1 "1" "false" "172.31.77.20:8451"
+
+Q="diffhost.s10-diffhost.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 cross-host redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 cross-host redirect initial hop uses override" /work/logs/doh-follow-1.jsonl "$Q" 1 "/start" "override-v2.r16i3d.test:8450" "override-v2.r16i3d.test"
+followup_assert "S10 cross-host redirect target uses its own hostname SNI/authority" /work/logs/doh-follow-2.jsonl "$Q" 1 "/final" "redirect-v2.r16i3d.test:8451" "redirect-v2.r16i3d.test"
+socks_assert "S10 cross-host redirect exit receives target hostname (DestDomain ATYP3)" /work/logs/socks-followup.jsonl "redirect-v2.r16i3d.test:8451" 1 "3" "true" "127.0.0.1:8451"
+
+start_transition_probe s10-override-clear
+sleep 0.05
+CLR="$(rl config set dns.resolver_server_name '')"
+if [ "$(jval "$CLR" 'd["ok"]')" = "True" ]; then pass "S10 override cleared before hostname testing"; else fail "S10 override clear failed: $CLR"; fi
+ensure_pool_on || fail "S10 override clear not applied"
+sleep 0.2
+stop_transition_probe s10-override-clear
+check_transition_window s10-override-clear "S10 clearing IP-resolver override swaps without direct window"
+check_eq "S10 override clear did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+
+# --- hostname resolver bounded redirects: every followable status, POST body, fresh TLS.
+set_resolver "$HOSTDNS"
+ensure_pool_on || fail "S10 hostname /dns-query not applied"
+for st in 301 302 303 307 308; do
+  Q="status${st}.s10-status${st}.canary-r16i.invalid"
+  reset_socks_log
+  probe_check "S10 redirect status $st resolves through exit" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+  followup_assert "S10 status $st follows redirect preserving POST/body/Host/SNI with fresh handshake per hop" /work/logs/doh-follow-1.jsonl "$Q" 2 "/dns-query,/done-${st}" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+  socks_assert "S10 status $st exit saw hostname destination on both fresh hops" /work/logs/socks-followup.jsonl "resolver-v2.r16i3d.test:8450" 2 "3,3" "true,true" "127.0.0.1:8450,127.0.0.1:8450"
+done
+
+# --- redirect cap: 3 hops/4 requests succeed, a 4th redirect fails after 4 requests.
+set_resolver 'https://resolver-v2.r16i3d.test:8450/hop/0'
+ensure_pool_on || fail "S10 hop/0 not applied"
+HOPLOG="/work/logs/doh-follow-1.jsonl"
+Q="hop3.s10-hop3.canary-r16i.invalid"
+probe_check "S10 three redirects (four requests) succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 three redirects use four fresh POST hops" "$HOPLOG" "$Q" 4 "/hop/0,/hop/1,/hop/2,/hop/3" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test,resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+Q="hop4.s10-hop4.canary-r16i.invalid"
+probe_check "S10 fourth redirect exceeds cap and fails SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 redirect cap stops after four requests (no fifth request)" "$HOPLOG" "$Q" 4 "/hop/0,/hop/1,/hop/2,/hop/3" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test,resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+check_redirect_invalid_status "S10 redirect cap"
+
+# --- relative/absolute Location resolution and canonical path equality.
+set_resolver 'https://resolver-v2.r16i3d.test:8450/base/dns-query'
+ensure_pool_on || fail "S10 base/dns-query not applied"
+Q="absnext.s10-absnext.canary-r16i.invalid"
+probe_check "S10 absolute-path Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 absolute-path Location resolves against canonical current URL" "$HOPLOG" "$Q" 2 "/base/dns-query,/abs/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+Q="netpath.s10-netpath.canary-r16i.invalid"
+probe_check "S10 network-path Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 network-path Location keeps target origin/path" "$HOPLOG" "$Q" 2 "/base/dns-query,/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+
+set_resolver 'https://resolver-v2.r16i3d.test:8450/dns-query'
+ensure_pool_on || fail "S10 /dns-query cross-host resolver not applied"
+Q="crosshost.s10-crosshost.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 hostname-resolver cross-host redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 hostname resolver initial hop uses its own SNI/Host" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+followup_assert "S10 hostname redirect target uses target hostname SNI/Host" /work/logs/doh-follow-2.jsonl "$Q" 1 "/final" "redirect-v2.r16i3d.test:8451" "redirect-v2.r16i3d.test"
+socks_assert "S10 cross-host redirect target exit destination is target hostname (ATYP3)" /work/logs/socks-followup.jsonl "redirect-v2.r16i3d.test:8451" 1 "3" "true" "127.0.0.1:8451"
+
+Q="crossip.s10-crossip.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 IP-literal redirect target from hostname resolver succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 IP-literal redirect target uses IP authority and empty SNI" /work/logs/doh-follow-2.jsonl "$Q" 1 "/final" "172.31.77.20:8451" ""
+socks_assert "S10 IP-literal redirect target exit destination is IP ATYP1" /work/logs/socks-followup.jsonl "172.31.77.20:8451" 1 "1" "false" "172.31.77.20:8451"
+
+set_resolver 'https://resolver-v2.r16i3d.test:8450/base/start'
+ensure_pool_on || fail "S10 base/start not applied"
+Q="relnext.s10-relnext.canary-r16i.invalid"
+probe_check "S10 relative Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 relative Location resolves under current directory" "$HOPLOG" "$Q" 2 "/base/start,/base/next" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+Q="relparent.s10-relparent.canary-r16i.invalid"
+probe_check "S10 parent-relative Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 parent-relative Location resolves with dot-segment removal" "$HOPLOG" "$Q" 2 "/base/start,/next" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+Q="absurl.s10-absurl.canary-r16i.invalid"
+probe_check "S10 absolute HTTPS Location redirect succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 absolute Location resolves to canonical target path" "$HOPLOG" "$Q" 2 "/base/start,/final" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+
+# --- single canonical path rule in request target and visited key.
+set_resolver 'https://resolver-v2.r16i3d.test:8450'
+ensure_pool_on || fail "S10 default-path resolver not applied"
+check_eq "S10 omitted resolver path canonicalizes to /dns-query in config" "$(rl config get)" 'd["data"]["values"].get("dns_resolver","")' 'https://resolver-v2.r16i3d.test:8450/dns-query'
+Q="s10-init-default.canary-r16i.invalid"
+probe_check "S10 default-path resolver query succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 default path sends /dns-query as actual request target" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+
+set_resolver 'https://resolver-v2.r16i3d.test:8450/a/../b/./c%2e%2f%2F/'
+ensure_pool_on || fail "S10 canonical dot/hex resolver not applied"
+check_eq "S10 dot-segment/hex-case/percent-encoded canonical path persisted" "$(rl config get)" 'd["data"]["values"].get("dns_resolver","")' 'https://resolver-v2.r16i3d.test:8450/b/c%2E%2F%2F/'
+Q="s10-init-canon.canary-r16i.invalid"
+probe_check "S10 canonical-path resolver query succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 initial canonical path is exact request target (dot-segment/hex-case/%2e preserved)" "$HOPLOG" "$Q" 1 "/b/c%2E%2F%2F/" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+
+Q="canonre.s10-canonre.canary-r16i.invalid"
+probe_check "S10 redirect target canonical path succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 redirect request target equals its canonical path (dot-segment+%2e+hex case)" "$HOPLOG" "$Q" 2 "/b/c%2E%2F%2F/,/b/d%2F" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+
+Q="canonloop.s10-canonloop.canary-r16i.invalid"
+probe_check "S10 canonical-equivalent redirect (dot/%2e/hex case) loops and fails" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 canonical loop detected before second request; actual target is canonical path" "$HOPLOG" "$Q" 1 "/b/c%2E%2F%2F/" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+check_redirect_invalid_status "S10 canonical redirect loop"
+
+set_resolver 'https://resolver-v2.r16i3d.test:8450/x/%2e%2e/y/'
+ensure_pool_on || fail "S10 encoded-dot resolver not applied"
+check_eq "S10 percent-encoded dot path canonicalized without decoding" "$(rl config get)" 'd["data"]["values"].get("dns_resolver","")' 'https://resolver-v2.r16i3d.test:8450/x/%2E%2E/y/'
+Q="s10-init-enc.canary-r16i.invalid"
+probe_check "S10 percent-encoded-dot resolver query succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 percent-encoded dots stay literal and trailing slash preserved in request target" "$HOPLOG" "$Q" 1 "/x/%2E%2E/y/" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+set_resolver 'https://resolver-v2.r16i3d.test:8450/a/.'
+ensure_pool_on || fail "S10 trailing-dot-slash resolver not applied"
+check_eq "S10 /a/. canonicalizes to /a/ in config" "$(rl config get)" 'd["data"]["values"].get("dns_resolver","")' 'https://resolver-v2.r16i3d.test:8450/a/'
+Q="s10-init-dotslash.canary-r16i.invalid"
+probe_check "S10 /a/. resolver query succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 /a/. request target is canonical /a/" "$HOPLOG" "$Q" 1 "/a/" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+set_resolver 'https://resolver-v2.r16i3d.test:8450/x/%2e%2e/y'
+ensure_pool_on || fail "S10 hexloop resolver not applied"
+Q="hexloop.s10-hexloop.canary-r16i.invalid"
+probe_check "S10 %2e-hex-case loop fails closed before second request" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 hex-case visited loop uses canonical path and sends one request" "$HOPLOG" "$Q" 1 "/x/%2E%2E/y" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+check_redirect_invalid_status "S10 hex-case redirect loop"
+set_resolver 'https://resolver-v2.r16i3d.test:8450'
+ensure_pool_on || fail "S10 defaultloop resolver not applied"
+Q="defaultloop.s10-defaultloop.canary-r16i.invalid"
+probe_check "S10 redirect to / canonicalizing to /dns-query loops and fails" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 default-path loop uses /dns-query visited key; one request sent" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+check_redirect_invalid_status "S10 default-path redirect loop"
+Q="slashnonloop.s10-slashnonloop.canary-r16i.invalid"
+probe_check "S10 trailing slash is significant and not a redirect loop" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 /dns-query -> /dns-query/ succeeds with both canonical paths" "$HOPLOG" "$Q" 2 "/dns-query,/dns-query/" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+set_resolver 'https://resolver-v2.r16i3d.test:8450/a'
+ensure_pool_on || fail "S10 /a resolver not applied"
+Q="abloop.s10-abloop.canary-r16i.invalid"
+probe_check "S10 A->B->A redirect loop fails closed" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 two-hop loop rejects A->B->A before third request" "$HOPLOG" "$Q" 2 "/a,/b" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+check_redirect_invalid_status "S10 A->B->A loop"
+
+# --- shared query timeout across hops and redirect hop failure classifications.
+set_resolver 'https://resolver-v2.r16i3d.test:8450/start'
+ensure_pool_on || fail "S10 /start timeout resolver not applied"
+Q="slowhop.s10-slowhop.canary-r16i.invalid"
+START_MS="$(date +%s%3N)"
+SLOWOUT="$(probe --server 203.0.113.53 --name "$Q" --qtype A --timeout 7)"
+END_MS="$(date +%s%3N)"
+ELAPSED_MS=$((END_MS-START_MS))
+if OUT="$SLOWOUT" WANT_RC="SERVFAIL" python3 - <<'PY'
+import json, os, sys
+raw = os.environ["OUT"].strip().splitlines()
+obj = None
+for line in raw:
+    try:
+        obj = json.loads(line)
+    except Exception:
+        pass
+ok = obj is not None and obj.get("ok") and obj.get("rcode") == os.environ["WANT_RC"]
+sys.exit(0 if ok else 1)
+PY
+then pass "S10 shared timeout across redirect hops returns SERVFAIL"; else fail "S10 shared timeout response: $SLOWOUT"; fi
+if [ "$ELAPSED_MS" -ge 3000 ] && [ "$ELAPSED_MS" -le 4800 ]; then pass "S10 shared timeout bounded ~3.5s (${ELAPSED_MS}ms), not a fresh per-hop timeout"; else fail "S10 shared timeout elapsed=${ELAPSED_MS}ms"; fi
+HOP_SUM="$(followup_summary "$HOPLOG" "$Q")"
+if SUM="$HOP_SUM" python3 - <<'PY'
+import json, os, sys
+d = json.loads(os.environ["SUM"])
+phases = {x.get("phase") for x in d.get("slow_aborted", [])}
+ok = d.get("count") == 2 and d.get("paths") == ["/start", "/slow"]
+ok &= d.get("handshakes") == 2 and d.get("unique_remotes") == 2
+ok &= "hop2" in phases and not d.get("slow_completed")
+ok &= len(set(d.get("body_shas", []))) == 1
+sys.exit(0 if ok else 1)
+PY
+then pass "S10 shared timeout aborted second hop; only two requests, no retry"; else fail "S10 shared timeout hop summary=$HOP_SUM"; fi
+T="$(rl status)"
+check_eq "S10 shared timeout maps to dns_pool_unavailable" "$T" 'd["data"]["dns"]["last_error"]' "dns_pool_unavailable"
+check_contains "S10 shared timeout warns dns_pool_unavailable" "$(jval "$T" '",".join(d["data"]["warnings"])')" "dns_pool_unavailable"
+
+Q="redirfailstatus.s10-targetfail.canary-r16i.invalid"
+probe_check "S10 target hop HTTP 500 fails whole query SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 target HTTP failure makes no retry (exactly two requests)" "$HOPLOG" "$Q" 2 "/start,/fail" "resolver-v2.r16i3d.test:8450,resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test,resolver-v2.r16i3d.test"
+T="$(rl status)"
+check_eq "S10 target HTTP failure maps dns_pool_unavailable" "$T" 'd["data"]["dns"]["last_error"]' "dns_pool_unavailable"
+
+Q="redirtlsbad.s10-targettls.canary-r16i.invalid"
+reset_socks_log
+probe_check "S10 redirect target TLS/SAN failure fails whole query SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 5
+followup_assert "S10 TLS-failing redirect target never receives an HTTP request" "$HOPLOG" "$Q" 1 "/start" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+T="$(rl status)"
+check_eq "S10 redirect target TLS failure maps dns_resolver_tls_invalid" "$T" 'd["data"]["dns"]["last_error"]' "dns_resolver_tls_invalid"
+socks_assert "S10 TLS-failing redirect target reached exit as hostname DestDomain" /work/logs/socks-followup.jsonl "tlsfail-v2.r16i3d.test:8444" 1 "3" "true" "127.0.0.1:8444"
+if docker exec "$B" grep -q "s10-targettls" /work/logs/doh-wrong.jsonl 2>/dev/null; then fail "S10 TLS-failing redirect target reached HTTP handler"; else pass "S10 TLS-failing redirect target rejected before HTTP exchange"; fi
+
+# --- invalid redirect Location/targets -> dns_resolver_redirect_invalid (no request beyond initial).
+set_resolver "$HOSTDNS"
+ensure_pool_on || fail "S10 invalid redirect resolver not applied"
+for lbl in redirbadmissing redirbadempty redirbadspace redirbadmulti redirbadhttp redirbadhttpsupper redirbadquery redirbademptyquery redirbadfragment redirbademptyfragment redirbaduserinfo redirbadip redirbadport redirbadnumeric redirbadhostname redirbadbackslash; do
+  Q="${lbl}.s10-invalid-${lbl}.canary-r16i.invalid"
+  probe_check "S10 redirect invalid $lbl fails SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+  followup_assert "S10 redirect invalid $lbl sends only initial request (fresh connection)" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+  check_redirect_invalid_status "S10 redirect invalid $lbl"
+done
+# Other 3xx is not followed and keeps the existing protocol failure mapping.
+Q="redirbadstatus300.s10-status300.canary-r16i.invalid"
+probe_check "S10 non-followable 300 is not followed and fails SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 300 redirect sends only initial request" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+T="$(rl status)"
+check_eq "S10 non-followable 300 maps dns_pool_unavailable" "$T" 'd["data"]["dns"]["last_error"]' "dns_pool_unavailable"
+
+# --- D21/redaction canaries for resolver, override, redirect Location/target and status mapping.
+Q="redircanary.s10-canary-location.canary-r16i.invalid"
+probe_check "S10 redirect with canary Location fails SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 canary redirect sends only initial request" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+T="$(rl status)"
+check_eq "S10 canary redirect last_error redirect_invalid" "$T" 'd["data"]["dns"]["last_error"]' "dns_resolver_redirect_invalid"
+W="$(jval "$T" '",".join(d["data"]["warnings"])')"
+check_contains "S10 status.warnings includes redirect_invalid" "$W" "dns_resolver_redirect_invalid"
+D10="$(rl dns status)"
+check_eq "S10 dns status has top-level redirect_invalid warning" "$D10" '"dns_resolver_redirect_invalid" in ",".join(d["data"]["warnings"])' "True"
+check_eq "S10 dns status inner dns has no warnings field" "$D10" '"warnings" in d["data"]["dns"]' "False"
+check_eq "S10 dns status dns.last_error redirect_invalid" "$D10" 'd["data"]["dns"].get("last_error","")' "dns_resolver_redirect_invalid"
+DOC10="$(rl doctor)"
+check_contains "S10 doctor reports redirect_invalid without Location" "$DOC10" "dns_resolver_redirect_invalid"
+TUN10="$(rl tun status)"
+DIAG10="$(rl diagnose 127.0.0.1:8317)"
+LOG10="$(docker exec "$A" cat /work/a-data/log/routelatch.log 2>/dev/null || true)"
+STATE10="$(docker exec "$A" cat /work/a-data/state.json 2>/dev/null || true)"
+LEASE10="$(docker exec "$A" cat /run/routelatch-tun/lease.json 2>/dev/null || true)"
+HELPERLOG10="$(docker exec "$A" cat /work/a-logs/helper.log 2>/dev/null || true)"
+ENGINELOG10="$(docker exec "$A" cat /work/a-logs/engine.log 2>/dev/null || true)"
+BK10="$(rl backup)"
+BKPATH10="$(jval "$BK10" 'd["data"]["ref"]["path"]')"
+BKRAW10="$(docker exec "$A" cat "$BKPATH10" 2>/dev/null || true)"
+CFG10="$(docker exec "$A" cat /work/a-data/config.json 2>/dev/null || true)"
+GET10="$(rl config get)"
+{
+  printf '%s\n' "$T"
+  printf '%s\n' "$D10"
+  printf '%s\n' "$TUN10"
+  printf '%s\n' "$DOC10"
+  printf '%s\n' "$DIAG10"
+} >"$EVID/06-followup-status-doctor.txt"
+for label in status dns_status tun_status doctor diagnose log state lease helper_log engine_log backup; do
+  case "$label" in
+    status) text="$T";; dns_status) text="$D10";; tun_status) text="$TUN10";; doctor) text="$DOC10";;
+    diagnose) text="$DIAG10";; log) text="$LOG10";; state) text="$STATE10";; lease) text="$LEASE10";;
+    helper_log) text="$HELPERLOG10";; engine_log) text="$ENGINELOG10";; backup) text="$BKRAW10";;
+  esac
+  for leak in "$HOSTDNS" "resolver-v2.r16i3d.test" "override-v2.r16i3d.test" "redirect-v2.r16i3d.test" "tlsfail-v2.r16i3d.test" "canary-r16i3d.invalid" "canary-path" "canary-location-query" "172.31.77.20:8450"; do
+    check_absent "S10 D21 $label hides $leak" "$text" "$leak"
+  done
+done
+check_absent "S10 backup has no dns_resolver key" "$BKRAW10" '"dns_resolver"'
+check_absent "S10 backup has no dns_resolver_server_name key" "$BKRAW10" '"dns_resolver_server_name"'
+check_absent "S10 backup has no redirect Location canary" "$BKRAW10" "canary-r16i3d.invalid"
+check_contains "S10 config get remains explicit resolver display" "$GET10" "$HOSTDNS"
+if [ -z "$LOG10" ]; then pass "S10 log file is empty at logLevel none (no resolver/query metadata)"; else fail "S10 log file not empty at logLevel none: ${#LOG10} bytes"; fi
+
+# --- dead pool fails closed through hostname resolver with zero direct fallback.
+docker exec "$B" sh -c 'pkill -f "[f]ixture socks" || true'
+sleep 0.5
+Q="s10-deadpool.canary-r16i.invalid"
+probe_check "S10 dead pool with hostname resolver fails SERVFAIL" SERVFAIL - --server 203.0.113.53 --name "$Q" --qtype A --timeout 5
+T="$(rl status)"
+check_eq "S10 dead pool actual=unavailable" "$T" 'd["data"]["dns"]["actual"]' "unavailable"
+check_eq "S10 dead pool state=error" "$T" 'd["data"]["dns"]["state"]' "error"
+check_eq "S10 dead pool last_error=dns_pool_unavailable" "$T" 'd["data"]["dns"]["last_error"]' "dns_pool_unavailable"
+W="$(jval "$T" '",".join(d["data"]["warnings"])')"
+if printf '%s' "$W" | grep -q 'dns_pool_unavailable'; then pass "S10 dead pool warns dns_pool_unavailable"; else fail "S10 dead pool missing warning ($W)"; fi
+if docker exec "$B" grep -q "s10-deadpool" /work/logs/direct-dns.log 2>/dev/null; then fail "S10 dead pool leaked direct DNS"; else pass "S10 dead pool zero direct DNS canary"; fi
+canary_assert_zero "S10 dead pool query produced zero local canary DNS hits" "$CANARY_LOG"
+LEASE_DEAD="$(docker exec "$A" cat /run/routelatch-tun/lease.json 2>/dev/null)"
+check_eq "S10 dead pool keeps on-pool lease" "$LEASE_DEAD" 'd["desired"]' "on-pool"
+check_eq "S10 dead pool keeps pool relay lease mode" "$LEASE_DEAD" 'd.get("dns_mode","")' "pool"
+
+# Restore exits, lifecycle and original resolver/selection for later scenarios.
+start_b_proc /work/fixture socks -addr :1080 -log /work/logs/socks-a.jsonl
+start_b_proc /work/fixture socks -addr :1081 -log /work/logs/socks-b.jsonl
+start_b_proc /work/fixture socks -addr :1083 -map resolver-v2.r16i3d.test:8450=127.0.0.1:8450,redirect-v2.r16i3d.test:8451=127.0.0.1:8451,tlsfail-v2.r16i3d.test:8444=127.0.0.1:8444 -log /work/logs/socks-followup.jsonl
+sleep 1
+rl dns off >/dev/null 2>&1
+sleep 0.2
+ON10="$(rl dns on)"
+if [ "$(jval "$ON10" 'd["ok"]')" = "True" ]; then pass "S10 dns off/on recovers pool path after dead exit"; else fail "S10 recovery dns on failed: $ON10"; fi
+ensure_pool_on || fail "S10 recovered DNS not applied"
+Q="s10-recovered.canary-r16i.invalid"
+probe_check "S10 recovered hostname resolver query succeeds" NOERROR 203.0.113.201 --server 203.0.113.53 --name "$Q" --qtype A --timeout 4
+followup_assert "S10 recovered hostname query uses exit domain destination" "$HOPLOG" "$Q" 1 "/dns-query" "resolver-v2.r16i3d.test:8450" "resolver-v2.r16i3d.test"
+if docker exec "$B" grep -q "s10-recovered" /work/logs/direct-dns.log 2>/dev/null; then fail "S10 recovery leaked direct"; else pass "S10 recovery query zero direct canary"; fi
+check_eq "S10 lifecycle did not bump PolicyVersion" "$(rl status)" 'd["data"]["policy_version"]' "$PV_S10"
+LEASE_S10_POST="$(docker exec "$A" cat /run/routelatch-tun/lease.json 2>/dev/null)"
+RELAY_S10_POST="$(jval "$LEASE_S10_POST" 'd.get("dns_relay_target","")')"
+if [ -n "$RELAY_S10_POST" ] && [ "$RELAY_S10_POST" = "$RELAY_S10_PRE" ]; then pass "S10 relay target stayed bound across DNS-only swaps"; else fail "S10 relay target changed: pre=$RELAY_S10_PRE post=$RELAY_S10_POST"; fi
+check_eq "S10 lease remains on-pool after swaps" "$LEASE_S10_POST" 'd["desired"]' "on-pool"
+check_eq "S10 status.tun.dns mirrors pool" "$(rl status)" 'd["data"]["tun"]["dns"]' "pool"
+canary_assert_zero "S10 end-to-end local canary DNS received zero hits" "$CANARY_LOG"
+if [ "$(docker exec "$A" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_BASE" ]; then pass "S10 product container /etc/resolv.conf unchanged after all swaps"; else fail "S10 product /etc/resolv.conf changed"; fi
+if [ "$(docker exec "$B" sha256sum /etc/resolv.conf | awk '{print $1}')" = "$RESOLV_B_BASE" ]; then pass "S10 exit container /etc/resolv.conf unchanged after all swaps"; else fail "S10 exit /etc/resolv.conf changed"; fi
+
+# Restore original IP resolver and pool selection for S8/S9.
+rl pool select "$AID" >/dev/null 2>&1 || true
+rl pool remove "$FID" >/dev/null 2>&1 || true
+BOOT10="$(rl config set dns.resolver "$RESOLVER_URL")"
+if [ "$(jval "$BOOT10" 'd["ok"]')" = "True" ]; then pass "S10 restored original IP resolver for later scenarios"; else fail "S10 restore resolver failed: $BOOT10"; fi
+ensure_pool_on || fail "S10 restore resolver not applied"
+docker exec "$A" sh -c 'pkill -f "[f]local_canary_dns.py" || true' >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------- scenario 8: engine.external
 log "scenario 8: engine.external unsupported and fail-closed"
@@ -1411,9 +2193,9 @@ docker run --rm --network none \
   -e PATH=/repo/.toolchain/go/bin:/usr/sbin:/usr/bin:/sbin:/bin -e GOTOOLCHAIN=local \
   -e GOMODCACHE=/repo/.toolchain/modcache -e GOCACHE=/gocache -e GOFLAGS= -e CGO_ENABLED=0 \
   -e RL_ACCEPT_DNS_TEST=1 \
-  "$IMG" go test -count=1 -v -run '^TestR16I1FCLIStatusD21BackupAndMapping$' ./internal/acceptance >"$EVID/81-gated-acceptance.txt" 2>&1
+  "$IMG" go test -count=1 -v -run '^(TestR16I1FCLIStatusD21BackupAndMapping|TestR16I3DDNSFollowupCLIStatusD21Backup)$' ./internal/acceptance >"$EVID/81-gated-acceptance.txt" 2>&1
 if grep -q '^ok' "$EVID/81-gated-acceptance.txt"; then
-  pass "shipped-binary DNS acceptance cell passes (CLI/status/D21/backup/restore/stopped mapping)"
+  pass "shipped-binary DNS acceptance cells pass (R16-I-1F mapping plus R16-I-3D CLI/status/D21/backup/server-name surface)"
 else
   fail "gated acceptance DNS cell failed (see 81-gated-acceptance.txt)"
 fi

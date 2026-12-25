@@ -15,7 +15,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -510,7 +512,22 @@ func runDoHRefused(l *logger, addr, certFile, keyFile string) error {
 	}
 }
 
-func runSocks(l *logger, addr string, denyIPv6 bool) error {
+func parseSocksMap(raw string) map[string]string {
+	out := map[string]string{}
+	for _, pair := range strings.Split(raw, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		kv := strings.SplitN(pair, "=", 2)
+		if len(kv) == 2 && kv[0] != "" && kv[1] != "" {
+			out[kv[0]] = kv[1]
+		}
+	}
+	return out
+}
+
+func runSocks(l *logger, addr string, denyIPv6 bool, resolve map[string]string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -573,23 +590,29 @@ func runSocks(l *logger, addr string, denyIPv6 bool) error {
 			}
 			port := int(portRaw[0])<<8 | int(portRaw[1])
 			if denyIPv6 && strings.Contains(host, ":") {
-				l.event(map[string]any{"event": "socks_deny_ipv6", "target": net.JoinHostPort(host, strconv.Itoa(port))})
+				l.event(map[string]any{"event": "socks_deny_ipv6", "target": net.JoinHostPort(host, strconv.Itoa(port)), "atyp": atyp})
 				_, _ = c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0})
 				return
 			}
 			target := net.JoinHostPort(host, strconv.Itoa(port))
+			dialTarget := target
+			mapped := false
+			if m, ok := resolve[target]; ok {
+				dialTarget = m
+				mapped = true
+			}
 			if cmd != 1 {
-				l.event(map[string]any{"event": "socks_unsupported_cmd", "cmd": cmd, "target": target})
+				l.event(map[string]any{"event": "socks_unsupported_cmd", "cmd": cmd, "target": target, "atyp": atyp})
 				_, _ = c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0})
 				return
 			}
-			up, err := net.DialTimeout("tcp", target, 3*time.Second)
+			up, err := net.DialTimeout("tcp", dialTarget, 3*time.Second)
 			if err != nil {
-				l.event(map[string]any{"event": "socks_connect_failed", "target": target})
+				l.event(map[string]any{"event": "socks_connect_failed", "target": target, "dial_target": dialTarget, "mapped": mapped, "atyp": atyp})
 				_, _ = c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
 				return
 			}
-			l.event(map[string]any{"event": "socks_connect", "target": target, "remote": c.RemoteAddr().String()})
+			l.event(map[string]any{"event": "socks_connect", "target": target, "dial_target": dialTarget, "mapped": mapped, "atyp": atyp, "remote": c.RemoteAddr().String()})
 			_, _ = c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
 			_ = c.SetDeadline(time.Time{})
 			done := make(chan struct{}, 2)
@@ -668,9 +691,377 @@ func runDoT(l *logger, st *serverState, addr, certFile, keyFile string) error {
 	}
 }
 
+// runDoHFollow is the R16-I-3D runtime-proof DoH fixture. It logs the exact
+// request target, authority/Host, TLS SNI, one-shot body hash and fresh TLS
+// handshakes, and selects bounded-redirect behaviors from the first query-name
+// label so local tests can drive every redirect/loop/canonical path case.
+func runDoHFollow(l *logger, addr, certFile, keyFile string) error {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return err
+	}
+	writeAnswer := func(w http.ResponseWriter, msg dnsmessage.Message, b behavior) {
+		resp, _ := answerFor(msg, b)
+		body := pack(resp)
+		if body == nil {
+			http.Error(w, "pack", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	}
+	writeRedirect := func(w http.ResponseWriter, status int, body []byte, locations ...string) {
+		for _, loc := range locations {
+			w.Header().Add("Location", loc)
+		}
+		w.WriteHeader(status)
+		if len(body) > 0 {
+			_, _ = w.Write(body)
+		}
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 65536))
+		if err != nil {
+			http.Error(w, "read", http.StatusBadRequest)
+			return
+		}
+		msg, b, err := parseQuery(body)
+		if err != nil {
+			l.event(map[string]any{"event": "followup_bad_query", "error": err.Error(), "remote": r.RemoteAddr})
+			http.Error(w, "dns", http.StatusBadRequest)
+			return
+		}
+		sni := ""
+		if r.TLS != nil {
+			sni = r.TLS.ServerName
+		}
+		sum := sha256.Sum256(body)
+		localAddr := ""
+		if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			localAddr = la.String()
+		}
+		l.event(map[string]any{
+			"event": "followup_query", "name": b.name, "qid": msg.ID, "behavior": b.label,
+			"method": r.Method, "host": r.Host, "path": r.URL.RequestURI(),
+			"request_uri": r.RequestURI, "proto": r.Proto, "sni": sni,
+			"remote": r.RemoteAddr, "local": localAddr,
+			"body_len": len(body), "body_sha256": fmt.Sprintf("%x", sum),
+			"content_type": r.Header.Get("Content-Type"), "accept": r.Header.Get("Accept"),
+		})
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/dns-message" ||
+			r.Header.Get("Accept") != "application/dns-message" || msg.ID != 0 {
+			l.event(map[string]any{"event": "followup_contract_violation", "name": b.name})
+			http.Error(w, "contract", http.StatusBadRequest)
+			return
+		}
+		path := r.RequestURI
+		if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.Fragment != "" {
+			l.event(map[string]any{"event": "followup_unexpected_query", "name": b.name, "path": path})
+		}
+		notFound := func() {
+			l.event(map[string]any{"event": "followup_unexpected_path", "name": b.name, "behavior": b.label, "path": path})
+			http.NotFound(w, r)
+		}
+		redirectBody := []byte("fixture redirect body")
+		switch b.label {
+		case "status301", "status302", "status303", "status307", "status308":
+			status, _ := strconv.Atoi(strings.TrimPrefix(b.label, "status"))
+			final := "/done-" + strings.TrimPrefix(b.label, "status")
+			switch path {
+			case "/dns-query":
+				writeRedirect(w, status, redirectBody, final)
+			case final:
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "relnext":
+			switch path {
+			case "/base/start":
+				writeRedirect(w, http.StatusFound, nil, "next")
+			case "/base/next":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "relparent":
+			switch path {
+			case "/base/start":
+				writeRedirect(w, http.StatusTemporaryRedirect, nil, "../next")
+			case "/next":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "absnext":
+			switch path {
+			case "/base/dns-query":
+				writeRedirect(w, http.StatusFound, redirectBody, "/abs/final")
+			case "/abs/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "netpath":
+			switch path {
+			case "/base/dns-query":
+				writeRedirect(w, http.StatusPermanentRedirect, nil, "//resolver-v2.r16i3d.test:8450/final")
+			case "/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "absurl":
+			switch path {
+			case "/base/start":
+				writeRedirect(w, http.StatusSeeOther, nil, "https://resolver-v2.r16i3d.test:8450/final")
+			case "/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "hop3", "hop4":
+			if !strings.HasPrefix(path, "/hop/") {
+				notFound()
+				return
+			}
+			step, err := strconv.Atoi(strings.TrimPrefix(path, "/hop/"))
+			if err != nil {
+				notFound()
+				return
+			}
+			limit := 3
+			if b.label == "hop4" {
+				limit = 4
+			}
+			if step < limit {
+				writeRedirect(w, http.StatusFound, redirectBody, "/hop/"+strconv.Itoa(step+1))
+				return
+			}
+			writeAnswer(w, msg, b)
+		case "canonre":
+			switch path {
+			case "/b/c%2E%2F%2F/":
+				writeRedirect(w, http.StatusFound, redirectBody, "/b/x/../d%2f")
+			case "/b/d%2F":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "canonloop":
+			switch path {
+			case "/b/c%2E%2F%2F/":
+				writeRedirect(w, http.StatusFound, redirectBody, "/b/x/../c%2e%2f%2F/")
+			default:
+				notFound()
+			}
+		case "hexloop":
+			switch path {
+			case "/x/%2E%2E/y":
+				writeRedirect(w, http.StatusFound, redirectBody, "/x/%2E%2E/y")
+			default:
+				notFound()
+			}
+		case "defaultloop":
+			switch path {
+			case "/dns-query":
+				writeRedirect(w, http.StatusFound, redirectBody, "/")
+			default:
+				notFound()
+			}
+		case "slashnonloop":
+			switch path {
+			case "/dns-query":
+				writeRedirect(w, http.StatusFound, redirectBody, "/dns-query/")
+			case "/dns-query/":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "abloop":
+			switch path {
+			case "/a":
+				writeRedirect(w, http.StatusFound, redirectBody, "/b")
+			case "/b":
+				writeRedirect(w, http.StatusFound, redirectBody, "/a")
+			default:
+				notFound()
+			}
+		case "slowhop":
+			switch path {
+			case "/start":
+				started := time.Now()
+				timer := time.NewTimer(2200 * time.Millisecond)
+				select {
+				case <-r.Context().Done():
+					if !timer.Stop() {
+						<-timer.C
+					}
+					l.event(map[string]any{"event": "followup_slow_aborted", "name": b.name, "qid": msg.ID, "phase": "hop1", "elapsed_ms": time.Since(started).Milliseconds(), "reason": r.Context().Err().Error()})
+					return
+				case <-timer.C:
+				}
+				writeRedirect(w, http.StatusFound, redirectBody, "/slow")
+			case "/slow":
+				started := time.Now()
+				<-r.Context().Done()
+				l.event(map[string]any{"event": "followup_slow_aborted", "name": b.name, "qid": msg.ID, "phase": "hop2", "elapsed_ms": time.Since(started).Milliseconds(), "reason": r.Context().Err().Error()})
+			default:
+				notFound()
+			}
+		case "slow":
+			started := time.Now()
+			timer := time.NewTimer(5 * time.Second)
+			select {
+			case <-r.Context().Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
+				l.event(map[string]any{"event": "followup_slow_aborted", "name": b.name, "qid": msg.ID, "elapsed_ms": time.Since(started).Milliseconds(), "reason": r.Context().Err().Error()})
+				return
+			case <-timer.C:
+				l.event(map[string]any{"event": "followup_slow_completed", "name": b.name, "qid": msg.ID, "elapsed_ms": time.Since(started).Milliseconds()})
+			}
+			writeAnswer(w, msg, b)
+		case "crosshost":
+			switch path {
+			case "/dns-query":
+				writeRedirect(w, http.StatusFound, redirectBody, "https://redirect-v2.r16i3d.test:8451/final")
+			case "/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "crossip":
+			switch path {
+			case "/dns-query":
+				writeRedirect(w, http.StatusFound, redirectBody, "https://172.31.77.20:8451/final")
+			case "/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "sameorigin", "diffport", "diffhost", "crosshostpath":
+			location := map[string]string{
+				"sameorigin":    "/final",
+				"diffport":      "https://172.31.77.20:8451/final",
+				"diffhost":      "https://redirect-v2.r16i3d.test:8451/final",
+				"crosshostpath": "https://redirect-v2.r16i3d.test:8451/final",
+			}[b.label]
+			switch path {
+			case "/start":
+				writeRedirect(w, http.StatusFound, redirectBody, location)
+			case "/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "redirbigbody":
+			switch path {
+			case "/start":
+				w.Header().Set("Location", "/final")
+				w.WriteHeader(http.StatusFound)
+				chunk := bytes.Repeat([]byte("r"), 16<<10)
+				for i := 0; i < 8; i++ {
+					if _, err := w.Write(chunk); err != nil {
+						return
+					}
+				}
+			case "/final":
+				writeAnswer(w, msg, b)
+			default:
+				notFound()
+			}
+		case "redirbadmulti":
+			writeRedirect(w, http.StatusFound, redirectBody,
+				"https://canary-r16i3d.invalid/one?token=canary-location-query", "https://canary-r16i3d.invalid/two")
+		case "redircanary":
+			writeRedirect(w, http.StatusFound, redirectBody,
+				"https://canary-r16i3d.invalid/canary-path?token=canary-location-query",
+				"https://canary-r16i3d.invalid/two")
+		case "redirbadmissing":
+			writeRedirect(w, http.StatusFound, redirectBody)
+		case "redirbadempty":
+			writeRedirect(w, http.StatusFound, redirectBody, "")
+		case "redirbadspace":
+			writeRedirect(w, http.StatusFound, redirectBody, "   ")
+		case "redirbadhttp":
+			writeRedirect(w, http.StatusFound, redirectBody, "http://resolver-v2.r16i3d.test:8450/final")
+		case "redirbadhttpsupper":
+			writeRedirect(w, http.StatusFound, redirectBody, "HTTPS://resolver-v2.r16i3d.test:8450/final")
+		case "redirbadquery":
+			writeRedirect(w, http.StatusFound, redirectBody, "/final?x=1")
+		case "redirbademptyquery":
+			writeRedirect(w, http.StatusFound, redirectBody, "/final?")
+		case "redirbadfragment":
+			writeRedirect(w, http.StatusFound, redirectBody, "/final#frag")
+		case "redirbademptyfragment":
+			writeRedirect(w, http.StatusFound, redirectBody, "/final#")
+		case "redirbaduserinfo":
+			writeRedirect(w, http.StatusFound, redirectBody, "https://user:pass@resolver-v2.r16i3d.test:8450/final")
+		case "redirbadip":
+			writeRedirect(w, http.StatusFound, redirectBody, "https://127.0.0.1:8450/final")
+		case "redirbadport":
+			writeRedirect(w, http.StatusFound, redirectBody, "https://resolver-v2.r16i3d.test:0/final")
+		case "redirbadnumeric":
+			writeRedirect(w, http.StatusFound, redirectBody, "https://1234/final")
+		case "redirbadhostname":
+			writeRedirect(w, http.StatusFound, redirectBody, "https://bad_name.example/final")
+		case "redirbadbackslash":
+			writeRedirect(w, http.StatusFound, redirectBody, "/final\\evil")
+		case "redirfailstatus":
+			switch path {
+			case "/start":
+				writeRedirect(w, http.StatusFound, redirectBody, "/fail")
+			case "/fail":
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("fixture target error"))
+			default:
+				notFound()
+			}
+		case "redirtlsbad":
+			switch path {
+			case "/start":
+				writeRedirect(w, http.StatusFound, redirectBody, "https://tlsfail-v2.r16i3d.test:8444/final")
+			default:
+				notFound()
+			}
+		case "redirbadstatus300":
+			writeRedirect(w, http.StatusMultipleChoices, redirectBody, "/final")
+		default:
+			writeAnswer(w, msg, b)
+		}
+	})
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: handler,
+		TLSConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				l.event(map[string]any{
+					"event": "followup_tls_handshake", "sni": hello.ServerName,
+					"remote": hello.Conn.RemoteAddr().String(),
+					"local":  hello.Conn.LocalAddr().String(),
+				})
+				return nil, nil
+			},
+		},
+		Protocols: protocols,
+		ErrorLog:  log.New(io.Discard, "", 0),
+	}
+	l.event(map[string]any{"event": "followup_listen", "addr": addr})
+	return srv.ListenAndServeTLS(certFile, keyFile)
+}
+
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: fixture doh|doh-goaway|doh-refused|socks|dot [flags]")
+		log.Fatal("usage: fixture doh|doh-follow|doh-goaway|doh-refused|socks|dot [flags]")
 	}
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -679,6 +1070,7 @@ func main() {
 	key := fs.String("key", "", "TLS key")
 	logPath := fs.String("log", "/work/logs/fixture.log", "JSONL log")
 	denyIPv6 := fs.Bool("deny-ipv6", false, "SOCKS mode: fail CONNECT to IPv6 targets")
+	mapRaw := fs.String("map", "", "SOCKS mode: comma-separated host:port=dial-target overrides")
 	_ = fs.Parse(os.Args[2:])
 
 	l := &logger{path: *logPath}
@@ -687,12 +1079,14 @@ func main() {
 	switch cmd {
 	case "doh":
 		err = runDoH(l, st, *addr, *cert, *key)
+	case "doh-follow":
+		err = runDoHFollow(l, *addr, *cert, *key)
 	case "doh-goaway":
 		err = runDoHGoAway(l, *addr, *cert, *key)
 	case "doh-refused":
 		err = runDoHRefused(l, *addr, *cert, *key)
 	case "socks":
-		err = runSocks(l, *addr, *denyIPv6)
+		err = runSocks(l, *addr, *denyIPv6, parseSocksMap(*mapRaw))
 	case "dot":
 		err = runDoT(l, st, *addr, *cert, *key)
 	default:

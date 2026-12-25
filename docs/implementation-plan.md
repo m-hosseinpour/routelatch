@@ -4311,7 +4311,7 @@ implementer) دارد و verdict/یافته‌های مادی‌اش در همی
 سوئیت کامل `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` و انتشار
 minor طبق مجوز ایستاده انجام می‌شود (هر شکست گیت یا یافتهٔ مادی مانع انتشار است).
 
-#### R16-I-3 — DNS-through-pool follow-up: hostname resolver، server-name override و bounded redirectها (D82/A27؛ طرح ۲۰۲۶-۱۲-۲۴؛ spec-only؛ منتظر بازبینی مستقل spec)
+#### R16-I-3 — DNS-through-pool follow-up: hostname resolver، server-name override و bounded redirectها (D82/A27؛ طرح ۲۰۲۶-۱۲-۲۴؛ A..C لندشده روی main با `f56d3b0`/`889052f`/`e1df806`؛ D پیاده/runtime-اثبات‌شده در ۲۰۲۶-۱۲-۲۵؛ منتظر بازبینی/تست مستقل؛ E باقی‌مانده)
 
 **طرح/قرارداد:** `docs/r16-i-3-dns-followup.md`، `docs/contracts.md §۱۲.۹`،
 `docs/requirements.md` D82/A27، `docs/architecture.md §۳/§۹` و به‌روزرسانی
@@ -4434,6 +4434,27 @@ A..D.
   بسته‌های تغییرکرده، full suite `CGO_ENABLED=0 go test -count=1 -p 1
   -timeout=15m ./...` (overlay پین‌شده)، ثبت RESULTS/matrix و محدودیت‌ها.
   **acceptance:** A27 #6 و همهٔ رفتارهای قابل مشاهده.
+  **وضعیت D (۲۰۲۶-۱۲-۲۵؛ پیاده/runtime-اثبات‌شده؛ منتظر بازبینی/تست مستقل):**
+  harness `spike/tun/r16i3/` (`run.sh` + `fixture/main.go`) با S10 و fixtureهای
+  `doh-follow`/`socks -map`/canary DNS محلی گسترش یافت؛ `TestR16I1F...` گیت‌شدهٔ
+  acceptance به‌روزرسانی و `TestR16I3D...` اضافه شد. شاهد
+  `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md` و `matrix.tsv`: **۷۸۳ PASS،
+  ۰ FAIL، ۰ BLOCKED** (S10 شامل ۴۲۷ PASS) — DestDomain/ATYP3 فقط در exit و canary
+  محلی صفر؛ SNI/Host/`:authority` برای hostname و IP+override؛ همهٔ
+  redirectهای ۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸ با POST/body/اتصال+TLS تازه؛ سقف ۳ hop/۴
+  request؛ timeout مشترک؛ canonical path یکسان در request target و visited
+  (dot/`%2e`/hex case/trailing slash/default) و loop؛ fail-closed pool مرده و
+  mapping `dns_resolver_redirect_invalid` تا status/doctor؛ swap/clear بدون
+  direct-fallback و بدون PolicyVersion bump؛ D21/backup State-only؛ S0–S9
+  relay/TUN/lease بدون regression. full suite با overlay پین‌شده در container
+  ایزولهٔ `--network none`/uid 1000/`--init` هر ۳۴ پکیج را ok کرد
+  (`90-full-go-test.txt`؛ برای دوری از helper socket زندهٔ host؛ یک اجرای اولیهٔ
+  گیت‌شدهٔ host موقتاً helper زنده را on-pool کرد و با `dns off` به direct/on
+  بازگردانده شد، بدون تغییر host config/network/resolv.conf)؛ `-race` روی
+  `internal/acceptance` گیت‌شده و fixture موفق (`91-race-test.txt`)؛ `gofmt`،
+  `bash -n`، `git diff --check` و `go vet` تمیز. **قدم بعد:** بازبینی/تست مستقل
+  توسط orchestrator و سپس E؛ بدون public resolver/real-exit probe و بدون
+  release/push/tag.
 
 - **R16-I-3E — مستندات نهایی، آمادگی انتشار و انتشار minor.** به‌روزرسانی
   `docs/usage.md`، `docs/security.md`، `README.md`، `docs/README.md`،
@@ -4613,7 +4634,7 @@ capability gap مستند) تفسیر و ثبت شده است.
 
 #### کارهای باز بعدی (به‌روزرسانی ۲۰۲۶-۱۲-۲۴؛ R16-I-3 spec-only در انتظار بازبینی مستقل؛ R16-J-1 تا J-6 انجام شدند؛ R16-I-1A..G پیاده/تست/مستند و بازبینی‌شده؛ D81/A26 در `6eaaf5c` ادغام شد؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد؛ کار باز v1 نمانده است)
 
-- **R16-I-3 — DNS-through-pool follow-up (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ spec-only؛ در انتظار بازبینی مستقل spec).** طرح `docs/r16-i-3-dns-followup.md`، §۱۲.۹ `contracts.md`، D82/A27 `requirements.md`، `architecture.md §۳/§۹` و مستندات زنده ثبت شدند. **قدم بعد:** بازبینی مستقل read-only spec پیش از هر پیاده‌سازی؛ سپس R16-I-3A..E با fixture محلی/loopback و گیت‌های A27؛ انتشار minor `v1.30.0` در صورت تحقق گیت‌ها و تصمیم D60 در زمان انتشار (طرح تغییری در helper/wire/lease پیش‌بینی نمی‌کند). **هیچ کد/تست/انتشار در این commit تغییر نکرده است.**
+- **R16-I-3 — DNS-through-pool follow-up (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ A..C لندشده روی main با `f56d3b0`/`889052f`/`e1df806`؛ D پیاده/runtime-اثبات‌شده در ۲۰۲۶-۱۲-۲۵؛ منتظر بازبینی/تست مستقل؛ E باقی‌مانده).** طرح `docs/r16-i-3-dns-followup.md`، §۱۲.۹ `contracts.md`، D82/A27 `requirements.md` و `architecture.md §۳/§۹` ثبت شدند. شاهد D: `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md` (۷۸۳ PASS/۰ FAIL/۰ BLOCKED؛ S10 شامل ۴۲۷ PASS) و full suite/race در همان پوشه. **قدم بعد:** بازبینی و تست مستقل روی batch A..D؛ سپس واحد E و تصمیم D60 در زمان انتشار minor `v1.30.0` (طرح تغییری در helper/wire/lease پیش‌بینی نمی‌کند).
 - **R16-I-1 — DNS-through-pool (D80/A25؛ A..F انجام و Ready؛ G مستندات نهایی/بازبینی‌شده؛ منتشرشده با `v1.29.0` در ۲۰۲۶-۱۲-۲۳؛ tag روی `3060e15`).** طرح/قرارداد در `docs/r16-i-1-dns-through-pool.md`، `contracts.md §۱۲`، `architecture.md §۳/§۹` و `requirements.md` (D80/A25) ثبت شد و A..F با fixture محلی پیاده/اثبات شدند: A `82ca93f`/`cb516f2`، B `c88f3aa`/`e78399c`، D `34f0565`/`a428586`، C `7807153`/`81aea48`/`c4ae9a5`، E `0fa982b`/`7360855`، F `aab549c`/`694f987`/`c4da76d` + `75e64de`. شاهد F `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md` (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛ `matrix.tsv` گروه‌های S0–S9؛ `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` ۳۴ پکیج ok) فقط fixture محلی/`--internal` و `resolv.conf` لوپ‌بک است (بدون resolver عمومی یا real-exit probe). محدودیت‌ها: systemd-resolved/LAN/app-DoH فقط شبیه‌سازی source-faithful، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 به‌عنوان limit نه fail-closed، tray فقط offline-unit، سازگاری helper قدیمی با fixture/seam، probeهای گذار bound به `rl-tun0`. G مستندات زنده/راهنما و `release-readiness` در `93fed5c`/`d9b469b` نهایی شد؛ بازبینی مستقل نهایی `d9b469b`+`6eaaf5c` verdict `Ready with findings` داد (non-blocking minors در commit نهایی مستندات بسته شدند) و تست مستقل offline در `6eaaf5c` سبز شد (جزئیات در به‌روزرسانی بالاتر). یادداشت انتشار minor `v1.29.0` طبق D60 بخش دقیق `## Post-install / migration commands` با `sudo routelatch tun setup` برای کاربران TUN موجود (root-owned helper با upgrade جایگزین نمی‌شود؛ همان user/unit/data-dir) را داشت؛ D81/A26 (`1ad1665`/`9b198ba`، رکورد `818d673`) با تأیید کاربر پیش از انتشار در `6eaaf5c` ادغام شد و scope `v1.29.0` را ساخت. **انتشار (۲۰۲۶-۱۲-۲۳):** `v1.29.0` روی `3060e15` با annotated tag `b37364a8…`، CI `51423747090`، Release `51425028593` (id `495164993`، ۱۷ دارایی) و بررسی checksum/tarball موفق منتشر شد. **قدم بعد:** ندارد؛ هیچ کار باز v1 تازه‌ای نیست.
 - **R16-J-1 — contract/acceptance برای pilot UDP (مدل سه‌حالتی D44، بدون کد): نوشته شد
   (۲۰۲۶-۱۱-۲۸؛ بازبینی Ready؛ تأیید کاربر ۲۰۲۶-۱۱-۲۹).** ورودی‌ها:

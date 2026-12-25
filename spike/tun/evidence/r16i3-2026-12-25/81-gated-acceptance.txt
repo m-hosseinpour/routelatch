@@ -1,0 +1,34 @@
+=== RUN   TestR16I1FCLIStatusD21BackupAndMapping
+PASS R16I1F default off status.dns is direct/off/missing; dns on needs a resolver
+    main_test.go:76: PASS R16I1F default off status.dns is direct/off/missing; dns on needs a resolver
+PASS R16I1F invalid resolver inputs are rejected by config set
+    main_test.go:76: PASS R16I1F invalid resolver inputs are rejected by config set
+PASS R16I1F valid IP-literal resolver accepted; only config get shows it
+    main_test.go:76: PASS R16I1F valid IP-literal resolver accepted; only config get shows it
+PASS R16I1F dns on is fail-closed/unsupported or stores the TUN-off wish
+    main_test.go:76: PASS R16I1F dns on is fail-closed/unsupported or stores the TUN-off wish
+PASS R16I1F State-only backup/restore leaves Config (resolver/switch) untouched
+    main_test.go:76: PASS R16I1F State-only backup/restore leaves Config (resolver/switch) untouched
+PASS R16I1F D21 scan: resolver URL/path appears only in explicit config.json
+    main_test.go:76: PASS R16I1F D21 scan: resolver URL/path appears only in explicit config.json
+PASS R16I1F persisted pool + TUN off and stopped map direct/off with top-level requires_tun; dns off succeeds in stopped mode
+    main_test.go:76: PASS R16I1F persisted pool + TUN off and stopped map direct/off with top-level requires_tun; dns off succeeds in stopped mode
+PASS R16I1F stopped mode closes listeners and reports honest DNS/TUN status
+    main_test.go:76: PASS R16I1F stopped mode closes listeners and reports honest DNS/TUN status
+--- PASS: TestR16I1FCLIStatusD21BackupAndMapping (0.92s)
+=== RUN   TestR16I3DDNSFollowupCLIStatusD21Backup
+PASS R16I3D invalid hostname/URL resolver shapes are rejected with fixed errors
+    main_test.go:76: PASS R16I3D invalid hostname/URL resolver shapes are rejected with fixed errors
+PASS R16I3D hostname resolver canonicalizes and is displayed only by config get
+    main_test.go:76: PASS R16I3D hostname resolver canonicalizes and is displayed only by config get
+PASS R16I3D status/dns status/tun status/doctor hide resolver URL and server-name override
+    main_test.go:76: PASS R16I3D status/dns status/tun status/doctor hide resolver URL and server-name override
+PASS R16I3D State-only backup/restore excludes and preserves resolver/server-name
+    main_test.go:76: PASS R16I3D State-only backup/restore excludes and preserves resolver/server-name
+PASS R16I3D clear is accepted/idempotent and hostname resolver pair rules hold
+    main_test.go:76: PASS R16I3D clear is accepted/idempotent and hostname resolver pair rules hold
+PASS R16I3D persisted invalid resolver/server-name pair is invalid fail-closed and clearable
+    main_test.go:76: PASS R16I3D persisted invalid resolver/server-name pair is invalid fail-closed and clearable
+--- PASS: TestR16I3DDNSFollowupCLIStatusD21Backup (1.08s)
+PASS
+ok  	routelatch/internal/acceptance	8.012s

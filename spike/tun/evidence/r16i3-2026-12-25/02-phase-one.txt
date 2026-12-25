@@ -1,0 +1,8 @@
+
+$ ip link show rl-tun0; ip route show dev rl-tun0; ss -lunp | grep -E "routelatch|dns" || true
+3: rl-tun0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN mode DEFAULT group default qlen 500
+    link/none
+0.0.0.0/1 metric 1
+128.0.0.0/1 metric 1
+198.18.0.0/15 proto kernel scope link src 198.18.0.1
+UNCONN 0      0          127.0.0.1:43125      0.0.0.0:*    users:(("routelatch",pid=893,fd=9))

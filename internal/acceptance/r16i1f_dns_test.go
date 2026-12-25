@@ -117,10 +117,14 @@ func TestR16I1FCLIStatusD21BackupAndMapping(t *testing.T) {
 	}
 	r.pass("R16I1F", "default off status.dns is direct/off/missing; dns on needs a resolver")
 
-	// Resolver validation: hostname/query/loopback/mapped are rejected; one
-	// valid IP-literal URL is accepted and is the only config-get display.
+	// Resolver validation: invalid hostname/query/loopback/mapped are
+	// rejected; one valid IP-literal URL is accepted and is the only
+	// config-get display.
 	bad := []string{
-		"https://example.com/dns-query",
+		"https://localhost/dns-query",
+		"https://example.com./dns-query",
+		"https://1234/dns-query",
+		"https://exa_mple.com/dns-query",
 		"https://203.0.113.10/dns-query?q=1",
 		"https://user@203.0.113.10/dns-query",
 		"https://[::ffff:127.0.0.1]/dns-query",
