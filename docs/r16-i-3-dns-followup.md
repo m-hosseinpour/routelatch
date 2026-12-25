@@ -6,9 +6,13 @@ B `41dfd8f` with fix `889052f`; C `e1df806`; D
 `784de43` → `ae916b0` → `a47b6cf` → `8540239`. Independent reviews of A..D
 closed `Ready`, independent tests passed, and final harness evidence in
 isolated containers is **812 PASS / 0 FAIL / 0 BLOCKED**
-(`spike/tun/evidence/r16i3-2026-12-25/`). Runtime proof used local/loopback
+(`spike/tun/evidence/r16i3-2026-12-25/`). Runtime proof's recorded/final evidence used local/loopback
 fixtures and disposable gated containers only (no public resolver or real-exit
-probe; exit-side hostname resolution used a fixture map). E documentation and
+probe; exit-side hostname resolution used a fixture map); one early host-gated
+acceptance run before isolation was enforced briefly set the live host helper
+lease on-pool and was restored immediately via `/usr/bin/routelatch dns off` to
+direct/on (no host config, network or `/etc/resolv.conf` change; see
+`spike/tun/evidence/r16i3-2026-12-25/RESULTS.md`). E documentation and
 release-readiness preparation are finalized in this docs batch; minor release
 `v1.30.0` is pending the release gates (not yet tagged or published). The
 historical R16-I-1 design and `contracts.md §12.1–§12.8` remain the record of
@@ -418,7 +422,9 @@ A27 requires all existing A25 invariants plus the following observable results:
 Implementation was planned and delivered as R16-I-3A..E in
 `docs/implementation-plan.md`. The first gate — independent read-only review of
 this specification — passed before code started. A..D are implemented and
-verified with local/loopback and gated container evidence; E finalizes the live
+verified with local/loopback and gated container evidence for all
+recorded/final results (the early restored host run before isolation is
+disclosed in the Status header and `RESULTS.md`); E finalizes the live
 documentation and release-readiness record. The qualifying batch is minor
 `v1.30.0` under the standing release authorization, subject to all release
 gates; publication is pending (the current public release remains `v1.29.0`).

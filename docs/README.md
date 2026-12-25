@@ -130,11 +130,14 @@ non-blocking minors بسته شد)؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳ (minor؛ 
 باید `sudo routelatch tun setup` را دوباره اجرا کنند (helper root-owned با upgrade
 جایگزین نمی‌شود؛ D60).
 
-R16-I-3 (DNS-through-pool follow-up؛ D82/A27؛ ۲۰۲۶-۱۲-۲۴ تا ۲۰۲۶-۱۲-۲۵) پیاده و
-فقط با fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شد
-(`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED؛ full suite
-overlay ۳۴ پکیج ok با ۵ no-test؛ race/vet/gofmt/bash -n تمیز)؛ بازبینی مستقل
-A..D `Ready` و تست مستقل PASS شدند. hostname resolver فقط در exit به‌عنوان
+R16-I-3 (DNS-through-pool follow-up؛ D82/A27؛ ۲۰۲۶-۱۲-۲۴ تا ۲۰۲۶-۱۲-۲۵) پیاده شد و
+شاهد ثبت‌شده/نهایی آن با fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله
+runtime-اثبات شد (`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰
+BLOCKED؛ full suite overlay ۳۴ پکیج ok با ۵ no-test؛ race/vet/gofmt/bash -n
+تمیز)؛ یک اجرای اولیهٔ گیت‌شدهٔ host پیش از اعمال گارد، lease زندهٔ helper را
+موقتاً on-pool کرد و بلافاصله با `dns off` به direct/on برگشت (بدون تغییر host
+config/network/`/etc/resolv.conf`؛ `RESULTS.md` «Host incident disclosure and
+guard»)؛ بازبینی مستقل A..D `Ready` و تست مستقل PASS شدند. hostname resolver فقط در exit به‌عنوان
 `DestDomain` حل می‌شود، `dns.resolver_server_name` اختیاری است و redirectهای
 301/302/303/307/308 حداکثر سه hop (چهار درخواست) دنبال می‌شوند؛ پیش‌فرض DNS
 خاموش/مستقیم، DoH-only، بدون cache و بدون تغییر system DNS/helper/wire/lease

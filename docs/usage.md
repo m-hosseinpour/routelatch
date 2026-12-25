@@ -1159,9 +1159,13 @@ queries, closes old upstream connections (including redirect hops), uses
 backup/restore remains State-only. Downgrading with pool DNS enabled still
 requires `dns off` first. No TUN helper, lease or wire contract change is part
 of this follow-up, so no new helper setup step is required for it (the
-`v1.29.0` helper requirement was delivered with that release). Verification is
-local/loopback fixtures and gated container tests only; public resolver or
-real-exit probes need separate explicit authorization.
+`v1.29.0` helper requirement was delivered with that release). All
+recorded/final verification is local/loopback fixtures and gated container tests
+only; one early host-gated acceptance run before isolation was enforced briefly
+set the live host helper lease on-pool and was restored immediately with `dns
+off` to direct/on (host config, network and `/etc/resolv.conf` unchanged; see
+`spike/tun/evidence/r16i3-2026-12-25/RESULTS.md`). Public resolver or real-exit
+probes need separate explicit authorization.
 
 When `dns on` is active while TUN is on, the TUN service sends captured port-53
 UDP/TCP (IPv4 and IPv6) to a loopback relay; the engine forwards each query with
@@ -1279,11 +1283,15 @@ Honest coverage limits (D15/D29 unchanged, no systemd-resolved integration):
 
 Verification of this release used only local fixtures and loopback containers;
 no public resolver or real-exit UDP/DNS probe was run (§12/R-41). The R16-I-3
-follow-up was likewise verified only with local/loopback fixtures and gated
-disposable containers (`spike/tun/evidence/r16i3-2026-12-25/`; 812 PASS / 0
-FAIL / 0 BLOCKED); exit-side hostname resolution used a local fixture map, not
-a public resolver or real exit, and `state=applying` was asserted by control
-unit tests while runtime transition probes showed no direct fallback.
+follow-up's recorded/final evidence likewise used only local/loopback fixtures
+and gated disposable containers (`spike/tun/evidence/r16i3-2026-12-25/`; 812
+PASS / 0 FAIL / 0 BLOCKED); one early host-gated acceptance run before
+isolation was enforced briefly set the live host helper lease on-pool and was
+restored immediately with `dns off` to direct/on (no host config/network/
+`/etc/resolv.conf` change; see `RESULTS.md` "Host incident disclosure and
+guard"). Exit-side hostname resolution used a local fixture map, not a public
+resolver or real exit, and `state=applying` was asserted by control unit tests
+while runtime transition probes showed no direct fallback.
 
 ## UDP pilot controls
 

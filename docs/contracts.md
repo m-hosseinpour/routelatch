@@ -5285,13 +5285,16 @@ routelatch config get
 بدون redirect) هستند و حذف/بازنویسی نمی‌شوند. هرجا این بخش با §۱۲.۱–§۱۲.۸
 تعارض دارد، برای milestone بعد از `v1.29.0` این بخش حاکم است. طرح مرجع
 `docs/r16-i-3-dns-followup.md`، تصمیم D82 و پذیرش A27 در
-`docs/requirements.md` است. **وضعیت پیاده‌سازی:** A..D پیاده و فقط با fixture
-محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شدند
+`docs/requirements.md` است. **وضعیت پیاده‌سازی:** شاهد ثبت‌شده/نهایی A..D با
+fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شد
 (`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED؛ full suite
-overlay ۳۴ پکیج ok با ۵ no-test)؛ بازبینی مستقل A..D `Ready` و تست مستقل PASS
-شد؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` هنوز در انتظار
-گیت‌های انتشار است (آخرین انتشار عمومی `v1.29.0`). گیت بازبینی مستقل spec پیش
-از کد گذشت و نبود تغییر helper/wire/lease از `v1.29.0` تأیید شد.
+overlay ۳۴ پکیج ok با ۵ no-test)؛ یک اجرای اولیهٔ گیت‌شدهٔ host پیش از اعمال
+گارد lease زندهٔ helper را موقتاً on-pool کرد و بلافاصله با `dns off` به
+direct/on برگشت (بدون تغییر host config/network/`/etc/resolv.conf`؛
+`RESULTS.md` «Host incident disclosure and guard»)؛ بازبینی مستقل A..D `Ready`
+و تست مستقل PASS شد؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` هنوز
+در انتظار گیت‌های انتشار است (آخرین انتشار عمومی `v1.29.0`). گیت بازبینی مستقل
+spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1.29.0` تأیید شد.
 
 #### ۱۲.۹.۱ مدل، URL و hostname
 

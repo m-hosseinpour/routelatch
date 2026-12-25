@@ -151,9 +151,13 @@ connection, and no hidden fallback listener exists.
   `## Post-install / migration commands` (D60). The R16-I-3 follow-up changes
   no TUN helper, lease or wire contract (verified against `v1.29.0`), so it has
   no post-install or migration step and its release note must omit that section
-  (D60). Verification of the follow-up used local/loopback fixtures and gated
-  disposable containers only; public resolver or real-exit probes require
-  separate authorization. See [contracts.md §12.9](contracts.md) and
+  (D60). All recorded/final verification of the follow-up used local/loopback
+  fixtures and gated disposable containers; one early host-gated acceptance run
+  before isolation was enforced briefly set the live host helper lease on-pool
+  and was restored immediately with `dns off` to direct/on (no host config,
+  network or `/etc/resolv.conf` change; see `RESULTS.md` "Host incident
+  disclosure and guard"). Public resolver or real-exit probes require separate
+  authorization. See [contracts.md §12.9](contracts.md) and
   [r16-i-3-dns-followup.md](r16-i-3-dns-followup.md).
 
 
@@ -463,15 +467,19 @@ Three different kinds of gap are kept separate:
   `spike/tun/evidence/r16i3-2026-12-21/`); no public resolver or real exit was
   used, `systemd-resolved`/LAN/app-DoH coverage is documented as source-level
   limits, and the ~1.2 s TUN-service restart window is recorded as a limit, not
-  fail-closed. The R16-I-3 follow-up (D82/A27) was runtime-proven only with
+  fail-closed. The R16-I-3 follow-up (D82/A27) was runtime-proven with
   local/loopback fixtures and disposable gated containers (812 PASS / 0 FAIL /
   0 BLOCKED; evidence `spike/tun/evidence/r16i3-2026-12-25/`) and the pinned
-  overlay full suite passed on 34 tested packages (5 no-test); exit-side
-  hostname resolution used a local fixture map (no public resolver or real-exit
-  probe), redirect/TLS behavior used local HTTPS fixtures, and `state=applying`
-  was unit-asserted while runtime transition probes showed no direct fallback;
-  `failed_closed` entries in swap windows are accepted fail-closed and
-  timing-dependent. The UDP pilot still lacks real
+  overlay full suite passed on 34 tested packages (5 no-test); all recorded/final
+  evidence is container-isolated, while one early host-gated acceptance run
+  before isolation was enforced briefly set the live host helper lease on-pool
+  and was restored immediately via `dns off` to direct/on (no host config,
+  network or `/etc/resolv.conf` change; see `RESULTS.md` "Host incident
+  disclosure and guard"). Exit-side hostname resolution used a local fixture map
+  (no public resolver or real-exit probe), redirect/TLS behavior used local HTTPS
+  fixtures, and `state=applying` was unit-asserted while runtime transition
+  probes showed no direct fallback; `failed_closed` entries in swap windows are
+  accepted fail-closed and timing-dependent. The UDP pilot still lacks real
   public-exit evidence (J-5: 0/10) and a deployed hysteria2/QUIC run; the
   isolated loopback hysteria2/QUIC and privileged UDP/443 run is R43-5.
   Real-exit XHTTP, ECH-only identity and per-app routing remain limits (XHTTP

@@ -627,11 +627,14 @@ same selector/fence بدون direct fallback می‌گذرد؛ resolver می‌�
 به target مجاز هدایت کند و این مرز trust صریح مستند است. D21 برای URL/hostname/
 server name/query/redirect target و response metadata برقرار است؛ config schema
 روی ۲، backup فقط State و relay/TUN/lease/wire بدون تغییر ماندند. مرجع کامل
-`docs/r16-i-3-dns-followup.md` و `contracts.md §۱۲.۹` است؛ A..D فقط با fixture
-محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شدند (۸۱۲ PASS/۰
-FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-25/`) و بازبینی مستقل `Ready`
-و تست مستقل PASS شدند؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0`
-در انتظار گیت‌های انتشار می‌ماند.
+`docs/r16-i-3-dns-followup.md` و `contracts.md §۱۲.۹` است؛ شاهد ثبت‌شده/نهایی
+A..D با fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شد (۸۱۲
+PASS/۰ FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-25/`)؛ یک اجرای اولیهٔ
+گیت‌شدهٔ host پیش از اعمال گارد lease زندهٔ helper را موقتاً on-pool کرد و
+بلافاصله با `dns off` به direct/on برگشت (بدون تغییر host config/network/
+`/etc/resolv.conf`؛ `RESULTS.md`)؛ بازبینی مستقل `Ready` و تست مستقل PASS
+شدند؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` در انتظار گیت‌های
+انتشار می‌ماند.
 
 **سه‌حالت UDP
 (D44/`contracts.md §۱۱`):** `on-block` پیش‌فرض است؛ UDP غیرDNS همان ماتریس
@@ -775,10 +778,13 @@ fixture محلی/کانتینر `--internal` اثبات شدند (بدون resol
 R16-I-1G نهایی/بازبینی‌شده است و `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد؛
 پیش‌فرض خاموش و DNS مستقیم می‌ماند. **D82/A27 (۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در
 A..D؛ ۲۰۲۶-۱۲-۲۵)** follow-up `R16-I-3` را برای hostname resolver از طریق exit،
-`dns_resolver_server_name` اختیاری و bounded redirectها پیاده کرد؛ A..D فقط با
-fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شدند (۸۱۲
-PASS/۰ FAIL/۰ BLOCKED) و بازبینی مستقل `Ready` و تست مستقل PASS شدند؛ E
-مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` در انتظار گیت‌های انتشار
+`dns_resolver_server_name` اختیاری و bounded redirectها پیاده کرد؛ همهٔ شاهد
+ثبت‌شده/نهایی A..D با fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله
+runtime-اثبات شد (۸۱۲ PASS/۰ FAIL/۰ BLOCKED)؛ یک اجرای اولیهٔ گیت‌شدهٔ host
+پیش از اعمال گارد lease زندهٔ helper را موقتاً on-pool کرد و بلافاصله با `dns
+off` به direct/on برگشت (بدون تغییر host config/network/`/etc/resolv.conf`؛
+`RESULTS.md`)؛ بازبینی مستقل `Ready` و تست مستقل PASS شدند؛ E مستندات
+نهایی/آمادگی انتشار تکمیل شد و انتشار `v1.30.0` در انتظار گیت‌های انتشار
 است؛ helper/wire/lease بدون تغییر تأیید شد و رفتار پیش‌فرض DNS خاموش/مستقیم
 می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به
 pilot جداگانهٔ opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش
