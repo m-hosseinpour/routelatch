@@ -139,11 +139,12 @@ func TestCLIDNSStatusConfigResolverAndWarnings(t *testing.T) {
 		t.Fatalf("human dns on without resolver = %+v", humanNoResolver)
 	}
 
-	// Hostname resolver URLs and query strings fail validation.
+	// Malformed resolver URLs fail validation without echoing input.
 	for _, bad := range []string{
-		"https://resolver.example/dns-query",
+		"https://localhost/dns-query",
 		resolver + "?x=1",
 		"http://203.0.113.10/dns-query",
+		"https://user@203.0.113.10/dns-query",
 	} {
 		got := runCLI(t, dir, "config", "set", "dns.resolver", bad)
 		if got.code != int(contract.ExitUsage) || got.env.OK || got.env.Error == nil ||

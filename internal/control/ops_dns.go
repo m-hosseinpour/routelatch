@@ -70,7 +70,7 @@ func (s *Service) evaluateDNSStatusLocked(snap contract.Snapshot, tun contract.T
 		Desired:  contract.DNSModeDirect,
 		Actual:   contract.DNSActualDirect,
 		State:    contract.DNSStateOff,
-		Resolver: contract.DNSResolverStateFor(snap.Config.DNSResolver),
+		Resolver: contract.DNSResolverStateForPair(snap.Config.DNSResolver, snap.Config.DNSResolverServerName),
 		Since:    s.runtimeSince,
 	}
 	if snap.Config.DNSViaPool {
@@ -312,8 +312,8 @@ func (s *Service) dnsOnLocked(ctx context.Context) error {
 	if s.externalEngineActive(snap) {
 		return dnsUnsupportedError()
 	}
-	if _, err := contract.ParseDNSResolver(snap.Config.DNSResolver); err != nil {
-		return dnsUsageError("dns on needs a valid dns.resolver; set 'dns.resolver' to an https IP-literal DoH URL first")
+	if _, _, err := contract.ValidateDNSResolverPair(snap.Config.DNSResolver, snap.Config.DNSResolverServerName); err != nil {
+		return dnsUsageError("dns on needs a valid dns.resolver (https IP-literal or hostname DoH URL) and dns.resolver_server_name pair first")
 	}
 	// Validate helper capability before committing the pool wish. An
 	// unreachable or legacy helper cannot safely carry a pool DNS wish; fail
@@ -334,7 +334,7 @@ func (s *Service) dnsOnLocked(ctx context.Context) error {
 	tunOn := !s.stopped && snap.State.Mode != contract.ModeStopped && tunSt.State == contract.TunOn
 	liveApplied := false
 	if tunOn && (snap.Config.DNSViaPool == false || !s.dnsRuntimeActive()) {
-		if _, err := s.swapDNSRuntimeLocked(ctx, snap.Config.DNSResolver, func(target string) error {
+		if _, err := s.swapDNSRuntimeLocked(ctx, snap.Config.DNSResolver, snap.Config.DNSResolverServerName, func(target string) error {
 			return s.configureTunDNSWithTargetLocked(ctx, snap, target)
 		}); err != nil {
 			return err
@@ -437,23 +437,78 @@ func (s *Service) dnsOffLocked(ctx context.Context) error {
 	}
 }
 
-// setDNSResolver is the explicit apply/invalidation path for `config set
-// dns.resolver` (docs/contracts.md §12.3.7). It validates input, keeps the
-// rule/relay, cancels and closes the old upstream with state=applying and no
-// direct window, and never bumps PolicyVersion or closes non-DNS connections.
-func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData, error) {
-	parsed, err := contract.ParseDNSResolver(value)
-	if err != nil {
-		return ConfigData{}, dnsUsageError("dns.resolver must be an https IP-literal DoH URL without query, fragment, userinfo or credential")
+// dnsConfigUsageError maps a fixed resolver-pair validation failure to a usage
+// error without ever echoing the resolver URL or server-name value.
+func dnsConfigUsageError(err error) error {
+	if errors.Is(err, contract.ErrDNSResolverServerNameInvalid) {
+		return dnsUsageError("dns_resolver_server_name must be a DNS hostname used only with an IP-literal dns_resolver (clear it before changing dns.resolver to a hostname URL)")
 	}
-	canonical := parsed.String()
+	return dnsUsageError("dns.resolver must be an https IP-literal or hostname DoH URL without query, fragment, userinfo or credential")
+}
+
+// setDNSResolver is the explicit apply/invalidation path for `config set
+// dns.resolver` (docs/contracts.md §12.3.7, §12.9.3). It validates input as a
+// complete resolver/server-name pair, keeps the rule/relay, cancels and closes
+// the old upstream with state=applying and no direct window, and never bumps
+// PolicyVersion or closes non-DNS connections.
+func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	snap := s.Snapshot()
-	if snap.Config.DNSResolver == canonical {
+	resolver, serverName, err := contract.ValidateDNSResolverUpdate(value, snap.Config.DNSResolverServerName)
+	if err != nil {
+		return ConfigData{}, dnsConfigUsageError(err)
+	}
+	canonical := resolver.String()
+	if snap.Config.DNSResolver == canonical && snap.Config.DNSResolverServerName == serverName {
 		return ConfigData{Path: SanitizeTerminal(s.paths.Config), Values: snap.Config}, nil
 	}
-	old := snap.Config.DNSResolver
+	return s.applyDNSConfigPairLocked(ctx, snap, canonical, serverName,
+		"dns_resolver applies to captured DNS through the pool; existing non-DNS connections are unchanged",
+		func(cfg *contract.Config) error {
+			cfg.DNSResolver = canonical
+			cfg.DNSResolverServerName = serverName
+			cfg.SchemaVersion = contract.SchemaVersionCurrent
+			return nil
+		})
+}
+
+// setDNSResolverServerName is the explicit apply/invalidation path for
+// `config set dns.resolver_server_name` (docs/contracts.md §12.9.3). Empty
+// input is always accepted and idempotent (clear); a non-empty override must
+// be a canonical DNS hostname paired with a valid IP-literal resolver. It uses
+// the same atomic swap/no-direct/no-PolicyVersion-bump path as resolver changes.
+func (s *Service) setDNSResolverServerName(ctx context.Context, value string) (ConfigData, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	snap := s.Snapshot()
+	name, err := contract.ParseDNSResolverServerName(value)
+	if err != nil {
+		return ConfigData{}, dnsConfigUsageError(err)
+	}
+	if name != "" {
+		if _, _, err := contract.ValidateDNSResolverPair(snap.Config.DNSResolver, name); err != nil {
+			return ConfigData{}, dnsConfigUsageError(err)
+		}
+	}
+	if snap.Config.DNSResolverServerName == name {
+		return ConfigData{Path: SanitizeTerminal(s.paths.Config), Values: snap.Config}, nil
+	}
+	return s.applyDNSConfigPairLocked(ctx, snap, snap.Config.DNSResolver, name,
+		"dns_resolver_server_name applies to captured DNS through the pool; existing non-DNS connections are unchanged",
+		func(cfg *contract.Config) error {
+			cfg.DNSResolverServerName = name
+			cfg.SchemaVersion = contract.SchemaVersionCurrent
+			return nil
+		})
+}
+
+// applyDNSConfigPairLocked validates and applies one accepted DNS-only config
+// change. The live path is swapped or invalidated with no direct window and
+// without bumping PolicyVersion; a failed config write rolls the live swap back.
+func (s *Service) applyDNSConfigPairLocked(ctx context.Context, snap contract.Snapshot, canonicalResolver, serverName, notice string, mutate func(*contract.Config) error) (ConfigData, error) {
+	oldResolver := snap.Config.DNSResolver
+	oldServerName := snap.Config.DNSResolverServerName
 	liveApplied := false
 	if snap.Config.DNSViaPool && !s.stopped && snap.State.Mode != contract.ModeStopped &&
 		!s.externalEngineActive(snap) {
@@ -462,7 +517,7 @@ func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData,
 		}
 		st, serr := s.tun.Status(ctx)
 		if serr != nil {
-			// Never keep an active forwarder on the old resolver while the
+			// Never keep an active forwarder on the old configuration while the
 			// stored config claims the new one. Fail closed if the helper
 			// cannot be probed.
 			s.stopDNSRuntimeLocked()
@@ -476,7 +531,7 @@ func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData,
 			if _, ok := s.tun.(contract.TunDNSControl); !ok {
 				return ConfigData{}, dnsUnsupportedError()
 			}
-			if _, err := s.swapDNSRuntimeLocked(ctx, canonical, func(target string) error {
+			if _, err := s.swapDNSRuntimeLocked(ctx, canonicalResolver, serverName, func(target string) error {
 				return s.configureTunDNSWithTargetLocked(ctx, snap, target)
 			}); err != nil {
 				return ConfigData{}, err
@@ -484,41 +539,34 @@ func (s *Service) setDNSResolver(ctx context.Context, value string) (ConfigData,
 			liveApplied = true
 		case contract.TunOff:
 			// TUN is genuinely off: no live pool path may keep the old
-			// resolver. Store the new wish for the next apply.
+			// configuration. Store the new wish for the next apply.
 			if s.dnsRuntimeActive() {
 				s.invalidateDNSUpstream()
 				s.stopDNSRuntimeLocked()
 			}
 		default:
 			// Unavailable/error/transitional helper: apply path is unknown, so
-			// fail closed rather than persisting a new resolver behind an old
-			// live forwarder.
+			// fail closed rather than persisting a new configuration behind an
+			// old live forwarder.
 			s.stopDNSRuntimeLocked()
 			return ConfigData{}, &contract.Failure{
 				Kind: contract.Internal, Path: contract.PathLocal, Op: "dns.configure",
-				Message: "the TUN DNS path is unavailable; the resolver change was not applied",
+				Message: "the TUN DNS path is unavailable; the DNS configuration change was not applied",
 			}
 		}
 	}
-	updated, err := s.persistDNSConfigLocked(ctx, func(cfg *contract.Config) error {
-		cfg.DNSResolver = canonical
-		cfg.SchemaVersion = contract.SchemaVersionCurrent
-		return nil
-	})
+	updated, err := s.persistDNSConfigLocked(ctx, mutate)
 	if err != nil {
 		if liveApplied {
-			if _, rollErr := s.swapDNSRuntimeLocked(ctx, old, func(target string) error {
+			if _, rollErr := s.swapDNSRuntimeLocked(ctx, oldResolver, oldServerName, func(target string) error {
 				return s.configureTunDNSWithTargetLocked(ctx, snap, target)
 			}); rollErr != nil {
-				s.logger.Logf(levelWarning, "dns.resolver_rollback_failed", "the live DNS resolver could not be restored after a failed config write")
+				s.logger.Logf(levelWarning, "dns.resolver_rollback_failed", "the live DNS configuration could not be restored after a failed config write")
 			}
 		}
 		return ConfigData{}, err
 	}
-	return ConfigData{
-		Path: SanitizeTerminal(s.paths.Config), Values: updated.Config,
-		Notice: "dns_resolver applies to captured DNS through the pool; existing non-DNS connections are unchanged",
-	}, nil
+	return ConfigData{Path: SanitizeTerminal(s.paths.Config), Values: updated.Config, Notice: notice}, nil
 }
 
 func (s *Service) persistDNSConfigLocked(ctx context.Context, fn func(*contract.Config) error) (contract.Snapshot, error) {
@@ -547,17 +595,18 @@ func (s *Service) dnsTarget() string {
 	return s.dns.target
 }
 
-func (s *Service) newDNSForwarder(resolverURL string) (*dnsforwarder.Forwarder, uint64, error) {
+func (s *Service) newDNSForwarder(resolverURL, serverName string) (*dnsforwarder.Forwarder, uint64, error) {
 	s.dns.mu.Lock()
 	s.dns.next++
 	token := s.dns.next
 	s.dns.mu.Unlock()
 	opts := dnsforwarder.Options{
+		ServerName: serverName,
 		OnFailure: func(reason dnsforwarder.FailureReason) {
 			s.onDNSFailure(token, reason)
 		},
 	}
-	if _, err := contract.ParseDNSResolver(resolverURL); err != nil {
+	if _, _, err := contract.ValidateDNSResolverPair(resolverURL, serverName); err != nil {
 		f, err := dnsforwarder.NewUnavailable(opts)
 		return f, token, err
 	}
@@ -594,32 +643,39 @@ func (s *Service) dnsForwardDial(ctx context.Context, network, addr string) (net
 	return s.poolDialDNS(ctx, addr)
 }
 
-// poolDialDNS is the DNS-egress exception dial: the validated resolver IP is
-// dialed through the current pool selector and current PolicyVersion, with the
-// approved-destination filter bypassed but the policy fence intact.
+// poolDialDNS is the DNS-egress exception dial: the validated resolver IP or
+// canonical hostname is dialed through the current pool selector and current
+// PolicyVersion, with the approved-destination filter bypassed but the policy
+// fence intact. A hostname becomes DestDomain so only the exit resolves it.
 func (s *Service) poolDialDNS(ctx context.Context, addr string) (net.Conn, error) {
 	host, portText, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "pool.dial", Message: "resolver address is not usable"}
 	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil || !ip.IsValid() {
-		return nil, &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "pool.dial", Message: "resolver address is not an IP literal"}
-	}
 	port, err := strconv.ParseUint(portText, 10, 16)
 	if err != nil || port == 0 {
 		return nil, &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "pool.dial", Message: "resolver port is not usable"}
 	}
+	var dst contract.Destination
+	if ip, perr := netip.ParseAddr(host); perr == nil && ip.IsValid() {
+		dst = contract.Destination{Kind: contract.DestIP, Addr: ip.Unmap(), Port: uint16(port)}
+	} else {
+		canonical, herr := contract.ParseDNSResolverServerName(host)
+		if herr != nil || canonical == "" || canonical != host {
+			return nil, &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "pool.dial", Message: "resolver address is not an IP literal or canonical hostname"}
+		}
+		dst = contract.Destination{Kind: contract.DestDomain, Host: canonical, Port: uint16(port)}
+	}
 	dialer := s.pool
 	if dialer == nil {
-		return nil, &contract.Failure{Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.dial", Destination: contract.Destination{Kind: contract.DestIP, Addr: ip.Unmap(), Port: uint16(port)}, Message: "pool is not ready for DNS through the pool"}
+		return nil, &contract.Failure{Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.dial", Destination: dst, Message: "pool is not ready for DNS through the pool"}
 	}
 	pv := contract.PolicyVersion(0)
 	if p := s.policy.Load(); p != nil {
 		pv = p.PolicyVersion()
 	}
 	req := contract.PoolDialRequest{
-		Destination:   contract.Destination{Kind: contract.DestIP, Addr: ip.Unmap(), Port: uint16(port)},
+		Destination:   dst,
 		PolicyVersion: pv,
 	}
 	dd, ok := dialer.(interface {
@@ -638,8 +694,8 @@ func (s *Service) poolDialDNS(ctx context.Context, addr string) (net.Conn, error
 	return res.Conn, nil
 }
 
-func (s *Service) startDNSRuntimeLocked(ctx context.Context, resolverURL string) (string, error) {
-	f, token, err := s.newDNSForwarder(resolverURL)
+func (s *Service) startDNSRuntimeLocked(ctx context.Context, resolverURL, serverName string) (string, error) {
+	f, token, err := s.newDNSForwarder(resolverURL, serverName)
 	if err != nil {
 		return "", err
 	}
@@ -675,12 +731,12 @@ func (s *Service) stopDNSRuntimeLocked() {
 	}
 }
 
-// swapDNSRuntimeLocked replaces the forwarder resolver (or starts the first
-// one) while keeping the TUN pool rule/relay. Old in-flight queries are
-// canceled and new dials during the swap fail closed (SERVFAIL) so no query
-// uses the old resolver and no direct window opens. configure is called with
-// the new loopback target before the old listener closes.
-func (s *Service) swapDNSRuntimeLocked(ctx context.Context, resolverURL string, configure func(target string) error) (string, error) {
+// swapDNSRuntimeLocked replaces the forwarder resolver/server-name (or starts
+// the first one) while keeping the TUN pool rule/relay. Old in-flight queries
+// are canceled and new dials during the swap fail closed (SERVFAIL) so no query
+// uses the old configuration and no direct window opens. configure is called
+// with the new loopback target before the old listener closes.
+func (s *Service) swapDNSRuntimeLocked(ctx context.Context, resolverURL, serverName string, configure func(target string) error) (string, error) {
 	s.dns.mu.Lock()
 	old := s.dns.fwd
 	s.dns.applying = true
@@ -693,7 +749,7 @@ func (s *Service) swapDNSRuntimeLocked(ctx context.Context, resolverURL string, 
 		s.dns.applying = false
 		s.dns.mu.Unlock()
 	}
-	f, token, err := s.newDNSForwarder(resolverURL)
+	f, token, err := s.newDNSForwarder(resolverURL, serverName)
 	if err != nil {
 		clearApplying()
 		return "", err
@@ -834,7 +890,7 @@ func (s *Service) tunDNSEnableSettingsLocked(ctx context.Context, tunSt contract
 	target := s.dnsTarget()
 	if target == "" {
 		var err error
-		target, err = s.startDNSRuntimeLocked(ctx, snap.Config.DNSResolver)
+		target, err = s.startDNSRuntimeLocked(ctx, snap.Config.DNSResolver, snap.Config.DNSResolverServerName)
 		if err != nil {
 			return nil, &contract.Failure{Kind: contract.Internal, Path: contract.PathLocal, Op: "dns.forwarder", Message: "the DNS forwarder loopback listener could not start", Err: err}
 		}
@@ -943,7 +999,7 @@ func dnsDoctorFinding(snap contract.Snapshot, st contract.DNSStatus, warnings []
 		}
 		return false
 	}
-	const resolverFix = "routelatch config set dns.resolver https://<ip>[:port]/<path>"
+	const resolverFix = "routelatch config set dns.resolver https://<ip-or-hostname>[:port]/<path>"
 	const statusFix = "routelatch dns status"
 	switch {
 	case snap.State.Mode == contract.ModeStopped:
@@ -964,6 +1020,10 @@ func dnsDoctorFinding(snap contract.Snapshot, st contract.DNSStatus, warnings []
 		return Check{Name: "dns", Status: "warn", Detail: "DNS through the pool is unavailable (" + string(st.LastError) + "); captured queries fail closed", Fix: "check 'pool list' and 'dns status'"}
 	case has(contract.DNSWarningResolverTLSInvalid):
 		return Check{Name: "dns", Status: "warn", Detail: "the resolver TLS certificate or IP SAN was rejected; captured queries fail closed", Fix: resolverFix}
+	case has(contract.DNSWarningResolverRedirectInvalid):
+		return Check{Name: "dns", Status: "warn",
+			Detail: "a DoH redirect response was invalid, looped or exceeded the limit (" + string(contract.DNSWarningResolverRedirectInvalid) + "); captured queries fail closed",
+			Fix:    statusFix}
 	case has(contract.DNSWarningPoolModeMismatch):
 		return Check{Name: "dns", Status: "warn", Detail: "the TUN DNS path does not match the requested pool path", Fix: "run 'routelatch tun off' then 'routelatch tun on' or restart RouteLatch"}
 	case has(contract.DNSWarningPoolUnapprovedVisible):

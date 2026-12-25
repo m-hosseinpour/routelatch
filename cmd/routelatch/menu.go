@@ -68,6 +68,7 @@ func menuChoices() []menuChoice {
 		{menuGroupRuntime, "dns.status", "DNS status"},
 		{menuGroupRuntime, "dns.toggle", "DNS through the pool (on/off)"},
 		{menuGroupRuntime, "dns.resolver", "Set DNS resolver (DoH URL)"},
+		{menuGroupRuntime, "dns.resolver_server_name", "Set DNS resolver server name (optional)"},
 		{menuGroupRuntime, "run.headless", "Start headless (blocks this menu; Ctrl-C stops)"},
 		{menuGroupRuntime, "run", "Start app with tray (desktop)"},
 		{menuGroupRuntime, "service.status", "Service status (systemd user unit)"},
@@ -174,6 +175,8 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"dns", operand}, true
 	case "dns.resolver":
 		return []string{"config", "set", "dns.resolver", operand}, true
+	case "dns.resolver_server_name":
+		return []string{"config", "set", "dns.resolver_server_name", operand}, true
 	case "autostart.status":
 		return []string{"autostart", "status"}, true
 	case "autostart.enable":
@@ -617,6 +620,12 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, resolver, "", "")
+	case "dns.resolver_server_name":
+		serverName, ok := c.promptDNSResolverServerName(ctx)
+		if !ok {
+			return nil, false
+		}
+		return menuCommand(key, serverName, "", "")
 	case "env.mode":
 		var mode string
 		if err := c.selectPrompt(ctx, "Proxy environment mode", []huh.Option[string]{
@@ -1473,22 +1482,56 @@ func (c *cli) inputValidated(ctx context.Context, title string, value *string, v
 // entered text; contract.ParseDNSResolver remains the authoritative check.
 func (c *cli) promptDNSResolver(ctx context.Context) (string, bool) {
 	var resolver string
-	if err := c.inputValidated(ctx, "DoH resolver URL (https://<ip>[:port]/<path>)", &resolver, validateDNSResolverInput); err != nil {
+	if err := c.inputValidated(ctx, "DoH resolver URL (https://<ip-or-hostname>[:port]/<path>)", &resolver, validateDNSResolverInput); err != nil {
 		return "", false
 	}
 	resolver = strings.TrimSpace(resolver)
-	if err := validateDNSResolverInput(resolver); err != nil {
-		fmt.Fprintln(c.stderr, "error:", err)
+	parsed, err := contract.ParseDNSResolver(resolver)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "error:", validateDNSResolverInput(resolver))
 		return "", false
 	}
-	return resolver, true
+	return parsed.String(), true
 }
 
 // validateDNSResolverInput mirrors contract.ParseDNSResolver for the prompt.
 // It returns a fixed message without the URL, query or other entered text.
 func validateDNSResolverInput(raw string) error {
 	if _, err := contract.ParseDNSResolver(strings.TrimSpace(raw)); err != nil {
-		return errors.New("enter an https:// URL with an IP-literal host, optional port and a path such as /dns-query")
+		return errors.New("enter an https:// URL with an IP-literal or hostname host, optional port and a path such as /dns-query")
+	}
+	return nil
+}
+
+// promptDNSResolverServerName validates the optional server-name override
+// (or an empty input to clear) without echoing the entered value.
+func (c *cli) promptDNSResolverServerName(ctx context.Context) (string, bool) {
+	var serverName string
+	if err := c.inputValidated(ctx, "DoH resolver server name (hostname for IP-literal resolver; empty clears)", &serverName, validateDNSResolverServerNameInput); err != nil {
+		return "", false
+	}
+	serverName = strings.TrimSpace(serverName)
+	if serverName == "" {
+		return "", true
+	}
+	canonical, err := contract.ParseDNSResolverServerName(serverName)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "error:", validateDNSResolverServerNameInput(serverName))
+		return "", false
+	}
+	return canonical, true
+}
+
+// validateDNSResolverServerNameInput mirrors contract.ParseDNSResolverServerName
+// for the prompt. Empty is accepted as an explicit clear; errors never echo the
+// entered text.
+func validateDNSResolverServerNameInput(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if _, err := contract.ParseDNSResolverServerName(raw); err != nil {
+		return errors.New("enter a DNS hostname (not an IP literal) used only with an IP-literal dns.resolver, or leave empty to clear")
 	}
 	return nil
 }

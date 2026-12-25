@@ -459,10 +459,11 @@ func (c *cli) print(env contract.Envelope) int {
 	return int(control.ExitCodeForEnvelope(env))
 }
 
-// redactJSONResolver removes the explicit dns_resolver from JSON config
-// values for every command except `config get` (the documented D21 exception,
-// docs/contracts.md §12.2). `config set` echoes the stored values, so without
-// this layer even an unrelated key would disclose the resolver URL.
+// redactJSONResolver removes the explicit dns_resolver and
+// dns_resolver_server_name from JSON config values for every command except
+// `config get` (the documented D21 exception, docs/contracts.md §12.9.3).
+// `config set` echoes the stored values, so without this layer even an
+// unrelated key would disclose either explicit resolver setting.
 func redactJSONResolver(env contract.Envelope) contract.Envelope {
 	if env.Command == "config get" || env.Data == nil {
 		return env
@@ -481,10 +482,16 @@ func redactJSONResolver(env contract.Envelope) contract.Envelope {
 	if !ok {
 		return env
 	}
-	if _, present := values["dns_resolver"]; !present {
+	changed := false
+	for _, key := range []string{"dns_resolver", "dns_resolver_server_name"} {
+		if _, present := values[key]; present {
+			delete(values, key)
+			changed = true
+		}
+	}
+	if !changed {
 		return env
 	}
-	delete(values, "dns_resolver")
 	env.Data = data
 	return env
 }
@@ -880,10 +887,14 @@ func (c *cli) human(env contract.Envelope) {
 					fmt.Fprintf(c.stdout, "dns_via_pool: %v\n", yesNo(v))
 				}
 				// config get is the only command that displays the user-supplied
-				// resolver URL (D21 config exception, docs/contracts.md §12.2).
+				// resolver URL or server-name override (D21 config exception,
+				// docs/contracts.md §12.9.3).
 				if env.Command == "config get" {
 					if resolver, _ := values["dns_resolver"].(string); resolver != "" {
 						fmt.Fprintf(c.stdout, "dns_resolver: %v\n", control.SanitizeTerminal(resolver))
+					}
+					if serverName, _ := values["dns_resolver_server_name"].(string); serverName != "" {
+						fmt.Fprintf(c.stdout, "dns_resolver_server_name: %v\n", control.SanitizeTerminal(serverName))
 					}
 				}
 			}

@@ -100,6 +100,11 @@ func makeControlTestCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
 
 func controlTestLeafCert(t *testing.T, ips ...string) tls.Certificate {
 	t.Helper()
+	return controlTestLeafCertFor(t, ips, nil)
+}
+
+func controlTestLeafCertFor(t *testing.T, ips, dnsNames []string) tls.Certificate {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +124,7 @@ func controlTestLeafCert(t *testing.T, ips ...string) tls.Certificate {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IPAddresses:           ipAddrs,
+		DNSNames:              append([]string(nil), dnsNames...),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, controlTestCA, &key.PublicKey, controlTestCAKey)
 	if err != nil {
@@ -129,20 +135,80 @@ func controlTestLeafCert(t *testing.T, ips ...string) tls.Certificate {
 
 type controlDoHRequest struct {
 	Path    string
+	Host    string
 	Message dnsmessage.Message
 }
 
 type controlDoHFixture struct {
-	addr   string
-	mu     sync.Mutex
-	reqs   []controlDoHRequest
-	closed atomic.Bool
+	addr        string
+	mu          sync.Mutex
+	reqs        []controlDoHRequest
+	serverNames []string
+	closed      atomic.Bool
 }
 
 func startControlDoHFixture(t *testing.T, handler func(dnsmessage.Message) (dnsmessage.Message, bool)) *controlDoHFixture {
 	t.Helper()
+	return startControlDoHFixtureWithCert(t, controlTestLeafCert(t, controlTestResolverIP), handler)
+}
+
+func startControlDoHFixtureWithCert(t *testing.T, cert tls.Certificate, handler func(dnsmessage.Message) (dnsmessage.Message, bool)) *controlDoHFixture {
+	t.Helper()
 	f := &controlDoHFixture{}
-	cert := controlTestLeafCert(t, controlTestResolverIP)
+	f.startTLS(t, cert, f.dohHandler(handler))
+	return f
+}
+
+// startControlDoHTLSFixture starts a local TLS HTTP server with the given
+// certificate and raw handler; requests can still use dohHandler via the
+// returned fixture when standard DoH validation/recording is wanted.
+func startControlDoHTLSFixture(t *testing.T, cert tls.Certificate, handler http.Handler) *controlDoHFixture {
+	t.Helper()
+	f := &controlDoHFixture{}
+	f.startTLS(t, cert, handler)
+	return f
+}
+
+func (f *controlDoHFixture) dohHandler(handler func(dnsmessage.Message) (dnsmessage.Message, bool)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/dns-message" ||
+			r.Header.Get("Accept") != "application/dns-message" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 65535))
+		if err != nil {
+			http.Error(w, "read", http.StatusBadRequest)
+			return
+		}
+		var msg dnsmessage.Message
+		if err := msg.Unpack(body); err != nil || msg.ID != 0 {
+			http.Error(w, "bad dns", http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.reqs = append(f.reqs, controlDoHRequest{Path: r.URL.EscapedPath(), Host: r.Host, Message: msg})
+		f.mu.Unlock()
+		resp, ok := handler(msg)
+		if !ok {
+			http.Error(w, "fail", http.StatusBadGateway)
+			return
+		}
+		resp.ID = 0
+		resp.Response = true
+		wire, err := resp.Pack()
+		if err != nil {
+			http.Error(w, "pack", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(wire)
+	})
+}
+
+func (f *controlDoHFixture) startTLS(t *testing.T, cert tls.Certificate, handler http.Handler) {
+	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -152,42 +218,16 @@ func startControlDoHFixture(t *testing.T, handler func(dnsmessage.Message) (dnsm
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
 	srv := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/dns-message" ||
-				r.Header.Get("Accept") != "application/dns-message" {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
-			}
-			body, err := io.ReadAll(io.LimitReader(r.Body, 65535))
-			if err != nil {
-				http.Error(w, "read", http.StatusBadRequest)
-				return
-			}
-			var msg dnsmessage.Message
-			if err := msg.Unpack(body); err != nil || msg.ID != 0 {
-				http.Error(w, "bad dns", http.StatusBadRequest)
-				return
-			}
-			f.mu.Lock()
-			f.reqs = append(f.reqs, controlDoHRequest{Path: r.URL.Path, Message: msg})
-			f.mu.Unlock()
-			resp, ok := handler(msg)
-			if !ok {
-				http.Error(w, "fail", http.StatusBadGateway)
-				return
-			}
-			resp.ID = 0
-			resp.Response = true
-			wire, err := resp.Pack()
-			if err != nil {
-				http.Error(w, "pack", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/dns-message")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(wire)
-		}),
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}},
+		Handler: handler,
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+				f.mu.Lock()
+				f.serverNames = append(f.serverNames, hello.ServerName)
+				f.mu.Unlock()
+				return &cert, nil
+			},
+		},
 		Protocols: protocols,
 	}
 	go func() { _ = srv.ServeTLS(ln, "", "") }()
@@ -196,13 +236,18 @@ func startControlDoHFixture(t *testing.T, handler func(dnsmessage.Message) (dnsm
 		_ = srv.Close()
 		_ = ln.Close()
 	})
-	return f
 }
 
 func (f *controlDoHFixture) requests() []controlDoHRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]controlDoHRequest(nil), f.reqs...)
+}
+
+func (f *controlDoHFixture) tlsServerNames() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.serverNames...)
 }
 
 func controlDialTo(addr string) func(ctx context.Context, network, target string) (net.Conn, error) {

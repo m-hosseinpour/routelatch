@@ -397,7 +397,7 @@ func isDNSRequest(req Request) bool {
 	case OpUDPMode:
 		return true
 	case OpConfigSet:
-		return req.Key == "dns.resolver" || req.Key == "udp_mode"
+		return req.Key == "dns.resolver" || req.Key == "dns.resolver_server_name" || req.Key == "udp_mode"
 	}
 	return false
 }

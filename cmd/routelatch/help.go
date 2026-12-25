@@ -265,8 +265,9 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"DNS is an independent switch, not a routing mode or udp_mode. When off (the default) captured plain DNS keeps the phase-one direct path and no DNS forwarder is used.",
-			"When on, captured UDP/TCP DNS is resolved by the configured https IP-literal DoH resolver through the pool with bounded fail-closed behavior; there is no direct fallback and no cache in this release. Systems DNS is never changed.",
-			"The resolver URL is explicit user config: change it with 'routelatch config set dns.resolver https://<ip>[:port]/<path>', and only 'routelatch config get' displays it (config set echoes the stored values without the resolver URL). status, dns status, tray, logs and doctor never show the resolver URL, a query, a domain, a destination or an exit.",
+			"When on, captured UDP/TCP DNS is resolved by the configured https DoH resolver through the pool with bounded fail-closed behavior; there is no direct fallback and no cache in this release. The resolver host is an IP literal or an ASCII DNS hostname (resolved only by the selected exit, never locally); the URL's canonical path applies RFC 3986 dot-segment removal and uppercase percent-escape hex with '/' or empty defaulting to /dns-query. Systems DNS is never changed.",
+			"The resolver URL and optional dns_resolver_server_name override are explicit user config: change them with 'routelatch config set dns.resolver https://<ip-or-hostname>[:port]/<path>' and 'routelatch config set dns.resolver_server_name <hostname|''>' (empty string clears). The override is valid only with an IP-literal resolver and sets TLS verification/SNI and HTTP authority. Only 'routelatch config get' displays either value (config set omits both, including JSON). status, dns status, tray, logs and doctor never show the resolver URL, server name, a query, a domain, a destination or an exit.",
+			"Valid DoH redirects (301/302/303/307/308) are followed at most three redirects (three hops, four requests) per query through the same pool path; missing, invalid, looping or excess redirects fail closed with dns_resolver_redirect_invalid.",
 			"DNS through the pool is unavailable while the external engine is active (engine.external), and it needs the DNS-aware TUN helper and TUN on to capture queries; 'dns on' with TUN off or stopped stores the wish and reports state=off until TUN is on.",
 		},
 	},
@@ -275,9 +276,9 @@ var helpEntries = []helpEntry{
 		summary: "show the DNS path, resolver state and fixed warnings",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] dns status"},
 		notes: []string{
-			"Takes no arguments or flags besides the global --json. The JSON payload is {dns, warnings}: dns is the authoritative status.dns object and has no warnings field; DNS warnings appear only in top-level warnings (and status.warnings). desired is direct or pool; actual is direct, pool or unavailable; state is off, applied, applying, mismatch or error; resolver is configured, missing or invalid (never the URL); last_error uses only fixed identifiers.",
-			"Pinned state mapping: desired=direct reports actual=direct, state=off. desired=pool with TUN off or mode stopped reports actual=direct, state=off with warning dns_pool_requires_tun. desired=pool with an active external engine reports actual=unavailable, state=error with warning dns_pool_unsupported. desired=pool with TUN on reports applying during a resolver swap, applied for a healthy pool path, mismatch on disagreement and error when unavailable; a persisted missing or invalid resolver with pool desired is unavailable/error. An unknown actual value is never shown as direct.",
-			"status.tun.dns mirrors status.dns.actual as direct, pool or unavailable. Fixed warning identifiers: dns_pool_requires_tun, dns_pool_unavailable, dns_pool_unsupported, dns_resolver_missing, dns_resolver_invalid, dns_resolver_tls_invalid, dns_pool_unapproved_visible, dns_pool_all_direct and dns_pool_mode_mismatch.",
+			"Takes no arguments or flags besides the global --json. The JSON payload is {dns, warnings}: dns is the authoritative status.dns object and has no warnings field; DNS warnings appear only in top-level warnings (and status.warnings). desired is direct or pool; actual is direct, pool or unavailable; state is off, applied, applying, mismatch or error; resolver is configured, missing or invalid and is derived from the complete resolver and server-name pair (never either value); last_error uses only fixed identifiers.",
+			"Pinned state mapping: desired=direct reports actual=direct, state=off. desired=pool with TUN off or mode stopped reports actual=direct, state=off with warning dns_pool_requires_tun. desired=pool with an active external engine reports actual=unavailable, state=error with warning dns_pool_unsupported. desired=pool with TUN on reports applying during a resolver or server-name swap, applied for a healthy pool path, mismatch on disagreement and error when unavailable; a persisted missing or invalid resolver pair with pool desired is unavailable/error. An unknown actual value is never shown as direct.",
+			"status.tun.dns mirrors status.dns.actual as direct, pool or unavailable. Fixed warning identifiers: dns_pool_requires_tun, dns_pool_unavailable, dns_pool_unsupported, dns_resolver_missing, dns_resolver_invalid, dns_resolver_tls_invalid, dns_resolver_redirect_invalid, dns_pool_unapproved_visible, dns_pool_all_direct and dns_pool_mode_mismatch.",
 		},
 	},
 	{
@@ -285,9 +286,9 @@ var helpEntries = []helpEntry{
 		summary: "route captured DNS through the pool (DoH)",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] dns on"},
 		notes: []string{
-			"Takes no arguments or flags. Validates the configured dns_resolver and TUN helper/engine capability before committing. A missing or invalid resolver is an invalid/usage error (exit 2), not a silent direct result; an active external engine, unsupported helper or failed capability check returns unsupported/dns_pool_unsupported (exit 7).",
+			"Takes no arguments or flags. Validates the configured dns_resolver and dns_resolver_server_name pair and TUN helper/engine capability before committing. A missing or invalid resolver pair is an invalid/usage error (exit 2), not a silent direct result; an active external engine, unsupported helper or failed capability check returns unsupported/dns_pool_unsupported (exit 7).",
 			"With TUN off or mode stopped the wish is stored and DNS stays direct (state=off, warning dns_pool_requires_tun) until TUN is on. In targeted mode the resolver/exit may see unapproved destination names (dns_pool_unapproved_visible); in all-direct mode captured DNS uses the pool with dns_pool_all_direct and fails closed when no exit is usable.",
-			"Set the resolver first with 'config set dns.resolver https://<ip>[:port]/<path>'; the URL appears only in 'config get', never in status, tray or this command's output.",
+			"Set the resolver first with 'config set dns.resolver https://<ip-or-hostname>[:port]/<path>', optionally with 'config set dns.resolver_server_name <hostname>'; neither value appears in status, tray or this command's output and only 'config get' displays them.",
 		},
 	},
 	{
@@ -296,7 +297,7 @@ var helpEntries = []helpEntry{
 		usage:   []string{"routelatch [--json] [--data-dir DIR] dns off"},
 		notes: []string{
 			"Takes no arguments or flags. Always succeeds as a command and restores direct DNS; the forwarder stops and captured DNS returns to the phase-one direct rule. If the helper cannot confirm the swap, status reports unavailable/error with a fixed warning instead of claiming direct.",
-			"Removing dns_resolver is optional and remains explicit config.",
+			"Removing dns_resolver or dns_resolver_server_name is optional and remains explicit config.",
 		},
 	},
 	{
@@ -604,7 +605,7 @@ var helpEntries = []helpEntry{
 		summary: "show the current configuration",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] config get"},
 		notes: []string{
-			"Takes no arguments or flags. This is the only command that displays the user-supplied dns_resolver URL (when set), alongside dns_via_pool; status, dns status, tray and doctor never show the resolver URL.",
+			"Takes no arguments or flags. This is the only command that displays the user-supplied dns_resolver URL and dns_resolver_server_name (when set), alongside dns_via_pool; status, dns status, tray and doctor never show either value.",
 		},
 	},
 	{
@@ -612,16 +613,17 @@ var helpEntries = []helpEntry{
 		summary: "change one configuration value",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] config set <key> <value...>"},
 		args: []helpField{
-			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*"},
+			{"<key>", "required: http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, dns.resolver_server_name, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*"},
 			{"<value...>", "required: the value; remaining words are joined with spaces"},
 		},
 		notes: []string{
 			"http_listen and socks_listen must be literal loopback host:port values (defaults 127.0.0.1:8317 and 127.0.0.1:8318). log_level is debug, info, warning, error or none (default info). udp_mode is off, on-block or on-fallback (default on-block). udp_failover and engine.external are on or off (both default off).",
 			"engine.external runs Xray-native exits in a separate Xray process (TCP only). Enabling it requires an absolute ROUTELATCH_XRAY_EXEC or <state-dir>/engines/xray/current/xray, TUN off and udp_mode=off; otherwise the command is refused with the unmet requirement. It takes effect at the next engine start.",
 			"updates.check controls automatic release checks (on by default, at most once per 24h) and updates.auto_install controls automatic verified patch installs (off by default; the engine is never restarted). privacy.tls_fragment on splits eligible TLS/REALITY TCP ClientHello writes and takes effect at the next engine start.",
-			"dns.resolver is an https URL with an IP-literal host (IPv4 or bracketed IPv6), optional port 1-65535, and an optional path starting with '/' (empty or '/' defaults to /dns-query). Hostname URLs, query strings (even empty), fragments, userinfo and credentials are rejected. Loopback, link-local, unspecified, multicast, zoned and special-use resolver IPs are refused. The validated change applies to captured DNS through the pool; existing non-DNS connections stay open. dns_via_pool cannot be set directly: use 'dns on' or 'dns off'.",
+			"dns.resolver is an https URL with an IP-literal host (IPv4 or bracketed IPv6) or an ASCII DNS hostname (lowercase canonical LDH labels, at least two labels, last label not all digits, no leading/trailing dot, no IDNA/Unicode), optional port 1-65535, and an optional path starting with '/' (empty or '/' defaults to /dns-query; the canonical path applies RFC 3986 dot-segment removal, uppercase percent-escape hex and preserved trailing slashes). Query strings (even empty), fragments, userinfo, credentials, backslashes and non-lowercase https are rejected. Loopback, link-local, unspecified, multicast, zoned and special-use resolver IPs are refused; resolver hostnames are resolved only by the selected exit, never locally or through system DNS. A valid DoH redirect (301/302/303/307/308) is followed at most three redirects (three hops, four requests) per query; missing, invalid, looping or excess redirects fail closed with dns_resolver_redirect_invalid. The validated change applies to captured DNS through the pool without bumping PolicyVersion; existing non-DNS connections stay open. dns_via_pool cannot be set directly: use 'dns on' or 'dns off'.",
+			"dns.resolver_server_name is an optional ASCII DNS hostname (lowercase canonical, never an IP literal) valid only with an IP-literal dns.resolver (IP-literal-only override); it sets TLS certificate verification/SNI and HTTP Host/:authority while the TCP destination stays the resolver IP. Set it to '' (empty string) to clear (always accepted and idempotent); changing dns.resolver to a hostname URL while an override is stored is refused until the override is cleared. Changing either dns.resolver or dns.resolver_server_name cancels in-flight DNS queries and swaps upstream connections with no direct window and no PolicyVersion bump.",
 			"diagnostics keys: enabled, queue_limit, max_concurrent, retention_days. probes keys: targets, timeout_ms, cooldown_base, cooldown_max. Some values persist but keep their startup value until a restart; the response says so.",
-			"The response echoes the stored values; dns_resolver is omitted from config set output (including JSON) and only 'config get' displays the resolver URL.",
+			"The response echoes the stored values; dns_resolver and dns_resolver_server_name are omitted from config set output (including JSON) and only 'config get' displays them.",
 		},
 	},
 	{

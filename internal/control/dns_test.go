@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -184,8 +185,8 @@ func TestDNSOnValidationTUNOffAndExternal(t *testing.T) {
 	} else if env := EnvelopeFor("dns on", nil, err); env.Error == nil || env.Error.Kind != contract.InvalidDestination || ExitCodeForEnvelope(env) != contract.ExitUsage {
 		t.Fatalf("missing resolver error = %+v, want usage", err)
 	}
-	if _, err := svc2.setDNSResolver(ctx, "https://example.com/dns-query"); err == nil {
-		t.Fatal("hostname resolver accepted")
+	if _, err := svc2.setDNSResolver(ctx, "https://localhost/dns-query"); err == nil {
+		t.Fatal("single-label resolver hostname accepted")
 	}
 	if _, err := svc2.setDNSResolver(ctx, "https://"+controlTestResolverIP+"/dns-query?x=1"); err == nil {
 		t.Fatal("query resolver accepted")
@@ -414,13 +415,18 @@ func TestDNSSwapCancelsInflightAndClosesOldUpstream(t *testing.T) {
 
 func TestDNSPersistedMissingAndInvalidResolverStartFailClosed(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		resolver string
-		warning  contract.DNSWarning
-		state    contract.TunState
+		name       string
+		resolver   string
+		serverName string
+		state      contract.TunState
+		warning    contract.DNSWarning
+		enum       contract.DNSResolverState
 	}{
-		{"missing-adopt", "", contract.DNSWarningResolverMissing, contract.TunOn},
-		{"invalid-enable", "https://example.com/dns-query?q=1", contract.DNSWarningResolverInvalid, contract.TunOff},
+		{"missing-adopt", "", "", contract.TunOn, contract.DNSWarningResolverMissing, contract.DNSResolverMissing},
+		{"invalid-enable", "https://resolver.example/dns-query?q=1", "", contract.TunOff, contract.DNSWarningResolverInvalid, contract.DNSResolverInvalid},
+		{"invalid-override", "https://" + controlTestResolverIP + "/dns-query", "bad_name_canary.example", contract.TunOn, contract.DNSWarningResolverInvalid, contract.DNSResolverInvalid},
+		{"override-with-hostname-resolver", "https://resolver.example/dns-query", "dns-canary.example", contract.TunOn, contract.DNSWarningResolverInvalid, contract.DNSResolverInvalid},
+		{"override-with-missing-resolver", "", "dns-canary.example", contract.TunOff, contract.DNSWarningResolverInvalid, contract.DNSResolverInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -441,6 +447,7 @@ func TestDNSPersistedMissingAndInvalidResolverStartFailClosed(t *testing.T) {
 				cfg.TunEnabled = true
 				cfg.DNSViaPool = true
 				cfg.DNSResolver = tc.resolver
+				cfg.DNSResolverServerName = tc.serverName
 				return nil
 			}); err != nil {
 				t.Fatal(err)
@@ -478,8 +485,8 @@ func TestDNSPersistedMissingAndInvalidResolverStartFailClosed(t *testing.T) {
 				status.DNS.State != contract.DNSStateError {
 				t.Fatalf("persisted %s status = %+v", tc.warning, status.DNS)
 			}
-			if status.DNS.Resolver == contract.DNSResolverConfigured {
-				t.Fatalf("resolver enum = configured, want missing/invalid")
+			if status.DNS.Resolver != tc.enum {
+				t.Fatalf("resolver enum = %q, want %q", status.DNS.Resolver, tc.enum)
 			}
 			if status.DNS.LastError != contract.DNSReason(tc.warning) {
 				t.Fatalf("last_error = %q, want %q", status.DNS.LastError, tc.warning)
@@ -510,12 +517,20 @@ func TestDNSPersistedMissingAndInvalidResolverStartFailClosed(t *testing.T) {
 				t.Fatalf("dialed %d times; missing/invalid resolver must never dial", dials.Load())
 			}
 			raw, _ := json.Marshal(status)
-			if strings.Contains(string(raw), tc.resolver) && tc.resolver != "" {
-				t.Fatalf("status leaked invalid resolver text: %s", raw)
+			for _, leaked := range []string{tc.resolver, tc.serverName} {
+				if leaked != "" && strings.Contains(string(raw), leaked) {
+					t.Fatalf("status leaked invalid resolver text: %s", raw)
+				}
 			}
 			doctor, err := svc.doctor(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			doctorRaw, _ := json.Marshal(doctor)
+			for _, leaked := range []string{tc.resolver, tc.serverName} {
+				if leaked != "" && strings.Contains(string(doctorRaw), leaked) {
+					t.Fatalf("doctor leaked invalid resolver text: %s", doctorRaw)
+				}
 			}
 			foundDoctor := false
 			for _, check := range doctor.Checks {
@@ -976,21 +991,40 @@ func TestDNSUDPIndependenceInvalidationAndNonDNSConnections(t *testing.T) {
 
 func TestDNSBackupRestoreAndD21Scan(t *testing.T) {
 	var failUpstream atomic.Bool
+	canarySuffix := strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))
+	canaryPath := "rl-canary-doh-path-" + canarySuffix
+	canaryQName := "rl-canary-query.invalid."
+	canaryServerName := "rl-canary-server-name-" + canarySuffix + ".example"
+	canaryTargetPath := "rl-canary-redirect-target-" + canarySuffix
+	resolverWithCanary := "https://" + controlTestResolverIP + "/" + canaryPath
 	answer := controlAnswerA([4]byte{192, 0, 2, 99})
-	fixture := startControlDoHFixture(t, func(req dnsmessage.Message) (dnsmessage.Message, bool) {
+	fixture := &controlDoHFixture{}
+	doh := fixture.dohHandler(func(req dnsmessage.Message) (dnsmessage.Message, bool) {
 		if failUpstream.Load() {
 			return dnsmessage.Message{}, false
 		}
 		return answer(req)
 	})
+	fixture.startTLS(t, controlTestLeafCertFor(t, []string{controlTestResolverIP}, []string{canaryServerName}),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.EscapedPath() == "/"+canaryPath {
+				w.Header().Set("Location", "/"+canaryTargetPath)
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+			doh.ServeHTTP(w, r)
+		}))
 	ctx := context.Background()
 	var logBuf bytes.Buffer
 	tun := newDNSTun(contract.TunOn)
 	base, st, paths, _ := newDNSServiceWith(t, tun, controlDialTo(fixture.addr), &logBuf)
-	canaryPath := "rl-canary-doh-path-" + strings.ReplaceAll(t.Name(), "/", "-")
-	canaryQName := "rl-canary-query.invalid."
-	resolverWithCanary := "https://" + controlTestResolverIP + "/" + canaryPath
 	seedDNSState(t, st, []contract.Record{dnsTestRecord("x")}, true, false, resolverWithCanary, contract.ModeTargeted)
+	if _, err := st.MutateConfig(ctx, func(cfg *contract.Config) error {
+		cfg.DNSResolverServerName = canaryServerName
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	svc, err := NewService(ctx, Options{Store: st, Paths: paths, LogOutput: &logBuf, Tun: tun,
 		DNSDial: controlDialTo(fixture.addr), Bypass: egress.NewController(),
 		PhysicalInterface: func() (string, error) { return "eth0", nil },
@@ -1073,15 +1107,16 @@ func TestDNSBackupRestoreAndD21Scan(t *testing.T) {
 		outputs["logfile"] = logRaw
 	}
 	for name, raw := range outputs {
-		for _, canary := range []string{canaryPath, canaryQName, resolverWithCanary} {
+		for _, canary := range []string{canaryPath, canaryQName, resolverWithCanary, canaryServerName, canaryTargetPath} {
 			if strings.Contains(string(raw), canary) {
 				t.Fatalf("%s leaked canary %q: %s", name, canary, raw)
 			}
 		}
 	}
-	// Backup carries only State; config including resolver/switch is untouched
-	// by a restore.
-	if strings.Contains(string(backupRaw), "dns_resolver") || strings.Contains(string(backupRaw), "dns_via_pool") {
+	// Backup carries only State; config including resolver/switch/server-name
+	// is untouched by a restore.
+	if strings.Contains(string(backupRaw), "dns_resolver") || strings.Contains(string(backupRaw), "dns_via_pool") ||
+		strings.Contains(string(backupRaw), "dns_resolver_server_name") {
 		t.Fatalf("backup contains config DNS fields: %s", backupRaw)
 	}
 	nextResolver := "https://" + controlTestResolverIP + "/other"
@@ -1092,8 +1127,9 @@ func TestDNSBackupRestoreAndD21Scan(t *testing.T) {
 		t.Fatalf("restore: %v", err)
 	}
 	after := svc.Snapshot().Config
-	if after.DNSResolver != nextResolver || !after.DNSViaPool {
-		t.Fatalf("restore modified live config DNS fields: resolver=%q wish=%v", after.DNSResolver, after.DNSViaPool)
+	if after.DNSResolver != nextResolver || after.DNSResolverServerName != canaryServerName || !after.DNSViaPool {
+		t.Fatalf("restore modified live config DNS fields: resolver=%q server_name=%q wish=%v",
+			after.DNSResolver, after.DNSResolverServerName, after.DNSViaPool)
 	}
 }
 

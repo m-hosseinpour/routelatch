@@ -668,6 +668,9 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 	if key == "dns.resolver" {
 		return s.setDNSResolver(ctx, value)
 	}
+	if key == "dns.resolver_server_name" {
+		return s.setDNSResolverServerName(ctx, value)
+	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	s.pubMu.Lock()
@@ -826,8 +829,10 @@ func applyConfigValue(cfg *contract.Config, key, value string) error {
 		return usage("dns_via_pool changes only through 'dns on' or 'dns off'")
 	case "dns.resolver":
 		return usage("dns.resolver must be changed with its validated apply path")
+	case "dns.resolver_server_name":
+		return usage("dns.resolver_server_name must be changed with its validated apply path")
 	default:
-		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
+		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, dns.resolver_server_name, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
 	}
 	cfg.SchemaVersion = contract.SchemaVersionCurrent
 	return nil
