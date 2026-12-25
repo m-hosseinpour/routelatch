@@ -82,14 +82,19 @@ fragmentation, and proposal redaction plus an opt-in UDP avoid list (D73–D77);
 its evidence is in the 2026-12-14 batch section below. **v1.28.0** added passive
 DNS display hints for proposal labels (D78), and **v1.28.1** made automatic
 diagnostics skip IP-literal destinations (D79/A24); their evidence is in the
-concise records below. **v1.29.0** is the current public release: it adds the
+concise records below. **v1.29.0** added the
 independent opt-in DNS-through-pool switch (D80/A25, R16-I-1) and the bounded
 intermittent direct-timeout diagnostics work (D81/A26); its evidence and release
 verification are in "DNS through the pool and D81/A26 (v1.29.0; R16-I-1,
-D80/A25; D81/A26; released 2026-12-23)" below.
+D80/A25; D81/A26; released 2026-12-23)" below. **v1.30.0** is the current
+public release: it adds hostname resolver URLs resolved only at the exit, the
+optional `dns_resolver_server_name` override for IP-literal URLs and bounded
+redirect following (D82/A27, R16-I-3); its evidence and release verification
+are in "DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27; released
+2026-12-26)" below.
 
-**Pending release — DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27;
-implemented 2026-12-24/25; not yet tagged or published):** the follow-up adds
+**Released 2026-12-26 — DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27;
+implemented 2026-12-24/25):** the follow-up adds
 hostname resolver URLs resolved only at the exit, the optional
 `dns_resolver_server_name` override for IP-literal URLs and bounded redirect
 following (at most three hops). A..D (`f56d3b0`, `41dfd8f`/`889052f`,
@@ -106,13 +111,13 @@ direct/off`, TUN `on`, lease `desired=on`/`dns_mode=direct`, no host
 disclosure and guard"). D60 is decided: the diff since `v1.29.0` (`e2720f5`)
 changes no helper, wire or lease contract, so release `v1.30.0` requires no
 manual post-install step and its release body must omit
-`## Post-install / migration commands`. Release gates (push `main` and the
-annotated tag to both configured remotes, CI on main/tag, Release workflow, 17
-assets, checksum/tarball verification, full release-body/version check
-including `RouteLatch v1.30.0` and expected commit, and `--cleanup=verbatim`)
-are still pending; the current public release remains `v1.29.0`. See
-"DNS-through-pool follow-up (v1.30.0 pending; R16-I-3, D82/A27; implemented
-2026-12-25)" below.
+`## Post-install / migration commands`. All release gates completed on
+2026-12-26 (push `main` and the annotated tag to both configured remotes, CI on
+main/tag, Release workflow, 17 assets, checksum/tarball verification, full
+release-body/version check including `RouteLatch v1.30.0` and expected commit,
+and `--cleanup=verbatim`); the current public release is `v1.30.0`. See
+"DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27; released 2026-12-26)"
+below.
 
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
@@ -249,7 +254,7 @@ routing and config keys are unchanged.
   `SHA256SUMS` line and reported `RouteLatch v1.28.1` on `808fed4`; D60
   required no post-install section.
 
-## DNS-through-pool follow-up (v1.30.0 pending; R16-I-3, D82/A27; implemented 2026-12-25)
+## DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27; implemented 2026-12-25; released 2026-12-26)
 
 This batch is the user-approved DNS-through-pool follow-up (D82/A27; design in
 `docs/r16-i-3-dns-followup.md`, contract in `docs/contracts.md §12.9`). It adds
@@ -280,8 +285,9 @@ stays unchanged.
   container harness **812 PASS / 0 FAIL / 0 BLOCKED**; final independent review
   `Ready`; independent test `PASS`; host-safety guard container-only). E
   documentation and this readiness record are finalized in the docs commit;
-  orchestrator release gates remain pending. The current published release is
-  still `v1.29.0`.
+  the finalized release commit `ae0aadc` carries annotated tag `v1.30.0` and
+  all orchestrator release gates completed on 2026-12-26. The current published
+  release is `v1.30.0`.
 - **Evidence and checks:** `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md`,
   `matrix.tsv` (812 PASS / 0 FAIL / 0 BLOCKED; S10 adds 451 PASS), gated
   internal/tun and acceptance outputs, tray offline-unit output and
@@ -319,20 +325,27 @@ stays unchanged.
   annotated `v1.30.0` tag/release body must omit the
   `## Post-install / migration commands` section entirely; the `v1.29.0`
   `sudo routelatch tun setup` requirement is not repeated for this batch.
-- **Publication gates (pending):** not yet tagged, pushed or published.
-  Before publication: push the verified docs commit/`main` to both configured
-  remotes; confirm CI on `main`; create annotated tag `v1.30.0` with
-  `--cleanup=verbatim` on the green commit and push it to both configured
-  remotes; read back the stored tag message and verify the full release body
-  (not merely the absence of the D60 heading) contains `RouteLatch v1.30.0`
-  and the expected release notes, with no `## Post-install / migration
-  commands` section; confirm tag CI and `Release` workflow succeed with 17
-  assets; verify the published release is neither draft nor prerelease; download
-  the tarball, verify its `SHA256SUMS` line, and verify the extracted binary
-  reports expected `RouteLatch v1.30.0`, commit and build metadata as in the
-  `v1.29.0` record; then record the final commit/tag/CI/release facts here
-  after they occur. Release notes draft is prepared locally for later tagging
-  and contains no secrets, private paths or private connection data.
+- **Publication (completed 2026-12-26):** `main` and the annotated tag
+  `v1.30.0` were pushed to both configured remotes. The tagged commit is
+  `ae0aadccf4772e48c1375232ea371dc887e17a08`, carrying annotated tag object
+  `42bc9ba92f4e134824a2636b9e70245a2612419b` created with
+  `--cleanup=verbatim`; the stored tag message and GitHub release body match
+  the reviewed v1.30.0 notes in full (including `RouteLatch v1.30.0`, the
+  highlights, limits and checks) and omit `## Post-install / migration
+  commands`. GitHub CI run `51850931034` on `main` at that commit succeeded;
+  the tag CI run `51851682953` also succeeded. The `Release` workflow run
+  `51851682958` succeeded and published GitHub Release id `497754796`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v1.30.0, published
+  `2026-12-25T21:46:55Z`) with 17 assets, neither draft nor prerelease. The
+  downloaded amd64 tarball matched the published `SHA256SUMS`
+  (`sha256sum --check` reported `OK`; sha256
+  `672b8cf7424e02b0175dc95779ef9f02962a5f773c558641fa0c9edc436d9aeb`); the
+  extracted binary reported `RouteLatch v1.30.0`, commit
+  `ae0aadccf4772e48c1375232ea371dc887e17a08` and build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The release notes draft was reviewed and
+  contained no secrets, private paths or private connection data; D60 required
+  no post-install section and none was published.
 
 ## DNS through the pool and D81/A26 (v1.29.0; R16-I-1, D80/A25; D81/A26; released 2026-12-23)
 

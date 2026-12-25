@@ -3459,7 +3459,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/IPv4 CIDR (exact domain و IPv6 prefix نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
 | A21 | R27/D70 | matrix `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped: هشدار فقط در دو mode pool، یک notification ماندگار در هر episode، بدون تکرار روی reason change، recovery یک‌باره؛ sweep سالم‌محور bounded با cadence ۶۰s، همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion یا direct fallback و بدون probe storm؛ C تأیید/لغو در CLI و tray با ارسال صفر request در Cancel؛ status additive `usable_count`/`healthy_count`/`alert.reason` و نمایش هر دو شمار در tray/tooltip؛ D21 canary و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance) |
 | A25/A-DNS | R16-I-1/D80 | قرارداد §۱۲: سوئیچ DNS مستقل با پیش‌فرض خاموش؛ DoH IP-literal روی pool با exception صریح DNS-egress؛ fail-closed بدون direct fallback/cache/replay؛ relay لوپ‌بک TUN + `tun.configure` زنده + lease/adopt؛ EDNS `min(client,1232)`/TC/ECS؛ transport تک‌تلاش؛ status/warnings/CLI/backup/D21؛ پذیرش با fixture محلی/لوپ‌بک و اثبات relay/configure/lease در پیاده‌سازی (§۱۲.۷)؛ سابقهٔ منتشرشدهٔ `v1.29.0` |
-| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/canonical path واحد در request و visited/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ پیاده/runtime-اثبات‌شده در A..D با fixture محلی/loopback (`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED)؛ بازبینی مستقل `Ready` و تست مستقل PASS؛ E مستندات نهایی و انتشار `v1.30.0` در انتظار گیت‌های انتشار |
+| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/canonical path واحد در request و visited/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ پیاده/runtime-اثبات‌شده در A..D با fixture محلی/loopback (`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED)؛ بازبینی مستقل `Ready` و تست مستقل PASS؛ E مستندات نهایی و انتشار `v1.30.0` در ۲۰۲۶-۱۲-۲۶ (commit `ae0aadc`، annotated tag `42bc9ba9…`، ۱۷ دارایی) |
 
 ## ۹. محدودیت‌های ثبت‌شده و کار باز
 
@@ -5292,8 +5292,9 @@ overlay ۳۴ پکیج ok با ۵ no-test)؛ یک اجرای اولیهٔ گیت�
 گارد lease زندهٔ helper را موقتاً on-pool کرد و بلافاصله با `dns off` به
 direct/on برگشت (بدون تغییر host config/network/`/etc/resolv.conf`؛
 `RESULTS.md` «Host incident disclosure and guard»)؛ بازبینی مستقل A..D `Ready`
-و تست مستقل PASS شد؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` هنوز
-در انتظار گیت‌های انتشار است (آخرین انتشار عمومی `v1.29.0`). گیت بازبینی مستقل
+و تست مستقل PASS شد؛ E مستندات نهایی/آمادگی انتشار است و `v1.30.0` در
+۲۰۲۶-۱۲-۲۶ منتشر شد (commit `ae0aadc`، annotated tag `42bc9ba9…`، ۱۷ دارایی؛
+آخرین انتشار عمومی `v1.30.0`). گیت بازبینی مستقل
 spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1.29.0` تأیید شد.
 
 #### ۱۲.۹.۱ مدل، URL و hostname
@@ -5508,8 +5509,8 @@ spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1
   حاوی این قابلیت معنا دارد. هیچ مهاجرت/state schema change لازم نیست.
   **D60 (تصمیم ۲۰۲۶-۱۲-۲۶):** این follow-up هیچ تغییر helper/wire/lease
   ندارد (diff پس از `v1.29.0`/`e2720f5` تأیید کرد) و بنابراین یادداشت انتشار
-  `v1.30.0` بخش `Post-install / migration commands` ندارد؛ پیش از تگ همین
-  نبود تغییر دوباره در گیت انتشار بررسی می‌شود. فرض قدیمیِ نیاز به `sudo
+  `v1.30.0` بخش `Post-install / migration commands` ندارد؛ نبود تغییر پیش از
+  تگ در گیت انتشار بررسی شد و منتشرشده در ۲۰۲۶-۱۲-۲۶ فاقد این بخش است. فرض قدیمیِ نیاز به `sudo
   routelatch tun setup` از batch قبلی به این batch تعمیم داده نمی‌شود.
 
 #### ۱۲.۹.۶ ماتریس افزوده و گیت‌های اثبات A27

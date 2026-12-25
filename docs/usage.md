@@ -93,18 +93,19 @@ DNS display hints for proposal labels from plain DNS answers observed on the
 direct TUN port-53 path (in-memory, not persisted, not routing evidence; the
 runtime proof covered only local fixtures). `v1.28.1` made automatic diagnostics
 skip IP-literal destinations (`ip_literal`) before queueing a probe; manual
-`diagnose ip:port` and `recheck` are unchanged. `v1.29.0` is the current
-release: it adds the independent opt-in `dns on|off` switch that carries
-TUN-captured plain DNS through a user-supplied IP-literal DoH resolver over the
-existing pool (off by default; DNS stays direct unless enabled, and mode, rules,
-`udp_mode` and system DNS are unchanged), and adds bounded detection and retry
-of intermittent direct timeouts in diagnostics (D81/A26). Existing TUN users
-must re-run `sudo routelatch tun setup` after upgrading because the root-owned
-helper is not replaced by the package upgrade (D60). The DNS-through-pool
-follow-up (D82/A27: hostname resolvers, server-name override and bounded
-redirects) is implemented in this source revision and pending publication as
-minor `v1.30.0`; see [DNS through the pool](#dns-through-the-pool). `v1.29.0`
-remains the latest public release.
+`diagnose ip:port` and `recheck` are unchanged. `v1.29.0` added the independent
+opt-in `dns on|off` switch that carries TUN-captured plain DNS through a
+user-supplied IP-literal DoH resolver over the existing pool (off by default;
+DNS stays direct unless enabled, and mode, rules, `udp_mode` and system DNS are
+unchanged), and added bounded detection and retry of intermittent direct
+timeouts in diagnostics (D81/A26). Existing TUN users upgrading from a
+pre-`v1.29.0` release must re-run `sudo routelatch tun setup` after upgrading
+because the root-owned helper is not replaced by the package upgrade (D60).
+`v1.30.0` is the current release: it adds hostname resolver URLs resolved only
+at the exit, the optional `dns_resolver_server_name` override and bounded
+redirects (D82/A27); see [DNS through the pool](#dns-through-the-pool). This
+batch changes no helper, lease or wire contract and needs no new helper setup
+step.
 `v1.25.1` is the patch that fixed a manual restart request race: a request
 observed after `ready` was published was dropped, so the engine was never
 replaced. `v1.25.0` added the passive per-exit `udp_capability` display
@@ -273,16 +274,16 @@ sweep finishes.
 
 ## Install
 
-The current published release, `v1.29.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.29.0):
+The current published release, `v1.30.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.30.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.29.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.29.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-1.30.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v1.30.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.29.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v1.30.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -313,7 +314,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.29.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v1.30.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -329,14 +330,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.29.0-linux-amd64.tar.gz
-cd routelatch-v1.29.0-linux-amd64
+tar xzf routelatch-v1.30.0-linux-amd64.tar.gz
+cd routelatch-v1.30.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.29.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v1.30.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -368,8 +369,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.29.0_amd64.deb
-sudo rpm -i routelatch-1.29.0-1.x86_64.rpm
+sudo apt install ./routelatch_1.30.0_amd64.deb
+sudo rpm -i routelatch-1.30.0-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under
@@ -1255,9 +1256,9 @@ Backup, downgrade and helper upgrade:
   upgrading from a pre-`v1.29.0` release must re-run `sudo routelatch tun setup`
   as the same invoking user before enabling pool DNS (the user data directory is
   not changed); the `v1.29.0` release note listed that command under the exact
-  heading `## Post-install / migration commands` (D60). This follow-up changes
-  no TUN helper, lease or wire contract, so it requires no new helper setup
-  step and D60 expects no post-install section for it.
+  heading `## Post-install / migration commands` (D60). `v1.30.0` changes no TUN
+  helper, lease or wire contract, so it requires no new helper setup step and its
+  release note omits that D60 section.
 
 Honest coverage limits (D15/D29 unchanged, no systemd-resolved integration):
 

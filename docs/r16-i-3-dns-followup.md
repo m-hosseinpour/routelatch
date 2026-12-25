@@ -14,7 +14,8 @@ lease on-pool and was restored immediately via `/usr/bin/routelatch dns off` to
 direct/on (no host config, network or `/etc/resolv.conf` change; see
 `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md`). E documentation and
 release-readiness preparation are finalized in this docs batch; minor release
-`v1.30.0` is pending the release gates (not yet tagged or published). The
+`v1.30.0` was published on 2026-12-26 (commit `ae0aadc`, annotated tag
+`42bc9ba9…`). The
 historical R16-I-1 design and `contracts.md §12.1–§12.8` remain the record of
 the released `v1.29.0` behaviour.
 **Inputs:** D31/D80/D82, A25/A27, `docs/contracts.md §12`, `docs/architecture.md
@@ -427,7 +428,7 @@ recorded/final results (the early restored host run before isolation is
 disclosed in the Status header and `RESULTS.md`); E finalizes the live
 documentation and release-readiness record. The qualifying batch is minor
 `v1.30.0` under the standing release authorization, subject to all release
-gates; publication is pending (the current public release remains `v1.29.0`).
+gates; `v1.30.0` was published on 2026-12-26 as the current public release.
 D60 was decided after verifying that no helper, wire or lease contract changed
 since `v1.29.0`: the release note must not contain a
 `## Post-install / migration commands` section and no manual post-install step

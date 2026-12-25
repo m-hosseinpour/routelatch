@@ -86,9 +86,8 @@ connection, and no hidden fallback listener exists.
   DNS stays direct and the system resolver is untouched. When on, plain DNS
   queries captured by TUN are sent to a DoH resolver you configure (an
   IP-literal or ASCII DNS hostname `https` URL, no built-in default) through
-  the pool. The hostname/server-name/redirect follow-up is implemented in this
-  source revision and pending publication as `v1.30.0`; `v1.29.0` remains the
-  latest public release. Trust boundary: the configured resolver sees every
+  the pool. `v1.30.0` adds hostname resolver URLs, the optional server-name
+  override and bounded redirects. Trust boundary: the configured resolver sees every
   captured query name and answer, as any resolver would. With an IP-literal resolver (and no
   override) the exit carries only an ordinary TLS connection to the resolver IP
   and does not learn the query name. With a hostname resolver, the hostname is

@@ -14,8 +14,8 @@ back to direct for approved traffic.
 
 ## Status
 
-`v1.29.0` is the current public release: 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.29.0)
+`v1.30.0` is the current public release: 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.30.0)
 (four Linux tarballs, four `.deb` packages, four RPM `.spec` files, four binary
 RPMs and `SHA256SUMS`). The project is a working Linux v1, not a finished
 multi-platform product. Only `amd64` has been executed in testing; `arm64`,
@@ -96,8 +96,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.29.0-linux-amd64.tar.gz
-cd routelatch-v1.29.0-linux-amd64
+tar xzf routelatch-v1.30.0-linux-amd64.tar.gz
+cd routelatch-v1.30.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
@@ -106,8 +106,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.29.0_amd64.deb
-sudo rpm -i routelatch-1.29.0-1.x86_64.rpm
+sudo apt install ./routelatch_1.30.0_amd64.deb
+sudo rpm -i routelatch-1.30.0-1.x86_64.rpm
 ```
 
 Full installation paths, desktop menu and icon setup, source builds, package
@@ -212,9 +212,9 @@ Plain DNS captured by TUN stays **direct** by default. An independent opt-in
 `dns` switch can route it through the same pool using a DoH resolver you
 supply (an IP-literal or ASCII DNS hostname `https` URL; there is no default
 resolver). It is not a routing mode and does not change rules, bypass, exit
-selection, `udp_mode` or system DNS. The hostname/server-name/redirect follow-up
-is implemented in this source revision and pending publication as `v1.30.0`;
-`v1.29.0` remains the latest public release. The resolver is explicit
+selection, `udp_mode` or system DNS. The `v1.30.0` release adds hostname
+resolver URLs resolved only at the exit, the optional server-name override and
+bounded redirects. The resolver is explicit
 configuration: only `config get` displays the resolver URL or optional
 `dns.resolver_server_name` override; `config set` omits both, and status, tray,
 logs, diagnostics and helper output show neither. The resolver sees each query
@@ -242,8 +242,8 @@ allowed target, which is resolver-controlled disclosure. Backup covers State
 only, so the resolver URL, override and switch live in Config and are not
 included. Run `routelatch dns off` before downgrading to an older binary. If
 upgrading an existing TUN install from before `v1.29.0`, re-run
-`sudo routelatch tun setup` so the root-owned helper understands pool DNS; this
-follow-up changes no helper, lease or wire contract and needs no new setup
+`sudo routelatch tun setup` so the root-owned helper understands pool DNS;
+`v1.30.0` changes no helper, lease or wire contract and needs no new setup
 step. Coverage and limits are in
 [DNS through the pool](docs/usage.md#dns-through-the-pool) and
 [security](docs/security.md); details are in
