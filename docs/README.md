@@ -130,6 +130,20 @@ non-blocking minors بسته شد)؛ `v1.29.0` در ۲۰۲۶-۱۲-۲۳ (minor؛ 
 باید `sudo routelatch tun setup` را دوباره اجرا کنند (helper root-owned با upgrade
 جایگزین نمی‌شود؛ D60).
 
+R16-I-3 (DNS-through-pool follow-up؛ D82/A27؛ ۲۰۲۶-۱۲-۲۴ تا ۲۰۲۶-۱۲-۲۵) پیاده و
+فقط با fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شد
+(`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED؛ full suite
+overlay ۳۴ پکیج ok با ۵ no-test؛ race/vet/gofmt/bash -n تمیز)؛ بازبینی مستقل
+A..D `Ready` و تست مستقل PASS شدند. hostname resolver فقط در exit به‌عنوان
+`DestDomain` حل می‌شود، `dns.resolver_server_name` اختیاری است و redirectهای
+301/302/303/307/308 حداکثر سه hop (چهار درخواست) دنبال می‌شوند؛ پیش‌فرض DNS
+خاموش/مستقیم، DoH-only، بدون cache و بدون تغییر system DNS/helper/wire/lease
+می‌ماند. E مستندات نهایی/آمادگی انتشار است و انتشار minor `v1.30.0` در انتظار
+گیت‌های انتشار است (هنوز tag/ push/release نشده؛ آخرین انتشار عمومی `v1.29.0`
+است). طبق D60 هیچ تغییر helper/wire/lease از `v1.29.0` رخ نداده و یادداشت
+انتشار بخش `Post-install / migration commands` ندارد؛ `sudo routelatch tun setup`
+از batch `v1.29.0` به این batch تعمیم داده نمی‌شود.
+
 **مدل اجرا (D26، ۲۰۲۶-۱۱-۲۳):** `routelatch run` پیش‌فرض app/tray و
 `run --headless` engine foreground است؛ بسته هیچ unit/autostart/postinst ندارد و
 `autostart`/`service install` opt-in هستند (R13-B/C/D پیاده و R13-E
@@ -196,7 +210,7 @@ probeی که همین بودجه قطعش کند canceled/بدون شاهد اس
 | [معماری](architecture.md) | مرز اجزا، امنیت و «چرا»ی تصمیم‌ها |
 | [قراردادها](contracts.md) | مدل مقصد، ماتریس مسیر، تاکسونومی خطا، state، pool/import، probe، CLI و `internal/contract` |
 | [پیشنهاد DNS-through-pool](r16-i-1-dns-through-pool.md) | طرح/قرارداد R16-I-1؛ در ۲۰۲۶-۱۲-۱۹ با D80/A25 تأییدشده؛ A..F پیاده/با fixture محلی اثبات‌شده و G مستندات نهایی/بازبینی‌شده (`Ready with findings`؛ minors بسته شد)؛ منتشرشده با `v1.29.0` (۲۰۲۶-۱۲-۲۳؛ همراه D81/A26)؛ پیش‌فرض DNS خاموش/مستقیم |
-| [طرح follow-up DNS-through-pool](r16-i-3-dns-followup.md) | طرح/قرارداد R16-I-3 (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ spec-only و در انتظار بازبینی مستقل پیش از پیاده‌سازی): hostname resolver از طریق exit، `dns_resolver_server_name` اختیاری و bounded redirect؛ `contracts.md §۱۲.۹`؛ رفتار منتشرشدهٔ `v1.29.0` هنوز تغییر نکرده است |
+| [طرح follow-up DNS-through-pool](r16-i-3-dns-followup.md) | طرح/قرارداد R16-I-3 (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ پیاده‌شده در A..D و runtime-اثبات‌شده با fixture محلی/loopback در ۲۰۲۶-۱۲-۲۵؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED؛ بازبینی مستقل `Ready` و تست مستقل PASS): hostname resolver از طریق exit، `dns_resolver_server_name` اختیاری و bounded redirect؛ `contracts.md §۱۲.۹`؛ E مستندات نهایی و انتشار minor `v1.30.0` در انتظار گیت‌های انتشار؛ آخرین انتشار عمومی `v1.29.0` |
 | [شواهد](research.md) | قابلیت‌های بررسی‌شده، منابع، نسخه‌ها و محدودیت تحقیق |
 | [مجوز و ممیزی](licensing.md) | تصمیم Apache-2.0، روش ممیزی باینری، تعهد MPL/LGPL و مجوزهای ثالث |
 | [آمادگی انتشار](release-readiness.md) | اسکن تاریخچه، بستهٔ release و checksum، بررسی نام، و تصمیم‌های باز پیش از انتشار |

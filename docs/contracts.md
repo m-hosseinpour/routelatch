@@ -2619,7 +2619,8 @@ udp_failover` را می‌فرستد (D33). `udp status` فیلد additive `udp_
 `DNS: Direct`، `DNS: Pool (DoH)` یا `DNS: Pool unavailable` است و مقدار
 ناشناخته/غایب هرگز `Direct` نمایش داده نمی‌شود. یک checkbox تک‌کلیکی با کلید
 `dns.toggle` و متن `DNS through the pool (DoH)` روی `desired=pool` علامت می‌خورد.
-**به‌روزرسانی D82/A27 (۲۰۲۶-۱۲-۲۴؛ spec-only):** پس از پیاده‌سازی follow-up،
+**به‌روزرسانی D82/A27 (۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در R16-I-3A..D؛ ۲۰۲۶-۱۲-۲۵):**
+در follow-up پیاده‌شده،
 `Terminal menu` علاوه بر پرامپت resolver یک پرامپت set/clear برای
 `dns.resolver_server_name` دارد (ورودی خالی = clear)؛ tray/منوی `DNS` بدون ردیف
 یا مقدار جدید باقی می‌ماند و URL/hostname/server-name/redirect target هرگز در
@@ -3458,7 +3459,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | A20 | R41/D64 | bypass list: add/list/remove اتمیک و persisted؛ domain/suffix/IP/CIDR؛ reject local/LAN/public suffix؛ bypass بر Approved در targeted/all-proxy برنده و در stopped باز نمی‌کند؛ TCP و UDP/QUIC؛ D13 sweep و PolicyVersion؛ NO_PROXY فقط suffix/IP/IPv4 CIDR (exact domain و IPv6 prefix نه)؛ refresh بی‌خطر env/npm/desktop و حفظ مقدار دست‌کاری‌شده؛ TUN از همان router؛ صفر مقصد در log/state خارج از فهرست کاربر |
 | A21 | R27/D70 | matrix `healthy==0` با `usable>0` در targeted/all-proxy/all-direct/stopped: هشدار فقط در دو mode pool، یک notification ماندگار در هر episode، بدون تکرار روی reason change، recovery یک‌باره؛ sweep سالم‌محور bounded با cadence ۶۰s، همان semaphore/بودجه، بدون تغییر mode/rules/selection/PolicyVersion یا direct fallback و بدون probe storm؛ C تأیید/لغو در CLI و tray با ارسال صفر request در Cancel؛ status additive `usable_count`/`healthy_count`/`alert.reason` و نمایش هر دو شمار در tray/tooltip؛ D21 canary و رگرسیون D48/D35/D36. **check:** `TestGuardianNoHealthyAlertIsOneStableEpisode`/`TestGuardianNoHealthyTriggersBoundedSweepWithoutSelection`/`TestGuardianNoHealthyWithoutTargetDoesNotPromiseRetry`/`TestGuardianTargetlessRecoveryDoesNotPromiseRetry`/`TestGuardianManualRecoveryBetweenTicksReranksOnce` (control)؛ `TestPoolAlertNoHealthyReasonAndCounts`/`TestPoolAlertNoHealthyNothingProbeable`/`TestPoolAlertAndAllProxyConfirmationD21`/`TestAllProxySwitchConfirmsWhenNoHealthyExit`/`TestAllProxyConfirmationIsCancelledByAnotherAction` (trayui)؛ `TestModeAllProxyConfirmsWithoutHealthyExit` (cmd)؛ `TestA21NoHealthyAlertAndConfirmation` (acceptance) |
 | A25/A-DNS | R16-I-1/D80 | قرارداد §۱۲: سوئیچ DNS مستقل با پیش‌فرض خاموش؛ DoH IP-literal روی pool با exception صریح DNS-egress؛ fail-closed بدون direct fallback/cache/replay؛ relay لوپ‌بک TUN + `tun.configure` زنده + lease/adopt؛ EDNS `min(client,1232)`/TC/ECS؛ transport تک‌تلاش؛ status/warnings/CLI/backup/D21؛ پذیرش با fixture محلی/لوپ‌بک و اثبات relay/configure/lease در پیاده‌سازی (§۱۲.۷)؛ سابقهٔ منتشرشدهٔ `v1.29.0` |
-| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/canonical path واحد در request و visited/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ spec-only تا بازبینی مستقل و پیاده‌سازی |
+| A27/DNS-follow-up | R16-I-3/D82 | قرارداد §۱۲.۹: hostname resolver با resolve فقط در exit و بدون DNS محلی/سیستم؛ `dns_resolver_server_name` اختیاری فقط برای IP-literal با SNI/cert/Host override؛ bounded redirect ۳ hop با validation/Loop/canonical path واحد در request و visited/fresh TLS/timeout مشترک/fail-closed؛ `dns_resolver_redirect_invalid`؛ D21/status/CLI/menu/backup/downgrade و fixture محلی؛ پیاده/runtime-اثبات‌شده در A..D با fixture محلی/loopback (`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED)؛ بازبینی مستقل `Ready` و تست مستقل PASS؛ E مستندات نهایی و انتشار `v1.30.0` در انتظار گیت‌های انتشار |
 
 ## ۹. محدودیت‌های ثبت‌شده و کار باز
 
@@ -5277,16 +5278,20 @@ routelatch config get
   این batch طبق D60 باید بخش `## Post-install / migration commands` را با همین
   دستور برای حالت TUN (یوزر فراخوان/دادهٔ همان نصب) داشته باشد.
 
-### ۱۲.۹ به‌روزرسانی D82/A27: hostname resolver، server-name override و bounded redirectها (۲۰۲۶-۱۲-۲۴؛ spec-only)
+### ۱۲.۹ به‌روزرسانی D82/A27: hostname resolver، server-name override و bounded redirectها (۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در A..D؛ ۲۰۲۶-۱۲-۲۵)
 
 **وضعیت و رابطه با سابقه:** این بخش قرارداد تطبیقی بعد از `v1.29.0` را ثبت
 می‌کند؛ `§۱۲.۱–§۱۲.۸` و A25 سابقهٔ منتشرشدهٔ `v1.29.0` (IP-literal-only و
 بدون redirect) هستند و حذف/بازنویسی نمی‌شوند. هرجا این بخش با §۱۲.۱–§۱۲.۸
-تعارض دارد، برای milestone بعد از `v1.29.0` این بخش حاکم است؛ رفتار منتشرشده
-تا پیاده‌سازی و انتشار `v1.30.0` تغییر نکرده است. طرح مرجع
+تعارض دارد، برای milestone بعد از `v1.29.0` این بخش حاکم است. طرح مرجع
 `docs/r16-i-3-dns-followup.md`، تصمیم D82 و پذیرش A27 در
-`docs/requirements.md` است. **گیت:** پیش از هر کد، این spec باید بازبینی مستقل
-read-only بگیرد و پیاده‌سازی فقط با مجوز عادی و پس از آن آغاز می‌شود.
+`docs/requirements.md` است. **وضعیت پیاده‌سازی:** A..D پیاده و فقط با fixture
+محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شدند
+(`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲ PASS/۰ FAIL/۰ BLOCKED؛ full suite
+overlay ۳۴ پکیج ok با ۵ no-test)؛ بازبینی مستقل A..D `Ready` و تست مستقل PASS
+شد؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` هنوز در انتظار
+گیت‌های انتشار است (آخرین انتشار عمومی `v1.29.0`). گیت بازبینی مستقل spec پیش
+از کد گذشت و نبود تغییر helper/wire/lease از `v1.29.0` تأیید شد.
 
 #### ۱۲.۹.۱ مدل، URL و hostname
 
@@ -5498,12 +5503,11 @@ read-only بگیرد و پیاده‌سازی فقط با مجوز عادی و �
   صریح پیش از تعویض باینری است چون build قدیمی schema-2 فیلد ناشناخته را نادیده
   می‌گیرد و DNS مستقیم اجرا می‌کند؛ hostname URL/override فقط برای build
   حاوی این قابلیت معنا دارد. هیچ مهاجرت/state schema change لازم نیست.
-  **D60:** این طرح هیچ تغییر helper/wire/lease پیش‌بینی نمی‌کند و بنابراین
-  انتظار ندارد یادداشت انتشار `v1.30.0` بخش `Post-install / migration commands`
-  داشته باشد؛ پیاده‌سازی باید نبود هرگونه تغییر helper/wire/lease را تأیید کند
-  و تصمیم D60 در زمان انتشار مستند شود. فرض قدیمیِ نیاز به `sudo routelatch
-  tun setup` از batch قبلی به این batch تعمیم داده نمی‌شود مگر تغییر واقعی
-  helper اثبات شود.
+  **D60 (تصمیم ۲۰۲۶-۱۲-۲۶):** این follow-up هیچ تغییر helper/wire/lease
+  ندارد (diff پس از `v1.29.0`/`e2720f5` تأیید کرد) و بنابراین یادداشت انتشار
+  `v1.30.0` بخش `Post-install / migration commands` ندارد؛ پیش از تگ همین
+  نبود تغییر دوباره در گیت انتشار بررسی می‌شود. فرض قدیمیِ نیاز به `sudo
+  routelatch tun setup` از batch قبلی به این batch تعمیم داده نمی‌شود.
 
 #### ۱۲.۹.۶ ماتریس افزوده و گیت‌های اثبات A27
 
@@ -5524,5 +5528,7 @@ A27 در `requirements.md` و §8 `docs/r16-i-3-dns-followup.md` همهٔ این
 پوشش می‌دهد: unit/integration/race/full-suite، redaction/secret scan و
 `git diff --check` برای کد؛ اثبات hostname resolution فقط با fixture
 DNS/exit محلی/loopback، redirect/TLS فقط با HTTPS fixture محلی، و بدون resolver
-عمومی/real-exit probe مگر با مجوز صریح جدا. شاهد و نتیجهٔ checkها باید در
-`implementation-plan.md` پیش از انتشار ثبت شود.
+عمومی/real-exit probe مگر با مجوز صریح جدا. شاهد و نتیجهٔ checkها در
+`implementation-plan.md` ثبت شد (`spike/tun/evidence/r16i3-2026-12-25/`؛ ۸۱۲
+PASS/۰ FAIL/۰ BLOCKED؛ full suite overlay ۳۴ پکیج ok با ۵ no-test؛ race/vet/
+gofmt/bash -n تمیز؛ بازبینی مستقل `Ready` و تست مستقل PASS).

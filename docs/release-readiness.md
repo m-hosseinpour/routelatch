@@ -88,15 +88,23 @@ intermittent direct-timeout diagnostics work (D81/A26); its evidence and release
 verification are in "DNS through the pool and D81/A26 (v1.29.0; R16-I-1,
 D80/A25; D81/A26; released 2026-12-23)" below.
 
-**Planned follow-up (spec-only, no release):** on 2026-12-24 D82/A27 and
-`docs/r16-i-3-dns-followup.md`/`docs/contracts.md §12.9` specified a
-DNS-through-pool follow-up for hostname resolver URLs resolved only at the exit,
-the optional `dns_resolver_server_name` override, and bounded redirect following
-(at most three hops). No code, test, runtime behaviour or artifact changed; the
-current public release remains `v1.29.0`, and independent review of the
-specification is required before implementation. The later qualifying release
-is expected to be minor `v1.30.0`; D60 is decided at release time (the design
-expects no helper/wire/lease change and therefore no manual post-install step).
+**Pending release — DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27;
+implemented 2026-12-24/25; not yet tagged or published):** the follow-up adds
+hostname resolver URLs resolved only at the exit, the optional
+`dns_resolver_server_name` override for IP-literal URLs and bounded redirect
+following (at most three hops). A..D (`f56d3b0`, `41dfd8f`/`889052f`,
+`e1df806`, and harness/evidence through `8540239`) are implemented,
+independently reviewed with verdict `Ready` and independently tested `PASS`;
+E documentation and release-readiness preparation is finalized in this docs
+batch. Runtime evidence is local/loopback and gated containers only
+(`spike/tun/evidence/r16i3-2026-12-25/`; 812 PASS / 0 FAIL / 0 BLOCKED).
+D60 is decided: the diff since `v1.29.0` (`e2720f5`) changes no helper, wire or
+lease contract, so release `v1.30.0` requires no manual post-install step and
+its release body must omit `## Post-install / migration commands`. Release
+gates (push, CI on main/tag, Release workflow, 17 assets, checksum/tarball
+verification, annotated tag with `--cleanup=verbatim` and body check) are still
+pending; the current public release remains `v1.29.0`. See "DNS-through-pool
+follow-up (v1.30.0 pending; R16-I-3, D82/A27; implemented 2026-12-25)" below.
 
 **v1.22.1** is a patch that hardens the offline
 QUIC sniff (R43-7): version-aware v1/v2/draft29 packet types, coalesced and
@@ -232,6 +240,80 @@ routing and config keys are unchanged.
   and is neither draft nor prerelease. The downloaded amd64 tarball passed its
   `SHA256SUMS` line and reported `RouteLatch v1.28.1` on `808fed4`; D60
   required no post-install section.
+
+## DNS-through-pool follow-up (v1.30.0 pending; R16-I-3, D82/A27; implemented 2026-12-25)
+
+This batch is the user-approved DNS-through-pool follow-up (D82/A27; design in
+`docs/r16-i-3-dns-followup.md`, contract in `docs/contracts.md §12.9`). It adds
+ASCII hostname DoH resolver URLs resolved only by the selected exit as a
+`DestDomain` through the existing DNS-egress exception (never local/system DNS),
+an optional `dns_resolver_server_name` override for IP-literal resolver URLs,
+and bounded manual redirect following (301/302/303/307/308; at most three hops,
+four requests total, fresh connection/TLS and shared timeout per hop, canonical
+path/loop detection, no retry/replay/cache/direct fallback). Preserved
+invariants include default-off DNS, DoH-only transport, State-only backups,
+D21 redaction, config schema 2, additive omitted-when-empty key, no
+`PolicyVersion` bump for DNS-only changes and no system DNS or routing-rule
+change. `dns_resolver_redirect_invalid` is the one new fixed warning/reason;
+`config set`/`get`, Terminal menu and help cover the new key while the tray
+stays unchanged.
+
+- **Status:** R16-I-3A..D implemented, runtime-proven and independently
+  reviewed with verdict `Ready`; independent tests passed for each unit.
+  A contract/schema/validation/parser/canonical path `f56d3b0` (review `Ready`
+  with cross-unit findings only; independent test `PASS`); B forwarder
+  hostname/SNI/server-name, bounded redirects and `FailureRedirectInvalid`
+  `41dfd8f` with fix `889052f` (review findings resolved including the
+  body-drain major; independent review `Ready` and independent test `PASS`,
+  including HTTP/2/HTTP/1 redirect behavior and bounded body); C pool/control/
+  CLI/menu/help/D21 `e1df806` (review `Ready`, commit trailer nit amended;
+  independent test `PASS`); D local/loopback harness, gated acceptance and
+  evidence `784de43` → `ae916b0` → `a47b6cf` → `8540239` (final isolated
+  container harness **812 PASS / 0 FAIL / 0 BLOCKED**; final independent review
+  `Ready`; independent test `PASS`; host-safety guard container-only). E
+  documentation and this readiness record are finalized in the docs commit;
+  orchestrator release gates remain pending. The current published release is
+  still `v1.29.0`.
+- **Evidence and checks:** `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md`,
+  `matrix.tsv` (812 PASS / 0 FAIL / 0 BLOCKED; S10 adds 451 PASS), gated
+  internal/tun and acceptance outputs, tray offline-unit output and
+  `89-tool-checks.txt`; pinned-overlay full suite in an isolated `--network
+  none` container 34 ok (5 no-test; acceptance 130.441s); `-race` on changed
+  packages and gated acceptance process, overlay `go vet`, `gofmt`, `bash -n`
+  and `git diff --check` clean; secret/private-path scan on changed files clean.
+  The host-safety guard requires the container-only marker and refuses host
+  helper artifacts; no host helper/network/`/etc/resolv.conf` setting was changed
+  by the final evidence run.
+- **Limits:** exit-side hostname resolution is proven via a local fixture map
+  (SOCKS domain destination observed, zero local DNS canary hits); no public
+  resolver or real-exit probe was run. `state=applying` pause is asserted by
+  control unit tests while runtime probes prove no direct fallback; accepted
+  `failed_closed` entries in swap transition windows are timing-dependent and
+  contain no `bad`/direct entries. Local OWS `Location` wording was corrected to
+  account for HTTP/2 header whitespace preservation plus the product trim in
+  `internal/dnsforwarder/doh.go` (covered by the HTTP/2 E2E cell and unit test).
+  Full suite/race ran in disposable isolated containers because this workstation
+  has a live host helper socket; tray coverage is offline unit tests only; the
+  race-instrumented product binary/fixture runtime scope is as stated in
+  `RESULTS.md`. Historical research snapshots and D81/A26 records are unchanged.
+- **D60 — decision (2026-12-26):** verified from `git diff --name-only
+  e2720f5..HEAD` and `git diff --stat` since `v1.29.0` that no TUN helper,
+  lease token, wire field, unit/packaging path or persisted state schema changed
+  in this batch; the only persisted schema change is the additive Config key
+  `dns_resolver_server_name` (Config is not in State backups and schema remains
+  2). Therefore no manual post-install or migration action is required, and the
+  annotated `v1.30.0` tag/release body must omit the
+  `## Post-install / migration commands` section entirely; the `v1.29.0`
+  `sudo routelatch tun setup` requirement is not repeated for this batch.
+- **Publication gates (pending):** not yet committed to tag, pushed or
+  published. Before publication: push the verified docs commit, confirm CI on
+  `main`, create annotated tag `v1.30.0` with `--cleanup=verbatim` on the
+  green commit, read back the stored tag message and verify it lacks the D60
+  heading, confirm tag CI and `Release` workflow succeed with 17 assets, verify
+  the published release is neither draft nor prerelease and `SHA256SUMS`/tarball
+  checks pass, and record the final commit/tag/CI/release facts here after they
+  occur. Release notes draft is prepared locally for later tagging and contains
+  no secrets, private paths or private connection data.
 
 ## DNS through the pool and D81/A26 (v1.29.0; R16-I-1, D80/A25; D81/A26; released 2026-12-23)
 

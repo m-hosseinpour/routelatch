@@ -82,53 +82,78 @@ connection, and no hidden fallback listener exists.
   probe or proposal, because an address alone has no durable destination
   identity; an explicit `diagnose ip:port` and `proposals recheck` remain
   available for addresses and can still create IP proposals.
-- **DNS through the pool (opt-in, D80).** Off by default; while off, plain DNS
-  stays direct and the system resolver is untouched. When on, plain DNS queries
-  captured by TUN are sent to a DoH resolver you configure (in `v1.29.0`, an
-  IP-literal `https` URL, no built-in default) through the pool. Trust boundary:
-  the configured resolver sees every captured query name and answer, as any
-  resolver would, while in `v1.29.0` the exit carries only an ordinary TLS
-  connection to the resolver IP (no plaintext DNS, DoT or DoQ) and does not
-  learn the query name; the resolver dial uses the current pool selector through
-  one explicit DNS-egress exception, changes no health, ranking or selection,
-  and is never replayed to another resolver or exit. No MITM, root CA,
-  TLS-verification downgrade or system DNS change: `/etc/resolv.conf`,
+- **DNS through the pool (opt-in, D80/D82).** Off by default; while off, plain
+  DNS stays direct and the system resolver is untouched. When on, plain DNS
+  queries captured by TUN are sent to a DoH resolver you configure (an
+  IP-literal or ASCII DNS hostname `https` URL, no built-in default) through
+  the pool. The hostname/server-name/redirect follow-up is implemented in this
+  source revision and pending publication as `v1.30.0`; `v1.29.0` remains the
+  latest public release. Trust boundary: the configured resolver sees every
+  captured query name and answer, as any resolver would. With an IP-literal resolver (and no
+  override) the exit carries only an ordinary TLS connection to the resolver IP
+  and does not learn the query name. With a hostname resolver, the hostname is
+  resolved only by the exit as a domain destination — never by the local engine,
+  OS resolver or system DNS — and TLS SNI/certificate verification and HTTP
+  `Host`/`:authority` use that hostname, so the exit sees the resolver hostname
+  and SNI while the resolver sees the query and exit. With an IP-literal
+  resolver and a valid `dns_resolver_server_name` override, the pooled dial
+  still reaches the configured IP, while SNI/certificate verification and HTTP
+  `Host`/`:authority` use the override name (the resolver certificate must
+  cover it); absent with an IP-literal resolver, IP-SAN/no-SNI behavior is
+  unchanged, and invalid persisted pairs fail closed with
+  `dns_resolver_invalid`. The resolver dial uses the current pool selector
+  through one explicit DNS-egress exception, changes no health, ranking or
+  selection, and is never replayed to another resolver or exit. No MITM, root
+  CA, TLS-verification downgrade or system DNS change: `/etc/resolv.conf`,
   `systemd-resolved`, `resolvectl`, `nsswitch.conf` and the desktop proxy are
   left alone. The DNS path fails closed with no direct fallback and no residual
-  cache (one attempt per query, no stale answers); the only recorded fail-open
-  window is the documented TUN-service teardown/restart (~1.2 s, D29/R-25).
-  The resolver URL is explicit config: stored only in Config (State backups do
-  not include Config) and displayed only by `config get`; status, `dns status`,
-  tray, logs, `diagnose`, `doctor` and helper output carry fixed identifiers,
-  never the URL, a query, domain, destination or exit. Coverage is limited to
-  queries that enter TUN: `systemd-resolved` per-link pinning (source-faithful
-  simulation: IPv4 UDP bypasses direct, IPv6 UDP is recaptured, TCP fails),
-  resolvers on the connected subnet, application or browser DoH/DoT, captive
-  portals and split-horizon DNS are outside it. D15 and D29 are unchanged and
-  there is no systemd-resolved integration. Re-run `sudo routelatch tun setup`
-  after upgrading an existing TUN install; for `v1.29.0` the release note lists
-  it under the exact heading `## Post-install / migration commands` (D60).
-- **Planned DNS follow-up (D82/A27; specified 2026-12-24, not yet implemented
-  or released).** The next milestone adds hostname resolver URLs resolved only
-  by the exit as a domain destination, an optional `dns.resolver_server_name`
-  override for IP-literal resolver URLs, and at most three followed redirect
-  hops per query. This changes the trust boundary explicitly: with a hostname
-  URL the exit sees the resolver hostname and its TLS SNI and must resolve it
-  (never the local engine/OS resolver or local/system DNS); with a server-name
-  override the exit sees the configured IP with SNI for that name and the
-  resolver sees the configured authority name; a resolver can redirect a query
-  to another allowed target (same-hostname/IP rules, HTTPS only, no query/
-  fragment/userinfo), which is resolver-controlled disclosure by the
-  user-chosen resolver and not an approved-destination policy check. Each
-  redirect hop uses a fresh pooled connection and TLS/certificate verification
-  under the shared single-query timeout, with loop detection, no retry/replay/
-  cache/direct fallback, and fixed `dns_resolver_redirect_invalid` on invalid/
-  looping/cap-exceeded redirects. D21 is unchanged: neither configured value nor
-  any target URL/Location/query/answer appears in logs, state, backups, status,
-  tray, diagnostics or helper output except explicit Config/`config get`;
-  `config set` echoes neither value. Verification defaults to local/loopback
-  fixtures; public resolver or real-exit probes require separate authorization.
-  See [contracts.md §12.9](contracts.md) and
+  cache; the only recorded fail-open window is the documented TUN-service
+  teardown/restart (~1.2 s, D29/R-25).
+
+  The forwarder follows at most three redirects (`301`, `302`, `303`, `307`,
+  `308`; one initial request plus up to three hops, four requests total) per
+  query with its own hop loop. Each hop is a POST with the same DNS query wire
+  bytes (a fresh one-shot body), a fresh pooled connection and fresh
+  TLS/certificate verification under the single shared query timeout, with no
+  retry, HTTP/2 replay, cache or direct fallback. Redirect response bodies are
+  bounded and discarded; a single non-empty `Location` is required, relative
+  targets resolve per RFC 3986 §5.2, every target passes the same HTTPS-only
+  IP/hostname/path validation (query, fragment, credentials, backslash and
+  whitespace/control rejected), and one canonical path rule (RFC 3986
+  dot-segment removal on the escaped path, uppercase percent-escape hex,
+  significant trailing slash, empty/`/` → `/dns-query`) applies both to the
+  request target and the visited-key path, with self/loop detection. A
+  missing/empty/multiple `Location`, invalid/non-HTTPS/forbidden/looping target
+  or exceeded cap fails closed with SERVFAIL and the fixed reason
+  `dns_resolver_redirect_invalid`; target dial/timeout failures use
+  `dns_pool_unavailable` and TLS/SAN failures use `dns_resolver_tls_invalid`.
+  A configured resolver can therefore redirect a query to another allowed
+  target; this is resolver-controlled disclosure by the user-chosen resolver,
+  not an approved-destination policy check or a product filter, and the exit
+  sees the target host/IP and SNI while the target receives the query. The
+  server-name override applies only to the original IP-literal origin and
+  same-origin redirects, never to another host/IP/port. No redirect target URL
+  or `Location` is logged, persisted or shown.
+
+  The resolver URL and optional `dns.resolver_server_name` override are explicit
+  config: stored only in Config (State backups do not include Config) and
+  displayed only by `config get`; `config set` echoes neither (including JSON);
+  status, `dns status`, tray, logs, state, backups, `diagnose`, `doctor`,
+  diagnostics and helper output carry fixed identifiers, never either value, a
+  redirect target/Location, a query, domain, destination or exit. Coverage is
+  limited to queries that enter TUN: `systemd-resolved` per-link pinning
+  (source-faithful simulation: IPv4 UDP bypasses direct, IPv6 UDP is recaptured,
+  TCP fails), resolvers on the connected subnet, application or browser
+  DoH/DoT, captive portals and split-horizon DNS are outside it. D15 and D29
+  are unchanged and there is no systemd-resolved integration. Re-run
+  `sudo routelatch tun setup` after upgrading an existing TUN install; the
+  `v1.29.0` release note lists it under the exact heading
+  `## Post-install / migration commands` (D60). The R16-I-3 follow-up changes
+  no TUN helper, lease or wire contract (verified against `v1.29.0`), so it has
+  no post-install or migration step and its release note must omit that section
+  (D60). Verification of the follow-up used local/loopback fixtures and gated
+  disposable containers only; public resolver or real-exit probes require
+  separate authorization. See [contracts.md §12.9](contracts.md) and
   [r16-i-3-dns-followup.md](r16-i-3-dns-followup.md).
 
 
@@ -438,7 +463,15 @@ Three different kinds of gap are kept separate:
   `spike/tun/evidence/r16i3-2026-12-21/`); no public resolver or real exit was
   used, `systemd-resolved`/LAN/app-DoH coverage is documented as source-level
   limits, and the ~1.2 s TUN-service restart window is recorded as a limit, not
-  fail-closed. The UDP pilot still lacks real
+  fail-closed. The R16-I-3 follow-up (D82/A27) was runtime-proven only with
+  local/loopback fixtures and disposable gated containers (812 PASS / 0 FAIL /
+  0 BLOCKED; evidence `spike/tun/evidence/r16i3-2026-12-25/`) and the pinned
+  overlay full suite passed on 34 tested packages (5 no-test); exit-side
+  hostname resolution used a local fixture map (no public resolver or real-exit
+  probe), redirect/TLS behavior used local HTTPS fixtures, and `state=applying`
+  was unit-asserted while runtime transition probes showed no direct fallback;
+  `failed_closed` entries in swap windows are accepted fail-closed and
+  timing-dependent. The UDP pilot still lacks real
   public-exit evidence (J-5: 0/10) and a deployed hysteria2/QUIC run; the
   isolated loopback hysteria2/QUIC and privileged UDP/443 run is R43-5.
   Real-exit XHTTP, ECH-only identity and per-app routing remain limits (XHTTP

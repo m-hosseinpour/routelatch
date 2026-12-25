@@ -119,15 +119,15 @@ embedded است و این حالت جای آن را فقط وقتی می‌گی�
   آن (relay سرویس TUN و exception DNS-egress متعلق به engine/control) در §۹ آمده
   و قرارداد بدون تغییر در `contracts.md §۱۲` است. D15/D29 برای این milestone
   تغییر نمی‌کنند (بدون integration با systemd-resolved). **به‌روزرسانی D82
-  (۲۰۲۶-۱۲-۲۴؛ spec-only، پیش از پیاده‌سازی):** milestone بعد `R16-I-3` مرز
-  resolver را با URL hostname (حل فقط در exit به‌عنوان `DestDomain` از همان
-  exception DNS-egress، بدون DNS محلی/سیستم)، override اختیاری
-  `dns_resolver_server_name` برای URL با IP-literal (SNI/گواهی/Host روی name
-  در حالی که dial به IP است) و دنبال‌کردن bounded redirectها (حداکثر ۳
-  redirect، target با همان اعتبارسنجی HTTPS/آدرس و اتصال/TLS تازه در هر hop،
-  سقف/shared timeout و fail-closed) گسترش می‌دهد؛ طرح در
+  (۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در R16-I-3A..D؛ ۲۰۲۶-۱۲-۲۵):** milestone بعد
+  `R16-I-3` مرز resolver را با URL hostname (حل فقط در exit به‌عنوان
+  `DestDomain` از همان exception DNS-egress، بدون DNS محلی/سیستم)، override
+  اختیاری `dns_resolver_server_name` برای URL با IP-literal (SNI/گواهی/Host
+  روی name در حالی که dial به IP است) و دنبال‌کردن bounded redirectها (حداکثر
+  ۳ redirect، target با همان اعتبارسنجی HTTPS/آدرس و اتصال/TLS تازه در هر hop،
+  سقف/shared timeout و fail-closed) گسترش داد؛ طرح در
   `docs/r16-i-3-dns-followup.md` و `contracts.md §۱۲.۹` است و helper/wire/lease
-  یا رفتار پیش‌فرض DNS تغییر نمی‌کند.
+  یا رفتار پیش‌فرض DNS تغییر نکرده است (تأییدشده از diff پس از `v1.29.0`).
 - تشخیص خودکار مقصد IP-literal را پیش از صف/پروب با `ip_literal` رد می‌کند
   تا از آدرس مشترک/چرخشی پیشنهاد مبهم ساخته نشود (D79، §۱۱)؛ `diagnose` و
   `proposals recheck` دستی برای IP همچنان کار می‌کنند.
@@ -613,8 +613,8 @@ FAIL/۰ BLOCKED، `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)؛ systemd-re
 بازبینی/تست مستقل و گیت‌های انتشار انجام می‌شود و یادداشت آن طبق D60 بخش
 `## Post-install / migration commands` را برای `sudo routelatch tun setup` دارد.
 
-**به‌روزرسانی follow-up (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ spec-only).** برای milestone
-`R16-I-3`، همین مرز به سه شکل گسترش می‌یابد و §۹ زیربنای آن را حفظ می‌کند:
+**به‌روزرسانی follow-up (D82/A27؛ ۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در A..D؛ ۲۰۲۶-۱۲-۲۵).** برای milestone
+`R16-I-3`، همین مرز به سه شکل گسترش یافت و §۹ زیربنای آن را حفظ می‌کند:
 resolver URL می‌تواند hostname ASCII معتبر داشته باشد؛ در این حالت destination
 یک `DestDomain` است که خود exit آن را حل می‌کند (نه engine، نه resolver محلی/
 سیستم) و SNI/certificate verification/HTTP authority از همان hostname می‌آید؛
@@ -626,9 +626,12 @@ timeout مشترک دنبال می‌کند. هر target/redirect از همان 
 same selector/fence بدون direct fallback می‌گذرد؛ resolver می‌تواند query را
 به target مجاز هدایت کند و این مرز trust صریح مستند است. D21 برای URL/hostname/
 server name/query/redirect target و response metadata برقرار است؛ config schema
-روی ۲، backup فقط State و relay/TUN/lease/wire بدون تغییر می‌مانند. مرجع کامل
-`docs/r16-i-3-dns-followup.md` و `contracts.md §۱۲.۹` است و پیاده‌سازی پس از
-بازبینی مستقل spec و مجوز عادی آغاز می‌شود.
+روی ۲، backup فقط State و relay/TUN/lease/wire بدون تغییر ماندند. مرجع کامل
+`docs/r16-i-3-dns-followup.md` و `contracts.md §۱۲.۹` است؛ A..D فقط با fixture
+محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شدند (۸۱۲ PASS/۰
+FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-25/`) و بازبینی مستقل `Ready`
+و تست مستقل PASS شدند؛ E مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0`
+در انتظار گیت‌های انتشار می‌ماند.
 
 **سه‌حالت UDP
 (D44/`contracts.md §۱۱`):** `on-block` پیش‌فرض است؛ UDP غیرDNS همان ماتریس
@@ -770,11 +773,14 @@ TUN در هر process معتبر است (AGENTS.md)؛ با core دوم به اش
 D80/A25 تأیید و در R16-I-1A..F پیاده شد؛ relay/live configure/lease-adopt با
 fixture محلی/کانتینر `--internal` اثبات شدند (بدون resolver عمومی/real-exit)؛
 R16-I-1G نهایی/بازبینی‌شده است و `v1.29.0` در ۲۰۲۶-۱۲-۲۳ منتشر شد؛
-پیش‌فرض خاموش و DNS مستقیم می‌ماند. **D82/A27 (۲۰۲۶-۱۲-۲۴؛ spec-only)**
-follow-up `R16-I-3` را برای hostname resolver از طریق exit،
-`dns_resolver_server_name` اختیاری و bounded redirectها ثبت کرد؛ رفتار
-منتشرشدهٔ `v1.29.0` تا پیاده‌سازی/بازبینی مستقل spec و انتشار بعدی تغییر
-نمی‌کند و helper/wire/lease بدون تغییر طراحی شده است. UDP در R16-J تحقیق شد و D32 آن را به
+پیش‌فرض خاموش و DNS مستقیم می‌ماند. **D82/A27 (۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در
+A..D؛ ۲۰۲۶-۱۲-۲۵)** follow-up `R16-I-3` را برای hostname resolver از طریق exit،
+`dns_resolver_server_name` اختیاری و bounded redirectها پیاده کرد؛ A..D فقط با
+fixture محلی/loopback و کانتینرهای گیت‌شدهٔ ایزوله runtime-اثبات شدند (۸۱۲
+PASS/۰ FAIL/۰ BLOCKED) و بازبینی مستقل `Ready` و تست مستقل PASS شدند؛ E
+مستندات نهایی/آمادگی انتشار است و انتشار `v1.30.0` در انتظار گیت‌های انتشار
+است؛ helper/wire/lease بدون تغییر تأیید شد و رفتار پیش‌فرض DNS خاموش/مستقیم
+می‌ماند. UDP در R16-J تحقیق شد و D32 آن را به
 pilot جداگانهٔ opt-in منتقل کرد؛ D42 دامنه را تعیین کرد و R16-J-1 قرارداد/پذیرش
 را نوشت.
 R16-J-2 مسیر SOCKS/engine، R16-J-3 مسیر TUN/configure/flush و R16-J-4

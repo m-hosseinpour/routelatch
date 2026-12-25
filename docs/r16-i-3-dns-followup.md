@@ -1,12 +1,18 @@
 # R16-I-3 — DNS-through-pool follow-up design: hostname resolvers, server-name override and bounded redirects
 
-**Date:** 2026-12-24
-**Status:** Specification only for the follow-up approved in D82/A27. No product
-code, test, runtime behaviour or release has changed in this step. The current
-`v1.29.0` implementation remains IP-literal-only and does not follow redirects;
-the historical R16-I-1 design and `contracts.md §12.1–§12.8` remain the record of
-that released behaviour. Independent review of this specification is required
-before implementation starts.
+**Date:** 2026-12-24 (implemented and verified 2026-12-25)
+**Status:** Implemented and runtime-proven for R16-I-3A..D: A `f56d3b0`;
+B `41dfd8f` with fix `889052f`; C `e1df806`; D
+`784de43` → `ae916b0` → `a47b6cf` → `8540239`. Independent reviews of A..D
+closed `Ready`, independent tests passed, and final harness evidence in
+isolated containers is **812 PASS / 0 FAIL / 0 BLOCKED**
+(`spike/tun/evidence/r16i3-2026-12-25/`). Runtime proof used local/loopback
+fixtures and disposable gated containers only (no public resolver or real-exit
+probe; exit-side hostname resolution used a fixture map). E documentation and
+release-readiness preparation are finalized in this docs batch; minor release
+`v1.30.0` is pending the release gates (not yet tagged or published). The
+historical R16-I-1 design and `contracts.md §12.1–§12.8` remain the record of
+the released `v1.29.0` behaviour.
 **Inputs:** D31/D80/D82, A25/A27, `docs/contracts.md §12`, `docs/architecture.md
 §3/§9`, `docs/r16-i-1-dns-through-pool.md` (historical), `internal/contract/dns.go`,
 `internal/pool`, `internal/control` and `internal/dnsforwarder`.
@@ -409,11 +415,15 @@ A27 requires all existing A25 invariants plus the following observable results:
 
 ## 9. Delivery boundary
 
-Implementation is planned as R16-I-3A..E in `docs/implementation-plan.md`. The
-first gate is independent review of this specification; no code starts before
-that review and normal implementation authorization. The later qualifying batch
-is expected to be a minor release `v1.30.0` under the standing release
-authorization, subject to all release gates. D60 is decided at release time:
-this design expects no helper/wire/lease change and therefore no manual
-post-install step, but implementation must confirm that; do not assume the
-v1.29.0 `sudo routelatch tun setup` requirement applies.
+Implementation was planned and delivered as R16-I-3A..E in
+`docs/implementation-plan.md`. The first gate — independent read-only review of
+this specification — passed before code started. A..D are implemented and
+verified with local/loopback and gated container evidence; E finalizes the live
+documentation and release-readiness record. The qualifying batch is minor
+`v1.30.0` under the standing release authorization, subject to all release
+gates; publication is pending (the current public release remains `v1.29.0`).
+D60 was decided after verifying that no helper, wire or lease contract changed
+since `v1.29.0`: the release note must not contain a
+`## Post-install / migration commands` section and no manual post-install step
+is required; do not assume the `v1.29.0` `sudo routelatch tun setup`
+requirement applies.
