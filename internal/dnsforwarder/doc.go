@@ -2,14 +2,19 @@
 // DNS-through-pool switch (docs/contracts.md §12, R16-I-1B).
 //
 // A Forwarder listens only on an ephemeral loopback UDP+TCP address for raw
-// DNS messages, validates each query, and resolves valid queries with one
-// DoH POST to the configured IP-literal resolver using a dedicated
-// http.Transport. NewUnavailable provides the fail-closed listener variant
-// for a persisted missing/invalid resolver. It never opens a direct DNS
-// transport, never follows HTTP redirects, never retries a query on another
-// connection or resolver, and keeps no cache: every query creates one fresh
-// upstream connection and returns SERVFAIL when that single bounded attempt
-// fails.
+// DNS messages, validates each query, and resolves valid queries with one DoH
+// POST to the configured HTTPS resolver using a dedicated one-hop
+// http.Transport. The resolver may be an IP literal dialed through the pool or
+// a hostname passed to the pool/exit as a domain destination (never resolved
+// locally); an optional server-name override applies only to an IP-literal
+// resolver for TLS verification/SNI and HTTP authority. Up to three bounded
+// HTTPS redirects (301/302/303/307/308) are followed over fresh connections
+// sharing the query deadline, with every target validated and loops rejected.
+// NewUnavailable provides the fail-closed listener variant for a persisted
+// missing/invalid resolver. It never opens a direct DNS transport, never
+// retries a failed hop on another connection or resolver, and keeps no cache:
+// every query creates one fresh upstream connection per hop and returns
+// SERVFAIL when that single bounded attempt fails.
 //
 // # Wire rules
 //

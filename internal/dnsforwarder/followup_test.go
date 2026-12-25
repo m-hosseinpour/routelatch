@@ -422,6 +422,94 @@ func TestDoHRedirectStatusesAndHopLimit(t *testing.T) {
 	t.Run("hops-4-cap-fails-after-four-requests", func(t *testing.T) { runChain(t, 4, false) })
 }
 
+func TestDoHRedirectOversizedBodyNotDrained(t *testing.T) {
+	cert := testLeafCert(t, certIPs(testResolverV4), nil)
+	reqLog := &requestLog{}
+	handler := loggedDoHHandler(t, reqLog, func(w http.ResponseWriter, r *http.Request, msg dnsmessage.Message) {
+		switch r.URL.Path {
+		case "/start":
+			w.Header().Set("Location", "/final")
+			w.WriteHeader(http.StatusFound)
+			flusher, _ := w.(http.Flusher)
+			chunk := bytes.Repeat([]byte("r"), 16<<10)
+			for i := 0; i < 128; i++ { // 2 MiB chunked redirect body.
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		case "/final":
+			writeTestAnswer(t, w, msg)
+		default:
+			t.Errorf("unexpected redirect body path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	fixture := startDoHFixture(t, "tcp4", "127.0.0.1:0", cert, false, false, handler)
+	var mu sync.Mutex
+	var conns []*readCountingConn
+	rec := &dialRecorder{fn: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		d := net.Dialer{}
+		c, err := d.DialContext(ctx, "tcp", fixture.addr)
+		if err != nil {
+			return nil, err
+		}
+		cc := &readCountingConn{Conn: c, closeDelay: 100 * time.Millisecond}
+		mu.Lock()
+		conns = append(conns, cc)
+		mu.Unlock()
+		return cc, nil
+	}}
+	f, target := startTestForwarder(t, "https://"+testResolverV4+"/start", rec.Dial, Options{QueryTimeout: MinQueryTimeout})
+	query := queryA(t, 0x5016, "redirect-body-bound.example.test.")
+	assertQuerySuccess(t, mustUDPExchange(t, target, query), 0x5016)
+
+	reqs := reqLog.list()
+	if len(reqs) != 2 || reqs[0].Path != "/start" || reqs[1].Path != "/final" {
+		t.Fatalf("requests = %+v, want /start then /final", reqs)
+	}
+	if f.LastFailure() != "" {
+		t.Fatalf("LastFailure = %q, want empty", f.LastFailure())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(conns) != 2 {
+		t.Fatalf("upstream connections = %d, want 2 fresh one-shot connections", len(conns))
+	}
+	// The bounded discard reads at most redirectBodyLimit body bytes plus
+	// bounded header/TLS/bufio read-ahead, never the rest of the 2 MiB body.
+	const maxRead = redirectBodyLimit + 64<<10
+	if got := conns[0].n.Load(); got > maxRead {
+		t.Fatalf("redirect hop read %d bytes from resolver, want <= %d", got, maxRead)
+	}
+}
+
+type readCountingConn struct {
+	net.Conn
+	n          atomic.Int64
+	closeDelay time.Duration
+	closeOnce  sync.Once
+}
+
+func (c *readCountingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// Close delays the actual teardown so an HTTP client drain racing with an
+// immediate close is observable instead of hidden by the socket disappearing.
+func (c *readCountingConn) Close() error {
+	c.closeOnce.Do(func() {
+		if c.closeDelay > 0 {
+			time.Sleep(c.closeDelay)
+		}
+	})
+	return c.Conn.Close()
+}
+
 func assertRedirectHops(t *testing.T, reqs []loggedRequest, wantHost string, query []byte) {
 	t.Helper()
 	wantBody := rewriteIDZero(query)

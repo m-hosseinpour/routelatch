@@ -288,6 +288,10 @@ func (f *Forwarder) dohHop(ctx context.Context, target *dohTarget, upstreamQuery
 	if isFollowableRedirect(resp.StatusCode) {
 		locations := append([]string(nil), resp.Header.Values("Location")...)
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, redirectBodyLimit))
+		// Close the one-shot connection before the deferred Body.Close so the
+		// HTTP/1 client cannot drain unread redirect body bytes in an attempt
+		// to reuse the connection.
+		u.close()
 		return hopResponse{redirect: true, location: locations}, "", hopCompleted
 	}
 	if resp.StatusCode != http.StatusOK ||
