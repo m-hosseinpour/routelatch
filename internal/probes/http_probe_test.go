@@ -767,3 +767,156 @@ func TestHTTPProbeCooldownAndCancel(t *testing.T) {
 		t.Fatalf("canceled HTTP probe=%+v, want ineligible canceled", m.Result)
 	}
 }
+
+type probeRawServer struct {
+	addr string
+	done chan struct{}
+	once sync.Once
+}
+
+func startProbeRawServer(t *testing.T, handle func(net.Conn, <-chan struct{})) *probeRawServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &probeRawServer{addr: ln.Addr().String(), done: make(chan struct{})}
+	var wg sync.WaitGroup
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func(c net.Conn) {
+				defer wg.Done()
+				defer c.Close()
+				handle(c, s.done)
+			}(raw)
+		}
+	}()
+	t.Cleanup(func() {
+		s.once.Do(func() { close(s.done) })
+		_ = ln.Close()
+		wg.Wait()
+	})
+	return s
+}
+
+// TestDirectHTTPSProbeTLSBlockedOutcomes verifies the D86 probe boundary:
+// transport timeout/EOF/reset during the TLS stage becomes tls_blocked (still
+// ineligible for a proposal until the pool confirms it), while a TLS protocol
+// or malformed-record failure stays ordinary tls_failure.
+func TestDirectHTTPSProbeTLSBlockedOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		action      string
+		contextTime time.Duration
+		outcome     contract.ProbeOutcome
+		failure     contract.ErrorKind
+	}{
+		{"eof after client hello", "close", 0, contract.OutcomeTLSBlocked, contract.TLSFailure},
+		{"reset after client hello", "reset", 0, contract.OutcomeTLSBlocked, contract.TLSFailure},
+		{"timeout during handshake", "hold", 150 * time.Millisecond, contract.OutcomeTLSBlocked, contract.Timeout},
+		{"plaintext record is tls failure", "http", 0, contract.OutcomeTLSFailure, contract.TLSFailure},
+		{"fatal TLS alert is tls failure", "alert", 0, contract.OutcomeTLSFailure, contract.TLSFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var received []byte
+			srv := startProbeRawServer(t, func(c net.Conn, done <-chan struct{}) {
+				_ = c.SetReadDeadline(time.Now().Add(time.Second))
+				buf := make([]byte, 4096)
+				n, _ := c.Read(buf)
+				mu.Lock()
+				received = append(received, buf[:n]...)
+				mu.Unlock()
+				switch tc.action {
+				case "close":
+					_ = c.Close()
+				case "reset":
+					if tcp, ok := c.(*net.TCPConn); ok {
+						_ = tcp.SetLinger(0)
+					}
+					_ = c.Close()
+				case "http":
+					_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+					_ = c.Close()
+				case "alert":
+					_, _ = c.Write([]byte{0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28})
+					_ = c.Close()
+				case "hold":
+					select {
+					case <-done:
+					case <-time.After(5 * time.Second):
+					}
+				}
+			})
+			opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
+				return net.Dial("tcp", srv.addr)
+			})
+			e := NewEngine(opts)
+			defer e.Close()
+			ctx := context.Background()
+			var cancel context.CancelFunc = func() {}
+			if tc.contextTime > 0 {
+				ctx, cancel = context.WithTimeout(ctx, tc.contextTime)
+			}
+			defer cancel()
+			m, err := e.RunMeasurement(ctx, contract.ProbeRequest{
+				Kind: contract.ProbeDirectHTTP, Trigger: contract.TriggerManual,
+				Destination: probeTLSDestination("filtered.example.com"), PolicyVersion: 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Result.Outcome != tc.outcome || m.Result.Failure != tc.failure ||
+				m.Result.Eligible || m.Result.HTTPStatus != 0 {
+				t.Fatalf("measurement=%+v, want outcome=%s failure=%s ineligible",
+					m.Result, tc.outcome, tc.failure)
+			}
+			if m.Result.Attribution != contract.ProbeAttributionNone || m.Attributable {
+				t.Fatalf("attribution=%q attributable=%v, want none",
+					m.Result.Attribution, m.Attributable)
+			}
+			mu.Lock()
+			got := string(received)
+			mu.Unlock()
+			if strings.Contains(got, "GET /") {
+				t.Fatalf("a failed TLS probe sent the HTTP request: %q", got)
+			}
+		})
+	}
+}
+
+// TestDirectTLSProbeTransportCloseOutcome ensures the D61 probe kind reports
+// a clean EOF/reset after TCP as the D86 tls_blocked candidate without making
+// the raw probe eligible on its own. A TLS timeout stays the D61 timeout.
+func TestDirectTLSProbeTransportCloseOutcome(t *testing.T) {
+	srv := startProbeRawServer(t, func(c net.Conn, _ <-chan struct{}) {
+		_ = c.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 4096)
+		_, _ = c.Read(buf)
+		_ = c.Close()
+	})
+	opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
+		return net.Dial("tcp", srv.addr)
+	})
+	e := NewEngine(opts)
+	defer e.Close()
+	m, err := e.RunMeasurement(context.Background(), contract.ProbeRequest{
+		Kind: contract.ProbeDirectTLS, Trigger: contract.TriggerManual,
+		Destination: probeTLSDestination("filtered.example.com"), PolicyVersion: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Result.Outcome != contract.OutcomeTLSBlocked || m.Result.Failure != contract.TLSFailure ||
+		m.Result.Eligible || m.Result.Attribution != contract.ProbeAttributionNone {
+		t.Fatalf("direct TLS measurement=%+v, want ineligible tls_blocked", m.Result)
+	}
+	if m.Attributable {
+		t.Fatal("a direct TLS transport close was attributed to an exit")
+	}
+}

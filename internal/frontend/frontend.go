@@ -98,8 +98,9 @@ type Options struct {
 	ReportDirectTLSStall func(dst contract.Destination)
 	// ReportDirectHTTPS reports an unapproved direct HTTPS hostname as soon as
 	// the client starts a TLS record. It is the observation trigger for the
-	// D85 HTTP 403/451 check; the service runs an independent probe and this
-	// tunnel is never changed, delayed or closed.
+	// D85/D86 direct HTTP check (403/451 or TLS-stage transport close); the
+	// service runs an independent probe and this tunnel is never changed,
+	// delayed or closed.
 	ReportDirectHTTPS func(dst contract.Destination)
 	// NewID generates ConnIDs. The default is a per-process counter.
 	NewID func(contract.ConnKind) contract.ConnID

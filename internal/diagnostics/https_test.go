@@ -973,3 +973,398 @@ func TestDirectHTTPSCancelOnDisable(t *testing.T) {
 		t.Fatalf("disabled HTTP probe produced %d proposals", got)
 	}
 }
+
+func tlsBlockedProbeResult(req contract.ProbeRequest, failure contract.ErrorKind) contract.ProbeResult {
+	res := directHTTPSResult(req, contract.OutcomeTLSBlocked, 0)
+	res.Failure = failure
+	return res
+}
+
+func TestDirectHTTPSTLSBlockedRequiresPoolConfirmation(t *testing.T) {
+	t.Run("TLS close confirmed 200", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectHTTP:
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			case contract.ProbePoolHTTP:
+				return directHTTPSResult(req, contract.OutcomeAccessible, 200), nil
+			}
+			t.Fatalf("unexpected probe kind %s", req.Kind)
+			return contract.ProbeResult{}, nil
+		}
+		dst := hostPort(t, "tls-blocked.example.com:443")
+		res, err := h.m.SubmitDirectHTTPS(context.Background(), dst)
+		if err != nil || !res.Accepted {
+			t.Fatalf("submit = %#v err=%v", res, err)
+		}
+		waitFor(t, "TLS blocked proposal", func() bool { return h.store.count() == 1 })
+		reqs := h.prober.requests()
+		if len(reqs) != 2 || reqs[0].Kind != contract.ProbeDirectHTTP || reqs[1].Kind != contract.ProbePoolHTTP {
+			t.Fatalf("probe requests = %#v, want direct_http then pool_http", reqs)
+		}
+		p := h.store.all()[0]
+		if len(p.Evidence) != 1 {
+			t.Fatalf("evidence = %#v", p.Evidence)
+		}
+		ev := p.Evidence[0]
+		if ev.Kind != contract.EvidenceDirectTLSBlocked || ev.ProbeKind != contract.ProbeDirectHTTP ||
+			ev.Outcome != contract.OutcomeTLSBlocked || ev.HTTPStatus != 0 ||
+			ev.Address != "tls-blocked.example.com:443" {
+			t.Fatalf("evidence = %#v", ev)
+		}
+		if !strings.Contains(p.Note, "direct TLS handshake") ||
+			!strings.Contains(p.Note, "accessible response") {
+			t.Fatalf("note = %q", p.Note)
+		}
+	})
+	t.Run("TLS timeout confirmed 404", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			if req.Kind == contract.ProbeDirectHTTP {
+				return tlsBlockedProbeResult(req, contract.Timeout), nil
+			}
+			return directHTTPSResult(req, contract.OutcomeAccessible, 404), nil
+		}
+		if _, err := h.m.SubmitDirectHTTPS(context.Background(), hostPort(t, "tls-timeout.example.com:443")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "TLS timeout proposal", func() bool { return h.store.count() == 1 })
+		ev := h.store.all()[0].Evidence[0]
+		if ev.Kind != contract.EvidenceDirectTLSBlocked || ev.Outcome != contract.OutcomeTLSBlocked ||
+			ev.HTTPStatus != 0 {
+			t.Fatalf("evidence = %#v", ev)
+		}
+	})
+	t.Run("pool blocked creates no proposal", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			if req.Kind == contract.ProbeDirectHTTP {
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			}
+			return directHTTPSResult(req, contract.OutcomeForbidden, 451), nil
+		}
+		if _, err := h.m.SubmitDirectHTTPS(context.Background(), hostPort(t, "poolblocked-tls.example.com:443")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "idle", func() bool {
+			s := h.m.Stats()
+			return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() == 2
+		})
+		if got := h.store.count(); got != 0 {
+			t.Fatalf("pool-blocked TLS candidate produced %d proposals", got)
+		}
+	})
+	t.Run("TLS alert or certificate failure stays ineligible", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			res := directHTTPSResult(req, contract.OutcomeTLSFailure, 0)
+			res.Failure = contract.TLSFailure
+			return res, nil
+		}
+		if _, err := h.m.SubmitDirectHTTPS(context.Background(), hostPort(t, "alert.example.com:443")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "idle", func() bool {
+			s := h.m.Stats()
+			return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() == 1
+		})
+		if got := h.store.count(); got != 0 {
+			t.Fatalf("TLS alert produced %d proposals", got)
+		}
+	})
+}
+
+func TestDirectHTTPSTLSBlockedManualDiagnoseAndRecheck(t *testing.T) {
+	t.Run("confirmed proposal and recheck", func(t *testing.T) {
+		h := newHarness(t)
+		poolStatus := 200
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectTCP:
+				return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+			case contract.ProbeDirectTLS:
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			case contract.ProbePoolHTTP:
+				return directHTTPSResult(req, contract.OutcomeAccessible, poolStatus), nil
+			default:
+				t.Fatalf("unexpected probe kind %s", req.Kind)
+			}
+			return contract.ProbeResult{}, nil
+		}
+		dst := hostPort(t, "manual-tls-blocked.example.com:443")
+		res, err := h.m.Diagnose(context.Background(), dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Eligible || res.ProposalID == "" || res.Reason != "" || len(res.Attempts) != 3 {
+			t.Fatalf("diagnose = %#v", res)
+		}
+		wantKinds := []contract.ProbeKind{
+			contract.ProbeDirectTCP, contract.ProbeDirectTLS, contract.ProbePoolHTTP,
+		}
+		for i, want := range wantKinds {
+			if res.Attempts[i].Kind != want {
+				t.Fatalf("attempt %d = %+v, want kind %s", i, res.Attempts[i], want)
+			}
+		}
+		p := h.store.all()[0]
+		if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceDirectTLSBlocked ||
+			p.Evidence[0].ProbeKind != contract.ProbeDirectTLS ||
+			p.Evidence[0].Outcome != contract.OutcomeTLSBlocked || p.Evidence[0].HTTPStatus != 0 {
+			t.Fatalf("evidence = %#v", p.Evidence)
+		}
+		h.clock.advance(contract.ProbeCooldownBase + time.Second)
+		poolStatus = 404
+		again, err := h.m.Recheck(context.Background(), res.ProposalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !again.Eligible || !again.EvidenceAdded || len(again.Attempts) != 3 {
+			t.Fatalf("recheck = %#v", again)
+		}
+		if got := len(again.Proposal.Evidence); got != 2 {
+			t.Fatalf("recheck evidence count = %d, want 2", got)
+		}
+	})
+	t.Run("pool not accessible gives stable reason", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectTCP:
+				return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+			case contract.ProbeDirectTLS:
+				return tlsBlockedProbeResult(req, contract.Timeout), nil
+			case contract.ProbePoolHTTP:
+				return directHTTPSResult(req, contract.OutcomeForbidden, 403), nil
+			}
+			return contract.ProbeResult{}, nil
+		}
+		res, err := h.m.Diagnose(context.Background(), hostPort(t, "manual-tls-poolblocked.example.com:443"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Eligible || res.ProposalID != "" || res.Reason != ReasonPoolNotAccessible || len(res.Attempts) != 3 {
+			t.Fatalf("diagnose = %#v, want pool_not_accessible without evidence", res)
+		}
+		if got := h.store.count(); got != 0 {
+			t.Fatalf("unconfirmed TLS block produced %d proposals", got)
+		}
+	})
+	t.Run("recheck pool not accessible keeps evidence unchanged", func(t *testing.T) {
+		h := newHarness(t)
+		poolBlocked := false
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectTCP:
+				return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+			case contract.ProbeDirectTLS:
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			case contract.ProbePoolHTTP:
+				if poolBlocked {
+					return directHTTPSResult(req, contract.OutcomeForbidden, 451), nil
+				}
+				return directHTTPSResult(req, contract.OutcomeAccessible, 200), nil
+			}
+			return contract.ProbeResult{}, nil
+		}
+		dst := hostPort(t, "recheck-tls-blocked.example.com:443")
+		first, err := h.m.Diagnose(context.Background(), dst)
+		if err != nil || !first.Eligible || first.ProposalID == "" {
+			t.Fatalf("initial diagnose = %#v err=%v", first, err)
+		}
+		h.clock.advance(contract.ProbeCooldownBase + time.Second)
+		poolBlocked = true
+		rechecked, err := h.m.Recheck(context.Background(), first.ProposalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rechecked.Eligible || rechecked.EvidenceAdded ||
+			rechecked.Reason != ReasonPoolNotAccessible || len(rechecked.Attempts) != 3 {
+			t.Fatalf("recheck = %#v, want pool_not_accessible without added evidence", rechecked)
+		}
+		if got := len(h.store.all()[0].Evidence); got != 1 {
+			t.Fatalf("recheck evidence count = %d, want original 1", got)
+		}
+	})
+	t.Run("TLS alert skips pool probe", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			if req.Kind == contract.ProbeDirectTLS {
+				res := directHTTPSResult(req, contract.OutcomeTLSFailure, 0)
+				res.Failure = contract.TLSFailure
+				return res, nil
+			}
+			if req.Kind == contract.ProbePoolHTTP {
+				t.Fatal("TLS alert/certificate failure ran pool confirmation")
+			}
+			return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+		}
+		res, err := h.m.Diagnose(context.Background(), hostPort(t, "manual-alert.example.com:443"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Eligible || res.Reason != "" || len(res.Attempts) != 2 || h.store.count() != 0 {
+			t.Fatalf("diagnose = %#v proposals=%d, want no pool confirmation", res, h.store.count())
+		}
+	})
+}
+
+func TestDirectHTTPSTLSBlockedStageGating(t *testing.T) {
+	t.Run("mode change during direct HTTP TLS candidate skips pool", func(t *testing.T) {
+		h := newHarness(t)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			if req.Kind == contract.ProbeDirectHTTP {
+				close(started)
+				<-release
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			}
+			if req.Kind == contract.ProbePoolHTTP {
+				t.Fatal("mode change still ran the pool confirmation probe")
+			}
+			return contract.ProbeResult{}, nil
+		}
+		if _, err := h.m.SubmitDirectHTTPS(context.Background(), hostPort(t, "late-tls-mode.example.com:443")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("direct HTTP probe did not start")
+		}
+		*h.mode = contract.ModeDirectAll
+		close(release)
+		waitFor(t, "idle", func() bool {
+			s := h.m.Stats()
+			return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() == 1
+		})
+		if got := h.store.count(); got != 0 {
+			t.Fatalf("mode-changed TLS trigger produced %d proposals", got)
+		}
+	})
+	t.Run("policy version change during direct HTTP TLS candidate skips pool", func(t *testing.T) {
+		h := newHarness(t)
+		var version atomic.Int32
+		version.Store(1)
+		h.m.opts.PolicyVersion = func() contract.PolicyVersion { return contract.PolicyVersion(version.Load()) }
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			if req.Kind == contract.ProbeDirectHTTP {
+				version.Store(2)
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			}
+			if req.Kind == contract.ProbePoolHTTP {
+				t.Fatal("policy change still ran pool_http")
+			}
+			return contract.ProbeResult{}, nil
+		}
+		if _, err := h.m.SubmitDirectHTTPS(context.Background(), hostPort(t, "version-tls.example.com:443")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "idle", func() bool {
+			s := h.m.Stats()
+			return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() == 1
+		})
+		if got := h.store.count(); got != 0 {
+			t.Fatalf("version-changed TLS trigger produced %d proposals", got)
+		}
+	})
+	t.Run("policy version change during pool drops accessible TLS evidence", func(t *testing.T) {
+		h := newHarness(t)
+		var version atomic.Int32
+		version.Store(1)
+		h.m.opts.PolicyVersion = func() contract.PolicyVersion { return contract.PolicyVersion(version.Load()) }
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectHTTP:
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			case contract.ProbePoolHTTP:
+				version.Store(2)
+				return directHTTPSResult(req, contract.OutcomeAccessible, 200), nil
+			}
+			return contract.ProbeResult{}, nil
+		}
+		if _, err := h.m.SubmitDirectHTTPS(context.Background(), hostPort(t, "pool-version-tls.example.com:443")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "idle", func() bool {
+			s := h.m.Stats()
+			return s.Queued == 0 && s.InFlight == 0 && h.prober.callCount() == 2
+		})
+		if got := h.store.count(); got != 0 {
+			t.Fatalf("stale accessible TLS evidence produced %d proposals", got)
+		}
+	})
+	t.Run("manual mode change during direct TLS candidate skips pool", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			if req.Kind == contract.ProbeDirectTLS {
+				*h.mode = contract.ModeDirectAll
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			}
+			if req.Kind == contract.ProbePoolHTTP {
+				t.Fatal("manual mode change still ran pool_http")
+			}
+			return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+		}
+		res, err := h.m.Diagnose(context.Background(), hostPort(t, "during-tls.example.com:443"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Eligible || res.Reason != "" || len(res.Attempts) != 2 || h.store.count() != 0 {
+			t.Fatalf("diagnose=%#v proposals=%d", res, h.store.count())
+		}
+	})
+	t.Run("manual policy version change during pool discards accessible result", func(t *testing.T) {
+		h := newHarness(t)
+		var version atomic.Int32
+		version.Store(1)
+		h.m.opts.PolicyVersion = func() contract.PolicyVersion { return contract.PolicyVersion(version.Load()) }
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectTLS:
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			case contract.ProbePoolHTTP:
+				version.Store(2)
+				return directHTTPSResult(req, contract.OutcomeAccessible, 200), nil
+			}
+			return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+		}
+		res, err := h.m.Diagnose(context.Background(), hostPort(t, "manual-pool-version-tls.example.com:443"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Eligible || res.Reason != "" || len(res.Attempts) != 3 || h.store.count() != 0 {
+			t.Fatalf("diagnose=%#v proposals=%d", res, h.store.count())
+		}
+	})
+	t.Run("manual canceled pool result clears cooldown", func(t *testing.T) {
+		h := newHarness(t)
+		h.prober.fn = func(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
+			switch req.Kind {
+			case contract.ProbeDirectTLS:
+				return tlsBlockedProbeResult(req, contract.TLSFailure), nil
+			case contract.ProbePoolHTTP:
+				return directHTTPSResult(req, contract.OutcomeCanceled, 0), nil
+			}
+			return directHTTPSResult(req, contract.OutcomeSuccess, 0), nil
+		}
+		dst := hostPort(t, "manual-tls-canceled-pool.example.com:443")
+		res, err := h.m.Diagnose(context.Background(), dst)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("diagnose error=%v, want context.Canceled", err)
+		}
+		if res.Eligible || res.Reason != "" || h.store.count() != 0 {
+			t.Fatalf("diagnose=%#v proposals=%d, want canceled without proposal", res, h.store.count())
+		}
+		key := targetKey(dst)
+		h.m.mu.Lock()
+		_, inflight := h.m.inflight[key]
+		_, cooldown := h.m.lastProbe[key]
+		h.m.mu.Unlock()
+		if inflight || cooldown {
+			t.Fatalf("canceled pool confirmation left inflight=%v cooldown=%v", inflight, cooldown)
+		}
+	})
+}

@@ -415,7 +415,7 @@ type ProposalRecheckData struct {
 	EvidenceAdded bool          `json:"evidence_added"`
 	// Reason matches diagnose when the recheck probe ran for a destination that
 	// is not eligible for evidence: pool_endpoint (D65) or
-	// pool_not_accessible (D85).
+	// pool_not_accessible (D85/D86).
 	Reason string `json:"reason,omitempty"`
 }
 

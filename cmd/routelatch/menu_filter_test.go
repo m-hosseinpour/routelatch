@@ -31,7 +31,8 @@ func TestHelpProposalsRecheckDocumentsD85(t *testing.T) {
 	}
 	for _, want := range []string{
 		"direct HTTP 403/451", "GET /", "direct_http/pool_http",
-		"http_status", "pool_not_accessible",
+		"http_status", "pool_not_accessible", "tls_blocked",
+		"direct_tls", "D61 direct_timeout",
 		"accepted or expired proposals are refused",
 	} {
 		if !strings.Contains(got.stderr, want) {
@@ -462,13 +463,14 @@ func TestHumanDestinationRendering(t *testing.T) {
 		"destination": map[string]any{"kind": "domain", "host": "blocked.example.com", "port": float64(443)},
 		"kind":        "direct",
 		"attempts": []any{
+			map[string]any{"kind": "direct_tls", "outcome": "tls_blocked", "duration_ms": float64(8)},
 			map[string]any{"kind": "direct_http", "outcome": "forbidden", "http_status": float64(403), "duration_ms": float64(12)},
 			map[string]any{"kind": "pool_http", "outcome": "accessible", "http_status": float64(404), "duration_ms": float64(18)},
 		},
 		"eligible": true, "proposal_id": "p-blocked", "scope": "test",
 	}})
 	text = out.String()
-	for _, want := range []string{"direct_http: forbidden HTTP 403", "pool_http: accessible HTTP 404", "proposal: p-blocked"} {
+	for _, want := range []string{"direct_tls: tls_blocked", "direct_http: forbidden HTTP 403", "pool_http: accessible HTTP 404", "proposal: p-blocked"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("D85 diagnose output missing %q: %q", want, text)
 		}

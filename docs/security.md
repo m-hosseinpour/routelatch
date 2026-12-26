@@ -80,10 +80,20 @@ connection, and no hidden fallback listener exists.
   any pool/TLS/transport/timeout error is not evidence, and the confirmation
   probe uses a read-only selector path that leaves selection, health, ranking,
   cooldown and cooling untouched.
-  Other HTTP statuses, CAPTCHA, rate-limit, certificate, TLS-alert and EOF
-  outcomes stay non-evidence. `diagnose <host>:443` and `proposals recheck`
-  use the same two stages and report `reason: pool_not_accessible` when the
-  pool confirmation does not pass. Nothing is persisted, logged or written to
+  If a direct TLS handshake after a successful TCP connect ends in a
+  transport timeout, EOF, reset or premature close without a TLS alert,
+  certificate, protocol, version or malformed-record error (D86), it is a
+  `tls_blocked` candidate rather than evidence; a proposal with
+  `direct_tls_blocked` evidence is created only when the same read-only pool
+  HTTP confirmation returns an accessible non-403/451 status (even 404). A
+  pool 403/451 or any pool/TLS/transport/timeout error is not evidence, and
+  this probe also leaves selection, health, ranking, cooldown and cooling
+  untouched. Ordinary `tls_failure` (alert/certificate/protocol/version/record),
+  other HTTP statuses, CAPTCHA, rate-limit and HTTP errors after TLS stay
+  non-evidence. `diagnose <host>:443` and `proposals recheck` run the D86 pool
+  confirmation for a TLS transport close/reset/premature-close and report
+  `reason: pool_not_accessible` when it does not pass; the existing D61 manual
+  timeout behavior stays unchanged. Nothing is persisted, logged or written to
   status/backup.
   Diagnose and proposals exist only in
   `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject

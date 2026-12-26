@@ -31,7 +31,8 @@ const (
 	// ProbeDirectHTTP performs the same verified direct TLS handshake and then
 	// sends one fixed, minimal GET / request for a hostname on port 443 (D85).
 	// It never replays the user request and carries no cookie, auth, query or
-	// body; only the HTTP status is measured.
+	// body; only the HTTP status or a TLS-stage transport interruption is
+	// measured (D86).
 	ProbeDirectHTTP ProbeKind = "direct_http"
 	// ProbePoolHTTP sends the same fixed minimal GET / through the currently
 	// selected pool exit to confirm that the destination is accessible there.
@@ -73,6 +74,11 @@ const (
 	// OutcomeAccessible is a verified HTTP response with a status other than
 	// 403/451 from the pool confirmation probe (D85).
 	OutcomeAccessible ProbeOutcome = "accessible"
+	// OutcomeTLSBlocked is a direct TLS handshake after a successful TCP
+	// connect that was interrupted by a transport timeout, EOF, reset or
+	// premature close before a TLS alert/certificate/protocol failure (D86).
+	// It becomes evidence only after the read-only pool HTTP confirmation.
+	OutcomeTLSBlocked ProbeOutcome = "tls_blocked"
 )
 
 // ProbeRequest is one queued or immediate measurement.
@@ -103,9 +109,11 @@ const (
 )
 
 // ProbeResult is what the prober reports. Eligible is computed from the
-// evidence rules in docs/contracts.md §3.5 and is the only gate a proposal
-// may use: a probe with Eligible false can never create a Proposal. Attribution
-// is the only gate pool health may use.
+// evidence rules in docs/contracts.md §3.5. A raw probe with Eligible false
+// creates no proposal; the sole exception is the D86 tls_blocked candidate,
+// which still needs an explicit read-only pool HTTP confirmation before the
+// manager records direct_tls_blocked evidence. Attribution is the only gate
+// pool health may use.
 type ProbeResult struct {
 	Kind        ProbeKind        `json:"kind"`
 	Trigger     ProbeTrigger     `json:"trigger"`
@@ -164,10 +172,11 @@ const (
 )
 
 // EvidenceKind is a failure that may justify a proposal. Only direct-path
-// failures are listed, plus the D85 verified direct 403/451 evidence; a
-// pool-path failure, other HTTP statuses, a CAPTCHA, a rate limit, an invalid
-// certificate, a cancel, a mode change and EOF are explicitly outside this set
-// (D09, docs/contracts.md §3.5).
+// failures are listed, plus the pool-confirmed D85 direct HTTP 403/451 and D86
+// direct TLS-stage transport failure evidence; a pool-path failure, other HTTP
+// statuses, a CAPTCHA, a rate limit, an invalid certificate, a cancel, a mode
+// change and ordinary EOF are explicitly outside this set (D09, D86,
+// docs/contracts.md §3.5).
 type EvidenceKind string
 
 const (
@@ -183,6 +192,13 @@ const (
 	// returned 403 or 451 and was confirmed accessible (a non-403/451
 	// response) through the pool (D85). HTTPStatus is 403 or 451.
 	EvidenceDirectHTTPForbidden EvidenceKind = "direct_http_forbidden"
+	// EvidenceDirectTLSBlocked is a direct TLS handshake that connected at
+	// TCP but was interrupted by a transport timeout, EOF, reset or premature
+	// close, and was confirmed accessible through the pool HTTP probe (D86).
+	// Alert, certificate, protocol, version and malformed-record failures stay
+	// ineligible. Outcome is tls_blocked; HTTPStatus stays zero because the
+	// direct probe never received an HTTP status.
+	EvidenceDirectTLSBlocked EvidenceKind = "direct_tls_blocked"
 )
 
 // ProposalKind selects what a proposal suggests changing: approving one

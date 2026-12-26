@@ -52,7 +52,11 @@ version-by-version detail.
   a route proposal only after the fixed minimal `GET /` probe through the
   current pool selection returns an accessible non-403/451 status; the probe
   carries no cookie/auth/query/body/redirect or user request, and pool
-  confirmation never changes selection, health or ranking (D85).
+  confirmation never changes selection, health or ranking (D85). A direct TLS
+  handshake interrupted by a transport timeout, EOF, reset or premature close
+  after TCP connects is similarly pool-confirmed before creating a
+  `direct_tls_blocked` proposal (D86); TLS alerts, certificate/protocol/version
+  errors and malformed records remain non-evidence.
 - Optional GNOME/KDE desktop-proxy integration and a managed proxy environment
   for new processes (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, with
   Git/npm/pip layers and an optional APT/DNF5 helper).
@@ -285,11 +289,11 @@ Nothing is written to state or logs, the failed request is never replayed, and
 the proposal still needs your explicit confirmation before a rule is created.
 Pool exit endpoints (`pool_endpoint`), automatic IP-literal destinations
 (`ip_literal`), non-targeted modes, and CAPTCHA/rate-limit, certificate or other
-HTTP statuses remain non-evidence. Direct HTTP 403/451 is handled by the
-separate two-stage rule below; pool confirmation never changes selection,
-health or ranking.
+HTTP statuses remain non-evidence. Direct HTTP 403/451 and direct TLS-stage
+transport interruptions are handled by the pool-confirmed rules below; pool
+confirmation never changes selection, health or ranking.
 
-## Regional HTTP blocks (403/451, D85)
+## Regional HTTPS blocks (D85/D86)
 
 Because HTTPS status is inside the origin's TLS, RouteLatch does not decrypt it.
 For an unapproved hostname on port 443 in `targeted` mode, it runs its own
@@ -305,17 +309,29 @@ redirect or user request replay):
    error creates no proposal, and the confirmation uses a read-only selection
    path that leaves selection, health, ranking, cooldown and cooling unchanged.
 
-`diagnose <host>:443` and `proposals recheck` run the same two stages and report
-`http_status`; `reason: pool_not_accessible` means the pool confirmation did
-not pass. IP literals (`ip_literal`), pool endpoints (`pool_endpoint`),
-approved/bypassed destinations, non-443 ports and non-targeted modes are
-excluded. Probes stay in the bounded diagnostic queue/cooldown; disabling
-diagnostics cancels automatic work, mode/rule/bypass changes cancel automatic
-and in-flight diagnose/recheck work, and stopping the service cancels all
-diagnostics. Nothing is persisted or logged (D21). The probe
-is an extra request sent by RouteLatch to the visited hostname (and once more
-through the pool after a direct 403/451); accepting the proposal still requires
-your explicit confirmation.
+A direct TLS handshake that successfully connects at TCP but is interrupted by
+a transport timeout, EOF, reset or premature close (without a TLS alert,
+certificate, protocol/version or malformed-record failure) is the D86
+diagnostic signal: the direct probe reports `outcome: tls_blocked`, and the same
+read-only pool HTTP confirmation is required before evidence
+`direct_tls_blocked` creates a proposal. Pool 403/451 or any pool/TLS/timeout/
+error creates no proposal; ordinary TLS alerts, certificate errors and HTTP
+errors after TLS remain non-evidence. Existing D61 direct-timeout behavior is
+unchanged.
+
+`diagnose <host>:443` and `proposals recheck` run the same stages and report
+`http_status`; for a TLS transport close/reset/premature close they add one
+read-only `pool_http` confirmation and report `tls_blocked`. `reason:
+pool_not_accessible` means the pool confirmation did not pass. IP literals
+(`ip_literal`), pool endpoints (`pool_endpoint`), approved/bypassed
+destinations, non-443 ports and non-targeted modes are excluded. Probes stay in
+the bounded diagnostic queue/cooldown; disabling diagnostics cancels automatic
+work, mode/rule/bypass changes cancel automatic and in-flight diagnose/recheck
+work, and stopping the service cancels all diagnostics. Nothing is persisted or
+logged (D21). The probe is an extra request sent by RouteLatch to the visited
+hostname (and once more through the pool after a direct 403/451 or TLS-stage
+transport interruption); accepting the proposal still requires your explicit
+confirmation.
 
 ## Keeping engines updated
 

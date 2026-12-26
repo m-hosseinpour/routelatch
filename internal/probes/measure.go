@@ -14,6 +14,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"routelatch/internal/contract"
@@ -337,19 +338,18 @@ func (e *Engine) measureDirectTLS(ctx context.Context, req contract.ProbeRequest
 	tlsConn, err := e.handshake(ctx, rawConn, cfg)
 	m.Result.Duration = e.opts.Clock().Sub(start)
 	if err != nil {
-		m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSFailure, contract.TLSFailure
-		var netErr net.Error
-		switch {
-		case errors.Is(err, context.Canceled):
+		switch classifyTLSHandshakeError(ctx, err) {
+		case tlsHandshakeCanceled:
 			m.Result.Outcome, m.Result.Failure = contract.OutcomeCanceled, contract.Canceled
-		case errors.Is(err, context.DeadlineExceeded),
-			errors.As(err, &netErr) && netErr.Timeout():
+		case tlsHandshakeTimeout:
 			m.Result.Outcome, m.Result.Failure = contract.OutcomeTimeout, contract.Timeout
+		case tlsHandshakeTransport:
+			m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.TLSFailure
+		default:
+			// A received TLS failure (alert, version, certificate or malformed
+			// record) stays ineligible (docs/contracts.md §3.5, D61).
+			m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSFailure, contract.TLSFailure
 		}
-		// A silent TLS handshake after a successful TCP connect is the same
-		// transport timeout kind as a dial timeout; a received TLS failure
-		// (alert, version, certificate) stays ineligible (docs/contracts.md
-		// §3.5, D61).
 		m.Result.Eligible = directEvidenceEligible(m.Result.Failure)
 		return e.attribute(ctx, m)
 	}
@@ -359,10 +359,50 @@ func (e *Engine) measureDirectTLS(ctx context.Context, req contract.ProbeRequest
 	return m
 }
 
-// measureDirectHTTP performs the D85 direct HTTP probe: verified TLS with SNI,
-// then one fixed minimal GET / and a bounded status-line read. Only 403/451
-// becomes Eligible evidence; other statuses and transport/TLS/cancel/timeout
-// outcomes are not evidence for this probe.
+// tlsHandshakeFailure classifies an error from the TLS stage after TCP
+// connected. Only positive transport interruptions may become D86 candidates;
+// alerts, certificate verification failures, protocol/version errors and
+// malformed records stay ordinary tls_failure.
+type tlsHandshakeFailure uint8
+
+const (
+	tlsHandshakeProtocol tlsHandshakeFailure = iota
+	tlsHandshakeCanceled
+	tlsHandshakeTimeout
+	tlsHandshakeTransport
+)
+
+func classifyTLSHandshakeError(ctx context.Context, err error) tlsHandshakeFailure {
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return tlsHandshakeCanceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return tlsHandshakeTimeout
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return tlsHandshakeTimeout
+	}
+	var alert tls.AlertError
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	if errors.As(err, &alert) || errors.As(err, &certErr) || errors.As(err, &recordErr) {
+		return tlsHandshakeProtocol
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ENETRESET) {
+		return tlsHandshakeTransport
+	}
+	return tlsHandshakeProtocol
+}
+
+// measureDirectHTTP performs the D85/D86 direct HTTP probe: verified TLS with
+// SNI, then one fixed minimal GET / and a bounded status-line read. Only 403/451
+// becomes Eligible evidence; a TLS-stage transport interruption becomes the
+// D86 tls_blocked candidate that still requires pool confirmation. Other
+// statuses, TLS alerts/certificate failures, HTTP transport errors and
+// cancel/timeout after TLS are not evidence for this probe.
 func (e *Engine) measureDirectHTTP(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {
 	m := Measurement{Result: contract.ProbeResult{
 		Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,
@@ -377,10 +417,17 @@ func (e *Engine) measureDirectHTTP(ctx context.Context, req contract.ProbeReques
 	}
 	defer rawConn.Close()
 	m.Phase = PhaseHandshake
-	status, outcome, failure, err := e.httpStatusOverTLS(ctx, rawConn, req.Destination)
+	status, outcome, failure, handshake, err := e.httpStatusOverTLS(ctx, rawConn, req.Destination)
 	m.Result.Duration = e.opts.Clock().Sub(start)
 	if err != nil {
-		m.Result.Outcome, m.Result.Failure = outcome, failure
+		switch handshake {
+		case tlsHandshakeTimeout:
+			m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.Timeout
+		case tlsHandshakeTransport:
+			m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.TLSFailure
+		default:
+			m.Result.Outcome, m.Result.Failure = outcome, failure
+		}
 		return m
 	}
 	m.Phase = PhaseNone
@@ -451,7 +498,7 @@ func (e *Engine) measurePoolHTTP(ctx context.Context, req contract.ProbeRequest,
 	}
 	defer conn.Close()
 	m.Phase = PhaseHandshake
-	status, outcome, failure, err := e.httpStatusOverTLS(ctx, conn, req.Destination)
+	status, outcome, failure, _, err := e.httpStatusOverTLS(ctx, conn, req.Destination)
 	m.Result.Duration = e.opts.Clock().Sub(start)
 	if err != nil {
 		m.Result.Outcome, m.Result.Failure = outcome, failure
@@ -470,8 +517,10 @@ func (e *Engine) measurePoolHTTP(ctx context.Context, req contract.ProbeRequest,
 
 // httpStatusOverTLS completes a verified TLS handshake for the destination and
 // sends the fixed D85 diagnostic GET /. It reads only the first status line
-// (bounded, at most one line) and never retains headers or a body.
-func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst contract.Destination) (int, contract.ProbeOutcome, contract.ErrorKind, error) {
+// (bounded, at most one line) and never retains headers or a body. The returned
+// handshake class distinguishes a TLS-stage transport interruption (D86) from
+// alerts, certificate/protocol failures and post-TLS HTTP errors.
+func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst contract.Destination) (int, contract.ProbeOutcome, contract.ErrorKind, tlsHandshakeFailure, error) {
 	stopClose := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
 	defer stopClose()
 	if dl, ok := ctx.Deadline(); ok {
@@ -481,51 +530,50 @@ func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst co
 	cfg.NextProtos = []string{"http/1.1"}
 	tlsConn, err := e.handshake(ctx, rawConn, cfg)
 	if err != nil {
-		var netErr net.Error
-		switch {
-		case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-			return 0, contract.OutcomeCanceled, contract.Canceled, err
-		case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded),
-			errors.As(err, &netErr) && netErr.Timeout():
-			return 0, contract.OutcomeTimeout, contract.Timeout, err
+		class := classifyTLSHandshakeError(ctx, err)
+		switch class {
+		case tlsHandshakeCanceled:
+			return 0, contract.OutcomeCanceled, contract.Canceled, class, err
+		case tlsHandshakeTimeout:
+			return 0, contract.OutcomeTimeout, contract.Timeout, class, err
 		default:
-			return 0, contract.OutcomeTLSFailure, contract.TLSFailure, err
+			return 0, contract.OutcomeTLSFailure, contract.TLSFailure, class, err
 		}
 	}
 	defer tlsConn.Close()
 	request := "GET / HTTP/1.1\r\nHost: " + dst.Host + "\r\nUser-Agent: RouteLatch-Diagnostic\r\nAccept: */*\r\nConnection: close\r\n\r\n"
 	if _, err := io.WriteString(tlsConn, request); err != nil {
 		outcome, failure, cause := classifyHTTPIOError(ctx, err)
-		return 0, outcome, failure, cause
+		return 0, outcome, failure, tlsHandshakeProtocol, cause
 	}
 	br := bufio.NewReaderSize(tlsConn, 4096)
 	for interim := 0; interim <= 4; interim++ {
 		status, err := readHTTPStatusLine(br)
 		if err != nil {
 			if errors.Is(err, errInvalidHTTPResponse) {
-				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, err
+				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
 			}
 			outcome, failure, cause := classifyHTTPIOError(ctx, err)
-			return 0, outcome, failure, cause
+			return 0, outcome, failure, tlsHandshakeProtocol, cause
 		}
 		if status >= 100 && status < 200 && status != 101 {
 			if interim == 4 {
 				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
-					fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
+					tlsHandshakeProtocol, fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
 			}
 			if err := skipHTTPHeaders(br); err != nil {
 				if errors.Is(err, errInvalidHTTPResponse) {
-					return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, err
+					return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
 				}
 				outcome, failure, cause := classifyHTTPIOError(ctx, err)
-				return 0, outcome, failure, cause
+				return 0, outcome, failure, tlsHandshakeProtocol, cause
 			}
 			continue
 		}
-		return status, "", "", nil
+		return status, "", "", tlsHandshakeProtocol, nil
 	}
 	return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
-		fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
+		tlsHandshakeProtocol, fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
 }
 
 var errInvalidHTTPResponse = errors.New("invalid HTTP response")

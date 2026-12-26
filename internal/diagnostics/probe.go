@@ -117,6 +117,8 @@ func noteFor(dst contract.Destination, ev contract.Evidence) string {
 	case ev.Kind == contract.EvidenceDirectHTTPForbidden:
 		note = "direct HTTP probe returned HTTP " + httpStatusText(ev.HTTPStatus) +
 			"; independent pool HTTP probe returned an accessible response"
+	case ev.Kind == contract.EvidenceDirectTLSBlocked:
+		note = "direct TLS handshake (SNI, full certificate verification) was interrupted by a transport timeout, close, reset or premature EOF before completion; independent pool HTTP probe returned an accessible response"
 	case ev.ProbeKind == contract.ProbeDirectTLS && ev.Kind == contract.EvidenceDirectTimeout:
 		note = "direct TLS probe (SNI, full certificate verification) did not complete within the probe deadline"
 	case ev.ProbeKind == contract.ProbeDirectTLS:

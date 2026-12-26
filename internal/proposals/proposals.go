@@ -132,6 +132,10 @@ func validEvidence(ev contract.Evidence) bool {
 	case contract.EvidenceDirectHTTPForbidden:
 		return ev.Outcome == contract.OutcomeForbidden && ev.ProbeKind == contract.ProbeDirectHTTP &&
 			(ev.HTTPStatus == 403 || ev.HTTPStatus == 451)
+	case contract.EvidenceDirectTLSBlocked:
+		return ev.Outcome == contract.OutcomeTLSBlocked &&
+			(ev.ProbeKind == contract.ProbeDirectHTTP || ev.ProbeKind == contract.ProbeDirectTLS) &&
+			ev.HTTPStatus == 0
 	default:
 		return false
 	}

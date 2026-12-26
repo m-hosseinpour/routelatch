@@ -363,6 +363,7 @@ type d85CoexistProber struct {
 	httpStarted chan struct{}
 	httpRelease chan struct{}
 	tlsTimeout  bool
+	poolStatus  int
 }
 
 func (p *d85CoexistProber) Enqueue(context.Context, contract.ProbeRequest) error { return nil }
@@ -390,6 +391,9 @@ func (p *d85CoexistProber) Run(_ context.Context, req contract.ProbeRequest) (co
 		res.Outcome, res.Failure = contract.OutcomeTimeout, contract.Timeout
 	case contract.ProbePoolHTTP:
 		p.poolRuns.Add(1)
+		if p.poolStatus != 0 {
+			res.Outcome, res.HTTPStatus = contract.OutcomeAccessible, p.poolStatus
+		}
 	case contract.ProbeDirectTCP:
 		p.tcpRuns.Add(1)
 	case contract.ProbeDirectTLS:
@@ -700,5 +704,134 @@ func TestPoolHTTPProbeUsesReadOnlyFencedSelector(t *testing.T) {
 	}
 	if after.State.SelectedExit != before.State.SelectedExit {
 		t.Fatalf("pool_http changed selected_exit %q -> %q", before.State.SelectedExit, after.State.SelectedExit)
+	}
+}
+
+// TestDirectHTTPSTLSBlockedReachesProposal wires the D86 TLS transport
+// candidate through the production reporter, manager and proposal registry
+// while preserving read-only pool confirmation semantics.
+func TestDirectHTTPSTLSBlockedReachesProposal(t *testing.T) {
+	prober := &httpsReporterProber{}
+	st, paths := newServiceStore(t)
+	svc := newTestService(t, st, paths)
+	prober.now = svc.now
+	prober.direct = func(req contract.ProbeRequest) contract.ProbeResult {
+		return contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: svc.now(), Outcome: contract.OutcomeTLSBlocked,
+			Failure: contract.TLSFailure, HTTPStatus: 0,
+		}
+	}
+	prober.pool = func(req contract.ProbeRequest) contract.ProbeResult {
+		return contract.ProbeResult{
+			Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
+			StartedAt: svc.now(), Outcome: contract.OutcomeAccessible, HTTPStatus: 404,
+		}
+	}
+	svc.diag = diagnostics.New(diagnostics.Options{
+		Prober: prober, Router: routerView{s: svc}, Store: svc.props,
+		Config:        func() contract.DiagnosticsConfig { return svc.Snapshot().Config.Diagnostics },
+		ProbeConfig:   func() contract.ProbeConfig { return svc.Snapshot().Config.Probes },
+		Mode:          func() contract.Mode { return svc.Snapshot().State.Mode },
+		PolicyVersion: func() contract.PolicyVersion { return svc.policy.Load().PolicyVersion() },
+		Clock:         svc.now,
+	})
+	t.Cleanup(func() { svc.diag.Close(context.Background()) })
+
+	dst := contract.Destination{Kind: contract.DestDomain, Host: "tls-blocked.example.com", Port: 443}
+	before := svc.Snapshot()
+	reportDirectHTTPS(svc.diag, dst)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		pending := svc.props.Pending()
+		if len(pending) == 1 {
+			if pending[0].Destination != dst {
+				t.Fatalf("proposal destination = %+v, want %+v", pending[0].Destination, dst)
+			}
+			ev := pending[0].Evidence
+			if len(ev) != 1 || ev[0].Kind != contract.EvidenceDirectTLSBlocked ||
+				ev[0].ProbeKind != contract.ProbeDirectHTTP ||
+				ev[0].Outcome != contract.OutcomeTLSBlocked || ev[0].HTTPStatus != 0 {
+				t.Fatalf("TLS blocked evidence = %+v", ev)
+			}
+			if !strings.Contains(pending[0].Note, "direct TLS handshake") ||
+				!strings.Contains(pending[0].Note, "accessible response") {
+				t.Fatalf("TLS blocked note = %q", pending[0].Note)
+			}
+			if prober.directRuns.Load() != 1 || prober.poolRuns.Load() != 1 {
+				t.Fatalf("probes direct=%d pool=%d, want one each",
+					prober.directRuns.Load(), prober.poolRuns.Load())
+			}
+			after := svc.Snapshot()
+			if len(after.State.Health) != 0 || after.State.SelectedExit != before.State.SelectedExit ||
+				after.State.PolicyVersion != before.State.PolicyVersion {
+				t.Fatalf("pool confirmation changed state: before=%+v after=%+v", before.State, after.State)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("TLS blocked trigger produced %d pending proposals, want 1", len(pending))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestDirectHTTPSTLSBlockedTimeoutCoexistsWithD61 verifies the additive D86
+// automatic TLS-timeout evidence does not suppress the preserved D61
+// direct_timeout failure job or its reproducer.
+func TestDirectHTTPSTLSBlockedTimeoutCoexistsWithD61(t *testing.T) {
+	prober := &d85CoexistProber{
+		httpResult: contract.ProbeResult{
+			Kind: contract.ProbeDirectHTTP, Outcome: contract.OutcomeTLSBlocked,
+			Failure: contract.Timeout, HTTPStatus: 0,
+		},
+		poolStatus: 404,
+		tlsTimeout: true,
+	}
+	st, paths := newServiceStore(t)
+	svc := newTestService(t, st, paths)
+	prober.now = svc.now
+	svc.diag = diagnostics.New(diagnostics.Options{
+		Prober: prober, Router: routerView{s: svc}, Store: svc.props,
+		Config:        func() contract.DiagnosticsConfig { return svc.Snapshot().Config.Diagnostics },
+		ProbeConfig:   func() contract.ProbeConfig { return svc.Snapshot().Config.Probes },
+		Mode:          func() contract.Mode { return svc.Snapshot().State.Mode },
+		PolicyVersion: func() contract.PolicyVersion { return svc.policy.Load().PolicyVersion() },
+		Clock:         svc.now,
+	})
+	t.Cleanup(func() { svc.diag.Close(context.Background()) })
+
+	dst := contract.Destination{Kind: contract.DestDomain, Host: "timeout-tls-blocked.example.com", Port: 443}
+	reportDirectHTTPS(svc.diag, dst)
+	waitUntil(t, "D86 timeout proposal", func() bool { return len(svc.props.Pending()) == 1 })
+	pending := svc.props.Pending()
+	if len(pending[0].Evidence) != 1 ||
+		pending[0].Evidence[0].Kind != contract.EvidenceDirectTLSBlocked {
+		t.Fatalf("D86 evidence = %+v", pending[0].Evidence)
+	}
+	if prober.httpRuns.Load() != 1 || prober.poolRuns.Load() != 1 ||
+		prober.tcpRuns.Load() != 0 || prober.tlsRuns.Load() != 0 {
+		t.Fatalf("D86 probe calls http=%d pool=%d tcp=%d tls=%d",
+			prober.httpRuns.Load(), prober.poolRuns.Load(),
+			prober.tcpRuns.Load(), prober.tlsRuns.Load())
+	}
+
+	reportDirectTLSStall(svc.diag, dst)
+	waitUntil(t, "D61 evidence added alongside D86", func() bool {
+		pending := svc.props.Pending()
+		return len(pending) == 1 && len(pending[0].Evidence) == 2
+	})
+	ev := svc.props.Pending()[0].Evidence
+	kinds := map[contract.EvidenceKind]int{}
+	for _, item := range ev {
+		kinds[item.Kind]++
+	}
+	if kinds[contract.EvidenceDirectTLSBlocked] != 1 ||
+		kinds[contract.EvidenceDirectTimeout] != 1 {
+		t.Fatalf("coexisting evidence = %+v, want direct_tls_blocked and direct_timeout", ev)
+	}
+	if prober.tcpRuns.Load() != 1 || prober.tlsRuns.Load() != 1 {
+		t.Fatalf("D61 probe calls tcp=%d tls=%d, want one each",
+			prober.tcpRuns.Load(), prober.tlsRuns.Load())
 	}
 }

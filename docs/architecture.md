@@ -207,9 +207,10 @@ resolve محلی به exit داده می‌شود. پیکربندی پیش‌ف�
 دوباره. درخواست شکست‌خورده بازپخش نمی‌شود و پیشنهاد هرگز خودش قانون نمی‌سازد.
 
 اهلیت از سه شاهد مستقیم transport می‌آید: refused، timeout و DNS failure؛ افزون بر
-آن‌ها تنها استثنای D85 (HTTP مستقیم ۴۰۳/۴۵۱ با تأیید pool) شاهد است. سایر HTTP statusها،
-CAPTCHA، rate-limit، گواهی نامعتبر، لغو، تغییر حالت، EOF و هر خطای مسیر pool شاهد
-نیستند. یک `timeout` در handshake TLS پس از TCP موفق هم شاهد `timeout` است، وقتی
+آن‌ها استثناهای D85 (HTTP مستقیم ۴۰۳/۴۵۱ با تأیید pool) و D86 (شکست transport
+در TLS مستقیم پس از TCP موفق، با تأیید pool) شاهدند. سایر HTTP statusها،
+CAPTCHA، rate-limit، TLS alert/گواهی/پروتکل/نسخه/record نامعتبر، لغو، تغییر حالت،
+EOF عادی (بیرون از handshake TLS) و هر خطای مسیر pool شاهد نیستند. یک `timeout` در handshake TLS پس از TCP موفق هم شاهد `timeout` است، وقتی
 probe مستقل همین
 سکوت را بازتولید کند؛ trigger آن یک observer بدون deadline روی
 تونل direct هاست‌نامهٔ HTTPS است که تا ۱۰ ثانیه بایت مقصد نبیند و تونل را نمی‌بندد
@@ -250,9 +251,28 @@ rollback) در I/O بعدی یا بازبینی نهایی/ثبت شاهد stale
 ۴۰۳/۴۵۱ داد یا خطای pool/TLS/timeout/transport خورد، پیشنهادی ساخته نمی‌شود.
 IP-literal، pool endpoint، approved/bypass، پورت غیر۴۴۳ و حالت‌های غیر targeted
 خارج‌اند؛ `diagnose <host>:443` و `proposals recheck` دستی همین دو گام را اجرا
-می‌کنند. این تنها مسیر مجاز برای
-فرستادن بایت برنامه در probe است و هیچ درخواست کاربر یا دادهٔ ورود replay نمی‌شود؛
+می‌کنند. این مسیرهای D85/D86 تنها مسیرهای مجاز برای
+فرستادن بایت برنامه در probe هستند و هیچ درخواست کاربر یا دادهٔ ورود replay نمی‌شود؛
 D21 حفظ می‌شود (فقط حافظه) و پذیرش همچنان دستی است.
+
+**شکست transport در TLS مستقیم با تأیید pool (D86).** فیلترینگ شبکه‌ای می‌تواند
+پیش از HTTP رخ دهد: TCP به IP/block-page یا مقصد وصل می‌شود ولی TLS handshake با
+timeout، EOF، reset یا premature close قطع می‌شود، بدون TLS alert یا خطای
+گواهی/پروتکل/نسخه/record (هشدار `close_notify` که Go آن را EOF می‌کند همان premature close است). probe `direct_http` این حالت را `outcome=tls_blocked`
+(خام و غیر-Eligible؛ failure متناظر timeout یا tls_failureِ transport) گزارش
+می‌کند و فقط اگر probe دوم فقط‌خواندنی `pool_http` از انتخاب فعلی pool با TLS کامل
+و پاسخ HTTP غیر۴۰۳/۴۵۱ (حتی 404) accessible باشد، شاهد `direct_tls_blocked` با
+`outcome=tls_blocked` و `probe_kind=direct_http` ساخته می‌شود. همین قرارداد
+read-only/fence/PolicyVersion/cooldown جدا از D61/D81 و لغو با mode/rule/bypass/
+restore/disable را دارد؛ pool ۴۰۳/۴۵۱ یا هر خطای pool/TLS/timeout/transport هیچ
+پیشنهادی نمی‌سازد. `diagnose`/`proposals recheck` دستی برای EOF/reset/premature
+close بعد از TCP موفق یک `pool_http` تأییدی اجرا می‌کنند (attempt `direct_tls` با
+`outcome=tls_blocked`؛ evidence با `probe_kind=direct_tls`) و در صورت تأییدنشدن pool
+`reason=pool_not_accessible` و بدون evidence برمی‌گردانند. مسیر timeout دستی D61
+(`direct_timeout`) کامل حفظ می‌شود؛ automatic `direct_http` برای timeout در TLS نیز
+شاهد additive pool-confirmed می‌سازد و D61 failure job/ledger مستقل باقی می‌ماند.
+IP-literal، pool endpoint، approved/bypass، پورت غیر۴۴۳ و حالت‌های غیر targeted
+همچنان خارج‌اند؛ D21 و پذیرش دستی بدون تغییرند.
 
 آدرس `server` هر exit هم مقصد پیشنهاد نیست (D65): تشخیص خودکار روی آن probe
 نمی‌کند و `diagnose` دستی فقط `reason=pool_endpoint` و تلاش‌های probe را بدون

@@ -406,3 +406,46 @@ func TestExpiredProposalStartsFreshButRejectedStays(t *testing.T) {
 		t.Fatalf("rejected proposal revived: %#v created=%v err=%v", again, created, err)
 	}
 }
+
+// TestDirectTLSBlockedEvidenceValidation pins D86's TLS transport evidence:
+// tls_blocked with status zero is valid only for direct_http or direct_tls.
+func TestDirectTLSBlockedEvidenceValidation(t *testing.T) {
+	r, c := newTestRegistry()
+	for _, kind := range []contract.ProbeKind{contract.ProbeDirectHTTP, contract.ProbeDirectTLS} {
+		dst := domain(strings.ToLower(string(kind))+"-blocked.example", 443)
+		ev := contract.Evidence{
+			Kind: contract.EvidenceDirectTLSBlocked, At: c.t,
+			Address: dst.Host + ":443", ProbeKind: kind,
+			Outcome: contract.OutcomeTLSBlocked,
+		}
+		p, created, err := r.Upsert(dst, ev, "direct TLS handshake was interrupted before completion")
+		if err != nil || !created {
+			t.Fatalf("%s evidence upsert = created=%v err=%v", kind, created, err)
+		}
+		if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceDirectTLSBlocked ||
+			p.Evidence[0].Outcome != contract.OutcomeTLSBlocked ||
+			p.Evidence[0].ProbeKind != kind || p.Evidence[0].HTTPStatus != 0 {
+			t.Fatalf("stored TLS blocked evidence = %#v", p.Evidence)
+		}
+	}
+	base := contract.Evidence{
+		Kind: contract.EvidenceDirectTLSBlocked, At: c.t,
+		Address: "example.com:443", ProbeKind: contract.ProbeDirectHTTP,
+		Outcome: contract.OutcomeTLSBlocked,
+	}
+	for _, tc := range []struct {
+		name string
+		ev   contract.Evidence
+	}{
+		{"timeout outcome", func() contract.Evidence { e := base; e.Outcome = contract.OutcomeTimeout; return e }()},
+		{"tls failure outcome", func() contract.Evidence { e := base; e.Outcome = contract.OutcomeTLSFailure; return e }()},
+		{"forbidden outcome", func() contract.Evidence { e := base; e.Outcome = contract.OutcomeForbidden; return e }()},
+		{"status set", func() contract.Evidence { e := base; e.HTTPStatus = 403; return e }()},
+		{"tcp probe", func() contract.Evidence { e := base; e.ProbeKind = contract.ProbeDirectTCP; return e }()},
+		{"pool probe", func() contract.Evidence { e := base; e.ProbeKind = contract.ProbePoolHTTP; return e }()},
+	} {
+		if _, _, err := r.Upsert(domain("example.com", 443), tc.ev, ""); !errors.Is(err, ErrInvalidEvidence) {
+			t.Fatalf("%s error = %v, want ErrInvalidEvidence", tc.name, err)
+		}
+	}
+}

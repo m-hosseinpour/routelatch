@@ -239,6 +239,23 @@ RouteLatch never silently falls back to direct for approved traffic.
   changes cancel automatic and in-flight diagnose/recheck work, and stopping
   the service cancels all diagnostics. Nothing is persisted or logged (D21),
   and accepting still requires your confirmation.
+  TLS-stage filtering is also proposed (D86): when a direct TCP connect to an
+  unapproved hostname:443 succeeds but the verified TLS handshake ends in a
+  transport timeout, EOF, reset or premature close (not a TLS alert,
+  certificate, protocol/version or malformed-record error), the direct probe
+  reports `outcome: tls_blocked`. A route proposal with `direct_tls_blocked`
+  evidence is created only after the same fixed minimal `GET /` probe through
+  the currently selected pool exit returns an accessible non-403/451 status
+  (even 404); pool 403/451 or any pool/TLS/transport/timeout error creates no
+  proposal, and the read-only selector path leaves selection, health, ranking,
+  cooldown and cooling unchanged. `diagnose <host>:443` and `proposals recheck`
+  add the pool confirmation attempt for a TLS transport close/reset/premature
+  close and show `tls_blocked`; `reason: pool_not_accessible` means it was not
+  confirmed. Existing D61 timeout proposals and their behavior remain intact.
+  The same exclusions (IP literals, pool endpoints, approved/bypassed
+  destinations, non-443 ports, non-targeted modes), bounded queue/cooldown,
+  cancellation rules and D21 privacy boundary apply; no user request is
+  replayed and accepting still requires confirmation.
   `proposals clear --all` discards every proposal, including pending
   ones, without touching approved rules or routing. With TUN active, an
   IP-literal proposal from explicit diagnose/recheck can show a passive DNS

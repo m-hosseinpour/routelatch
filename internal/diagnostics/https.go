@@ -6,12 +6,12 @@ import (
 	"routelatch/internal/contract"
 )
 
-// SubmitDirectHTTPS queues the D85 observation trigger for one unapproved
+// SubmitDirectHTTPS queues the D85/D86 observation trigger for one unapproved
 // direct HTTPS hostname. It is not evidence by itself: the worker runs the
-// bounded direct HTTP probe and, only on a verified 403/451, the read-only
-// pool confirmation probe. It never accepts an IP literal, pool endpoint,
-// approved destination, bypass destination, non-443 port or a mode other than
-// targeted.
+// bounded direct HTTP probe and, only on a verified 403/451 or a TLS-stage
+// transport close (tls_blocked, D86), the read-only pool confirmation probe.
+// It never accepts an IP literal, pool endpoint, approved destination, bypass
+// destination, non-443 port or a mode other than targeted.
 func (m *Manager) SubmitDirectHTTPS(ctx context.Context, dst contract.Destination) (SubmitResult, error) {
 	ok, reason := m.evaluateHTTPS(ctx, dst)
 	if !ok {
@@ -98,13 +98,14 @@ func (m *Manager) evaluateHTTPS(ctx context.Context, dst contract.Destination) (
 	return true, ""
 }
 
-// probeHTTPPlan runs the two-stage D85 check: a verified direct HTTP probe,
-// then, only when direct returns 403/451, the same read-only probe through the
-// current pool selection. The clean flag reports whether the direct HTTP probe
-// completed with a non-forbidden response; a forbidden result is evidence only
-// when the pool confirmation is accessible. The returned policy version is
-// the version used for both stages, so the manual caller can revalidate it
-// immediately before recording evidence. No request material is sent.
+// probeHTTPPlan runs the bounded D85/D86 direct HTTP probe plan: a verified
+// direct HTTP probe, then the read-only pool HTTP confirmation when the direct
+// result is a 403/451 or a TLS-stage transport interruption (D86). The clean
+// flag reports whether the direct HTTP probe completed with a non-forbidden
+// success; candidates become evidence only after the pool confirmation. The
+// returned policy version is the version used for both stages, so the manual
+// caller can revalidate it immediately before recording evidence. No request
+// material is sent.
 func (m *Manager) probeHTTPPlan(ctx context.Context, dst contract.Destination, trigger contract.ProbeTrigger) ([]contract.ProbeResult, *contract.Evidence, bool, contract.PolicyVersion, error) {
 	if m.opts.Prober == nil {
 		return nil, nil, false, 0, ErrNoProber
@@ -131,63 +132,110 @@ func (m *Manager) probeHTTPPlan(ctx context.Context, dst contract.Destination, t
 	if err := ctx.Err(); err != nil {
 		return results, nil, false, version, err
 	}
-	if !direct.Eligible || direct.Outcome != contract.OutcomeForbidden ||
-		(direct.HTTPStatus != 403 && direct.HTTPStatus != 451) {
-		clean := direct.Outcome == contract.OutcomeSuccess
-		if clean {
-			ok := m.httpsEligible(ctx, dst)
-			if err := ctx.Err(); err != nil {
-				return results, nil, false, version, err
-			}
-			if !ok || m.policyVersion() != version {
-				clean = false
-			}
+	directForbidden := direct.Eligible &&
+		direct.Outcome == contract.OutcomeForbidden &&
+		(direct.HTTPStatus == 403 || direct.HTTPStatus == 451)
+	directTLSBlocked := directTLSBlockedResult(direct)
+	if directForbidden || directTLSBlocked {
+		poolResult, executed, confirmed, err := m.confirmPoolHTTP(ctx, dst, version, trigger)
+		if executed {
+			results = append(results, poolResult)
 		}
-		return results, nil, clean, version, nil
+		if err != nil {
+			return results, nil, false, version, err
+		}
+		if !confirmed {
+			return results, nil, false, version, nil
+		}
+		at := direct.StartedAt
+		if at.IsZero() {
+			at = m.now()
+		}
+		ev := contract.Evidence{
+			Kind:      contract.EvidenceDirectTLSBlocked,
+			At:        at.UTC(),
+			Address:   address(dst),
+			ProbeKind: contract.ProbeDirectHTTP,
+			Outcome:   contract.OutcomeTLSBlocked,
+		}
+		if directForbidden {
+			ev.Kind = contract.EvidenceDirectHTTPForbidden
+			ev.Outcome = contract.OutcomeForbidden
+			ev.HTTPStatus = direct.HTTPStatus
+		}
+		return results, &ev, false, version, nil
+	}
+	clean := direct.Outcome == contract.OutcomeSuccess
+	if clean {
+		ok := m.httpsEligible(ctx, dst)
+		if err := ctx.Err(); err != nil {
+			return results, nil, false, version, err
+		}
+		if !ok || m.policyVersion() != version {
+			clean = false
+		}
+	}
+	return results, nil, clean, version, nil
+}
+
+// confirmPoolHTTP runs the D86/D85 read-only pool HTTP confirmation with the
+// captured policy version. It never changes selection/health/ranking and
+// returns confirmed only for a verified TLS plus HTTP status other than
+// 403/451. executed reports that result came from a completed Prober.Run call
+// (for attempt reporting even when ctx was canceled immediately afterwards).
+func (m *Manager) confirmPoolHTTP(ctx context.Context, dst contract.Destination, version contract.PolicyVersion, trigger contract.ProbeTrigger) (result contract.ProbeResult, executed, confirmed bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return contract.ProbeResult{}, false, false, err
 	}
 	ok := m.httpsEligible(ctx, dst)
 	if err := ctx.Err(); err != nil {
-		return results, nil, false, version, err
+		return contract.ProbeResult{}, false, false, err
 	}
 	if !ok || m.policyVersion() != version {
-		return results, nil, false, version, nil
+		return contract.ProbeResult{}, false, false, nil
 	}
 	poolResult, err := m.opts.Prober.Run(ctx, contract.ProbeRequest{
 		Kind: contract.ProbePoolHTTP, Destination: dst,
 		Trigger: trigger, PolicyVersion: version,
 	})
 	if err != nil {
-		return results, nil, false, version, err
+		return contract.ProbeResult{}, false, false, err
 	}
-	results = append(results, poolResult)
 	if err := ctx.Err(); err != nil {
-		return results, nil, false, version, err
+		return poolResult, true, false, err
 	}
 	if poolResult.Outcome != contract.OutcomeAccessible ||
 		poolResult.HTTPStatus == 0 ||
 		poolResult.HTTPStatus == 403 || poolResult.HTTPStatus == 451 {
-		return results, nil, false, version, nil
+		return poolResult, true, false, nil
 	}
 	ok = m.httpsEligible(ctx, dst)
 	if err := ctx.Err(); err != nil {
-		return results, nil, false, version, err
+		return poolResult, true, false, err
 	}
 	if !ok || m.policyVersion() != version {
-		return results, nil, false, version, nil
+		return poolResult, true, false, nil
 	}
-	at := direct.StartedAt
-	if at.IsZero() {
-		at = m.now()
+	return poolResult, true, true, nil
+}
+
+func directTLSBlockedResult(r contract.ProbeResult) bool {
+	return (r.Kind == contract.ProbeDirectHTTP || r.Kind == contract.ProbeDirectTLS) &&
+		r.Outcome == contract.OutcomeTLSBlocked && r.HTTPStatus == 0
+}
+
+func directTLSBlockedFromResults(results []contract.ProbeResult) (contract.ProbeResult, bool) {
+	for i := len(results) - 1; i >= 0; i-- {
+		if results[i].Kind == contract.ProbeDirectTLS && directTLSBlockedResult(results[i]) {
+			return results[i], true
+		}
 	}
-	ev := contract.Evidence{
-		Kind:       contract.EvidenceDirectHTTPForbidden,
-		At:         at.UTC(),
-		Address:    address(dst),
-		ProbeKind:  contract.ProbeDirectHTTP,
-		Outcome:    contract.OutcomeForbidden,
-		HTTPStatus: direct.HTTPStatus,
-	}
-	return results, &ev, false, version, nil
+	return contract.ProbeResult{}, false
+}
+
+func needsHTTPSRevalidation(kind contract.EvidenceKind) bool {
+	return kind == contract.EvidenceDirectHTTPForbidden ||
+		kind == contract.EvidenceDirectTLSBlocked
 }
 
 func (m *Manager) httpsEligible(ctx context.Context, dst contract.Destination) bool {
@@ -195,12 +243,13 @@ func (m *Manager) httpsEligible(ctx context.Context, dst contract.Destination) b
 	return ok
 }
 
-// manualHTTPNotAccessible reports a direct 403/451 whose pool confirmation ran
-// but was not an accessible HTTP response. It is used only to expose the stable
-// diagnose/recheck refusal reason; a stage skipped before the pool probe (for
-// example because the policy changed) is not reported as a pool refusal.
+// manualHTTPNotAccessible reports a direct 403/451 or D86 TLS transport
+// interruption whose pool confirmation ran but was not an accessible HTTP
+// response. It is used only to expose the stable diagnose/recheck refusal
+// reason; a stage skipped before the pool probe (for example because the
+// policy changed) is not reported as a pool refusal.
 func manualHTTPNotAccessible(results []contract.ProbeResult) bool {
-	directForbidden := false
+	directCandidate := false
 	poolProbed := false
 	poolAccessible := false
 	for _, r := range results {
@@ -208,7 +257,14 @@ func manualHTTPNotAccessible(results []contract.ProbeResult) bool {
 		case contract.ProbeDirectHTTP:
 			if r.Outcome == contract.OutcomeForbidden &&
 				(r.HTTPStatus == 403 || r.HTTPStatus == 451) {
-				directForbidden = true
+				directCandidate = true
+			}
+			if directTLSBlockedResult(r) {
+				directCandidate = true
+			}
+		case contract.ProbeDirectTLS:
+			if directTLSBlockedResult(r) {
+				directCandidate = true
 			}
 		case contract.ProbePoolHTTP:
 			poolProbed = true
@@ -218,7 +274,7 @@ func manualHTTPNotAccessible(results []contract.ProbeResult) bool {
 			}
 		}
 	}
-	return directForbidden && poolProbed && !poolAccessible
+	return directCandidate && poolProbed && !poolAccessible
 }
 
 // httpsTargetKey namespaces the D85 observation job separately from the

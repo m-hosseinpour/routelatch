@@ -1,8 +1,9 @@
-// Package diagnostics turns an eligible direct-path failure, or a D85 direct
-// HTTP 403/451 observation, into bounded independent probe evidence and a
-// proposal. It never replays the user's request, never sends user data and
-// never creates a rule or changes routing (D09, docs/contracts.md §3.5, §6).
-// The only application request it sends is the D85 fixed minimal GET / probe.
+// Package diagnostics turns an eligible direct-path failure, or a D85/D86
+// direct HTTP observation (403/451 or a TLS-stage transport close), into
+// bounded independent probe evidence and a proposal. It never replays the
+// user's request, never sends user data and never creates a rule or changes
+// routing (D09, D86, docs/contracts.md §3.5, §6). The only application request
+// it sends is the D85/D86 fixed minimal GET / probe.
 //
 // Health probes and pool ranking are owned by the Prober/pool packages and are
 // deliberately not reached from here.
@@ -115,18 +116,18 @@ type RecheckResult struct {
 	// the destination is not eligible for evidence. The current values are
 	// pool_endpoint (a stale proposal whose destination became an imported
 	// exit is probed for the user but no evidence is appended, D65) and
-	// pool_not_accessible (direct 403/451 without an accessible pool
-	// confirmation, D85).
+	// pool_not_accessible (direct 403/451 or TLS-stage tls_blocked without an
+	// accessible pool confirmation, D85/D86).
 	Reason string
 }
 
-const diagnoseScope = "one destination, direct probes (TCP, plus verified TLS and the bounded fixed HTTP GET / on hostname port 443), then one read-only pool HTTP confirmation only for a direct 403/451; no user request replay and no request material"
+const diagnoseScope = "one destination, direct probes (TCP, plus verified TLS and the bounded fixed HTTP GET / on hostname port 443), then one read-only pool HTTP confirmation only for a direct HTTP 403/451 or a TLS-stage transport interruption; no user request replay and no request material"
 
 type job struct {
 	dst    contract.Destination
 	key    string
 	kind   contract.ErrorKind
-	https  bool // D85 direct HTTP observation job, not a transport failure
+	https  bool // D85/D86 direct HTTP observation job, not a transport failure
 	auto   bool // automatic failure-triggered candidate, not a manual command
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -691,7 +692,7 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		if ev.Kind == contract.EvidenceDirectHTTPForbidden {
+		if needsHTTPSRevalidation(ev.Kind) {
 			ok := m.httpsEligible(ctx, dst)
 			if ctx.Err() != nil {
 				return res, ctx.Err()
@@ -766,7 +767,7 @@ func (m *Manager) Recheck(ctx context.Context, id contract.ProposalID) (RecheckR
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		if ev.Kind == contract.EvidenceDirectHTTPForbidden {
+		if needsHTTPSRevalidation(ev.Kind) {
 			ok := m.httpsEligible(ctx, p.Destination)
 			if ctx.Err() != nil {
 				return out, ctx.Err()
@@ -823,8 +824,9 @@ func (m *Manager) runManual(ctx context.Context, dst contract.Destination) ([]co
 	}()
 
 	// A manual command is bounded to one destination and at most two
-	// transport probes plus the D85 HTTP check (direct, then pool on a direct
-	// 403/451) on a hostname:443.
+	// transport probes plus the D85/D86 HTTP confirmation stages (direct then
+	// pool on a direct 403/451, or one pool confirmation after a direct
+	// TLS-stage transport interruption) on a hostname:443.
 	probeCtx, timeout := context.WithTimeout(jobCtx, 4*contract.ProbeTimeout)
 	defer timeout()
 	results, ev, clean, err := m.probePlan(probeCtx, dst, contract.TriggerManual)
@@ -838,8 +840,54 @@ func (m *Manager) runManual(ctx context.Context, dst contract.Destination) ([]co
 		canceledOutcome = true
 		return results, nil, false, 0, context.Canceled
 	}
-	if ev != nil || !clean || dst.Kind != contract.DestDomain || dst.Port != 443 || m.isPoolEndpoint(dst) {
+	if ev != nil {
 		return results, ev, clean, 0, nil
+	}
+	if dst.Kind != contract.DestDomain || dst.Port != 443 || m.isPoolEndpoint(dst) {
+		return results, nil, clean, 0, nil
+	}
+	if tlsBlocked, blocked := directTLSBlockedFromResults(results); blocked {
+		httpVersion := m.policyVersion()
+		ok, _ := m.evaluateHTTPS(context.Background(), dst)
+		if err := jobCtx.Err(); err != nil {
+			return results, nil, false, 0, err
+		}
+		if !ok || m.policyVersion() != httpVersion {
+			return results, nil, false, 0, nil
+		}
+		poolResult, executed, confirmed, httpErr := m.confirmPoolHTTP(probeCtx, dst, httpVersion, contract.TriggerManual)
+		if executed {
+			results = append(results, poolResult)
+		}
+		if httpErr == nil && jobCtx.Err() != nil {
+			httpErr = jobCtx.Err()
+			confirmed = false
+		}
+		if httpErr != nil {
+			return results, nil, false, 0, httpErr
+		}
+		if canceledProbeResult(results) {
+			canceledOutcome = true
+			return results, nil, false, 0, context.Canceled
+		}
+		if !confirmed {
+			return results, nil, false, 0, nil
+		}
+		at := tlsBlocked.StartedAt
+		if at.IsZero() {
+			at = m.now()
+		}
+		tlsEvidence := contract.Evidence{
+			Kind:      contract.EvidenceDirectTLSBlocked,
+			At:        at.UTC(),
+			Address:   address(dst),
+			ProbeKind: contract.ProbeDirectTLS,
+			Outcome:   contract.OutcomeTLSBlocked,
+		}
+		return results, &tlsEvidence, false, httpVersion, nil
+	}
+	if !clean {
+		return results, nil, clean, 0, nil
 	}
 	httpVersion := m.policyVersion()
 	ok, _ := m.evaluateHTTPS(context.Background(), dst)
