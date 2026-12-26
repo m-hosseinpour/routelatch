@@ -98,12 +98,101 @@ all exits (v1.31.0; D83/A28; released 2026-12-26)" below. **v2.0.0**
 adopted the v2rayN-style `pool tcping`/`pool real-delay` names and added the
 terminal-only target check (D84/A29); its evidence and release verification are
 in "v2rayN-style pool tcping/real delay naming and terminal-only target
-(v2.0.0; D84/A29; released 2026-12-26)" below. **v2.1.0** is the current public
-release: it creates route proposals after direct HTTPS 403/451 responses when
-the read-only pool confirmation is accessible (D85/A30); its evidence and
-release verification are in "Direct HTTPS 403/451 proposals with pool
-confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)"
-below.
+(v2.0.0; D84/A29; released 2026-12-26)" below. **v2.1.0** created route
+proposals after direct HTTPS 403/451 responses when the read-only pool
+confirmation is accessible (D85/A30); its evidence and release verification
+are in "Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0;
+D85/A30; implemented 2026-12-26; released 2026-12-26)" below. **v2.2.0** is
+the current public release: it adds pool-confirmed route proposals for direct
+TLS-stage transport failures (timeout/EOF/reset/premature close after TCP
+connects) on eligible HTTPS destinations (D86/A31); its evidence and release
+verification are in "Direct TLS transport failures with pool confirmation
+(v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)" below.
+
+## Direct TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)
+
+Minor release `v2.2.0` from `v2.1.0` adds route proposals for direct HTTPS
+destinations whose TCP connect succeeds but verified TLS handshake ends in a
+transport timeout, EOF, reset or premature close before any TLS alert,
+certificate, protocol, version or malformed-record failure (for example
+DNS-poisoned block IPs or SNI filtering). In targeted mode with diagnostics
+enabled, the existing immediate direct HTTP observation job runs a verified
+direct TLS handshake and reports `outcome=tls_blocked` (non-Eligible raw
+candidate) for that transport interruption. A route proposal with evidence
+`direct_tls_blocked` (`outcome=tls_blocked`, `probe_kind=direct_http`,
+`http_status=0`) is created only after the read-only pool HTTP confirmation
+using the same fixed minimal `GET /` through the current selection returns an
+accessible HTTP status other than 403/451 (including 404). Pool 403/451 or any
+pool/TLS/transport/timeout error creates no proposal, and the read-only
+preview path leaves selection, switchedAt/hook, pin, health, ranking, pool
+cooldown/cooling, DNS upstream, state, PolicyVersion and attribution none
+unchanged. Manual `diagnose <host>:443` and `proposals recheck` for a TLS
+transport close/reset/premature close run one read-only `pool_http`
+confirmation, show `direct_tls` `tls_blocked`, record `direct_tls_blocked`
+(`probe_kind=direct_tls`) on an accessible pool result, and return
+`eligible=false`/`reason=pool_not_accessible` without evidence if it does not
+pass. Manual TLS timeout keeps the existing D61 `direct_timeout` behavior;
+automatic `direct_http` TLS timeout adds pool-confirmed evidence while the
+separate D61 failure job and D81 `cleanAt` observation ledger remain intact.
+Ordinary TLS alerts/certificate/protocol/version/malformed-record failures,
+HTTP errors after TLS and D85 non-403/451 statuses remain non-evidence; the
+Go `close_notify` warning reported as EOF is documented as an accepted
+premature close. D85 403/451 behavior and exclusions (IP literals, pool
+endpoints, approved/bypassed destinations, non-443 ports, non-targeted modes)
+remain unchanged; cancellation, PolicyVersion fences, bounded diagnostic
+queue/cooldown, D21 memory-only privacy and explicit proposal acceptance are
+preserved. There is no manual post-install step, new config key, persisted
+destination data, TUN helper, wire, lease, unit or package-layout change.
+
+- **Implemented:** `internal/contract/probe.go`,
+  `internal/probes/measure.go`, `internal/probes/http_probe_test.go`,
+  `internal/diagnostics/{https,manager,probe,eligibility}.go`,
+  `internal/diagnostics/https_test.go`,
+  `internal/proposals/{proposals.go,proposals_test.go}`,
+  `internal/control/{https_test.go,ops_props.go}`,
+  `internal/frontend/frontend.go`, `cmd/routelatch/{help.go,menu_filter_test.go}`,
+  live docs `docs/{requirements,contracts,architecture,security,usage,implementation-plan,release-readiness}.md`
+  and `README.md`.
+- **Checks run (2026-12-27, tested before commit; focused checks re-run after
+  review fixes):** `gofmt -l cmd internal` empty; `git diff --check` clean;
+  overlay `go vet ./...` clean; overlay `CGO_ENABLED=0 go test -count=1 -p 1
+  -timeout=15m ./...` all packages ok (`internal/acceptance` 133.183s);
+  `CGO_ENABLED=1 go test -race -count=1` green for `internal/probes`,
+  `internal/diagnostics`, `internal/proposals`, `internal/control`,
+  `cmd/routelatch`, `internal/frontend` and `internal/pool`; new focused tests
+  passed with 20 repeats. Verification was offline with local TLS/HTTP
+  fixtures and synthetic pools; no live browser Vimeo request, public exit,
+  installed service or real network environment was exercised.
+- **Review (completed 2026-12-27):** independent read-only review returned
+  `Ready with findings` with three Low non-blocking documentation/help/
+  `close_notify` items plus coverage observations; all were fixed, coverage
+  tests were added (fatal TLS alert probe, D86 recheck pool refusal, automatic
+  D86+D61 coexistence), and the follow-up review verdict was `Ready` with no
+  remaining findings.
+- **D60 — decision (2026-12-27):** the diff from `v2.1.0` changes no TUN
+  helper, lease token, unit/packaging path, persisted state schema, config key
+  or secret, and no manual post-install step is required. The v2.2.0 release
+  body omits `## Post-install / migration commands`; normal package/tarball
+  replacement and a service/tray restart are the established upgrade flow.
+- **Publication (completed 2026-12-27; published 2026-12-26T21:49:02Z):**
+  commit `003217009eafd759ce676b91a4d78add46df5ae4` carries annotated tag
+  `v2.2.0` (tag object `e2c181c8791936a6c8908f935e1b9cdd8bb1ea84`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52011843369` on `main` and tag CI run `52012620311`
+  succeeded. Release workflow run `52012620366` succeeded and published GitHub
+  Release id `498894110`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v2.2.0, published
+  `2026-12-26T21:49:02Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v2.2.0 notes in full
+  (including `RouteLatch v2.2.0`, highlights, limits and checks, modulo
+  trailing newline normalization) and omit `## Post-install / migration
+  commands`. The downloaded amd64 tarball matched the published `SHA256SUMS`
+  (`sha256sum --check` reported `OK`; sha256
+  `ca22fa8116797634f374e6106688bf7105202f5cdd610b1ac718675ae98f30f5`); the
+  extracted binary reported `RouteLatch v2.2.0`, commit
+  `003217009eafd759ce676b91a4d78add46df5ae4`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v2.2.0`.
 
 ## Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)
 
@@ -184,7 +273,8 @@ wire, lease, unit or package-layout change.
   extracted binary reported `RouteLatch v2.1.0`, commit
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v2.1.0`.
+  publication-destination change. At that release the current public release
+  was `v2.1.0` (now superseded by `v2.2.0`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
