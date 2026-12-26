@@ -94,11 +94,97 @@ following (D82/A27, R16-I-3); its evidence and release verification are in
 below. **v1.31.0** continued large-pool `pool test` runs with a stable cursor
 and added terminal-menu/CLI `Check all exits` (D83/A28); its evidence and
 release verification are in "Whole-pool test continuation and terminal Check
-all exits (v1.31.0; D83/A28; released 2026-12-26)" below. **v2.0.0** is the
-current public release: it adopts the v2rayN-style `pool tcping`/`pool
-real-delay` names and adds the terminal-only target check (D84/A29); its
-evidence and release verification are in "v2rayN-style pool tcping/real delay
-naming and terminal-only target (v2.0.0; D84/A29; released 2026-12-26)" below.
+all exits (v1.31.0; D83/A28; released 2026-12-26)" below. **v2.0.0**
+adopted the v2rayN-style `pool tcping`/`pool real-delay` names and added the
+terminal-only target check (D84/A29); its evidence and release verification are
+in "v2rayN-style pool tcping/real delay naming and terminal-only target
+(v2.0.0; D84/A29; released 2026-12-26)" below. **v2.1.0** is the current public
+release: it creates route proposals after direct HTTPS 403/451 responses when
+the read-only pool confirmation is accessible (D85/A30); its evidence and
+release verification are in "Direct HTTPS 403/451 proposals with pool
+confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)"
+below.
+
+## Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)
+
+Minor release `v2.1.0` from `v2.0.0` adds route proposals for direct HTTPS
+destinations that return HTTP 403/451. In targeted mode with diagnostics
+enabled, an unapproved ClassOther hostname:443 whose direct connection carries
+a TLS ClientHello triggers a bounded diagnostic job. After verified TCP/TLS
+with SNI and certificate verification, RouteLatch sends one fixed minimal
+`GET /` probe (fixed User-Agent, `Connection: close`, no cookie/auth/query/
+body/redirect/user header, status line only). Direct HTTP 403/451 is evidence
+`direct_http_forbidden` with additive `http_status`; the first observation is
+enough. The job then repeats the exact fixed request through the current pool
+selection using the read-only `PreviewPoolDialer`, without changing selection,
+switchedAt/hook, pin, health, ranking, pool cooldown/cooling, DNS upstream,
+state or PolicyVersion and with attribution none. A proposal is created only
+when the pool has complete verified TLS and any HTTP status other than
+403/451 (including 404). Manual `diagnose <host>:443` and `proposals recheck`
+run both HTTP stages after TCP/TLS; attempts carry additive `http_status`, and
+direct 403/451 without accessible pool confirmation returns
+`reason=pool_not_accessible` without evidence. IP literals, pool exit
+endpoints, approved/bypass destinations, non-Other classes, non-443 ports and
+non-targeted modes are excluded. Mode/rule/bypass/restore policy commits cancel
+queued and in-flight diagnostic jobs including manual diagnose/recheck and
+preview I/O is fenced by PolicyVersion; D61/D81 diagnostics, their `cleanAt`
+ledger, and D21 memory-only privacy remain intact. There is no MITM, root CA,
+user-request replay, new config key, persisted destination data, TUN helper,
+wire, lease, unit or package-layout change.
+
+- **Implemented:** `internal/contract/{probe,pool}.go`,
+  `internal/probes/{measure,engine}.go`, `internal/pool/{dialer,health}.go`,
+  `internal/diagnostics/{https,manager,probe,eligibility}.go`,
+  `internal/control/{service,server,client,ops_rules,ops_bypass,ops_props}.go`,
+  `internal/frontend/{https,frontend}.go`, `internal/proposals/proposals.go`,
+  `cmd/routelatch/{execute,help}.go`, focused unit/CLI/canary/control/probe
+  tests, and live docs `docs/{requirements,contracts,architecture,security,usage,implementation-plan,release-readiness}.md`
+  plus `README.md`.
+- **Checks run (2026-12-26, tested before commit; focused checks re-run after
+  review fixes):** `gofmt -l cmd internal` empty; `git diff --check` clean;
+  overlay `go vet ./...` clean; overlay `CGO_ENABLED=0 go test -count=1 -p 1
+  -timeout=15m ./...` all packages ok (`internal/acceptance` 140.333s);
+  `CGO_ENABLED=1 go test -race -count=1` green for `internal/diagnostics`,
+  `internal/control`, `internal/probes`, `internal/frontend`,
+  `internal/proposals`, `internal/pool` and `cmd/routelatch`; repeated focused
+  cancellation/version/cooldown tests green. Verification was offline with
+  local TLS/HTTP fixtures and synthetic pools; no live browser openrouter.ai
+  request, public exit, installed service or real network environment was
+  exercised.
+- **Review (completed 2026-12-26):** multiple read-only independent rounds
+  found and fixed blocking/important issues (read-only preview selector and
+  policy fence, cancellation ordering across policy changes and manual jobs,
+  D61/D81 key separation, HTTP parser interim cancellation, startup ordering,
+  bounded cooldown maps, version/eligibility revalidation before recording).
+  The final round returned `Ready with findings` with three Low non-blocking
+  notes: the separate D85 automatic HTTP queue/cooldown key, existing manual
+  probe-engine cooldown retention, and recheck help/contract wording; the
+  wording finding (including accepted/expired recheck help) was fixed and
+  tested with no remaining behavioral findings.
+- **D60 — decision (2026-12-26):** the diff from `v2.0.0` changes no TUN
+  helper, lease token, unit/packaging path, persisted state schema, config key
+  or secret, and no manual post-install step is required. The v2.1.0 release
+  body omits `## Post-install / migration commands`; normal package/tarball
+  replacement and a service/tray restart are the established upgrade flow.
+- **Publication (completed 2026-12-26):** commit
+  `23dcdaf223f07045d463da9ae3d16c052f671a2a` carries annotated tag `v2.1.0`
+  (tag object `95a17a2239a08da83aebd6dbdcc1dffab0d24d0b`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `51989057488` on `main` and tag CI run `51989916087`
+  succeeded. Release workflow run `51989916056` succeeded and published GitHub
+  Release id `498734893`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v2.1.0, published
+  `2026-12-26T18:38:18Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v2.1.0 notes in full
+  (including `RouteLatch v2.1.0`, highlights, limits and checks, modulo
+  trailing newline normalization) and omit `## Post-install / migration
+  commands`. The downloaded amd64 tarball matched the published `SHA256SUMS`
+  (`sha256sum --check` reported `OK`; sha256
+  `17235c39e2067363d1775b4fb9b929ac5c7a9f64d4d769288f7bba83d4504551`); the
+  extracted binary reported `RouteLatch v2.1.0`, commit
+  `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v2.1.0`.
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
@@ -164,7 +250,8 @@ service/tray restart remain the established upgrade flow).
   extracted binary reported `RouteLatch v2.0.0`, commit
   `9ff65d86b1c1a59e1c880d509f40edcb6aba135c`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v2.0.0`.
+  publication-destination change. At that release the current public release
+  was `v2.0.0` (now superseded by `v2.1.0`).
 
 ## Whole-pool test continuation and terminal Check all exits (v1.31.0; D83/A28; implemented 2026-12-26; released 2026-12-26)
 
