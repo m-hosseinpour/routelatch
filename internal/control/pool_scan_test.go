@@ -2,7 +2,12 @@ package control
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -131,6 +136,315 @@ func TestPoolScanCursorAndLimitPaging(t *testing.T) {
 	}
 	if done := after.(PoolScanData); done.Tested != 0 || done.Next != -1 || done.Truncated {
 		t.Fatalf("past-end scan = %+v, want a completed empty page", done)
+	}
+}
+
+// TestPoolScanCursorSurvivesRecordSetMutation proves the stable cursor is not
+// a positional index into the dialable slice: removing the first record between
+// pages must not skip the next remaining exit.
+func TestPoolScanCursorSurvivesRecordSetMutation(t *testing.T) {
+	records := []contract.Record{scanRecord("x-a", 0), scanRecord("x-b", 1), scanRecord("x-c", 2)}
+	svc, st, _ := newScanService(t, records)
+
+	first, err := svc.poolScan(context.Background(), Request{Op: OpPoolScan, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Tested != 1 || first.Total != 3 || first.NextCursor == "" || len(first.Results) != 1 || first.Results[0].Exit != "x-a" {
+		t.Fatalf("first scan page = %+v, want x-a and continuation cursor", first)
+	}
+	if _, err := st.Mutate(context.Background(), func(state *contract.State) error {
+		state.Records = state.Records[1:]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := st.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.snap.Store(&snap)
+
+	second, err := svc.poolScan(context.Background(), Request{Op: OpPoolScan, Cursor: first.NextCursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Tested != 2 || second.Total != 2 || second.NextCursor != "" || second.Next != -1 ||
+		len(second.Results) != 2 || second.Results[0].Exit != "x-b" || second.Results[1].Exit != "x-c" {
+		t.Fatalf("second scan page after removing x-a = %+v, want x-b and x-c without skipping", second)
+	}
+}
+
+// TestPoolScanTransportErrorStillAttemptsAllEgressTargets keeps the check
+// honest: configured targets are attempted even when the endpoint transport
+// probe failed, so the exit is not counted as fully checked with targets skipped.
+func TestPoolScanTransportErrorStillAttemptsAllEgressTargets(t *testing.T) {
+	records := []contract.Record{scanRecord("x-socks", 0)}
+	targets := []string{"a.example.com:443", "b.example.com:443"}
+	var seen []string
+	svc := newPoolScanServiceWithDial(t, records, targets,
+		func(_ context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+			seen = append(seen, req.Destination.Host)
+			return contract.PoolDialResult{Conn: &scanProbeConn{data: []byte{1}}, Exit: req.Exit}, nil
+		},
+		func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		})
+
+	data, err := svc.poolScan(context.Background(), Request{Op: OpPoolScan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Tested != 1 || data.Total != 1 || data.Next != -1 || data.NextCursor != "" || len(data.Results) != 3 {
+		t.Fatalf("scan = %+v, want one exit, three probe rows and completion", data)
+	}
+	if len(seen) != 2 || seen[0] != "a.example.com" || seen[1] != "b.example.com" {
+		t.Fatalf("egress targets attempted = %v, want both configured targets", seen)
+	}
+}
+
+// TestPoolScanStopsBeforeBoundaryExitWhenBudgetCannotCoverTargets keeps a
+// budget cutoff from advancing past an exit whose configured targets were not
+// all attempted; a fresh request resumes at that exit.
+func TestPoolScanStopsBeforeBoundaryExitWhenBudgetCannotCoverTargets(t *testing.T) {
+	records := []contract.Record{scanRecord("x-a", 0), scanRecord("x-b", 1)}
+	targets := []string{"a.example.com:443"}
+	egressCalls := 0
+	svc := newPoolScanServiceWithDial(t, records, targets,
+		func(_ context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+			egressCalls++
+			if egressCalls == 1 {
+				time.Sleep(1200 * time.Millisecond)
+			}
+			return contract.PoolDialResult{Conn: &scanProbeConn{data: []byte{1}}, Exit: req.Exit}, nil
+		}, nil)
+
+	reserve := (contract.ProbeTimeout+2*time.Second)*2 + time.Second
+	page, err := svc.poolScanWithBudget(context.Background(), Request{Op: OpPoolScan}, reserve+time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Tested != 1 || page.Total != 2 || page.NextCursor == "" || page.Next <= 0 || !page.Truncated {
+		t.Fatalf("boundary page = %+v, want only x-a tested and a cursor at x-b", page)
+	}
+	if len(page.Results) != 2 {
+		t.Fatalf("boundary page rows = %+v, want transport and egress for x-a only", page.Results)
+	}
+	if page.Results[0].Exit != "x-a" || page.Results[1].Exit != "x-a" {
+		t.Fatalf("boundary rows = %+v, want no row from x-b", page.Results)
+	}
+	resumed, err := svc.poolScanWithBudget(context.Background(), Request{Op: OpPoolScan, Cursor: page.NextCursor}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Tested != 1 || resumed.Total != 2 || resumed.Next != -1 || resumed.NextCursor != "" || resumed.Truncated {
+		t.Fatalf("resumed boundary scan = %+v, want x-b tested and completion", resumed)
+	}
+	if len(resumed.Results) != 2 || resumed.Results[0].Exit != "x-b" || resumed.Results[1].Exit != "x-b" {
+		t.Fatalf("resumed rows = %+v, want transport and egress for x-b", resumed.Results)
+	}
+}
+
+// TestPoolScanMidExitCancelRollsBackPartialRows keeps a mid-exit cancellation
+// on the first target, the last target, or the transport probe itself from
+// counting a partial exit or leaving rows/measurements for a resume to repeat.
+func TestPoolScanMidExitCancelRollsBackPartialRows(t *testing.T) {
+	record := scanRecord("x-socks", 0)
+	cases := []struct {
+		name      string
+		targets   []string
+		poolFn    func(context.Context, context.CancelFunc, contract.PoolDialRequest) (contract.PoolDialResult, error)
+		dialFn    func(context.Context, context.CancelFunc) (net.Conn, error)
+		wantCalls func(poolCalls, dialCalls int) bool
+	}{
+		{
+			name:    "first-target-canceled",
+			targets: []string{"a.example.com:443", "b.example.com:443"},
+			poolFn: func(_ context.Context, cancel context.CancelFunc, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+				cancel()
+				return contract.PoolDialResult{Conn: &scanProbeConn{data: []byte{1}}, Exit: req.Exit}, nil
+			},
+			wantCalls: func(poolCalls, _ int) bool { return poolCalls == 1 },
+		},
+		{
+			name:    "last-target-canceled",
+			targets: []string{"a.example.com:443"},
+			poolFn: func(ctx context.Context, cancel context.CancelFunc, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+				cancel()
+				return contract.PoolDialResult{}, ctx.Err()
+			},
+			wantCalls: func(poolCalls, _ int) bool { return poolCalls == 1 },
+		},
+		{
+			name: "transport-probe-canceled",
+			dialFn: func(ctx context.Context, cancel context.CancelFunc) (net.Conn, error) {
+				cancel()
+				return nil, ctx.Err()
+			},
+			wantCalls: func(poolCalls, dialCalls int) bool { return poolCalls == 0 && dialCalls == 1 },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			poolCalls, dialCalls := 0, 0
+			var poolFn func(context.Context, contract.PoolDialRequest) (contract.PoolDialResult, error)
+			if tc.poolFn != nil {
+				poolFn = func(reqCtx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+					poolCalls++
+					return tc.poolFn(reqCtx, cancel, req)
+				}
+			}
+			var dialFn func(context.Context, string, string) (net.Conn, error)
+			if tc.dialFn != nil {
+				dialFn = func(reqCtx context.Context, network, address string) (net.Conn, error) {
+					dialCalls++
+					return tc.dialFn(reqCtx, cancel)
+				}
+			}
+			svc := newPoolScanServiceWithDial(t, []contract.Record{record}, tc.targets, poolFn, dialFn)
+			page, err := svc.poolScanWithBudget(ctx, Request{Op: OpPoolScan}, 3*time.Minute)
+			if err == nil {
+				t.Fatalf("canceled scan returned no error, data = %+v", page)
+			}
+			if page.Tested != 0 || len(page.Results) != 0 {
+				t.Fatalf("canceled scan page = %+v, want rollback before x-socks completes", page)
+			}
+			if !tc.wantCalls(poolCalls, dialCalls) {
+				t.Fatalf("calls pool=%d dial=%d do not match the canceled probe case", poolCalls, dialCalls)
+			}
+			after, loadErr := svc.store.Load(context.Background())
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			if len(after.State.Health) != 0 {
+				t.Fatalf("canceled mid-exit scan persisted health: %+v", after.State.Health)
+			}
+		})
+	}
+}
+
+// TestPoolScanRejectsTooManyConfiguredTargets fails clearly instead of looping
+// forever when one exit's worst-case probe set cannot fit in a slice budget.
+func TestPoolScanRejectsTooManyConfiguredTargets(t *testing.T) {
+	targets := make([]string, 21)
+	for i := range targets {
+		targets[i] = fmt.Sprintf("target-%02d.example.com:443", i)
+	}
+	svc := newPoolScanService(t, []contract.Record{scanRecord("x-socks", 0)}, targets, nil)
+
+	_, err := svc.poolScan(context.Background(), Request{Op: OpPoolScan})
+	var opErr *OpError
+	if !errors.As(err, &opErr) || opErr.Exit != contract.ExitUsage ||
+		!strings.Contains(opErr.Message, "21 configured egress targets") {
+		t.Fatalf("scan error = %v, want clear configuration usage error", err)
+	}
+}
+
+// cutContext lets a scan test cancel the slice's probe context while keeping
+// the caller context usable for the final state commit, so the rollback and
+// cursor of a mid-probe budget cut can be checked on a committed page.
+type cutContext struct {
+	base context.Context
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+}
+
+func newCutContext() *cutContext {
+	return &cutContext{base: context.Background(), done: make(chan struct{})}
+}
+
+func (c *cutContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
+func (c *cutContext) Done() <-chan struct{}       { return c.done }
+func (c *cutContext) Value(key any) any           { return c.base.Value(key) }
+func (c *cutContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+func (c *cutContext) cancel() {
+	c.mu.Lock()
+	c.err = context.Canceled
+	c.mu.Unlock()
+	close(c.done)
+}
+func (c *cutContext) resetErr() {
+	c.mu.Lock()
+	c.err = nil
+	c.mu.Unlock()
+}
+
+// TestPoolScanMidProbeBudgetCutRollsBackPartialRowsCommitsEarlierEvidence
+// keeps the caller context valid while the slice probe context is cut inside
+// an exit: the earlier exit commits, the interrupted exit leaves no rows or
+// health, and the returned cursor resumes at that exit.
+func TestPoolScanMidProbeBudgetCutRollsBackPartialRowsCommitsEarlierEvidence(t *testing.T) {
+	records := []contract.Record{scanSidecarRecord("x-a", 0), scanSidecarRecord("x-b", 1)}
+	cutCtx := newCutContext()
+	calls := 0
+	poolFn := func(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+		calls++
+		switch calls {
+		case 1:
+			return contract.PoolDialResult{Conn: &scanProbeConn{data: []byte{1}}, Exit: req.Exit}, nil
+		case 2:
+			cutCtx.cancel()
+			<-ctx.Done()
+			cutCtx.resetErr()
+			return contract.PoolDialResult{}, ctx.Err()
+		default:
+			return contract.PoolDialResult{Conn: &scanProbeConn{data: []byte{1}}, Exit: req.Exit}, nil
+		}
+	}
+	svc := newPoolScanService(t, records, []string{"a.example.com:443"}, poolFn)
+
+	page, err := svc.poolScanWithBudget(cutCtx, Request{Op: OpPoolScan}, time.Hour)
+	if err != nil {
+		t.Fatalf("budget-cut scan returned error: %v", err)
+	}
+	if page.Tested != 1 || len(page.Results) != 1 || !page.Truncated || page.NextCursor == "" {
+		t.Fatalf("budget-cut scan = %+v, want x-a committed, x-b pending, truncated", page)
+	}
+	if page.Results[0].Exit != "x-a" || page.Results[0].Outcome != contract.OutcomeSuccess {
+		t.Fatalf("committed row = %+v, want x-a success", page.Results[0])
+	}
+	after, err := svc.store.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byExit := map[contract.ExitID]contract.ExitHealth{}
+	for _, h := range after.State.Health {
+		byExit[h.Exit] = h
+	}
+	if h := byExit["x-a"]; h.LastEgressSuccessAt.IsZero() {
+		t.Fatalf("x-a health = %+v, want the completed egress evidence committed", h)
+	}
+	if h, ok := byExit["x-b"]; ok {
+		t.Fatalf("x-b health = %+v, want no evidence from the budget-cut exit", h)
+	}
+
+	resumed, err := svc.poolScan(context.Background(), Request{Op: OpPoolScan, Cursor: page.NextCursor})
+	if err != nil {
+		t.Fatalf("resume from cursor %q: %v", page.NextCursor, err)
+	}
+	if resumed.Tested != 1 || len(resumed.Results) != 1 || resumed.Truncated || resumed.NextCursor != "" {
+		t.Fatalf("resumed scan = %+v, want completed x-b", resumed)
+	}
+	if resumed.Results[0].Exit != "x-b" || resumed.Results[0].Outcome != contract.OutcomeSuccess {
+		t.Fatalf("resumed row = %+v, want x-b success", resumed.Results[0])
+	}
+	after, err = svc.store.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byExit = map[contract.ExitID]contract.ExitHealth{}
+	for _, h := range after.State.Health {
+		byExit[h.Exit] = h
+	}
+	if h := byExit["x-b"]; h.LastEgressSuccessAt.IsZero() {
+		t.Fatalf("x-b health = %+v, want the resumed egress evidence committed", h)
 	}
 }
 

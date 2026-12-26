@@ -29,8 +29,12 @@ type Request struct {
 	Ref           string `json:"ref,omitempty"`
 	Limit         int    `json:"limit,omitempty"`
 	Offset        int    `json:"offset,omitempty"`
-	All           bool   `json:"all,omitempty"`
-	AllowEmpty    bool   `json:"allow_empty,omitempty"`
+	// Cursor is the opaque resumable position for multi-page pool walks. It is
+	// keyed by stable record order/identity, not by a slice index that shifts
+	// when another client inserts or removes a record.
+	Cursor     string `json:"cursor,omitempty"`
+	All        bool   `json:"all,omitempty"`
+	AllowEmpty bool   `json:"allow_empty,omitempty"`
 	// PurgeRecords is the explicit destructive half of pool.remove-source:
 	// without it a source that still owns records is left untouched.
 	PurgeRecords bool   `json:"purge_records,omitempty"`

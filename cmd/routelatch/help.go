@@ -405,7 +405,7 @@ var helpEntries = []helpEntry{
 		summary: "manage the exit pool",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] pool <command>"},
 		global: []string{
-			"pool list|sources|add|remove|remove-source|repoint|refresh|test|select|rerank",
+			"pool list|sources|add|remove|remove-source|repoint|refresh|check|test|select|rerank",
 			"                          manage the exit pool and its sources",
 		},
 	},
@@ -484,6 +484,15 @@ var helpEntries = []helpEntry{
 		},
 	},
 	{
+		path:    "pool check",
+		summary: "check every dialable pool exit to completion",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool check"},
+		notes: []string{
+			"Takes no arguments or flags. Unlike Test all usable exits, this walks the whole dialable pool in stable pool order with the same configured egress targets the tray check uses, paging until every exit has been visited rather than stopping at one truncated management slice.",
+			"A hysteria2 sidecar exit without a configured egress target cannot be verified honestly and is reported as unverified, not checked or cooled. If no exit in a non-empty pool could be verified the command fails instead of claiming success; an empty pool reports zero checked exits. Management pages use a stable cursor so pool edits between pages do not skip or duplicate exits, and configured egress targets are attempted even after a transport probe error.",
+		},
+	},
+	{
 		path:    "pool test",
 		summary: "probe every usable pool exit or one egress target",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] pool test [--exit ID] [--limit N] [--target HOST:PORT] [HOST:PORT]"},
@@ -494,6 +503,9 @@ var helpEntries = []helpEntry{
 			{"--exit ID", "test only this exit (default: every usable exit)"},
 			{"--limit N", "positive count: test only the first N usable exits in stable pool order (default: all; cannot be combined with --exit)"},
 			{"--target HOST:PORT", "egress target host:port, tcp://host:port or tls://host:port (default: the built-in probe transport)"},
+		},
+		notes: []string{
+			"Management slices are bounded by the internal probe budget; the CLI resumes automatically from the returned cursor until every requested exit is tested, so a large pool is not left truncated.",
 		},
 	},
 	{

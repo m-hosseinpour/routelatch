@@ -1060,17 +1060,39 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
   وگرنه بستن + `peer_rejected` (فقط uid لاگ می‌شود، نه دادهٔ درخواست). root و
   هم‌uid خارج از مرز امنیتی ما هستند و همین‌طور مستند می‌شود.
 - deadline هر درخواست ۵s است و هر فرمان بودجهٔ ثابت خودش را دارد: `pool test` و
-  `pool.scan` ۱۰ دقیقه (بدون فرمول وابسته به تعداد exit؛ `pool test` بدون `--limit`
+  `pool.scan` ۱۰ دقیقه (بدون فرمول وابسته به تعداد exit). `pool test` بدون `--limit`
   همهٔ exitهای usable قابل‌سنجش با transport را می‌سنجد — بدون target، sidecar کنار
-  می‌رود — و `--limit N` فقط N مورد اول را؛ `pool test` و هر `pool.scan` بودجهٔ
-  probe داخلی ۸ دقیقه دارند تا پیش از deadline سوکت متوقف شوند و نتیجهٔ partial را
-  با context معتبر commit کنند؛ هر `pool.scan` یک batch حداکثر ۱۰۰ exit هم دارد)،
+  می‌رود — و `--limit N` فقط N مورد اول را؛ هر دو با cursor پایدار روی ترتیب
+  پایدار رکوردهای pool (`Order` سپس `ID`) پیش می‌روند. هر برش `pool.test`/`pool.scan`
+  بودجهٔ probe داخلی ۸ دقیقه دارد تا پیش از deadline سوکت متوقف شود و نتیجهٔ partial
+  را با context معتبر commit کند؛ هر `pool.scan` یک batch حداکثر ۱۰۰ exit هم دارد.
+  پاسخ `pool.test` فیلد additive `next_cursor` دارد (نبودنش یعنی پایان برش) و
+  request آن فیلد `cursor` را می‌پذیرد؛ `pool.scan` نیز `cursor`/`next_cursor` additive
+  دارد و `offset`/`next` قبلی را برای کلاینت‌های موجود حفظ می‌کند. کلاینت‌های جدید
+  هنگام صحبت با سرویس قدیمی‌ای که `next_cursor` ندارد و `next>=0` می‌دهد به همان
+  `offset`/`next` قدیمی برمی‌گردند؛ نتیجهٔ نهایی `truncated=true` در `pool check`
+  موفقیت اعلام نمی‌شود. cursor کلید opaque
+  `(Order, ID)` است، نه اندیس آرایه، پس حذف/افزودن رکورد یا تغییر health بین صفحه‌ها
+  باعث skip/تکرار نمی‌شود. CLI، منوی ترمینال و tray تا نبودن `next_cursor` (یا رسیدن
+  به `--limit` درخواستی) ادامه می‌دهند، پس بودجهٔ داخلی یک برش باعث رهاکردن نتیجهٔ
+  نهایی با `truncated=true` نمی‌شود. اگر برش پیش از پایان یک exit را قطع کند، آن
+  probe بدون ردیف نتیجه و بدون شاهد سلامت می‌ماند، exit را cooling نمی‌کند و
+  `next_cursor` پیش از همان exit می‌ماند. `pool.scan` پیش از شروع هر exit بررسی می‌کند
+  که بودجهٔ کافی برای همهٔ probeهای لازم آن (transport در صورت نیاز + همهٔ targetهای
+  configure) باشد؛ وگرنه با cursor روی همان exit متوقف می‌شود، و در صورت خطای transport
+  همچنان همهٔ targetها را آزمایش می‌کند. `truncated=true` فقط برای قطع واقعی‌ای می‌ماند
+  که ادامه ممکن نیست یا پاسخ واقعاً ناقص پایان یابد؛ در نتیجهٔ نهایی CLI/menu/tray فقط
+  چنین حالتی «stopped early» است. `pool.scan` با `next_cursor` تا پایان پیمایش
+  می‌شود و `skipped` رکورد غیرقابل‌تأیید را جدا می‌شمارد؛ اگر مجموعهٔ probeهای یک
+  exit (transport + همهٔ targetها) از سقف یک slice بزرگ‌تر باشد، به‌جای حلقهٔ
+  بدون‌پیشرفت خطای configuration روشن می‌دهد که `probes.targets` باید کم شود.
   `diagnose` و `proposals recheck` ۶۰s، `pool refresh` ۹۰s، `import`/`pool add`/`pool repoint`/`pool remove-source` ۶۰s، و
   `desktop set|restore|clear`/`backup`/`restore`/`env set`/`env socks`/`bypass add|remove` ۳۰s. بیشترین بودجه همان ۱۰ دقیقه است و
-  deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر probe خطا بدهد یا
-  deadline برسد، نتایج partial با `truncated=true` برمی‌گردد. probeی که بودجهٔ batch
-  `pool test` آن را قطع کند `canceled` و بدون شاهد سلامت ثبت می‌شود و exit را cooling
-  نمی‌کند؛ شاهدهای کامل‌شده هم با context معتبر commit می‌شوند. درخواست بدون پاسخ هرگز state را نیمه‌کاره
+  deadline سوکت برابر timeout + ۲s؛ در `pool test`/`pool.scan` اگر برش به بودجه یا
+  deadline برسد یا probeی با context برش قطع شود، نتایج partial با `truncated=true`
+  برمی‌گردد و شاهد ناقص/cooling ثبت نمی‌شود؛ خطای یک probe که برش را قطع نکند فقط
+  ردیف نتیجهٔ همان probe است و بقیهٔ کار ادامه می‌یابد. شاهدهای کامل‌شده هم با
+  context معتبر commit می‌شوند. درخواست بدون پاسخ هرگز state را نیمه‌کاره
   رها نمی‌کند (mutation اتمیک است).
 - پاسخ هیچ secret، URL منبع یا share link ندارد.
 
@@ -1873,8 +1895,8 @@ direct می‌ماند، all-direct هیچ اثری از pool نمی‌گیرد�
 واقعاً probe‌شده را می‌شمارد و cursor با هر دو جلو می‌رود، پس scan در batch بعد گیر
 نمی‌کند. `skipped` یک فیلد additive است و وقتی صفر است از payload حذف می‌شود
 (`omitempty`)؛ نبودنش یعنی صفر، نه «نامعلوم». job «Check all exits» این دو را تفکیک می‌کند: نتیجه `Pool checked (T of N
-exits; K unverified: no egress target)` است و اگر `T=0` باشد job شکست می‌گوید، نه
-«Pool checked». `pool test` بدون target هم رکوردهای sidecar را رد می‌کند و برای
+exits; K unverified: no egress target)` است و اگر pool غیرخالی باشد و `T=0` باشد job
+شکست می‌گوید، نه «Pool checked»؛ pool خالی `Pool checked (0 exits)` است. `pool test` بدون target هم رکوردهای sidecar را رد می‌کند و برای
 `--exit` صریحِ sidecar بدون target یک خطای usage روشن می‌دهد که
 `pool test --exit <id> <host:port>` را می‌خواهد. اگر تنها exitهای usable از نوع
 hysteria2 باشند و targetی داده نشده باشد، پیام صریح می‌گوید pool قابل استفاده است ولی
@@ -1897,7 +1919,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | حد سوییچ | بهبود ≥ ۲۰٪ و ≥ ۲ نمونهٔ موفق | D16: ضد flapping |
 | حد اقامت | ۵ دقیقه | بین دو سوییچ |
 | deadline probe | ۲۰s کل، ۸s انتظار اولین بایت/handshake | dial ≤۱۰s + first byte ≤۸s |
-| batch `pool test` | همهٔ exitهای usable که transport probe می‌تواند بسنجد (بدون target، sidecar کنار می‌رود)؛ `--limit N` فقط N مورد اول | بودجهٔ probe ۸ دقیقه و deadline سوکت ۱۰ دقیقه؛ توقف پیش از پایان `truncated` است، partial commit می‌شود و «کامل» اعلام نمی‌شود |
+| batch `pool test` | همهٔ exitهای usable که transport probe می‌تواند بسنجد (بدون target، sidecar کنار می‌رود)؛ `--limit N` فقط N مورد اول؛ هر برش با `cursor`/`next_cursor` پایدار ادامه‌دار است و caller تا پایان می‌پیماید | بودجهٔ probe ۸ دقیقه و deadline سوکت ۱۰ دقیقه در هر برش؛ `next_cursor` کلید `(Order, ID)` یا نبودن=پایان؛ برش قطع‌شده cursor را پیش از exit قطع‌شده نگه می‌دارد و شاهد ناقص/cooling نمی‌نویسد؛ `truncated` فقط قطع واقعیِ نهایی |
 | batch چرخهٔ خودکار | ۱۰۰ exit | با target egress-only و healthy تازه skip؛ بدون target transport؛ unseen/قدیمی‌ترین شاهد سپس آخرین تلاش |
 | بودجهٔ چرخهٔ خودکار | ۵ دقیقه | فقط شروع probe تازه را می‌بندد؛ باقی‌مانده دست‌نخورده برای چرخهٔ بعد |
 | هم‌زمانی چرخه | ۲ (همان healthSem) | استخر کارگر محدود؛ چرخه بعدی روی قبلی سوار نمی‌شود |
@@ -1908,7 +1930,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | نگهبان دسترس‌پذیری (D48/D70) | usable=0: فوری سپس حداکثر هر ۶۰s؛ healthy=0 با usable>0: از tick عادی، حداکثر هر ۶۰s و فقط با target egress | فقط targeted/all-proxy؛ با target egress-first؛ مسیر usable=0 بین chunk دوتایی به‌محض usable>0 می‌ایستد و مسیر healthy=0 تا اولین exit سالم ادامه می‌دهد؛ بدون target مسیر healthy=0 با `retrying=false` می‌ماند و rotation عادی ادامه دارد؛ تا recovery rotation عادی فقط وقتی تلاش زمان‌بندی‌شده/usable=0 است skip می‌شود؛ انتخاب خودکار فقط روی recovery از usable=0/bootstrap/exit فعلیِ نامعتبر تازه می‌شود، نه هر تیک و نه روی گذار healthy |
 | بودجهٔ تلاش نگهبان | ۳۰s | sweep کامل probeable، cooling-first با شروع چرخشی؛ باقی‌مانده در تلاش بعد |
 | timeout probe نگهبان | min(config, ۵s) | پاسخ سریع برای recovery؛ همان healthSem |
-| `pool.scan` | batch ۱۰۰ exit، بودجهٔ ۸ دقیقه در هر فراخوانی | cursor تا `next=-1`؛ deadline مدیریتی ۱۰ دقیقه؛ `skipped` برای رکورد غیرقابل‌تأیید |
+| `pool.scan` | batch ۱۰۰ exit، بودجهٔ ۸ دقیقه در هر فراخوانی | cursor پایدار `(Order, ID)` با `cursor`/`next_cursor` (و `offset`/`next` legacy)؛ پیش‌چک بودجه برای همهٔ probeهای هر exit (transport + همهٔ targetها)؛ deadline مدیریتی ۱۰ دقیقه؛ `skipped` برای رکورد غیرقابل‌تأیید |
 | فاصلهٔ sweep خودکار | ۱۰ دقیقه | فقط targeted/all-proxy؛ با target egress-only، بدون target transport |
 | هم‌زمانی probe | health ۲، diagnostic ۱، صف ۳۲ | سقف منابع |
 | نمونه/نگهداری | ۲۰۰ نمونه، ۷ روز (ring حافظه‌ای) | — |
@@ -2032,7 +2054,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool remove-source <source-id> [--purge-records]` | `removed, records_removed, closed` | 0، 1، 2، 3، 5، 6، 8 | — |
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |
-| `pool test [--exit\|--limit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}], truncated`؛ پیش‌فرض همهٔ exitهای usable، `--limit N` (N مثبت) فقط N مورد اول و بدون `--exit`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |
+| `pool test [--exit\|--limit\|--target]` | `results[{exit,kind,outcome,duration_ms,bytes_down}], truncated?`؛ CLI برش‌های management (`cursor`/`next_cursor`) را تا پایان (یا N درخواستی با `--limit`) خودکار ادامه می‌دهد و خروجی نهایی `truncated` فقط برای قطع واقعی دارد؛ پیش‌فرض همهٔ exitهای usable، `--limit N` (N مثبت) فقط N مورد اول و بدون `--exit`؛ بدون target رکورد sidecar تست نمی‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است | 0، 2، 3، 8، 11 | «آزمون pool» |
+| `pool check` | `tested, skipped, total, next=-1, results[{exit,kind,outcome,duration_ms,bytes_down}], truncated?`؛ پیمایش کامل صفحه‌های `pool.scan` با `cursor`/`next_cursor` و targetهای configure تا پایان؛ sidecar بدون target در `skipped` می‌آید؛ در pool غیرخالی همه‌canceled/بدون‌تأیید شکست است (canceled → exit 12) و pool خالی موفق است | 0، 2، 3، 8، 11، 12 | «بررسی همهٔ خروجی‌ها» |
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
@@ -2152,7 +2175,8 @@ best-effort تازه می‌شوند. در پاسخ `bypass add`/`remove`، فی
 تازه را prepend می‌کند و `rules remove` ترتیب نسبی بقیه را حفظ می‌کند (D38).
 `rules set-kind` نوع یک rule دامنه را در جای خود عوض می‌کند و op/خطاهای آن در §۴.۹
 است؛ مقدار `exact` معادل `domain` و `suffix` معادل `domain_suffix` است.
-`pool.scan` و `desktop.clear` در این جدول نیستند چون فرمان CLI ندارند؛ opهای
+`desktop.clear` در این جدول نیست چون فرمان CLI ندارد؛ `pool.scan` نام CLI جداگانه
+ندارد و فرمان `pool check` آن را با cursor پایدار تا پایان مصرف می‌کند. opهای
 management برای tray هستند (§۴.۶، §۷.۳).
 
 **`env` و محیط مدیریت‌شده (D49).** `env` بدون زیرفرمان همان فرمان قدیمی است:
@@ -2688,8 +2712,9 @@ Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر 
 و probe مشترک غیرفعال می‌مانند؛ انتخاب فقط selection/policy را در یک commit اتمیک عوض می‌کند و نه
 رکورد، health یا هدف probe را، پس با probe job تعارض ندارد؛
 actionهای بی‌ارتباط مثل mode، rules، TUN، Env/Desktop و backup فعال‌اند (D56)؛ «Test selected/all/first 20» هم یک job است؛
+«Test all usable exits» و «Test first 20 usable» برش‌های `pool.test` را با `NextCursor` پایدار تا پایان (یا N درخواستی ۲۰تایی) ادامه می‌دهند، پس رسیدن به بودجهٔ probe داخلی یک برش باعث «stopped early» ساختگی نمی‌شود؛
 یک job دیگر proposal recheck هم‌زمان با آن اجرا نمی‌شود چون probe engine مشترک است؛
-اگر batch ناقص (`truncated`) برگردد نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
+اگر نتیجهٔ نهایی واقعاً ناقص (`truncated`) بماند یا مسیر دیگری برای ادامه نباشد، نتیجه «stopped early» است و موفقیت اعلام نمی‌شود، و
 Stop listening هر job وابسته به probe engine را interrupted می‌کند و نتیجه را کامل اعلام نمی‌کند.
 برخلاف «Test all usable exits» و «Test first 20 usable» که از `pool.test` استفاده می‌کنند،
 «Check all exits» کل pool قابل‌dial را با cursor و در صورت وجود targetهای پیکربندی
@@ -2698,8 +2723,13 @@ Stop listening هر job وابسته به probe engine را interrupted می‌�
 بررسی کامل، اتصال‌های کاربر را قطع نمی‌کند و mode/selected exit را تغییر نمی‌دهد.
 رکورد sidecar بدون target قابل تأیید نیست؛ scan آن را `skipped` می‌شمارد، health
 نمی‌نویسد و job نتیجه را `Pool checked (T of N exits; K unverified: no egress target)`
-می‌گوید. اگر یک صفحه هیچ exitی را تست نکند (همه skipped یا همه canceled) job موفقیت
-اعلام نمی‌کند و «Pool checked» نمی‌گوید.
+می‌گوید. اگر برای pool غیرخالی هیچ exitی تأیید نشود (همه skipped یا همه canceled)
+job موفقیت اعلام نمی‌کند و «Pool checked» نمی‌گوید؛ pool خالی `Pool checked (0 exits)`
+است. منوی ترمینال ردیف «Check all exits» را دارد که به فرمان `pool check` نگاشت
+می‌شود؛ آن فرمان همان پیمایش cursor پایدار `pool.scan` را تا پایان انجام می‌دهد، پس
+یک برش `truncated` را به‌عنوان پایان گزارش نمی‌کند، targetهای configure را (حتی پس از
+خطای transport) کامل آزمایش می‌کند و همان قواعد صادقانهٔ skipped/canceled را دارد
+(D83).
 
 **هشدار ماندگار دسترس‌پذیری pool (D48/D70).** فقط با engine آماده (Ready) و mode
 targeted/all-proxy که `status.pool.alert.active=true` باشد، یک ردیف disabled در ریشه
@@ -2809,7 +2839,7 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Pool Remove | `pool.remove` | نه |
 | Pool Refresh all | `pool.refresh` با `all=true` | بله |
 | Pool Test selected / all / first 20 | `pool.test` با id، بدون id، یا با `limit=20` | بله |
-| Pool Check all exits | `pool.scan` با cursor تا `next=-1` | بله |
+| Pool Check all exits | `pool.scan` با `cursor`/`next_cursor` پایدار تا پایان | بله |
 | Pool Re-rank | `pool.rerank` | نه |
 | Desktop Refresh status | `desktop.status` | نه |
 | Desktop checkbox (unchecked→checked) | `desktop.set` | بله |
@@ -2881,7 +2911,7 @@ mode، rules، UDP، تصمیم‌های proposal، TUN، Env/Desktop، backup،
 جاری می‌گیرد.
 jobهای تعریف‌شده: pool refresh/test/scan، proposal recheck، desktop set/restore/clear،
 env set، backup، doctor، restart، tun enable/disable، quit+restore و autostart toggle. job «Check all exits» نام خود را با
-پیشرفت («pool check x/y») به‌روز می‌کند و فقط وقتی `next=-1` شد یا batch پیشرفت
+پیشرفت («pool check x/y») به‌روز می‌کند و فقط وقتی `next_cursor` تمام شد یا batch پیشرفت
 نکرد تمام می‌شود؛ توقف بدون هیچ probe یا صفحهٔ تماماً canceled موفقیت گزارش
 نمی‌شود. status هر ۲ ثانیه و لیست‌ها هر ۱۵
 ثانیه (و بلافاصله پس از action) refresh می‌شوند؛ فراخوانی status/list یک

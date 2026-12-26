@@ -174,12 +174,19 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	if !ok || strings.Join(args, " ") != "pool test" {
 		t.Fatalf("pool.test mapping = %v", args)
 	}
+	args, ok = menuCommand("pool.check", "", "", "")
+	if !ok || strings.Join(args, " ") != "pool check" {
+		t.Fatalf("pool.check mapping = %v", args)
+	}
 	labels := map[string]string{}
 	for _, choice := range menuChoices() {
 		labels[choice.Key] = choice.Label
 	}
 	if labels["pool.test"] != "Test all usable exits" {
 		t.Fatalf("pool.test label = %q, want all exits", labels["pool.test"])
+	}
+	if labels["pool.check"] != "Check all exits" {
+		t.Fatalf("pool.check label = %q, want Check all exits", labels["pool.check"])
 	}
 	if _, ok := menuCommand("quit", "", "", ""); ok {
 		t.Fatal("quit mapped to a command")

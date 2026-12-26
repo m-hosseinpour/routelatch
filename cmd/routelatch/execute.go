@@ -762,6 +762,35 @@ func (c *cli) human(env contract.Envelope) {
 				d["removed"], d["records_removed"], d["closed"])
 			return
 		}
+	case "pool check":
+		if d, ok := env.Data.(map[string]any); ok {
+			canceled := 0
+			if results, ok := d["results"].([]any); ok {
+				for _, item := range results {
+					if r, ok := item.(map[string]any); ok {
+						if r["outcome"] == string(contract.OutcomeCanceled) {
+							canceled++
+						}
+						fmt.Fprintf(c.stdout, "%v  %v  %v  %vms  %v bytes\n", r["exit"], r["kind"], r["outcome"], r["duration_ms"], r["bytes_down"])
+					}
+				}
+			}
+			tested, skipped, total := countValue(d["tested"]), countValue(d["skipped"]), countValue(d["total"])
+			switch {
+			case skipped > 0 && canceled > 0:
+				fmt.Fprintf(c.stdout, "Pool checked (%d of %d exits; %d unverified: no egress target; %d probes canceled)\n", tested, total, skipped, canceled)
+			case skipped > 0:
+				fmt.Fprintf(c.stdout, "Pool checked (%d of %d exits; %d unverified: no egress target)\n", tested, total, skipped)
+			case canceled > 0:
+				fmt.Fprintf(c.stdout, "Pool checked (%d of %d exits; %d probes canceled)\n", tested, total, canceled)
+			default:
+				fmt.Fprintf(c.stdout, "Pool checked (%d exits)\n", tested)
+			}
+			if truncated, _ := d["truncated"].(bool); truncated {
+				fmt.Fprintln(c.stderr, "pool check stopped early; some probes were canceled or timed out")
+			}
+			return
+		}
 	case "pool test":
 		if d, ok := env.Data.(map[string]any); ok {
 			if results, ok := d["results"].([]any); ok {

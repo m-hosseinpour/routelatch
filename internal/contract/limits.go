@@ -122,9 +122,11 @@ const (
 	// PoolScanBudget bounds the probe work in one `pool.scan` call so a large
 	// pool cannot exceed the management socket deadline.
 	PoolScanBudget = 8 * time.Minute
-	// PoolTestBudget bounds the probe work in one `pool test` call. The full
-	// batch has no exit cap, so it must stop before the 10-minute request
-	// deadline and commit its partial rows with a still-valid context.
+	// PoolTestBudget bounds one resumable `pool test` slice. `pool test` has no
+	// exit cap, so a slice stops before the 10-minute request deadline, commits
+	// its completed measurements with a still-valid context. Cursors are
+	// encoded as NextCursor tokens; callers resume from the returned token
+	// until the batch completes.
 	PoolTestBudget = 8 * time.Minute
 	// ProbeCooldownBase is the first cooldown after a transport-level failure.
 	ProbeCooldownBase = 60 * time.Second

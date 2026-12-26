@@ -857,12 +857,15 @@ disabled while the engine is unavailable or stopped. Dynamic labels are
 sanitized and bounded, and notifications/logs carry counts, modes, short IDs
 and paths, never destination hostnames, share URLs or credentials.
 
-`Test all usable exits` runs one `pool test` batch over every usable exit in
-stable pool order (a hysteria2 sidecar exit still needs an egress target); the
-`Test first 20 usable` item asks the service for that smaller batch with
-`--limit`. Both test forms are jobs in the pool domain and share the probe
-engine. `Check all exits` is a job too: it walks the usable
-pool in stable pool order with a cursor, shows progress in the job name, and
+`Test all usable exits` walks resumable `pool test` slices over every usable
+exit in stable pool order using the stable cursor until no `next_cursor`
+remains, so an internal probe budget never
+strands a large pool with `truncated=true`; the `Test first 20 usable` item
+does the same with `--limit 20`. A hysteria2 sidecar exit still needs an egress
+target. Both test forms are jobs in the pool domain and share the probe engine.
+`Check all exits` is a job too: it walks the dialable
+pool in stable pool order with a stable cursor, shows progress in the job name,
+probes all configured targets (even after a transport-probe error), and
 keeps other pool edits and the shared probe engine disabled until it finishes,
 so a large pool can take several minutes. Auto/Pin/Select exit stays usable during the probe: it changes only the
 selection in one atomic state commit, while probes target explicit exits. Mode,
@@ -873,8 +876,9 @@ Healthy and Reachable groups. A hysteria2 exit is reached over QUIC/UDP
 through the sidecar and has no honest TCP endpoint to test, so without a
 configured egress target it is reported as unverified rather than checked or
 cooled. The job result reads `Pool checked (T of N exits; K unverified: no
-egress target)`; if no exit could be verified it reports a failure instead of
-claiming a completed check. An exit
+egress target)`; if no exit in a non-empty pool could be verified it reports a
+failure instead of claiming a completed check, while an empty pool reports
+`Pool checked (0 exits)`. An exit
 label shows the last measured TCP/TLS round trip (`· N ms`) or `· delay —`; the
 `Reachable` group means its endpoint answered but egress is not proven. Nesting
 one `Page n/m` menu per page keeps navigation inside the open menu but makes the
@@ -932,6 +936,15 @@ Destructive rows still ask for the CLI confirmation described above.
 - **VPS-friendly.** With no `DISPLAY`/`WAYLAND_DISPLAY` the tray start and the
   Desktop group are hidden, and `service status|install|uninstall` sit in
   `Mode & runtime`. `Run headless` blocks the menu until Ctrl-C by design.
+- **Pool check and test.** The Pool group has `Check all exits` (the new
+  `routelatch pool check` command) next to `Test all usable exits`. Check uses
+  the same cursor walk as the tray check, including configured egress targets
+  and unverified sidecar reporting, until the full dialable pool is covered;
+  Test uses the resumable `pool test` slices until every usable exit (or the
+  first 20 for the tray's quick form) is tested. Neither reports a page-local
+  probe-budget cutoff as a finished-with-truncation result. In a non-empty pool
+  a check that verifies no exit fails instead of claiming success; an empty
+  pool reports zero checked exits.
 - **Where is the log?** `routelatch config path` prints
   `log: .../routelatch.log` (also available under `Data & config` in the menu).
 

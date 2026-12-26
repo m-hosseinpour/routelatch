@@ -93,6 +93,48 @@ redirect following (D82/A27, R16-I-3); its evidence and release verification
 are in "DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27; released
 2026-12-26)" below.
 
+**Prepared 2026-12-26 — whole-pool test continuation and terminal Check all
+exits (v1.31.0; D83/A28; release gates pending):** minor release `v1.31.0` from
+`v1.30.0` fixes `routelatch pool test` without `--exit` so a large pool is
+tested to the end instead of stopping at the first management slice with
+`truncated=true`. `pool.test` now returns additive `next_cursor` tokens using an
+opaque stable `(Order, ID)` cursor, and the CLI and tray Test all / first-20
+actions walk them until completion (or the requested `--limit`); the 8-minute
+slice budget and 10-minute management deadline are retained, `truncated=true`
+is reserved for a genuinely incomplete final result, and a probe cut by the
+slice budget leaves no result row or health/cooling evidence with the cursor
+before that exit. `pool.scan` gains additive `cursor`/`next_cursor` while
+preserving legacy `offset`/`next`; new CLI/tray clients fall back to legacy
+paging against an older running service. A scan pre-checks that the slice can
+cover every probe for an exit (transport plus all configured egress targets),
+still attempts every configured target after a transport-probe error, rolls
+back partial rows/measurements of a mid-exit cut, fails clearly instead of
+looping when configured targets exceed one slice, and fails honestly on
+same-cursor/no-progress or final truncated results. The new CLI command
+`routelatch pool check` and terminal-menu `Check all exits` row walk
+`pool.scan` over the dialable pool with configured egress targets and report
+hysteria2 sidecars without a target as skipped/unverified; a non-empty pool
+that verifies no exit or has all-canceled results fails (exit 12 for canceled),
+while an empty pool reports `Pool checked (0 exits)`. No routing policy, config,
+state schema, TUN helper, lease, unit, package path or 17-asset layout changed.
+
+- **Checks and review:** `gofmt` and `git diff --check` clean; focused tests and
+  overlay `go build ./...` / `go vet ./...` green; full overlay suite green for
+  all packages (acceptance 132.105s); `go test -race` green for
+  `internal/control`, `internal/trayui` and `cmd/routelatch`. Four read-only
+  independent review rounds; the final verdict is `Ready` after the three
+  low-severity final findings were fixed and confirmed in a focused follow-up.
+  All checks are offline/synthetic; no live host, public exit or tray GUI run
+  was performed.
+- **D60 — decision (2026-12-26):** the diff since `v1.30.0` changes no TUN
+  helper, lease token, unit/packaging path, persisted state schema, secret or
+  manual post-install step. The release body must omit
+  `## Post-install / migration commands`; normal package/tarball replacement and
+  a service/tray restart to pick up the new binary are the established upgrade
+  flow, not a special mandatory migration command.
+- **Publication gates:** pending until push, green CI on the tagged commit,
+  Release workflow and 17-asset checksum verification complete.
+
 **Released 2026-12-26 — DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27;
 implemented 2026-12-24/25):** the follow-up adds
 hostname resolver URLs resolved only at the exit, the optional

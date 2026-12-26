@@ -165,7 +165,7 @@ func (c *cli) bypass(ctx context.Context, args []string) int {
 
 func (c *cli) pool(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("pool", usageErr("pool needs list, sources, add, remove, remove-source, repoint, refresh, test, select or rerank; run 'routelatch help pool'"))
+		return c.localFailure("pool", usageErr("pool needs list, sources, add, remove, remove-source, repoint, refresh, check, test, select or rerank; run 'routelatch help pool'"))
 	}
 	switch args[0] {
 	case "list":
@@ -237,6 +237,11 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 			return c.localFailure("pool refresh", usageErr("pool refresh takes no positional arguments"))
 		}
 		return c.call(ctx, control.Request{Op: control.OpPoolRefresh, SourceID: *source, All: *all, AllowEmpty: *allowEmpty})
+	case "check":
+		if len(args) != 1 {
+			return c.localFailure("pool check", usageErr("pool check takes no arguments"))
+		}
+		return c.poolCheckCommand(ctx)
 	case "test":
 		fs := c.newFlags("pool test")
 		exit := fs.String("exit", "", "one exit id")
@@ -263,7 +268,7 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 		if *exit != "" && *limit > 0 {
 			return c.localFailure("pool test", usageErr("pool test --limit cannot be combined with --exit"))
 		}
-		return c.call(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Input: *target, Limit: *limit})
+		return c.poolTestCommand(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Input: *target, Limit: *limit})
 	case "select":
 		if len(args) != 2 {
 			return c.localFailure("pool select", usageErr("pool select needs one exit id or 'auto'"))

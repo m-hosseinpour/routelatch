@@ -1484,6 +1484,9 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 	if action == ActionPoolScan {
 		return c.jobPoolScan(ctx, j, req)
 	}
+	if action == ActionPoolTestAll || action == ActionPoolTestFirst20 {
+		return c.jobPoolTest(ctx, j, req)
+	}
 	env, err := c.call(ctx, req)
 	if err != nil {
 		return "", err
@@ -1721,16 +1724,85 @@ func installCompletionLabel(engine, version, notice string) string {
 	return "Installed " + string(r) + tail
 }
 
+func (c *Controller) jobPoolTest(ctx context.Context, j *job, req control.Request) (string, error) {
+	cursor := ""
+	remaining := req.Limit
+	results := 0
+	truncated := false
+	stalls := 0
+	for {
+		callReq := req
+		callReq.Cursor = cursor
+		callReq.Limit = remaining
+		env, err := c.call(ctx, callReq)
+		if err != nil {
+			return "", err
+		}
+		var data control.PoolTestData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		results += len(data.Results)
+		if req.Limit > 0 {
+			remaining -= len(data.Results)
+			if remaining <= 0 {
+				truncated = false
+				break
+			}
+		}
+		if data.NextCursor == "" {
+			truncated = data.Truncated
+			break
+		}
+		if data.NextCursor != cursor {
+			cursor = data.NextCursor
+			stalls = 0
+			truncated = false
+			continue
+		}
+		// A budget cutoff before any progress can retry once with a fresh
+		// request budget. Anything else that fails to advance the cursor stops
+		// honestly instead of looping forever.
+		if data.Truncated && len(data.Results) == 0 && stalls == 0 {
+			stalls++
+			continue
+		}
+		return "", &contract.Failure{
+			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test",
+			Message: fmt.Sprintf("pool test made no progress after %d results", results),
+		}
+	}
+	if truncated {
+		return fmt.Sprintf("Pool test stopped early (%d results; some probes were canceled or timed out)", results), nil
+	}
+	return fmt.Sprintf("Pool test finished (%d results)", results), nil
+}
+
 func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Request) (string, error) {
-	cursor := 0
+	cursor := ""
+	legacyMode := false
+	legacyOffset := 0
 	tested := 0
 	skipped := 0
 	total := 0
 	rows := 0
 	canceled := 0
+	truncated := false
+	stalls := 0
+	noProgress := func() (string, error) {
+		return "", &contract.Failure{
+			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
+			Message: fmt.Sprintf("pool check made no progress across %d exits", total),
+		}
+	}
 	for {
 		callReq := req
-		callReq.Offset = cursor
+		if legacyMode {
+			callReq.Cursor = ""
+			callReq.Offset = legacyOffset
+		} else {
+			callReq.Cursor = cursor
+		}
 		env, err := c.call(ctx, callReq)
 		if err != nil {
 			return "", err
@@ -1749,14 +1821,62 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 		tested += data.Tested
 		skipped += data.Skipped
 		c.setJobName(j, fmt.Sprintf("pool check %d/%d", tested+skipped, total))
-		if data.Next < 0 || (data.Tested == 0 && data.Skipped == 0) || data.Next <= cursor {
+		if legacyMode {
+			if data.Next < 0 {
+				truncated = data.Truncated
+				break
+			}
+			if data.Next > legacyOffset {
+				legacyOffset = data.Next
+				stalls = 0
+				truncated = false
+				continue
+			}
+			if data.Next == legacyOffset && data.Truncated && data.Tested == 0 && data.Skipped == 0 && len(data.Results) == 0 && stalls == 0 {
+				stalls++
+				continue
+			}
+			return noProgress()
+		}
+		if data.NextCursor == "" {
+			if data.Next >= 0 {
+				legacyMode = true
+				legacyOffset = data.Next
+				if data.Next > 0 {
+					stalls = 0
+					truncated = false
+					continue
+				}
+				if data.Truncated && data.Tested == 0 && data.Skipped == 0 && len(data.Results) == 0 && stalls == 0 {
+					stalls++
+					continue
+				}
+				return noProgress()
+			}
+			truncated = data.Truncated
 			break
 		}
-		cursor = data.Next
+		if data.NextCursor != cursor {
+			cursor = data.NextCursor
+			stalls = 0
+			truncated = false
+			continue
+		}
+		if data.Truncated && data.Tested == 0 && data.Skipped == 0 && len(data.Results) == 0 && stalls == 0 {
+			stalls++
+			continue
+		}
+		return noProgress()
 	}
-	// A page that makes no progress or a scan whose every row was canceled did
-	// no useful work; never report it as a completed check. An exit the scan
-	// could not verify is reported, never counted as checked.
+	if truncated {
+		return "", &contract.Failure{
+			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
+			Message: fmt.Sprintf("pool check stopped before completing (%d of %d exits)", tested, total),
+		}
+	}
+	// A scan whose every row was canceled did no useful work; never report it
+	// as a completed check. An exit the scan could not verify is reported,
+	// never counted as checked.
 	if total > 0 && tested == 0 {
 		if skipped > 0 {
 			return "", &contract.Failure{

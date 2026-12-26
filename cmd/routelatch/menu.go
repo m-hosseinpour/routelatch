@@ -96,6 +96,7 @@ func menuChoices() []menuChoice {
 		{menuGroupPool, "pool.remove-source", "Remove an import source"},
 		{menuGroupPool, "pool.refresh", "Refresh the pool"},
 		{menuGroupPool, "pool.test", "Test all usable exits"},
+		{menuGroupPool, "pool.check", "Check all exits"},
 		{menuGroupPool, "pool.select", "Select an exit"},
 		{menuGroupPool, "pool.rerank", "Re-rank exits now"},
 		{menuGroupPool, "pool.remove", "Remove an exit"},
@@ -249,6 +250,8 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return []string{"pool", "refresh", "--all"}, true
 	case "pool.test":
 		return []string{"pool", "test"}, true
+	case "pool.check":
+		return []string{"pool", "check"}, true
 	case "pool.select":
 		return []string{"pool", "select", operand}, true
 	case "pool.rerank":

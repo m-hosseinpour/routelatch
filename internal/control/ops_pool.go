@@ -828,12 +828,20 @@ type ProbeTestResult struct {
 	Failure    contract.ErrorKind    `json:"failure,omitempty"`
 }
 
-// PoolTestData is the `pool test` payload. Truncated is set when a probe was
-// canceled or hit its deadline before the batch finished; the completed rows
-// are still returned (§4.6).
+// PoolTestData is one `pool test` slice. NextCursor is the opaque stable
+// cursor for the following call, omitted when the requested slice is complete.
+// Truncated is set only when the slice stopped before its cursor-covered exits
+// finished (for example the probe budget expired); callers resume from
+// NextCursor instead of treating that as an unfinished full test.
 type PoolTestData struct {
-	Results   []ProbeTestResult `json:"results"`
-	Truncated bool              `json:"truncated,omitempty"`
+	Results    []ProbeTestResult `json:"results"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Truncated  bool              `json:"truncated,omitempty"`
+}
+
+type poolTestCandidate struct {
+	exit   contract.ExitID
+	resume string
 }
 
 func (s *Service) poolTest(ctx context.Context, req Request) (PoolTestData, error) {
@@ -860,6 +868,9 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 	if req.ID != "" && req.Limit > 0 {
 		return PoolTestData{}, usage("pool test --limit cannot be combined with --exit")
 	}
+	if req.ID != "" && req.Cursor != "" && req.Cursor != poolCursorStart {
+		return PoolTestData{}, usage("pool test cursor cannot be combined with --exit")
+	}
 	var target contract.Destination
 	kind := contract.ProbeTransport
 	if strings.TrimSpace(req.Input) != "" {
@@ -872,7 +883,9 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 	}
 	snap := s.Snapshot()
 	p := s.poolView(snap.State, s.now().UTC())
-	var exits []contract.ExitID
+	var candidates []poolTestCandidate
+	baseNext := ""
+	atStart := req.Cursor == "" || req.Cursor == poolCursorStart
 	if req.ID != "" {
 		exit := contract.ExitID(req.ID)
 		if kind == contract.ProbeTransport {
@@ -880,82 +893,113 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 				return PoolTestData{}, usage("a hysteria2 exit is reached over QUIC/UDP through the sidecar and has no TCP endpoint; test it with an egress target: pool test --exit <id> <host:port>")
 			}
 		}
-		exits = []contract.ExitID{exit}
+		candidates = []poolTestCandidate{{exit: exit, resume: poolCursorStart}}
 	} else {
-		for _, rec := range p.Records() {
+		cursor, err := parsePoolCursor(req.Cursor)
+		if err != nil {
+			return PoolTestData{}, usage("pool test cursor is invalid")
+		}
+		records := p.Records()
+		walk := req.Cursor
+		if walk == "" {
+			walk = poolCursorStart
+		}
+		for _, rec := range records {
+			if !poolRecordAfterCursor(rec, cursor) {
+				continue
+			}
 			// Without a target the default list only holds exits a TCP transport
 			// probe can speak for; a sidecar exit would be a false failure.
 			if kind == contract.ProbeTransport && rec.Protocol.RequiresSidecar() {
+				walk = encodePoolCursor(rec)
 				continue
 			}
-			if p.Usable(contract.ExitID(rec.ID)) {
-				exits = append(exits, contract.ExitID(rec.ID))
+			exit := contract.ExitID(rec.ID)
+			if !p.Usable(exit) {
+				walk = encodePoolCursor(rec)
+				continue
 			}
+			if req.Limit > 0 && len(candidates) >= req.Limit {
+				baseNext = walk
+				break
+			}
+			candidates = append(candidates, poolTestCandidate{exit: exit, resume: walk})
+			walk = encodePoolCursor(rec)
 		}
 	}
-	if len(exits) == 0 {
-		if p.Counts().Usable == 0 {
-			return PoolTestData{}, &contract.Failure{Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test", Message: "no usable exit to test"}
+	if len(candidates) == 0 {
+		if req.ID == "" && atStart {
+			if p.Counts().Usable == 0 {
+				return PoolTestData{}, &contract.Failure{Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test", Message: "no usable exit to test"}
+			}
+			// Usable exits exist, but every one of them is hysteria2: it is reached
+			// over QUIC/UDP through the sidecar and has no TCP endpoint, so a
+			// transport probe cannot speak for it. Say that instead of claiming the
+			// pool has no exit, and point at the target that would make it testable.
+			return PoolTestData{}, usage("the usable exits are hysteria2 only and have no TCP endpoint; test them with an egress target: pool test <host:port>")
 		}
-		// Usable exits exist, but every one of them is hysteria2: it is reached
-		// over QUIC/UDP through the sidecar and has no TCP endpoint, so a
-		// transport probe cannot speak for it. Say that instead of claiming the
-		// pool has no exit, and point at the target that would make it testable.
-		return PoolTestData{}, usage("the usable exits are hysteria2 only and have no TCP endpoint; test them with an egress target: pool test <host:port>")
+		// A cursor past the usable records is a completed empty slice, not an error.
+		return PoolTestData{Results: []ProbeTestResult{}}, nil
 	}
-	// The default batch is every usable exit. --limit asks for the first N in
-	// the same stable pool order; a caller-supplied limit is not truncation.
-	if req.Limit > 0 && len(exits) > req.Limit {
-		exits = exits[:req.Limit]
-	}
-	results := make([]ProbeTestResult, 0, len(exits))
+	results := make([]ProbeTestResult, 0, len(candidates))
 	var measurements []probes.Measurement
 	truncated := false
+	next := baseNext
 	batchCtx, cancelBatch := context.WithTimeout(ctx, budget)
 	defer cancelBatch()
-	for i, exit := range exits {
+	for i, cand := range candidates {
 		if batchCtx.Err() != nil {
 			truncated = true
+			next = cand.resume
 			break
 		}
 		probeCtx, cancel := context.WithTimeout(batchCtx, contract.ProbeTimeout+2*time.Second)
 		m, err := s.prober.RunMeasurement(probeCtx, contract.ProbeRequest{
-			Kind: kind, Exit: exit, Destination: target, Trigger: contract.TriggerManual,
+			Kind: kind, Exit: cand.exit, Destination: target, Trigger: contract.TriggerManual,
 			PolicyVersion: snap.State.PolicyVersion,
 		})
 		cancel()
 		if err != nil {
-			truncated = true
+			if batchCtx.Err() != nil || ctx.Err() != nil {
+				truncated = true
+				next = cand.resume
+				break
+			}
+			// A single exit failing to run is a row for that exit, not a reason
+			// to stop covering the rest of the slice.
 			outcome := contract.OutcomeCanceled
 			failure := contract.Canceled
-			if batchCtx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			if errors.Is(err, context.DeadlineExceeded) {
 				outcome = contract.OutcomeTimeout
 				failure = contract.Timeout
 			}
-			results = append(results, ProbeTestResult{Exit: exit, Kind: kind, Outcome: outcome, Failure: failure})
-			if batchCtx.Err() != nil {
-				break
-			}
+			results = append(results, ProbeTestResult{Exit: cand.exit, Kind: kind, Outcome: outcome, Failure: failure})
 			continue
 		}
 		if batchCtx.Err() != nil {
 			// The batch budget cut this probe short. A timeout or cancel here is
-			// not exit evidence, so it must not cool the exit; a definitive
-			// result that arrived before the cutoff is still usable.
+			// not exit evidence, so it must not cool the exit; resume from this
+			// exit next time. A definitive result that arrived before the cutoff is
+			// still usable.
 			if m.Result.Outcome == contract.OutcomeTimeout || m.Result.Outcome == contract.OutcomeCanceled {
 				truncated = true
-				results = append(results, ProbeTestResult{Exit: exit, Kind: kind, Outcome: contract.OutcomeCanceled, Failure: contract.Canceled})
+				next = cand.resume
 				break
 			}
 			measurements = append(measurements, m)
-			results = append(results, probeResultRow(exit, m))
-			if i != len(exits)-1 {
+			results = append(results, probeResultRow(cand.exit, m))
+			if i+1 < len(candidates) {
 				truncated = true
+				next = candidates[i+1].resume
+			} else if baseNext != "" {
+				// Every exit in this limited page completed; the cursor still
+				// offers the next page, but this slice was not cut short.
+				next = baseNext
 			}
 			break
 		}
 		measurements = append(measurements, m)
-		results = append(results, probeResultRow(exit, m))
+		results = append(results, probeResultRow(cand.exit, m))
 	}
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()
@@ -969,26 +1013,28 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 		return nil
 	})
 	if err != nil {
-		return PoolTestData{Results: results, Truncated: truncated}, err
+		return PoolTestData{Results: results, NextCursor: next, Truncated: truncated}, err
 	}
 	s.publishStateSnapshot(prev, after)
-	s.logger.Logf(levelInfo, "pool.test", "results=%d truncated=%t", len(results), truncated)
-	return PoolTestData{Results: results, Truncated: truncated}, nil
+	s.logger.Logf(levelInfo, "pool.test", "results=%d next_cursor=%q truncated=%t", len(results), next, truncated)
+	return PoolTestData{Results: results, NextCursor: next, Truncated: truncated}, nil
 }
 
-// PoolScanData is one `pool.scan` slice. Next is the cursor for the following
-// call, or -1 when every exit was visited. Tested counts exits actually probed,
-// not probes (an exit with a configured target gets a transport and an egress
-// probe); Skipped counts visited exits that could not be verified honestly and
-// therefore received no probe. Results carries the same documented rows as
-// `pool test`.
+// PoolScanData is one `pool.scan` slice. NextCursor is the opaque stable
+// cursor for the following call, omitted when every exit was visited; Next is
+// the legacy index cursor retained for older clients. Tested counts exits
+// actually probed, not probes (an exit with a configured target gets a
+// transport and an egress probe); Skipped counts visited exits that could not be
+// verified honestly and therefore received no probe. Results carries the same
+// documented rows as `pool test`.
 type PoolScanData struct {
-	Tested    int               `json:"tested"`
-	Skipped   int               `json:"skipped,omitempty"`
-	Total     int               `json:"total"`
-	Next      int               `json:"next"`
-	Results   []ProbeTestResult `json:"results,omitempty"`
-	Truncated bool              `json:"truncated,omitempty"`
+	Tested     int               `json:"tested"`
+	Skipped    int               `json:"skipped,omitempty"`
+	Total      int               `json:"total"`
+	Next       int               `json:"next"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Results    []ProbeTestResult `json:"results,omitempty"`
+	Truncated  bool              `json:"truncated,omitempty"`
 }
 
 // poolScan checks every dialable exit in stable pool order, starting at the
@@ -1016,22 +1062,50 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 	}
 	snap := s.Snapshot()
 	p := s.poolView(snap.State, s.now().UTC())
-	exits := make([]contract.ExitID, 0, len(snap.State.Records))
-	for _, rec := range p.Records() {
-		if pool.Dialable(rec) {
-			exits = append(exits, contract.ExitID(rec.ID))
-		}
+	type scanCandidate struct {
+		exit   contract.ExitID
+		rec    contract.Record
+		resume string
 	}
-	total := len(exits)
+	all := make([]scanCandidate, 0, len(snap.State.Records))
+	walk := poolCursorStart
+	for _, rec := range p.Records() {
+		if !pool.Dialable(rec) {
+			continue
+		}
+		all = append(all, scanCandidate{
+			exit: contract.ExitID(rec.ID), rec: rec, resume: walk,
+		})
+		walk = encodePoolCursor(rec)
+	}
+	total := len(all)
 	if total == 0 {
 		return PoolScanData{Tested: 0, Total: 0, Next: -1}, nil
 	}
-	cursor := req.Offset
-	if cursor < 0 {
-		cursor = 0
+	var cursor *poolRecordCursor
+	if req.Cursor != "" {
+		var err error
+		cursor, err = parsePoolCursor(req.Cursor)
+		if err != nil {
+			return PoolScanData{}, usage("pool scan cursor is invalid")
+		}
 	}
-	if cursor >= total {
-		cursor = total
+	start := 0
+	if req.Cursor != "" {
+		for start < total && !poolRecordAfterCursor(all[start].rec, cursor) {
+			start++
+		}
+	} else {
+		start = req.Offset
+		if start < 0 {
+			start = 0
+		}
+		if start > total {
+			start = total
+		}
+	}
+	if start >= total {
+		return PoolScanData{Tested: 0, Total: total, Next: -1}, nil
 	}
 	limit := req.Limit
 	if limit <= 0 || limit > contract.PoolScanBatch {
@@ -1043,6 +1117,23 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 			targets = append(targets, dst)
 		}
 	}
+	probeCeiling := contract.ProbeTimeout + 2*time.Second
+	maxProbes := 0
+	for _, cand := range all {
+		need := len(targets)
+		if !cand.rec.Protocol.RequiresSidecar() {
+			need++
+		}
+		if len(targets) == 0 && cand.rec.Protocol.RequiresSidecar() {
+			need = 0
+		}
+		if need > maxProbes {
+			maxProbes = need
+		}
+	}
+	if maxProbes > 0 && probeCeiling*time.Duration(maxProbes)+time.Second > contract.PoolScanBudget {
+		return PoolScanData{}, usage(fmt.Sprintf("pool scan cannot cover %d configured egress targets for one exit within the %s probe slice; reduce probes.targets", len(targets), contract.PoolScanBudget))
+	}
 
 	scanCtx, cancelScan := context.WithTimeout(ctx, budget)
 	defer cancelScan()
@@ -1051,9 +1142,12 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 	tested := 0
 	skipped := 0
 	visited := 0
-	end := cursor
-	for end < total && visited < limit && scanCtx.Err() == nil {
-		exit := exits[end]
+	end := start
+	for end < total && visited < limit {
+		if scanCtx.Err() != nil {
+			break
+		}
+		exit := all[end].exit
 		rec, ok := p.Record(exit)
 		if !ok {
 			skipped++
@@ -1072,6 +1166,17 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 			end++
 			continue
 		}
+		probesForExit := len(targets)
+		if !sidecar {
+			probesForExit++
+		}
+		reserve := probeCeiling*time.Duration(probesForExit) + time.Second
+		if deadline, ok := scanCtx.Deadline(); ok && time.Until(deadline) <= reserve {
+			break
+		}
+		complete := true
+		resultStart := len(results)
+		measureStart := len(measurements)
 		runEgress := sidecar
 		if !sidecar {
 			probeCtx, cancel := context.WithTimeout(scanCtx, contract.ProbeTimeout+2*time.Second)
@@ -1080,17 +1185,32 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 				PolicyVersion: snap.State.PolicyVersion,
 			})
 			cancel()
+			cut := scanCtx.Err() != nil || ctx.Err() != nil
 			if err != nil {
 				results = append(results, probeErrorResult(exit, contract.ProbeTransport, err))
+				if cut {
+					complete = false
+				}
 			} else {
 				measurements = append(measurements, m)
 				results = append(results, probeResultRow(exit, m))
-				runEgress = true
+				if cut && (m.Result.Outcome == contract.OutcomeCanceled || m.Result.Outcome == contract.OutcomeTimeout) {
+					complete = false
+				}
 			}
+			// Configured egress targets are attempted even when the endpoint
+			// transport probe failed: the check claims to cover every target.
+			runEgress = true
+		}
+		if !complete {
+			results = results[:resultStart]
+			measurements = measurements[:measureStart]
+			break
 		}
 		if runEgress {
 			for _, dst := range targets {
-				if scanCtx.Err() != nil {
+				if scanCtx.Err() != nil || ctx.Err() != nil {
+					complete = false
 					break
 				}
 				probeCtx, cancel := context.WithTimeout(scanCtx, contract.ProbeTimeout+2*time.Second)
@@ -1099,13 +1219,29 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 					Trigger: contract.TriggerManual, PolicyVersion: snap.State.PolicyVersion,
 				})
 				cancel()
+				cut := scanCtx.Err() != nil || ctx.Err() != nil
 				if eerr != nil {
+					if cut {
+						complete = false
+						break
+					}
 					results = append(results, probeErrorResult(exit, contract.ProbeEgress, eerr))
 					continue
+				}
+				if cut && (em.Result.Outcome == contract.OutcomeCanceled || em.Result.Outcome == contract.OutcomeTimeout) {
+					complete = false
+					break
 				}
 				measurements = append(measurements, em)
 				results = append(results, probeResultRow(exit, em))
 			}
+		}
+		if !complete {
+			// Drop this exit's partial rows/measurements so a retry from the
+			// same cursor cannot duplicate work or apply partial health evidence.
+			results = results[:resultStart]
+			measurements = measurements[:measureStart]
+			break
 		}
 		tested++
 		visited++
@@ -1127,13 +1263,15 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 		return PoolScanData{Tested: tested, Skipped: skipped, Total: total, Next: -1, Results: results}, err
 	}
 	s.publishStateSnapshot(prev, after)
-	next := end
-	if next >= total {
-		next = -1
+	next := -1
+	nextCursor := ""
+	if end < total {
+		next = end
+		nextCursor = all[end].resume
 	}
 	truncated := next != -1
-	s.logger.Logf(levelInfo, "pool.scan", "tested=%d skipped=%d total=%d next=%d truncated=%t", tested, skipped, total, next, truncated)
-	return PoolScanData{Tested: tested, Skipped: skipped, Total: total, Next: next, Results: results, Truncated: truncated}, nil
+	s.logger.Logf(levelInfo, "pool.scan", "tested=%d skipped=%d total=%d next=%d next_cursor=%q truncated=%t", tested, skipped, total, next, nextCursor, truncated)
+	return PoolScanData{Tested: tested, Skipped: skipped, Total: total, Next: next, NextCursor: nextCursor, Results: results, Truncated: truncated}, nil
 }
 
 func probeResultRow(exit contract.ExitID, m probes.Measurement) ProbeTestResult {

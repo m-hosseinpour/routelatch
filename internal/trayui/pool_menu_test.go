@@ -288,10 +288,10 @@ func TestPoolTestJobsUseTheBatchAndQuickFormsOnce(t *testing.T) {
 	release()
 	waitFor(t, "first pool test notification", func() bool {
 		notes := s.notifier.all()
-		return len(notes) > 0 && notes[len(notes)-1].Body == "Pool test finished (1 results)"
+		return len(notes) > 0 && notes[len(notes)-1].Body == "Pool test finished (176 results)"
 	})
 	notes := s.notifier.all()
-	if notes[len(notes)-1].Body != "Pool test finished (1 results)" {
+	if notes[len(notes)-1].Body != "Pool test finished (176 results)" {
 		t.Fatalf("pool test notification = %+v", notes)
 	}
 	if strings.Contains(notes[len(notes)-1].Body, "destination") || containsControl(notes[len(notes)-1].Body) {
@@ -563,7 +563,8 @@ func TestPoolScanJobLoopsWithCursorAndProgress(t *testing.T) {
 	fx.scanBatch = 3
 
 	var mu sync.Mutex
-	var offsets, limits []int
+	var cursors []string
+	var limits []int
 	var names []string
 	var s *controllerSetup
 	s = newSetup(t, fx, nil)
@@ -573,7 +574,7 @@ func TestPoolScanJobLoopsWithCursorAndProgress(t *testing.T) {
 			return
 		}
 		mu.Lock()
-		offsets = append(offsets, req.Offset)
+		cursors = append(cursors, req.Cursor)
 		limits = append(limits, req.Limit)
 		mu.Unlock()
 		job := s.ctl.View().Job
@@ -601,8 +602,8 @@ func TestPoolScanJobLoopsWithCursorAndProgress(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if want := []int{0, 3, 6}; !reflect.DeepEqual(offsets, want) {
-		t.Fatalf("scan cursors = %v, want %v", offsets, want)
+	if want := []string{"", "pos-3", "pos-6"}; !reflect.DeepEqual(cursors, want) {
+		t.Fatalf("scan cursors = %v, want %v", cursors, want)
 	}
 	for i, limit := range limits {
 		if limit != contract.PoolScanBatch {
@@ -611,6 +612,111 @@ func TestPoolScanJobLoopsWithCursorAndProgress(t *testing.T) {
 	}
 	if want := []string{"pool check", "pool check 3/7", "pool check 6/7"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("job progress names = %v, want %v", names, want)
+	}
+}
+
+// TestPoolScanJobFallsBackToLegacyNext keeps the new tray compatible with a
+// pre-change service that ignores Cursor and returns only legacy Offset/Next.
+func TestPoolScanJobFallsBackToLegacyNext(t *testing.T) {
+	fx := newFixture()
+	rows, counts := fixturePool(7)
+	fx.pool, fx.counts = rows, counts
+	fx.scanBatch = 3
+	fx.scanLegacy = true
+
+	var mu sync.Mutex
+	var offsets []int
+	var cursors []string
+	var s *controllerSetup
+	s = newSetup(t, fx, nil)
+	s.caller.mu.Lock()
+	s.caller.onCall = func(req control.Request) {
+		if req.Op != control.OpPoolScan {
+			return
+		}
+		mu.Lock()
+		offsets = append(offsets, req.Offset)
+		cursors = append(cursors, req.Cursor)
+		mu.Unlock()
+	}
+	s.caller.mu.Unlock()
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "legacy pool scan job", func() bool { return s.ctl.View().Job == nil })
+	if got := s.ctl.View().LastAction; got != "Pool checked (7 exits)" {
+		t.Fatalf("last action = %q, want legacy completion", got)
+	}
+	if got := s.caller.countOp(control.OpPoolScan); got != 3 {
+		t.Fatalf("pool.scan calls = %d, want 3", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []int{0, 3, 6}; !reflect.DeepEqual(offsets, want) {
+		t.Fatalf("legacy offsets = %v, want %v", offsets, want)
+	}
+	for i, cursor := range cursors {
+		if cursor != "" {
+			t.Fatalf("legacy call %d cursor = %q, want empty", i, cursor)
+		}
+	}
+}
+
+// TestPoolScanJobFailsOnNoProgressContinuation keeps a later no-progress page
+// from turning partial work into a completed "Pool checked" result.
+func TestPoolScanJobFailsOnNoProgressContinuation(t *testing.T) {
+	fx := newFixture()
+	rows, counts := fixturePool(4)
+	fx.pool, fx.counts = rows, counts
+	fx.scanBatch = 1
+	var mu sync.Mutex
+	scanCalls := 0
+	var s *controllerSetup
+	s = newSetup(t, fx, nil)
+	s.caller.mu.Lock()
+	s.caller.onCall = func(req control.Request) {
+		if req.Op != control.OpPoolScan {
+			return
+		}
+		mu.Lock()
+		scanCalls++
+		n := scanCalls
+		mu.Unlock()
+		if n == 2 {
+			s.caller.mu.Lock()
+			s.caller.fx.scanStuck = true
+			s.caller.mu.Unlock()
+		}
+	}
+	s.caller.mu.Unlock()
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "stalled pool scan job", func() bool { return s.ctl.View().Job == nil })
+	got := s.ctl.View().LastAction
+	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+		t.Fatalf("last action = %q, want failed incomplete continuation", got)
+	}
+}
+
+// TestPoolScanJobFailsOnFinalTruncated keeps a final truncated result from
+// being reported as a completed check even after some exits passed.
+func TestPoolScanJobFailsOnFinalTruncated(t *testing.T) {
+	fx := newFixture()
+	rows, counts := fixturePool(3)
+	fx.pool, fx.counts = rows, counts
+	fx.scanTruncated = true
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "truncated pool scan job", func() bool { return s.ctl.View().Job == nil })
+	got := s.ctl.View().LastAction
+	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+		t.Fatalf("last action = %q, want failed truncated check", got)
 	}
 }
 
@@ -704,6 +810,92 @@ func TestPoolScanJobDoesNotClaimSuccessOnZeroProgress(t *testing.T) {
 	}
 	if got := s.caller.countOp(control.OpPoolScan); got != 1 {
 		t.Fatalf("pool.scan calls = %d, want 1: a no-progress page must stop the loop", got)
+	}
+}
+
+// TestPoolTestJobLoopsWithCursorAndProgress covers the tray-side cursor walk:
+// each all/first-N test call carries the previous Next cursor, and the job does
+// not stop early when page budgets split the batch across several calls.
+func TestPoolTestJobLoopsWithCursorAndProgress(t *testing.T) {
+	fx := newFixture()
+	rows, counts := fixturePool(7)
+	fx.pool, fx.counts = rows, counts
+	fx.poolTestBatch = 3
+
+	var mu sync.Mutex
+	var cursors []string
+	var limits []int
+	var s *controllerSetup
+	s = newSetup(t, fx, nil)
+	s.caller.mu.Lock()
+	s.caller.onCall = func(req control.Request) {
+		if req.Op != control.OpPoolTest {
+			return
+		}
+		mu.Lock()
+		cursors = append(cursors, req.Cursor)
+		limits = append(limits, req.Limit)
+		mu.Unlock()
+	}
+	s.caller.mu.Unlock()
+
+	res, err := s.ctl.Trigger(context.Background(), ActionPoolTestAll, Target{})
+	if err != nil || res.Status != ResultJobStarted {
+		t.Fatalf("pool test trigger = %+v, %v", res, err)
+	}
+	waitFor(t, "pool test job", func() bool { return s.ctl.View().Job == nil })
+	if got := s.ctl.View().LastAction; got != "Pool test finished (7 results)" {
+		t.Fatalf("last action = %q", got)
+	}
+	if got := s.caller.countOp(control.OpPoolTest); got != 3 {
+		t.Fatalf("pool.test calls = %d, want 3", got)
+	}
+
+	mu.Lock()
+	if want := []string{"", "pos-3", "pos-6"}; !reflect.DeepEqual(cursors, want) {
+		t.Fatalf("test cursors = %v, want %v", cursors, want)
+	}
+	if want := []int{0, 0, 0}; !reflect.DeepEqual(limits, want) {
+		t.Fatalf("test limits = %v, want %v", limits, want)
+	}
+	mu.Unlock()
+
+	// The quick form still caps the total at 20 while paging through a slow batch.
+	cursors = nil
+	limits = nil
+	res, err = s.ctl.Trigger(context.Background(), ActionPoolTestFirst20, Target{})
+	if err != nil || res.Status != ResultJobStarted {
+		t.Fatalf("quick test trigger = %+v, %v", res, err)
+	}
+	waitFor(t, "quick pool test job", func() bool { return s.ctl.View().Job == nil })
+	if got := s.ctl.View().LastAction; got != "Pool test finished (7 results)" {
+		t.Fatalf("quick last action = %q", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"", "pos-3", "pos-6"}; !reflect.DeepEqual(cursors, want) {
+		t.Fatalf("quick cursors = %v, want %v", cursors, want)
+	}
+	if want := []int{20, 17, 14}; !reflect.DeepEqual(limits, want) {
+		t.Fatalf("quick remaining limits = %v, want %v", limits, want)
+	}
+}
+
+func TestPoolTestJobFailsOnSameCursorWithoutTruncation(t *testing.T) {
+	fx := newFixture()
+	rows, counts := fixturePool(2)
+	fx.pool, fx.counts = rows, counts
+	fx.poolTestBatch = 1
+	fx.poolTestStuck = true
+	s := newSetup(t, fx, nil)
+
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTestAll, Target{}); err != nil {
+		t.Fatalf("pool test trigger: %v", err)
+	}
+	waitFor(t, "stalled pool test job", func() bool { return s.ctl.View().Job == nil })
+	got := s.ctl.View().LastAction
+	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool test finished") {
+		t.Fatalf("last action = %q, want failed stalled continuation", got)
 	}
 }
 

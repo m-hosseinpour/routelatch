@@ -199,13 +199,15 @@ jobهای refresh و remove همچنان مالک record set‌اند و انت�
 TUN/restart/quit+restore هم همهٔ mutationها را می‌بندند. جزئیات در R39 پلن،
 `contracts.md §۷.۳` و بخش R39 در `release-readiness.md`.
 
-**آزمون همهٔ exitها (D63، ۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.19.0`):** `pool test` به‌طور پیش‌فرض همهٔ exitهای
-usable را می‌سنجد و `--limit N` یک batch از N مورد اول می‌گیرد؛ منوی تعاملی
+**آزمون همهٔ exitها (D63، ۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.19.0`) و تکمیل cursorای (D83، ۲۰۲۶-۱۲-۲۶):** `pool test` به‌طور پیش‌فرض همهٔ exitهای
+usable را می‌سنجد و `--limit N` یک batch از N مورد اول را می‌گیرد؛ منوی تعاملی
 `Test all usable exits` و tray گزینه‌های `Test all usable exits` و `Test first 20 usable`
-را دارند. `Check all exits` با `pool.scan` جدا می‌ماند. `pool test` بودجهٔ probe
-داخلی ۸ دقیقه دارد تا پیش از deadline ۱۰ دقیقه‌ای مدیریت partial را commit کند؛
-probeی که همین بودجه قطعش کند canceled/بدون شاهد است و exit را cooling نمی‌کند.
-جزئیات در D63، `contracts.md §۴.۶/§۷.۳` و R40 پلن است.
+را دارند. `Check all exits` با `pool.scan` جدا می‌ماند. از D83، برش‌های `pool test`
+با `next_cursor` پایدار ادامه می‌یابند و CLI/منو/tray آن‌ها را تا پایان کامل می‌پیمایند؛ بودجهٔ probe
+داخلی ۸ دقیقه‌ای هر برش دیگر pool بزرگ را با `truncated=true` رها نمی‌کند، probe
+قطع‌شده بدون ردیف نتیجه/شاهد و cursor پیش از همان exit است، و منوی ترمینال هم ردیف
+`Check all exits` با فرمان `pool check` (پیمایش کامل `pool.scan` با `cursor`/`next_cursor` تا پایان) دارد.
+جزئیات در D63/D83، `contracts.md §۴.۶/§۷.۳` و R40 پلن است.
 
 | سند | مرجع اصلی برای |
 | --- | --- |

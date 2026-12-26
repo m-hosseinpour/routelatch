@@ -166,8 +166,23 @@ type fixture struct {
 	// scanSkipped adds the Skipped count a fixture pool.scan page reports, so a
 	// test can check that unverifiable exits are never claimed as checked.
 	scanSkipped int
-	// poolTestTruncated makes the fixture pool.test report an incomplete batch,
-	// so the tray's result text can be checked.
+	// scanLegacy makes the fixture behave like an older service: it ignores
+	// Cursor and resumes only with legacy Offset/Next and no NextCursor.
+	scanLegacy bool
+	// scanStuck makes the fixture return the request cursor with no progress on
+	// subsequent pool.scan calls, so a test can check incomplete continuations.
+	scanStuck bool
+	// scanTruncated makes the fixture return a final incomplete scan page.
+	scanTruncated bool
+	// poolTestBatch caps one fixture pool.test call so tests can exercise the
+	// tray's cursor loop without hundreds of calls.
+	poolTestBatch int
+	// poolTestStuck makes a non-initial fixture pool.test return the request
+	// cursor with no results and no truncation, so a test can check stalled
+	// continuations are not reported as finished.
+	poolTestStuck bool
+	// poolTestTruncated makes the fixture pool.test report an incomplete final
+	// batch, so the tray's result text can be checked.
 	poolTestTruncated bool
 	// clearResult overrides the desktop.clear response when set, so tests can
 	// cover the service's no-op/user-modified outcomes.
@@ -316,6 +331,24 @@ type fixtureCaller struct {
 	gate      chan struct{}
 	entered   chan struct{}
 	onCall    func(control.Request)
+}
+
+func fixtureCursorOffset(cursor string) int {
+	if cursor == "" || cursor == "start" {
+		return 0
+	}
+	n := 0
+	if _, err := fmt.Sscanf(cursor, "pos-%d", &n); err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func fixtureNextCursor(pos int) string {
+	if pos <= 0 {
+		return "start"
+	}
+	return fmt.Sprintf("pos-%d", pos)
 }
 
 func newFixtureCaller(fx fixture) *fixtureCaller {
@@ -591,8 +624,55 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 	case control.OpPoolRemove:
 		return ok(control.PoolRemoveData{Removed: contract.RecordID(req.ID), Closed: 0})
 	case control.OpPoolTest:
-		return ok(control.PoolTestData{Results: []control.ProbeTestResult{{Exit: contract.ExitID(req.ID), Outcome: contract.OutcomeSuccess}}, Truncated: fx.poolTestTruncated})
+		if req.ID != "" {
+			return ok(control.PoolTestData{
+				Results:   []control.ProbeTestResult{{Exit: contract.ExitID(req.ID), Outcome: contract.OutcomeSuccess}},
+				Truncated: fx.poolTestTruncated,
+			})
+		}
+		if fx.poolTestStuck && req.Cursor != "" {
+			return ok(control.PoolTestData{NextCursor: req.Cursor})
+		}
+		offset := fixtureCursorOffset(req.Cursor)
+		if offset > len(fx.pool) {
+			offset = len(fx.pool)
+		}
+		limit := req.Limit
+		if fx.poolTestBatch > 0 && (limit <= 0 || limit > fx.poolTestBatch) {
+			limit = fx.poolTestBatch
+		}
+		end := len(fx.pool)
+		if limit > 0 && offset+limit < end {
+			end = offset + limit
+		}
+		var results []control.ProbeTestResult
+		for i := offset; i < end; i++ {
+			outcome := contract.OutcomeSuccess
+			if fx.scanOutcome != nil {
+				outcome = *fx.scanOutcome
+			}
+			results = append(results, control.ProbeTestResult{
+				Exit: contract.ExitID(fx.pool[i].ID), Outcome: outcome,
+			})
+		}
+		if fx.poolTestTruncated {
+			if len(results) > 1 {
+				results = results[:1]
+			}
+			return ok(control.PoolTestData{Results: results, Truncated: true})
+		}
+		nextCursor := ""
+		if end < len(fx.pool) {
+			nextCursor = fixtureNextCursor(end)
+		}
+		return ok(control.PoolTestData{Results: results, NextCursor: nextCursor, Truncated: nextCursor != ""})
 	case control.OpPoolScan:
+		if fx.scanStuck {
+			return ok(control.PoolScanData{
+				Tested: 0, Total: len(fx.pool), Next: 0,
+				NextCursor: req.Cursor, Truncated: true,
+			})
+		}
 		limit := req.Limit
 		if limit <= 0 || limit > contract.PoolScanBatch {
 			limit = contract.PoolScanBatch
@@ -600,9 +680,12 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		if fx.scanBatch > 0 && limit > fx.scanBatch {
 			limit = fx.scanBatch
 		}
-		offset := req.Offset
-		if offset < 0 {
-			offset = 0
+		offset := fixtureCursorOffset(req.Cursor)
+		if fx.scanLegacy {
+			offset = req.Offset
+			if offset < 0 {
+				offset = 0
+			}
 		}
 		if offset > len(fx.pool) {
 			offset = len(fx.pool)
@@ -614,6 +697,10 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		next := end
 		if next >= len(fx.pool) {
 			next = -1
+		}
+		nextCursor := ""
+		if !fx.scanLegacy && next >= 0 {
+			nextCursor = fixtureNextCursor(next)
 		}
 		var results []control.ProbeTestResult
 		if fx.scanOutcome != nil {
@@ -627,7 +714,13 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		if fx.scanTested != nil {
 			tested = *fx.scanTested
 		}
-		return ok(control.PoolScanData{Tested: tested, Skipped: fx.scanSkipped, Total: len(fx.pool), Next: next, Truncated: next != -1, Results: results})
+		truncated := nextCursor != "" || (fx.scanLegacy && next >= 0)
+		if fx.scanTruncated {
+			next = -1
+			nextCursor = ""
+			truncated = true
+		}
+		return ok(control.PoolScanData{Tested: tested, Skipped: fx.scanSkipped, Total: len(fx.pool), Next: next, NextCursor: nextCursor, Truncated: truncated, Results: results})
 	case control.OpDesktopSet, control.OpDesktopRestore:
 		data := fx.desktop
 		data.Applied = req.Op == control.OpDesktopSet
