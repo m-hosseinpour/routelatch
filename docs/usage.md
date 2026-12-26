@@ -103,11 +103,15 @@ pre-`v1.29.0` release must re-run `sudo routelatch tun setup` after upgrading
 because the root-owned helper is not replaced by the package upgrade (D60).
 `v1.30.0` added hostname resolver URLs resolved only at the exit, the optional
 `dns_resolver_server_name` override and bounded redirects (D82/A27); see
-[DNS through the pool](#dns-through-the-pool). `v1.31.0` is the current
-release: it makes `pool test` continue through every usable exit in a large
-pool with resumable cursor pages and adds the terminal-menu/CLI `Check all
-exits` (`pool check`) (D83/A28). Neither release changes the TUN helper or
-lease contract and neither needs a new helper setup step.
+[DNS through the pool](#dns-through-the-pool). `v1.31.0` added resumable cursor
+pages for large-pool `pool test` runs and the terminal-menu/CLI `Check all
+exits` (`pool check`) (D83/A28). `v2.0.0` is the current release: it renames
+the public pool commands to `pool tcping` and `pool real-delay` (the old
+`pool test`/`pool check` commands are removed without aliases), adds the
+terminal-only `pool real-delay --target HOST:PORT` check, removes the
+first-20 menu option, and updates the tray/terminal labels (D84/A29). None of
+these releases changes the TUN helper or lease contract, and none needs a new
+helper setup step.
 `v1.25.1` is the patch that fixed a manual restart request race: a request
 observed after `ready` was published was dropped, so the engine was never
 replaced. `v1.25.0` added the passive per-exit `udp_capability` display
@@ -277,16 +281,16 @@ sweep finishes.
 
 ## Install
 
-The current published release, `v1.31.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v1.31.0):
+The current published release, `v2.0.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v2.0.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-1.31.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v1.31.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-2.0.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v2.0.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v1.31.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v2.0.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -317,7 +321,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v1.31.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v2.0.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -333,14 +337,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v1.31.0-linux-amd64.tar.gz
-cd routelatch-v1.31.0-linux-amd64
+tar xzf routelatch-v2.0.0-linux-amd64.tar.gz
+cd routelatch-v2.0.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v1.31.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v2.0.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -372,8 +376,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_1.31.0_amd64.deb
-sudo rpm -i routelatch-1.31.0-1.x86_64.rpm
+sudo apt install ./routelatch_2.0.0_amd64.deb
+sudo rpm -i routelatch-2.0.0-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under

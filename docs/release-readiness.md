@@ -91,15 +91,18 @@ resolver URLs resolved only at the exit, the optional
 `dns_resolver_server_name` override for IP-literal URLs and bounded redirect
 following (D82/A27, R16-I-3); its evidence and release verification are in
 "DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27; released 2026-12-26)"
-below. **v1.31.0** is the current public release: it continues large-pool
-`pool test` runs with a stable cursor and adds terminal-menu/CLI `Check all
-exits` (D83/A28); its evidence and release verification are in "Whole-pool test
-continuation and terminal Check all exits (v1.31.0; D83/A28; released
-2026-12-26)" below.
+below. **v1.31.0** continued large-pool `pool test` runs with a stable cursor
+and added terminal-menu/CLI `Check all exits` (D83/A28); its evidence and
+release verification are in "Whole-pool test continuation and terminal Check
+all exits (v1.31.0; D83/A28; released 2026-12-26)" below. **v2.0.0** is the
+current public release: it adopts the v2rayN-style `pool tcping`/`pool
+real-delay` names and adds the terminal-only target check (D84/A29); its
+evidence and release verification are in "v2rayN-style pool tcping/real delay
+naming and terminal-only target (v2.0.0; D84/A29; released 2026-12-26)" below.
 
-## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; release gates pending)
+## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
-**Prepared 2026-12-26 — v2rayN-style naming and terminal-only target check (v2.0.0; D84/A29; release gates pending):** major release `v2.0.0` from
+Major release `v2.0.0` from
 `v1.31.0` applies the user-approved v2rayN-style names and logic to the pool
 surface without changing probe measurements or health rules. `routelatch pool
 tcping` replaces `pool test` (same endpoint TCP/TLS handshake probe, no
@@ -121,7 +124,7 @@ from menus (CLI `--limit` remains). Display and job wording follow D84
 routing, state, config, credential, security, probe-budget, health or cooldown
 changes. The batch is a **major** release under the AGENTS version semantics
 because the old public CLI command names were removed; no helper, wire or lease
-change exists from `v1.31.0`, so by D60 the release note/body must omit
+change exists from `v1.31.0`, so by D60 the v2.0.0 release body omits
 `## Post-install / migration commands` (normal package/tarball replacement and
 service/tray restart remain the established upgrade flow).
 
@@ -131,8 +134,8 @@ service/tray restart remain the established upgrade flow).
   unit/menu/tray/CLI/acceptance tests, and live docs
   `docs/{requirements,contracts,architecture,security,usage,release-readiness}.md`,
   `README.md` and `internal/acceptance/README.md`.
-- **Checks run (2026-12-26, tree with uncommitted batch; re-run after review
-  fixes):** `gofmt`, `git diff --check`; overlay `go vet ./...`; overlay
+- **Checks run (2026-12-26, tested before commit; focused checks re-run after
+  review fixes):** `gofmt`, `git diff --check`; overlay `go vet ./...`; overlay
   `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` all packages ok
   (`internal/acceptance` 133.047s); targeted tests for `internal/control`,
   `internal/trayui`, `cmd/routelatch` green. No real tray GUI or public exit was
@@ -144,8 +147,24 @@ service/tray restart remain the established upgrade flow).
   (including unit and in-process tests for the error-envelope path) and the
   focused re-review returned `Ready`. `CGO_ENABLED=1 go test -race -count=1
   ./internal/control ./internal/trayui ./cmd/routelatch` green.
-- **Publication gates:** pending until commit, green CI on main and tag, Release
-  workflow and 17-asset checksum verification.
+- **Publication (completed 2026-12-26):** commit
+  `9ff65d86b1c1a59e1c880d509f40edcb6aba135c` carries annotated tag `v2.0.0`
+  (tag object `06eafa0345a90c2ffc2439c92c201d975399c01e`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `51927772076` on `main` and tag CI run `51928484186`
+  succeeded. Release workflow run `51928484136` succeeded and published GitHub
+  Release id `498253055`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v2.0.0, published
+  `2026-12-26T09:40:21Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v2.0.0 notes in full
+  (including `RouteLatch v2.0.0`, highlights, limits and checks) and omit
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  the published `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `7a9083f18068a9358bbd5a85e700639a775473abdba643903302d47972c0fd6c`); the
+  extracted binary reported `RouteLatch v2.0.0`, commit
+  `9ff65d86b1c1a59e1c880d509f40edcb6aba135c`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v2.0.0`.
 
 ## Whole-pool test continuation and terminal Check all exits (v1.31.0; D83/A28; implemented 2026-12-26; released 2026-12-26)
 
@@ -204,7 +223,8 @@ state schema, TUN helper, lease, unit, package path or 17-asset layout changed.
   extracted binary reported `RouteLatch v1.31.0`, commit
   `fba57c57fb7343b997cf67223f5d5c28d43fef8a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v1.31.0`.
+  publication-destination change. At that release the current public release
+  was `v1.31.0` (now superseded by `v2.0.0`).
 
 **Released 2026-12-26 — DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27;
 implemented 2026-12-24/25):** the follow-up adds
@@ -229,7 +249,7 @@ manual post-install step and its release body must omit
 main/tag, Release workflow, 17 assets, checksum/tarball verification, full
 release-body/version check including `RouteLatch v1.30.0` and expected commit,
 and `--cleanup=verbatim`); at that time the current public release was
-`v1.30.0` (superseded by `v1.31.0`). See
+`v1.30.0` (superseded by `v2.0.0`). See
 "DNS-through-pool follow-up (v1.30.0; R16-I-3, D82/A27; released 2026-12-26)"
 below.
 
@@ -401,7 +421,7 @@ stays unchanged.
   documentation and this readiness record are finalized in the docs commit;
   the finalized release commit `ae0aadc` carries annotated tag `v1.30.0` and
   all orchestrator release gates completed on 2026-12-26. At that release the
-  current published release was `v1.30.0` (now superseded by `v1.31.0`).
+  current published release was `v1.30.0` (now superseded by `v2.0.0`).
 - **Evidence and checks:** `spike/tun/evidence/r16i3-2026-12-25/RESULTS.md`,
   `matrix.tsv` (812 PASS / 0 FAIL / 0 BLOCKED; S10 adds 451 PASS), gated
   internal/tun and acceptance outputs, tray offline-unit output and
