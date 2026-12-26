@@ -128,8 +128,14 @@ func validEvidence(ev contract.Evidence) bool {
 			return false
 		}
 	case contract.EvidenceObservedDirectTimeout:
-		return ev.Outcome == contract.OutcomeTimeout && ev.ProbeKind == ""
+		return ev.Outcome == contract.OutcomeTimeout && ev.ProbeKind == "" && ev.HTTPStatus == 0
+	case contract.EvidenceDirectHTTPForbidden:
+		return ev.Outcome == contract.OutcomeForbidden && ev.ProbeKind == contract.ProbeDirectHTTP &&
+			(ev.HTTPStatus == 403 || ev.HTTPStatus == 451)
 	default:
+		return false
+	}
+	if ev.HTTPStatus != 0 {
 		return false
 	}
 	return ev.ProbeKind == contract.ProbeDirectTCP || ev.ProbeKind == contract.ProbeDirectTLS

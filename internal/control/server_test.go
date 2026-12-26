@@ -335,6 +335,26 @@ func TestBypassBudgetsCoverSurfaceRefresh(t *testing.T) {
 // TestUpdateBudgetsCoverCheckAndInstall pins the release budgets: the 5s
 // default canceled real downloads and fragile checks. The client outlives the
 // server bound so a completed commit is not reported as a timeout.
+// TestDiagnoseBudgetsCoverFourD85Probes pins the manual diagnose/recheck
+// budget after D85 adds direct_http and pool_http to TCP/TLS: the server must
+// cover four ProbeTimeout bounds and the client must outlive the server.
+func TestDiagnoseBudgetsCoverFourD85Probes(t *testing.T) {
+	for _, op := range []string{OpDiagnose, OpProposalsRecheck} {
+		req := Request{Op: op}
+		if got, want := requestTimeout(req), 90*time.Second; got != want {
+			t.Errorf("server budget for %s = %v, want %v", op, got, want)
+		}
+		if requestTimeout(req) < 4*contract.ProbeTimeout {
+			t.Errorf("server budget for %s = %v, smaller than four ProbeTimeout bounds (%v)",
+				op, requestTimeout(req), 4*contract.ProbeTimeout)
+		}
+		if requestClientTimeout(req) <= requestTimeout(req) {
+			t.Errorf("client budget for %s = %v, does not outlive server budget %v",
+				op, requestClientTimeout(req), requestTimeout(req))
+		}
+	}
+}
+
 func TestUpdateBudgetsCoverCheckAndInstall(t *testing.T) {
 	cases := []struct {
 		op          string

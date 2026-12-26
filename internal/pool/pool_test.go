@@ -67,13 +67,20 @@ func TestCooldownSequence(t *testing.T) {
 
 func TestDirectProbeNeverCoolsExit(t *testing.T) {
 	now := t0()
-	st := &contract.State{Records: []contract.Record{record("x-a", 0, contract.RecordHealthy)}}
-	ApplyProbe(st, contract.ProbeResult{
-		Kind: contract.ProbeDirectTCP, Exit: "x-a", Outcome: contract.OutcomeTimeout, Failure: contract.Timeout,
-	}, now)
-	if len(st.Health) != 0 || st.Records[0].Status != contract.RecordHealthy {
-		t.Fatalf("direct probe cooled an exit: %+v", st.Health)
+	for _, kind := range []contract.ProbeKind{
+		contract.ProbeDirectTCP, contract.ProbeDirectTLS,
+		contract.ProbeDirectHTTP, contract.ProbePoolHTTP,
+	} {
+		st := &contract.State{Records: []contract.Record{record("x-a", 0, contract.RecordHealthy)}}
+		ApplyProbe(st, contract.ProbeResult{
+			Kind: kind, Exit: "x-a", Outcome: contract.OutcomeTimeout, Failure: contract.Timeout,
+			Attribution: contract.ProbeAttributionExit,
+		}, now)
+		if len(st.Health) != 0 || st.Records[0].Status != contract.RecordHealthy {
+			t.Fatalf("%s probe cooled an exit: %+v", kind, st.Health)
+		}
 	}
+	st := &contract.State{Records: []contract.Record{record("x-a", 0, contract.RecordHealthy)}}
 	// A result with no exit must not create a phantom health row either.
 	ApplyProbe(st, contract.ProbeResult{Kind: contract.ProbeEgress, Exit: "", Outcome: contract.OutcomeSuccess, BytesDown: 1}, now)
 	if len(st.Health) != 0 {

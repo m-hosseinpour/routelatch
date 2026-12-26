@@ -693,6 +693,10 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		ReportDirectTLSStall: func(dst contract.Destination) {
 			reportDirectTLSStall(diagSlot.Load(), dst)
 		},
+		ReportDirectHTTPS: func(dst contract.Destination) {
+			diag := diagSlot.Load()
+			go reportDirectHTTPS(diag, dst)
+		},
 		UDPMode:          s.currentUDPMode,
 		UDPFailover:      s.currentUDPFailover,
 		UDPEngine:        eng,
@@ -709,29 +713,9 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 		_ = eng.Stop(ctx)
 		return err
 	}
-	if err := fe.Start(snap.Config.HTTPListen, snap.Config.SOCKSListen); err != nil {
-		// TUN is active but no listener can serve it: remove coverage before
-		// returning so the host is not left blackholed (§10.1).
-		s.stopTunAfterListenerFailure(ctx)
-		s.clearTunBypassIfOff(ctx)
-		_ = eng.Stop(ctx)
-		// The addresses stay in the operational log: EnvelopeFor truncates
-		// dynamic text to contract.MaxNodeNameRunes, and a long loopback IPv6
-		// literal would push the actionable tail out of the message.
-		s.logger.Logf(levelError, "listeners.bind_failed", "http=%s socks=%s",
-			snap.Config.HTTPListen, snap.Config.SOCKSListen)
-		return &contract.Failure{
-			Kind: contract.StateLocked, Path: contract.PathLocal, Op: "control.listen",
-			Message: "a traffic listener could not bind; no traffic was redirected and no fallback port exists",
-			Err:     err,
-		}
-	}
-	s.fe = fe
-	s.httpAddr = fe.HTTPAddr().String()
-	s.socksAddr = fe.SOCKSAddr().String()
-	s.listenersOpen = true
-	s.logger.Logf(levelInfo, "listeners.start", "http=%s socks=%s mode=%s", s.httpAddr, s.socksAddr, snap.State.Mode)
-
+	// Build and publish this start generation's diagnostics manager before the
+	// frontend binds its listeners. The D85 trigger fires immediately on a TLS
+	// record, so a listener-start callback must never observe an empty slot.
 	prober := probes.NewEngine(probes.Options{
 		Pool: s.pool,
 		Record: func(id contract.ExitID) (contract.Record, bool) {
@@ -770,6 +754,36 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 	s.prober = prober
 	s.diag = diagnostics.New(s.diagnosticsOptions(prober))
 	diagSlot.Store(s.diag)
+	if err := fe.Start(snap.Config.HTTPListen, snap.Config.SOCKSListen); err != nil {
+		// TUN is active but no listener can serve it: remove coverage before
+		// returning so the host is not left blackholed (§10.1).
+		if s.diag != nil {
+			s.diag.Close(ctx)
+			s.diag = nil
+		}
+		if s.prober != nil {
+			s.prober.Close()
+			s.prober = nil
+		}
+		s.stopTunAfterListenerFailure(ctx)
+		s.clearTunBypassIfOff(ctx)
+		_ = eng.Stop(ctx)
+		// The addresses stay in the operational log: EnvelopeFor truncates
+		// dynamic text to contract.MaxNodeNameRunes, and a long loopback IPv6
+		// literal would push the actionable tail out of the message.
+		s.logger.Logf(levelError, "listeners.bind_failed", "http=%s socks=%s",
+			snap.Config.HTTPListen, snap.Config.SOCKSListen)
+		return &contract.Failure{
+			Kind: contract.StateLocked, Path: contract.PathLocal, Op: "control.listen",
+			Message: "a traffic listener could not bind; no traffic was redirected and no fallback port exists",
+			Err:     err,
+		}
+	}
+	s.fe = fe
+	s.httpAddr = fe.HTTPAddr().String()
+	s.socksAddr = fe.SOCKSAddr().String()
+	s.listenersOpen = true
+	s.logger.Logf(levelInfo, "listeners.start", "http=%s socks=%s mode=%s", s.httpAddr, s.socksAddr, snap.State.Mode)
 	s.startProbeLoop()
 	return nil
 }
@@ -1303,6 +1317,8 @@ type fencedPool struct {
 	inner contract.PoolDialer
 }
 
+var _ contract.PreviewPoolDialer = (*fencedPool)(nil)
+
 func (p *fencedPool) DialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
 	if err := p.admitted(req.PolicyVersion); err != nil {
 		return contract.PoolDialResult{}, err
@@ -1328,6 +1344,73 @@ func (p *fencedPool) DialPool(ctx context.Context, req contract.PoolDialRequest)
 		}
 	}
 	return res, nil
+}
+
+// PreviewDialPool is the read-only D85 pool HTTP confirmation through the same
+// policy fence and selector rules. It never invokes the selector's
+// selection-changed hook or changes the automatic current exit, switch time,
+// health, ranking or cooldown. A policy version change while the dial is in
+// flight closes the stale connection instead of admitting it under the new
+// policy.
+func (p *fencedPool) PreviewDialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+	if err := p.admitted(req.PolicyVersion); err != nil {
+		return contract.PoolDialResult{}, err
+	}
+	pd, ok := p.inner.(contract.PreviewPoolDialer)
+	if !ok {
+		return contract.PoolDialResult{}, &contract.Failure{
+			Kind: contract.Internal, Path: contract.PathPool, Op: "control.pool",
+			Destination: req.Destination, Message: "the pool dialer cannot perform a read-only preview dial",
+		}
+	}
+	res, err := pd.PreviewDialPool(ctx, req)
+	if err != nil {
+		return res, err
+	}
+	if !p.current(req.PolicyVersion) {
+		if res.Conn != nil {
+			_ = res.Conn.Close()
+		}
+		return contract.PoolDialResult{}, &contract.Failure{
+			Kind: contract.Canceled, Path: contract.PathLocal, Op: "control.pool",
+			Destination: req.Destination, Retryable: true,
+			Message: "policy changed while the read-only pool dial was in flight; the stale connection was closed",
+		}
+	}
+	if res.Conn != nil {
+		// Keep the preview connection fenced for the subsequent TLS and GET
+		// stage: a policy commit after the dial returns must not let one more
+		// request be written or read under a superseded policy version.
+		res.Conn = &previewPolicyConn{Conn: res.Conn, current: func() bool { return p.current(req.PolicyVersion) }}
+	}
+	return res, nil
+}
+
+var errPreviewPolicyChanged = fmt.Errorf("read-only pool confirmation canceled after policy change: %w", context.Canceled)
+
+// previewPolicyConn guards every I/O call on a D85 pool confirmation
+// connection against a policy version change. The service also cancels the
+// diagnostic job on a policy commit, which closes a blocked read; this wrapper
+// closes the remaining commit-before-cancel race at the next read/write.
+type previewPolicyConn struct {
+	net.Conn
+	current func() bool
+}
+
+func (c *previewPolicyConn) Read(p []byte) (int, error) {
+	if !c.current() {
+		_ = c.Conn.Close()
+		return 0, errPreviewPolicyChanged
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *previewPolicyConn) Write(p []byte) (int, error) {
+	if !c.current() {
+		_ = c.Conn.Close()
+		return 0, errPreviewPolicyChanged
+	}
+	return c.Conn.Write(p)
 }
 
 // DialDNS is the production DNS-egress exception through the fence. It keeps
@@ -1563,6 +1646,26 @@ func (d *diagnosticDialer) DialDirect(ctx context.Context, dst contract.Destinat
 		}
 	}
 	return conn, failure
+}
+
+// cancelDiagnosticsOnPolicyChange cancels queued and in-flight diagnostic work
+// after a routing policy commit, including manual diagnose/recheck stages.
+func (s *Service) cancelDiagnosticsOnPolicyChange() {
+	if s.diag != nil {
+		s.diag.CancelOnPolicyChange()
+	}
+}
+
+// reportDirectHTTPS submits the D85 observation trigger for a direct HTTPS
+// destination. It is called asynchronously by the service so the user's write
+// path is never delayed; like the D61 stall trigger it never touches the
+// user tunnel. The diagnostics manager decides whether the destination is
+// eligible.
+func reportDirectHTTPS(diag *diagnostics.Manager, dst contract.Destination) {
+	if diag == nil {
+		return
+	}
+	_, _ = diag.SubmitDirectHTTPS(context.Background(), dst)
 }
 
 // reportDirectTLSStall turns a silent direct TLS tunnel into a diagnostic

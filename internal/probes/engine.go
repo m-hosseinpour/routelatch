@@ -1,7 +1,8 @@
 // Package probes owns measurement concurrency, scheduling limits, retention
 // and evidence attribution. It never replays a user request and never sends
-// user data: a probe either touches an exit endpoint or completes a dial and
-// waits for one downlink byte or a TLS handshake (docs/contracts.md §6).
+// user data: a probe touches an exit endpoint, completes a dial and waits for
+// one downlink byte or a TLS handshake, or runs the D85 fixed minimal HTTP GET
+// probe (docs/contracts.md §3.5, §6).
 package probes
 
 import (
@@ -124,6 +125,8 @@ type queued struct {
 
 // ErrQueueFull means the bounded automatic queue has no health slot left.
 var ErrQueueFull = errors.New("probe queue is full")
+
+const maxProbeCooldownEntries = 512
 
 // ErrProbeInFlight and ErrProbeCooldown make duplicate destination probes
 // observable without turning them into a routing failure.
@@ -283,7 +286,11 @@ func (e *Engine) measureRequest(ctx context.Context, req contract.ProbeRequest, 
 	start := e.opts.Clock()
 	m := e.measure(ctx, req, start)
 	switch {
-	case m.Result.Kind == contract.ProbeDirectTCP || m.Result.Kind == contract.ProbeDirectTLS:
+	case m.Result.Kind == contract.ProbePoolHTTP:
+		// A pool HTTP confirmation is read-only for selection/health and is
+		// never attributed to an exit (D85).
+		m.Result.Attribution = contract.ProbeAttributionNone
+	case m.Result.Kind == contract.ProbeDirectTCP || m.Result.Kind == contract.ProbeDirectTLS || m.Result.Kind == contract.ProbeDirectHTTP:
 		// A direct probe is destination evidence, never exit evidence.
 		m.Result.Attribution = contract.ProbeAttributionNone
 	case m.LocalOutage:
@@ -317,6 +324,7 @@ func (e *Engine) admit(req contract.ProbeRequest) (string, error) {
 	now := e.opts.Clock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.pruneLastProbeLocked(now)
 	if e.inflight[key] {
 		return "", ErrProbeInFlight
 	}
@@ -333,11 +341,46 @@ func (e *Engine) admit(req contract.ProbeRequest) (string, error) {
 	return key, nil
 }
 
+// pruneLastProbeLocked drops cooldown entries whose window has elapsed so
+// destination probes (including every visited D85 HTTPS hostname) do not retain
+// keys for the lifetime of the process. The caller holds e.mu.
+func (e *Engine) pruneLastProbeLocked(now time.Time) {
+	for key, last := range e.lastProbe {
+		if now.Sub(last) >= contract.ProbeCooldownBase {
+			delete(e.lastProbe, key)
+		}
+	}
+}
+
+// noteLastProbeLocked records one cooldown entry and caps the map even during a
+// burst of distinct destinations inside one cooldown window. The oldest entry
+// is evicted deterministically; the caller holds e.mu.
+func (e *Engine) noteLastProbeLocked(key string, now time.Time) {
+	e.pruneLastProbeLocked(now)
+	if _, exists := e.lastProbe[key]; !exists {
+		for len(e.lastProbe) >= maxProbeCooldownEntries {
+			var oldestKey string
+			var oldest time.Time
+			for candidate, last := range e.lastProbe {
+				if oldestKey == "" || last.Before(oldest) {
+					oldestKey, oldest = candidate, last
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(e.lastProbe, oldestKey)
+		}
+	}
+	e.lastProbe[key] = now
+}
+
 func (e *Engine) releaseProbe(key string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	now := e.opts.Clock()
+	e.noteLastProbeLocked(key, now)
 	delete(e.inflight, key)
-	e.lastProbe[key] = e.opts.Clock()
 }
 
 // recordAttempt remembers that a health probe started for an exit. It is the
@@ -379,7 +422,8 @@ func (e *Engine) attemptTimes(records []contract.Record) map[contract.ExitID]tim
 }
 
 func isDestinationProbe(req contract.ProbeRequest) bool {
-	return req.Kind == contract.ProbeDirectTCP || req.Kind == contract.ProbeDirectTLS
+	return req.Kind == contract.ProbeDirectTCP || req.Kind == contract.ProbeDirectTLS ||
+		req.Kind == contract.ProbeDirectHTTP || req.Kind == contract.ProbePoolHTTP
 }
 
 func probeKey(req contract.ProbeRequest) string {
@@ -977,7 +1021,34 @@ func (e *Engine) checkPolicy(req contract.ProbeRequest) error {
 			return &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "probes.policy", Message: "direct TLS probe needs a hostname, not an IP literal"}
 		}
 	}
+	if req.Kind == contract.ProbeDirectHTTP || req.Kind == contract.ProbePoolHTTP {
+		if req.Destination.Kind != contract.DestDomain || req.Destination.Port != 443 ||
+			!validHTTPProbeHost(req.Destination.Host) {
+			return &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "probes.policy", Message: "HTTP probe needs a hostname on port 443"}
+		}
+		if req.Kind == contract.ProbePoolHTTP && req.Exit != "" {
+			return &contract.Failure{Kind: contract.InvalidDestination, Path: contract.PathLocal, Op: "probes.policy", Message: "pool HTTP probe uses the current pool selection"}
+		}
+	}
 	return nil
+}
+
+// validHTTPProbeHost prevents header/request injection into the fixed D85
+// GET / probe. Normalized destinations are ASCII lowercase host labels; this
+// check is a defense at the probe boundary as well.
+func validHTTPProbeHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '-' || c == '.' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func triggerAllowed(kind contract.ProbeKind, trigger contract.ProbeTrigger) bool {
@@ -993,7 +1064,7 @@ func triggerAllowed(kind contract.ProbeKind, trigger contract.ProbeTrigger) bool
 		case contract.TriggerManual, contract.TriggerRerank, contract.TriggerRotate:
 			return true
 		}
-	case contract.ProbeDirectTCP, contract.ProbeDirectTLS:
+	case contract.ProbeDirectTCP, contract.ProbeDirectTLS, contract.ProbeDirectHTTP, contract.ProbePoolHTTP:
 		switch trigger {
 		case contract.TriggerFailure, contract.TriggerManual:
 			return true
@@ -1006,7 +1077,8 @@ func isDiagnostic(req contract.ProbeRequest) bool {
 	// Only destination diagnostics use the diagnostic slot. A transport or
 	// egress probe triggered by a failure is still a health sample and must
 	// never be evicted for a diagnostic request.
-	return req.Kind == contract.ProbeDirectTCP || req.Kind == contract.ProbeDirectTLS
+	return req.Kind == contract.ProbeDirectTCP || req.Kind == contract.ProbeDirectTLS ||
+		req.Kind == contract.ProbeDirectHTTP || req.Kind == contract.ProbePoolHTTP
 }
 
 func (e *Engine) mode() contract.Mode {

@@ -57,6 +57,10 @@ func (f fakePool) DialPool(ctx context.Context, req contract.PoolDialRequest) (c
 	return f.fn(ctx, req)
 }
 
+func (f fakePool) PreviewDialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+	return f.fn(ctx, req)
+}
+
 func baseOptions(records []contract.Record, dial func(context.Context, string, string) (net.Conn, error)) Options {
 	byID := make(map[contract.ExitID]contract.Record, len(records))
 	for _, r := range records {

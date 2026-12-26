@@ -1,6 +1,7 @@
 package probes
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +29,10 @@ func (e *Engine) measure(ctx context.Context, req contract.ProbeRequest, start t
 		return e.measureDirectTCP(ctx, req, start)
 	case contract.ProbeDirectTLS:
 		return e.measureDirectTLS(ctx, req, start)
+	case contract.ProbeDirectHTTP:
+		return e.measureDirectHTTP(ctx, req, start)
+	case contract.ProbePoolHTTP:
+		return e.measurePoolHTTP(ctx, req, start)
 	default:
 		return Measurement{Result: contract.ProbeResult{
 			Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,
@@ -351,6 +357,236 @@ func (e *Engine) measureDirectTLS(ctx context.Context, req contract.ProbeRequest
 	m.Phase = PhaseNone
 	m.Result.Outcome = contract.OutcomeSuccess
 	return m
+}
+
+// measureDirectHTTP performs the D85 direct HTTP probe: verified TLS with SNI,
+// then one fixed minimal GET / and a bounded status-line read. Only 403/451
+// becomes Eligible evidence; other statuses and transport/TLS/cancel/timeout
+// outcomes are not evidence for this probe.
+func (e *Engine) measureDirectHTTP(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {
+	m := Measurement{Result: contract.ProbeResult{
+		Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,
+		Destination: req.Destination, StartedAt: start,
+	}}
+	m.Phase = PhaseDial
+	rawConn, err := e.opts.Dial(ctx, "tcp", destinationAddress(req.Destination))
+	m.Result.Duration = e.opts.Clock().Sub(start)
+	if err != nil {
+		m.Result.Outcome, m.Result.Failure = classifyDirectError(err)
+		return m
+	}
+	defer rawConn.Close()
+	m.Phase = PhaseHandshake
+	status, outcome, failure, err := e.httpStatusOverTLS(ctx, rawConn, req.Destination)
+	m.Result.Duration = e.opts.Clock().Sub(start)
+	if err != nil {
+		m.Result.Outcome, m.Result.Failure = outcome, failure
+		return m
+	}
+	m.Phase = PhaseNone
+	m.Result.HTTPStatus = status
+	switch status {
+	case 403, 451:
+		m.Result.Outcome = contract.OutcomeForbidden
+		m.Result.Eligible = true
+	default:
+		m.Result.Outcome = contract.OutcomeSuccess
+	}
+	return m
+}
+
+// measurePoolHTTP sends the same fixed minimal GET / through the currently
+// selected pool exit. It is a read-only confirmation probe: it never sets
+// Eligible, never attributes the result to an exit and never changes health,
+// ranking, selection or cooldown state.
+func (e *Engine) measurePoolHTTP(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {
+	m := Measurement{Result: contract.ProbeResult{
+		Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,
+		Destination: req.Destination, StartedAt: start,
+	}}
+	if e.opts.Pool == nil {
+		m.Result.Outcome = contract.OutcomeRejected
+		m.Result.Failure = contract.Internal
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		return m
+	}
+	version := req.PolicyVersion
+	if version == 0 && e.opts.PolicyVersion != nil {
+		version = e.opts.PolicyVersion()
+	}
+	m.Phase = PhaseDial
+	var dialResult contract.PoolDialResult
+	var err error
+	if preview, ok := e.opts.Pool.(contract.PreviewPoolDialer); ok {
+		dialResult, err = preview.PreviewDialPool(ctx, contract.PoolDialRequest{
+			Destination: req.Destination, PolicyVersion: version, Exit: req.Exit,
+		})
+	} else {
+		m.Result.Outcome = contract.OutcomeRejected
+		m.Result.Failure = contract.Internal
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		return m
+	}
+	if err != nil {
+		m.Result.Outcome, m.Result.Failure = outcomeForPoolError(err)
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		return m
+	}
+	conn := dialResult.Conn
+	if conn == nil {
+		m.Result.Outcome = contract.OutcomeRejected
+		m.Result.Failure = contract.Internal
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		return m
+	}
+	if req.Exit != "" && dialResult.Exit != "" && dialResult.Exit != req.Exit {
+		_ = conn.Close()
+		m.Result.Outcome = contract.OutcomeRejected
+		m.Result.Failure = contract.Internal
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		return m
+	}
+	if dialResult.Exit != "" {
+		m.Result.Exit = dialResult.Exit
+	}
+	defer conn.Close()
+	m.Phase = PhaseHandshake
+	status, outcome, failure, err := e.httpStatusOverTLS(ctx, conn, req.Destination)
+	m.Result.Duration = e.opts.Clock().Sub(start)
+	if err != nil {
+		m.Result.Outcome, m.Result.Failure = outcome, failure
+		return m
+	}
+	m.Phase = PhaseNone
+	m.Result.HTTPStatus = status
+	switch status {
+	case 403, 451:
+		m.Result.Outcome = contract.OutcomeForbidden
+	default:
+		m.Result.Outcome = contract.OutcomeAccessible
+	}
+	return m
+}
+
+// httpStatusOverTLS completes a verified TLS handshake for the destination and
+// sends the fixed D85 diagnostic GET /. It reads only the first status line
+// (bounded, at most one line) and never retains headers or a body.
+func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst contract.Destination) (int, contract.ProbeOutcome, contract.ErrorKind, error) {
+	stopClose := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
+	defer stopClose()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = rawConn.SetDeadline(dl)
+	}
+	cfg := e.egressTLSConfig(dst)
+	cfg.NextProtos = []string{"http/1.1"}
+	tlsConn, err := e.handshake(ctx, rawConn, cfg)
+	if err != nil {
+		var netErr net.Error
+		switch {
+		case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
+			return 0, contract.OutcomeCanceled, contract.Canceled, err
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded),
+			errors.As(err, &netErr) && netErr.Timeout():
+			return 0, contract.OutcomeTimeout, contract.Timeout, err
+		default:
+			return 0, contract.OutcomeTLSFailure, contract.TLSFailure, err
+		}
+	}
+	defer tlsConn.Close()
+	request := "GET / HTTP/1.1\r\nHost: " + dst.Host + "\r\nUser-Agent: RouteLatch-Diagnostic\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+	if _, err := io.WriteString(tlsConn, request); err != nil {
+		outcome, failure, cause := classifyHTTPIOError(ctx, err)
+		return 0, outcome, failure, cause
+	}
+	br := bufio.NewReaderSize(tlsConn, 4096)
+	for interim := 0; interim <= 4; interim++ {
+		status, err := readHTTPStatusLine(br)
+		if err != nil {
+			if errors.Is(err, errInvalidHTTPResponse) {
+				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, err
+			}
+			outcome, failure, cause := classifyHTTPIOError(ctx, err)
+			return 0, outcome, failure, cause
+		}
+		if status >= 100 && status < 200 && status != 101 {
+			if interim == 4 {
+				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
+					fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
+			}
+			if err := skipHTTPHeaders(br); err != nil {
+				if errors.Is(err, errInvalidHTTPResponse) {
+					return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, err
+				}
+				outcome, failure, cause := classifyHTTPIOError(ctx, err)
+				return 0, outcome, failure, cause
+			}
+			continue
+		}
+		return status, "", "", nil
+	}
+	return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
+		fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
+}
+
+var errInvalidHTTPResponse = errors.New("invalid HTTP response")
+
+// skipHTTPHeaders discards the header block of an interim HTTP response. It
+// keeps no header content and bounds both line count and bytes.
+func skipHTTPHeaders(br *bufio.Reader) error {
+	bytes := 0
+	for lines := 0; lines < 64; lines++ {
+		line, err := br.ReadSlice('\n')
+		if err != nil {
+			if errors.Is(err, bufio.ErrBufferFull) {
+				return fmt.Errorf("%w: interim HTTP response header line is oversized", errInvalidHTTPResponse)
+			}
+			return err
+		}
+		bytes += len(line)
+		if bytes > 8192 {
+			return fmt.Errorf("%w: interim HTTP response headers are oversized", errInvalidHTTPResponse)
+		}
+		if len(line) == 1 && line[0] == '\n' ||
+			len(line) == 2 && line[0] == '\r' && line[1] == '\n' {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: too many interim HTTP response headers", errInvalidHTTPResponse)
+}
+
+func classifyHTTPIOError(ctx context.Context, err error) (contract.ProbeOutcome, contract.ErrorKind, error) {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
+		return contract.OutcomeCanceled, contract.Canceled, err
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded),
+		errors.As(err, &netErr) && netErr.Timeout():
+		return contract.OutcomeTimeout, contract.Timeout, err
+	default:
+		return contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, err
+	}
+}
+
+// readHTTPStatusLine parses one HTTP/1.x status line without retaining any
+// header or body. Lines longer than the bufio buffer are rejected.
+func readHTTPStatusLine(br *bufio.Reader) (int, error) {
+	line, err := br.ReadSlice('\n')
+	if err != nil {
+		if errors.Is(err, bufio.ErrBufferFull) {
+			return 0, fmt.Errorf("%w: HTTP status line is oversized", errInvalidHTTPResponse)
+		}
+		return 0, err
+	}
+	trimmed := strings.TrimRight(string(line), "\r\n")
+	fields := strings.Fields(trimmed)
+	if len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
+		return 0, fmt.Errorf("%w: invalid HTTP status line", errInvalidHTTPResponse)
+	}
+	code, err := strconv.Atoi(fields[1])
+	if err != nil || code < 100 || code > 999 {
+		return 0, fmt.Errorf("%w: invalid HTTP status code", errInvalidHTTPResponse)
+	}
+	return code, nil
 }
 
 func (e *Engine) record(exit contract.ExitID) (contract.Record, error) {

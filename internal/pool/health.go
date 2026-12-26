@@ -50,9 +50,11 @@ func ApplyProbe(st *contract.State, res contract.ProbeResult, now time.Time) {
 		// phantom health row or cool anything.
 		return
 	}
-	if res.Kind == contract.ProbeDirectTCP || res.Kind == contract.ProbeDirectTLS {
-		// Direct probes are diagnostic evidence only (§6.2). Even a caller that
-		// mistakenly sets Exit must not cool pool health from them.
+	if res.Kind == contract.ProbeDirectTCP || res.Kind == contract.ProbeDirectTLS ||
+		res.Kind == contract.ProbeDirectHTTP || res.Kind == contract.ProbePoolHTTP {
+		// Direct and D85 HTTP probes are diagnostic evidence only (§6.2).
+		// Even a caller that mistakenly sets Exit or attribution must not cool
+		// pool health from them.
 		return
 	}
 	switch res.Outcome {

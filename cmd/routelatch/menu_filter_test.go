@@ -22,6 +22,24 @@ func runCLIHuman(t *testing.T, dir string, args ...string) cliResult {
 	return cliResult{code: code, stdout: out.String(), stderr: errOut.String()}
 }
 
+// TestHelpProposalsRecheckDocumentsD85 keeps the recheck help page aligned with
+// diagnose for the D85 HTTP stages, additive attempt field and refusal reason.
+func TestHelpProposalsRecheckDocumentsD85(t *testing.T) {
+	got := runCLIHuman(t, t.TempDir(), "help", "proposals", "recheck")
+	if got.code != 0 {
+		t.Fatalf("help proposals recheck exit=%d stderr=%q", got.code, got.stderr)
+	}
+	for _, want := range []string{
+		"direct HTTP 403/451", "GET /", "direct_http/pool_http",
+		"http_status", "pool_not_accessible",
+		"accepted or expired proposals are refused",
+	} {
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("help proposals recheck missing %q:\n%s", want, got.stderr)
+		}
+	}
+}
+
 // TestMenuGroupsCoverEveryChoice keeps the two-level menu and the command
 // registry from drifting: every grouped item belongs to a listed group, every
 // group has at least one item, and no key is declared twice.
@@ -437,6 +455,23 @@ func TestHumanDestinationRendering(t *testing.T) {
 	text = out.String()
 	if !strings.Contains(text, "203.0.113.7") || !strings.Contains(text, "pool_endpoint") || strings.Contains(text, "map[") {
 		t.Fatalf("diagnose output = %q", text)
+	}
+
+	out.Reset()
+	c.human(contract.Envelope{OK: true, Command: "diagnose", Data: map[string]any{
+		"destination": map[string]any{"kind": "domain", "host": "blocked.example.com", "port": float64(443)},
+		"kind":        "direct",
+		"attempts": []any{
+			map[string]any{"kind": "direct_http", "outcome": "forbidden", "http_status": float64(403), "duration_ms": float64(12)},
+			map[string]any{"kind": "pool_http", "outcome": "accessible", "http_status": float64(404), "duration_ms": float64(18)},
+		},
+		"eligible": true, "proposal_id": "p-blocked", "scope": "test",
+	}})
+	text = out.String()
+	for _, want := range []string{"direct_http: forbidden HTTP 403", "pool_http: accessible HTTP 404", "proposal: p-blocked"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("D85 diagnose output missing %q: %q", want, text)
+		}
 	}
 }
 

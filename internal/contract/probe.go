@@ -28,6 +28,16 @@ const (
 	// hostname and full certificate verification (D09). It is never used for
 	// an IP literal without a name.
 	ProbeDirectTLS ProbeKind = "direct_tls"
+	// ProbeDirectHTTP performs the same verified direct TLS handshake and then
+	// sends one fixed, minimal GET / request for a hostname on port 443 (D85).
+	// It never replays the user request and carries no cookie, auth, query or
+	// body; only the HTTP status is measured.
+	ProbeDirectHTTP ProbeKind = "direct_http"
+	// ProbePoolHTTP sends the same fixed minimal GET / through the currently
+	// selected pool exit to confirm that the destination is accessible there.
+	// It is read-only for selection/health/ranking and never cools an exit
+	// (D85, docs/contracts.md §3.5).
+	ProbePoolHTTP ProbeKind = "pool_http"
 )
 
 // ProbeTrigger records what caused a probe. Scheduled and failure triggers
@@ -57,6 +67,12 @@ const (
 	OutcomeRejected    ProbeOutcome = "rejected"    // exit rejected the request/credentials
 	OutcomeUnconfirmed ProbeOutcome = "unconfirmed" // no ack, no attributable failure
 	OutcomeCanceled    ProbeOutcome = "canceled"
+	// OutcomeForbidden is an HTTP 403 or 451 observed by the verified HTTP
+	// probe (D85). No other HTTP status maps to this outcome.
+	OutcomeForbidden ProbeOutcome = "forbidden"
+	// OutcomeAccessible is a verified HTTP response with a status other than
+	// 403/451 from the pool confirmation probe (D85).
+	OutcomeAccessible ProbeOutcome = "accessible"
 )
 
 // ProbeRequest is one queued or immediate measurement.
@@ -102,6 +118,10 @@ type ProbeResult struct {
 	Attribution ProbeAttribution `json:"attribution,omitempty"`
 	Eligible    bool             `json:"eligible"`
 	BytesDown   int64            `json:"bytes_down"` // >0 proves the egress path carried data
+	// HTTPStatus is set only by the verified HTTP probe kinds (D85). It is the
+	// status code of the fixed GET / probe, never a status observed from user
+	// traffic.
+	HTTPStatus int `json:"http_status,omitempty"`
 }
 
 // Prober owns probe concurrency, cooldowns and retention. It is the only
@@ -124,7 +144,9 @@ type ProbeResult struct {
 //   - No probe runs in all-direct mode or while stopped. There is no hidden
 //     direct-versus-pool comparison (D09, §6.3).
 //   - Probe results retain only destination, port, kind, timing and outcome;
-//     never a URL, header, body, cookie or request byte.
+//     never a URL, header, body, cookie or request byte. The fixed D85 HTTP
+//     probe sets only the status code it saw; it never keeps any request or
+//     response content.
 type Prober interface {
 	Enqueue(ctx context.Context, req ProbeRequest) error
 	Run(ctx context.Context, req ProbeRequest) (ProbeResult, error)
@@ -142,9 +164,10 @@ const (
 )
 
 // EvidenceKind is a failure that may justify a proposal. Only direct-path
-// failures are listed; a pool-path failure, an HTTP status, a CAPTCHA, a rate
-// limit, an invalid certificate, a cancel, a mode change and EOF are
-// explicitly outside this set (D09, docs/contracts.md §3.5).
+// failures are listed, plus the D85 verified direct 403/451 evidence; a
+// pool-path failure, other HTTP statuses, a CAPTCHA, a rate limit, an invalid
+// certificate, a cancel, a mode change and EOF are explicitly outside this set
+// (D09, docs/contracts.md §3.5).
 type EvidenceKind string
 
 const (
@@ -156,6 +179,10 @@ const (
 	// did not reproduce (D81). ProbeKind is empty because no probe produced
 	// this evidence; Outcome is timeout.
 	EvidenceObservedDirectTimeout EvidenceKind = "observed_direct_timeout"
+	// EvidenceDirectHTTPForbidden is a verified direct HTTP probe that
+	// returned 403 or 451 and was confirmed accessible (a non-403/451
+	// response) through the pool (D85). HTTPStatus is 403 or 451.
+	EvidenceDirectHTTPForbidden EvidenceKind = "direct_http_forbidden"
 )
 
 // ProposalKind selects what a proposal suggests changing: approving one
@@ -199,11 +226,13 @@ type ProposalID string
 // It keeps the address and port that were tried, the probe kind, and the time;
 // nothing else. It is never written to state, config, a backup or a log (D21).
 // Observation evidence (D81) has an empty ProbeKind because no probe produced
-// it; every probe-reproduced kind carries ProbeDirectTCP or ProbeDirectTLS.
+// it; every probe-reproduced kind carries the probe kind that reproduced it.
+// HTTPStatus is set only for the D85 direct_http_forbidden evidence.
 type Evidence struct {
-	Kind      EvidenceKind `json:"kind"`
-	At        time.Time    `json:"at"`
-	Address   string       `json:"address"` // destination:port as tried
-	ProbeKind ProbeKind    `json:"probe_kind"`
-	Outcome   ProbeOutcome `json:"outcome"`
+	Kind       EvidenceKind `json:"kind"`
+	At         time.Time    `json:"at"`
+	Address    string       `json:"address"` // destination:port as tried
+	ProbeKind  ProbeKind    `json:"probe_kind"`
+	Outcome    ProbeOutcome `json:"outcome"`
+	HTTPStatus int          `json:"http_status,omitempty"`
 }

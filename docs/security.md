@@ -59,7 +59,8 @@ connection, and no hidden fallback listener exists.
   confirmation. An unapproved HTTPS hostname that accepts TCP but stays silent
   through the TLS handshake for 10 seconds is submitted for the same independent
   check without touching the running tunnel; when the probe reproduces the
-  silence, a proposal is created, while certificate, TLS-alert, HTTP-status and
+  silence, a proposal is created, while certificate, TLS-alert, other HTTP
+  statuses and
   EOF outcomes stay non-evidence. For intermittent timeouts the independent
   probe does not reproduce (D81), the automatic job retries up to three probe
   rounds one second apart; when every round stays clean, two separate observed
@@ -70,6 +71,20 @@ connection, and no hidden fallback listener exists.
   when every probe in it succeeded (`tls_failure` is not clean and invalidates
   earlier clean state); manual `diagnose`/`recheck` update or invalidate that
   state too, and the rolling window is re-applied when evidence is recorded.
+  For a direct HTTP **403 or 451** on an unapproved hostname:443 in `targeted`
+  mode (D85), a separate fixed minimal `GET /` probe is sent with verified TLS
+  and no cookie, auth, query, body, redirect or user request replay. Only when
+  that direct probe returns 403/451 is the same fixed request repeated through
+  the current pool selection; a proposal is created only if that response is
+  an accessible HTTP status other than 403/451 (even 404). A pool 403/451 or
+  any pool/TLS/transport/timeout error is not evidence, and the confirmation
+  probe uses a read-only selector path that leaves selection, health, ranking,
+  cooldown and cooling untouched.
+  Other HTTP statuses, CAPTCHA, rate-limit, certificate, TLS-alert and EOF
+  outcomes stay non-evidence. `diagnose <host>:443` and `proposals recheck`
+  use the same two stages and report `reason: pool_not_accessible` when the
+  pool confirmation does not pass. Nothing is persisted, logged or written to
+  status/backup.
   Diagnose and proposals exist only in
   `targeted` mode: `all-proxy` and `all-direct` create no proposals and reject
   `diagnose`/`recheck` with `policy_denied`. A destination that exactly matches

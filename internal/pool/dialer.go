@@ -20,6 +20,7 @@ type SnapshotSource func() (contract.Snapshot, bool)
 type ExitDialFunc func(ctx context.Context, exit contract.ExitID, dst contract.Destination) (net.Conn, contract.ProofClass, string, error)
 
 var _ contract.PoolDialer = (*Dialer)(nil)
+var _ contract.PreviewPoolDialer = (*Dialer)(nil)
 
 // Dialer implements contract.PoolDialer. It owns exit selection and the policy
 // fence only; it never falls back to a direct dial and never mutates the engine.
@@ -75,7 +76,15 @@ func (d *Dialer) SetSelectionChangedHook(fn func()) {
 
 // DialPool implements contract.PoolDialer.
 func (d *Dialer) DialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
-	return d.dialPool(ctx, req, false)
+	return d.dialPool(ctx, req, false, false)
+}
+
+// PreviewDialPool implements contract.PreviewPoolDialer. It selects the same
+// exit a pool dial would use, including the manual pin and policy fence, but
+// reads a selector snapshot instead of updating the automatic current exit,
+// switch time or selection-changed hook (D85).
+func (d *Dialer) PreviewDialPool(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
+	return d.dialPool(ctx, req, false, true)
 }
 
 // DialDNS is the explicit DNS-egress exception (docs/contracts.md §12.1,
@@ -87,7 +96,7 @@ func (d *Dialer) DialPool(ctx context.Context, req contract.PoolDialRequest) (co
 // locally, mutates health/ranking/cooldown, or retries on another exit or
 // resolver.
 func (d *Dialer) DialDNS(ctx context.Context, req contract.PoolDialRequest) (contract.PoolDialResult, error) {
-	return d.dialPool(ctx, req, true)
+	return d.dialPool(ctx, req, true, false)
 }
 
 func validDNSDestination(dst contract.Destination) bool {
@@ -105,7 +114,7 @@ func validDNSDestination(dst contract.Destination) bool {
 	}
 }
 
-func (d *Dialer) dialPool(ctx context.Context, req contract.PoolDialRequest, dnsException bool) (contract.PoolDialResult, error) {
+func (d *Dialer) dialPool(ctx context.Context, req contract.PoolDialRequest, dnsException, preview bool) (contract.PoolDialResult, error) {
 	if d.snapshot == nil || d.dial == nil {
 		return contract.PoolDialResult{}, internalFailure("pool dialer is not configured")
 	}
@@ -129,7 +138,15 @@ func (d *Dialer) dialPool(ctx context.Context, req contract.PoolDialRequest, dns
 			Destination: req.Destination,
 		}
 	}
-	rec, fail := d.selector.selectForExcluding(snap.State, req.Exit, req.Exclude, d.now(), !dnsException)
+	var (
+		rec  contract.Record
+		fail *contract.Failure
+	)
+	if preview {
+		rec, fail = d.selector.PreviewForExcluding(snap.State, req.Exit, req.Exclude, d.now())
+	} else {
+		rec, fail = d.selector.selectForExcluding(snap.State, req.Exit, req.Exclude, d.now(), !dnsException)
+	}
 	if fail != nil {
 		fail.Destination = req.Destination
 		return contract.PoolDialResult{}, fail

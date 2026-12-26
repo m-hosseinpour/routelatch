@@ -48,6 +48,11 @@ version-by-version detail.
   proposal, which can show a passive TUN DNS display hint such as
   `example.com (203.0.113.5:443)` or `203.0.113.5:443 (IP only)`. Hints are
   ephemeral, never persisted, not evidence, and accepting still approves the IP.
+  A direct HTTP 403/451 on an unapproved hostname:443 in `targeted` mode creates
+  a route proposal only after the fixed minimal `GET /` probe through the
+  current pool selection returns an accessible non-403/451 status; the probe
+  carries no cookie/auth/query/body/redirect or user request, and pool
+  confirmation never changes selection, health or ranking (D85).
 - Optional GNOME/KDE desktop-proxy integration and a managed proxy environment
   for new processes (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, with
   Git/npm/pip layers and an optional APT/DNF5 helper).
@@ -279,8 +284,38 @@ two steps:
 Nothing is written to state or logs, the failed request is never replayed, and
 the proposal still needs your explicit confirmation before a rule is created.
 Pool exit endpoints (`pool_endpoint`), automatic IP-literal destinations
-(`ip_literal`), non-targeted modes, and HTTP/CAPTCHA/rate-limit or certificate
-failures remain non-evidence.
+(`ip_literal`), non-targeted modes, and CAPTCHA/rate-limit, certificate or other
+HTTP statuses remain non-evidence. Direct HTTP 403/451 is handled by the
+separate two-stage rule below; pool confirmation never changes selection,
+health or ranking.
+
+## Regional HTTP blocks (403/451, D85)
+
+Because HTTPS status is inside the origin's TLS, RouteLatch does not decrypt it.
+For an unapproved hostname on port 443 in `targeted` mode, it runs its own
+fixed minimal `GET /` probe with verified TLS (no cookie, auth, query, body,
+redirect or user request replay):
+
+1. A direct HTTP **403 or 451** is the diagnostic signal; any other status,
+   transport/TLS/timeout/canceled/EOF result is not evidence. The first
+   observation is enough.
+2. The same fixed request is then sent through the currently selected pool exit.
+   A proposal is created only when that probe gets an HTTP response with a
+   status other than 403/451 (even 404). Pool 403/451 or any pool/TLS/timeout
+   error creates no proposal, and the confirmation uses a read-only selection
+   path that leaves selection, health, ranking, cooldown and cooling unchanged.
+
+`diagnose <host>:443` and `proposals recheck` run the same two stages and report
+`http_status`; `reason: pool_not_accessible` means the pool confirmation did
+not pass. IP literals (`ip_literal`), pool endpoints (`pool_endpoint`),
+approved/bypassed destinations, non-443 ports and non-targeted modes are
+excluded. Probes stay in the bounded diagnostic queue/cooldown; disabling
+diagnostics cancels automatic work, mode/rule/bypass changes cancel automatic
+and in-flight diagnose/recheck work, and stopping the service cancels all
+diagnostics. Nothing is persisted or logged (D21). The probe
+is an extra request sent by RouteLatch to the visited hostname (and once more
+through the pool after a direct 403/451); accepting the proposal still requires
+your explicit confirmation.
 
 ## Keeping engines updated
 

@@ -114,6 +114,9 @@ func noteFor(dst contract.Destination, ev contract.Evidence) string {
 	switch {
 	case ev.Kind == contract.EvidenceObservedDirectTimeout:
 		note = "repeated observed direct timeout; independent probe did not reproduce the failure"
+	case ev.Kind == contract.EvidenceDirectHTTPForbidden:
+		note = "direct HTTP probe returned HTTP " + httpStatusText(ev.HTTPStatus) +
+			"; independent pool HTTP probe returned an accessible response"
 	case ev.ProbeKind == contract.ProbeDirectTLS && ev.Kind == contract.EvidenceDirectTimeout:
 		note = "direct TLS probe (SNI, full certificate verification) did not complete within the probe deadline"
 	case ev.ProbeKind == contract.ProbeDirectTLS:
@@ -125,4 +128,15 @@ func noteFor(dst contract.Destination, ev contract.Evidence) string {
 		note += "; IP literal: evidence covers the TCP stage only"
 	}
 	return note
+}
+
+func httpStatusText(status int) string {
+	switch status {
+	case 403:
+		return "403"
+	case 451:
+		return "451"
+	default:
+		return "blocked"
+	}
 }

@@ -96,6 +96,11 @@ type Options struct {
 	// queues an independent probe and the tunnel itself is never changed,
 	// delayed or closed (docs/contracts.md §3.5, D61).
 	ReportDirectTLSStall func(dst contract.Destination)
+	// ReportDirectHTTPS reports an unapproved direct HTTPS hostname as soon as
+	// the client starts a TLS record. It is the observation trigger for the
+	// D85 HTTP 403/451 check; the service runs an independent probe and this
+	// tunnel is never changed, delayed or closed.
+	ReportDirectHTTPS func(dst contract.Destination)
 	// NewID generates ConnIDs. The default is a per-process counter.
 	NewID func(contract.ConnKind) contract.ConnID
 	// Now supplies StartedAt. The default is time.Now.
@@ -470,6 +475,9 @@ func (f *Frontend) dial(ctx context.Context, dec contract.Decision, dst contract
 		}
 		if f.opts.ReportDirectTLSStall != nil && directTLSStallEligible(dec, dst) {
 			conn = newDirectTLSStallWatch(conn, dst, f.opts.ReportDirectTLSStall, contract.DirectTLSStallWindow)
+		}
+		if f.opts.ReportDirectHTTPS != nil && directTLSStallEligible(dec, dst) {
+			conn = newDirectHTTPSWatch(conn, dst, f.opts.ReportDirectHTTPS)
 		}
 		return conn, "", contract.ProofUnknown, false, nil
 	case contract.RouteRefuse:

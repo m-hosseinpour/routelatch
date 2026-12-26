@@ -549,12 +549,13 @@ var helpEntries = []helpEntry{
 			{"<host:port>", "required: the destination to diagnose"},
 		},
 		flags: []helpField{
-			{"--direct", "direct probes only (default: off)"},
+			{"--direct", "direct probes (default: off); a direct HTTP 403/451 still gets the pool confirmation probe"},
 			{"--pool", "pool-path diagnosis (outside v1; default: off)"},
 		},
 		notes: []string{
 			"Diagnosis produces proposals, not active rules, and never replays the user's request. --pool is ignored when --direct is also given.",
 			"A destination that is exactly a pool exit server is reported with reason pool_endpoint and never becomes a proposal; use pool tcping or pool real-delay for exit health.",
+			"For a hostname on port 443 in targeted mode, diagnose also sends one fixed minimal GET / (no cookie, auth, query, body, redirect or user header) and, only after a direct HTTP 403/451, the same request through the currently selected pool exit; a proposal is created only when the pool response is an accessible non-403/451 status. The reason pool_not_accessible means the pool confirmation did not pass.",
 		},
 	},
 	{
@@ -600,6 +601,10 @@ var helpEntries = []helpEntry{
 		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals recheck <proposal-id>"},
 		args: []helpField{
 			{"<proposal-id>", "required: the proposal id shown by 'proposals list'"},
+		},
+		notes: []string{
+			"A rejected proposal stays rejected when recheck appends fresh evidence; accepted or expired proposals are refused before any probe.",
+			"For a hostname on port 443 in targeted mode, recheck also sends one fixed minimal GET / (no cookie, auth, query, body, redirect or user header) and, only after a direct HTTP 403/451, the same request through the currently selected pool exit; attempts include direct_http/pool_http with http_status, and evidence is added only when the pool response is an accessible non-403/451 status. The reason pool_not_accessible means the pool confirmation did not pass.",
 		},
 	},
 	{

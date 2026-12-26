@@ -288,10 +288,11 @@ func requestTimeout(req Request) time.Duration {
 	case OpPoolTest, OpPoolScan:
 		return 10 * time.Minute
 	case OpDiagnose, OpProposalsRecheck:
-		// A manual diagnosis runs up to two bounded probes; the documented
-		// 5-second request deadline cannot cover it, so the command's own
-		// ProbeTimeout bounds are used instead.
-		return 60 * time.Second
+		// A manual diagnosis runs up to four bounded probes (TCP, TLS, and
+		// the D85 direct/pool HTTP pair); the documented 5-second request
+		// deadline cannot cover it, so the command's own ProbeTimeout bounds
+		// are used instead.
+		return 90 * time.Second
 	case OpPoolRefresh:
 		return 90 * time.Second
 	case OpUpdateCheck:

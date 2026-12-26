@@ -105,6 +105,7 @@ func (s *Service) addBypass(ctx context.Context, req Request) (BypassAddData, er
 			}
 		}
 	}
+	s.cancelDiagnosticsOnPolicyChange()
 	if _, err := s.sweep(ctx, contract.CloseRuleChange, nextPolicy.PolicyVersion(), routeKeep(nextPolicy)); err != nil {
 		return BypassAddData{Bypass: ruleView(parsed), Normalized: ruleOperand(parsed), Notice: notice}, err
 	}
@@ -177,6 +178,7 @@ func (s *Service) removeBypass(ctx context.Context, rawID string) (BypassRemoveD
 	if err != nil {
 		return BypassRemoveData{}, err
 	}
+	s.cancelDiagnosticsOnPolicyChange()
 	report, err := s.sweep(ctx, contract.CloseRuleChange, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
 	if err != nil {
 		return BypassRemoveData{Removed: id, Closed: report.Closed}, err

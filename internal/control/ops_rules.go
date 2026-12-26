@@ -104,6 +104,7 @@ func (s *Service) setMode(ctx context.Context, raw string) (ModeData, error) {
 			return ModeData{}, err
 		}
 		nextVersion := after.State.PolicyVersion
+		s.cancelDiagnosticsOnPolicyChange()
 		report, err := s.sweep(ctx, contract.CloseModeSwitch, nextVersion, nil)
 		if err != nil {
 			return modeResult(mode, nextVersion, report), err
@@ -146,14 +147,17 @@ func (s *Service) setMode(ctx context.Context, raw string) (ModeData, error) {
 		return ModeData{}, err
 	}
 	nextVersion := after.State.PolicyVersion
+	// The policy commit already changed eligibility; cancel queued and
+	// in-flight diagnostic work before the sweep so an error sweep path cannot
+	// skip the cancellation. Health probes keep their own budget
+	// (docs/contracts.md §6.3).
+	if s.prober != nil {
+		_, _ = s.prober.CancelQueued(ctx)
+	}
+	s.cancelDiagnosticsOnPolicyChange()
 	report, err := s.sweep(ctx, contract.CloseModeSwitch, nextVersion, routeKeep(nextPolicy))
 	if err != nil {
 		return modeResult(mode, nextVersion, report), err
-	}
-	// A mode change cancels queued diagnostic work; health probes keep their
-	// own budget (docs/contracts.md §6.3).
-	if s.prober != nil {
-		_, _ = s.prober.CancelQueued(ctx)
 	}
 	s.logger.Logf(levelInfo, "mode.change", "mode=%s policy=%d closed=%d pending=%d kept=%d", mode, nextVersion, report.Closed, report.PendingCancel, report.Kept)
 	return modeResult(mode, nextVersion, report), nil
@@ -290,6 +294,9 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 			}
 		}
 	}
+	// The commit already advanced PolicyVersion; cancel diagnostic work before
+	// the sweep so a sweep error cannot leave stale automatic jobs running.
+	s.cancelDiagnosticsOnPolicyChange()
 	_, err = s.sweep(ctx, contract.CloseRuleChange, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
 	if err != nil {
 		return RuleAddData{Rule: ruleView(parsed), Normalized: ruleOperand(parsed), Notice: notice}, err
@@ -438,6 +445,7 @@ func (s *Service) setRuleKind(ctx context.Context, rawID, rawKind string) (RuleS
 	if !applied {
 		return RuleSetKindData{}, NotFound("rule " + string(id))
 	}
+	s.cancelDiagnosticsOnPolicyChange()
 	report, err := s.sweep(ctx, contract.CloseRuleChange, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
 	if err != nil {
 		return RuleSetKindData{Rule: ruleView(updated), Normalized: ruleOperand(updated), Closed: report.Closed}, err
@@ -493,6 +501,7 @@ func (s *Service) removeRule(ctx context.Context, rawID string) (RuleRemoveData,
 	if err != nil {
 		return RuleRemoveData{}, err
 	}
+	s.cancelDiagnosticsOnPolicyChange()
 	report, err := s.sweep(ctx, contract.CloseRuleChange, nextPolicy.PolicyVersion(), routeKeep(nextPolicy))
 	if err != nil {
 		return RuleRemoveData{Removed: id, Closed: report.Closed}, err

@@ -28,6 +28,7 @@ type AttemptView struct {
 	Kind       contract.ProbeKind    `json:"kind"`
 	Outcome    contract.ProbeOutcome `json:"outcome"`
 	Failure    contract.ErrorKind    `json:"failure,omitempty"`
+	HTTPStatus int                   `json:"http_status,omitempty"`
 	DurationMS int64                 `json:"duration_ms"`
 }
 
@@ -36,7 +37,7 @@ func attemptViews(in []diagnostics.Attempt) []AttemptView {
 	for _, a := range in {
 		out = append(out, AttemptView{
 			Kind: a.Kind, Outcome: a.Outcome, Failure: a.Failure,
-			DurationMS: a.Duration.Milliseconds(),
+			HTTPStatus: a.HTTPStatus, DurationMS: a.Duration.Milliseconds(),
 		})
 	}
 	return out
@@ -49,7 +50,8 @@ type DiagnoseData struct {
 	Attempts    []AttemptView        `json:"attempts"`
 	Eligible    bool                 `json:"eligible"`
 	// Reason explains an otherwise eligible destination that was refused, for
-	// example pool_endpoint. It is additive and absent for ordinary answers.
+	// example pool_endpoint or pool_not_accessible. It is additive and absent
+	// for ordinary answers.
 	Reason     string              `json:"reason,omitempty"`
 	ProposalID contract.ProposalID `json:"proposal_id,omitempty"`
 	Scope      string              `json:"scope"`
@@ -412,7 +414,8 @@ type ProposalRecheckData struct {
 	Eligible      bool          `json:"eligible"`
 	EvidenceAdded bool          `json:"evidence_added"`
 	// Reason matches diagnose when the recheck probe ran for a destination that
-	// is not eligible for evidence, currently pool_endpoint (D65).
+	// is not eligible for evidence: pool_endpoint (D65) or
+	// pool_not_accessible (D85).
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -760,6 +763,7 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 	}
 	s.commitSnapshotLocked(after, nextPolicy)
 	s.versions.clear()
+	s.cancelDiagnosticsOnPolicyChange()
 	if after.State.Mode == contract.ModeStopped {
 		if wasStopped {
 			return RestoreData{

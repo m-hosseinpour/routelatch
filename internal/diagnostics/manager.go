@@ -1,7 +1,8 @@
-// Package diagnostics turns an eligible direct-path failure into bounded,
-// independent probe evidence and a proposal. It never replays the failed
-// request, never sends application bytes, never creates a rule and never
-// changes routing (D09, docs/contracts.md §3.5, §6).
+// Package diagnostics turns an eligible direct-path failure, or a D85 direct
+// HTTP 403/451 observation, into bounded independent probe evidence and a
+// proposal. It never replays the user's request, never sends user data and
+// never creates a rule or changes routing (D09, docs/contracts.md §3.5, §6).
+// The only application request it sends is the D85 fixed minimal GET / probe.
 //
 // Health probes and pool ranking are owned by the Prober/pool packages and are
 // deliberately not reached from here.
@@ -83,10 +84,11 @@ type SubmitResult struct {
 
 // Attempt is one bounded probe outcome for `diagnose`/`proposals recheck`.
 type Attempt struct {
-	Kind     contract.ProbeKind    `json:"kind"`
-	Outcome  contract.ProbeOutcome `json:"outcome"`
-	Failure  contract.ErrorKind    `json:"failure,omitempty"`
-	Duration time.Duration         `json:"duration_ns"`
+	Kind       contract.ProbeKind    `json:"kind"`
+	Outcome    contract.ProbeOutcome `json:"outcome"`
+	Failure    contract.ErrorKind    `json:"failure,omitempty"`
+	HTTPStatus int                   `json:"http_status,omitempty"`
+	Duration   time.Duration         `json:"duration_ns"`
 }
 
 // DiagnoseResult is the manual command's bounded answer.
@@ -95,7 +97,8 @@ type DiagnoseResult struct {
 	Attempts    []Attempt            `json:"attempts"`
 	Eligible    bool                 `json:"eligible"`
 	// Reason is set when an otherwise eligible destination is refused before a
-	// proposal is recorded. The current value is pool_endpoint.
+	// proposal is recorded. The current values are pool_endpoint and
+	// pool_not_accessible.
 	Reason     string              `json:"reason,omitempty"`
 	ProposalID contract.ProposalID `json:"proposal_id,omitempty"`
 	Scope      string              `json:"scope"`
@@ -109,18 +112,21 @@ type RecheckResult struct {
 	Eligible      bool
 	EvidenceAdded bool
 	// Reason mirrors DiagnoseResult.Reason when the manual probe still ran but
-	// the destination is not eligible for evidence. The current value is
-	// pool_endpoint: a stale proposal whose destination became an imported exit
-	// is probed for the user, but no evidence is appended (D65).
+	// the destination is not eligible for evidence. The current values are
+	// pool_endpoint (a stale proposal whose destination became an imported
+	// exit is probed for the user but no evidence is appended, D65) and
+	// pool_not_accessible (direct 403/451 without an accessible pool
+	// confirmation, D85).
 	Reason string
 }
 
-const diagnoseScope = "one destination, direct probes only (TCP, plus verified TLS on port 443); no application bytes and no request replay"
+const diagnoseScope = "one destination, direct probes (TCP, plus verified TLS and the bounded fixed HTTP GET / on hostname port 443), then one read-only pool HTTP confirmation only for a direct 403/451; no user request replay and no request material"
 
 type job struct {
 	dst    contract.Destination
 	key    string
 	kind   contract.ErrorKind
+	https  bool // D85 direct HTTP observation job, not a transport failure
 	auto   bool // automatic failure-triggered candidate, not a manual command
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -135,6 +141,8 @@ type observedFailures struct {
 	cleanAt     time.Time   // last independent probe whose plan was fully clean
 	seenAt      time.Time   // last observation or probe note; bounds retention
 }
+
+const maxCooldownEntries = 256
 
 // Manager owns the bounded candidate queue, diagnostic probe budget and
 // cancel-on-disable behaviour. Health management is independent and never
@@ -246,6 +254,7 @@ func (m *Manager) Submit(ctx context.Context, ev FailureEvent) (SubmitResult, er
 	if f.Kind == contract.Timeout {
 		m.observeTimeoutLocked(dst, key, now)
 	}
+	m.pruneLastProbeLocked(now)
 	for _, q := range m.queue {
 		if q.key == key {
 			return SubmitResult{Accepted: true, Duplicate: true}, nil
@@ -317,6 +326,42 @@ func (m *Manager) observationEntryLocked(key string, now time.Time) *observedFai
 	}
 	obs.seenAt = now
 	return obs
+}
+
+// pruneLastProbeLocked drops destination cooldown entries whose window has
+// elapsed. Without it the map would retain every visited HTTPS destination for
+// the life of the process (D21 bounded memory), even though an expired entry
+// no longer blocks anything. The caller holds m.mu.
+func (m *Manager) pruneLastProbeLocked(now time.Time) {
+	cooldown := m.cooldown()
+	for key, last := range m.lastProbe {
+		if now.Sub(last) >= cooldown {
+			delete(m.lastProbe, key)
+		}
+	}
+}
+
+// noteLastProbeLocked records one active cooldown and enforces a hard ceiling
+// even when many distinct destinations arrive inside a single cooldown window.
+// The oldest entry is evicted deterministically; the caller holds m.mu.
+func (m *Manager) noteLastProbeLocked(key string, now time.Time) {
+	m.pruneLastProbeLocked(now)
+	if _, exists := m.lastProbe[key]; !exists {
+		for len(m.lastProbe) >= maxCooldownEntries {
+			var oldestKey string
+			var oldest time.Time
+			for candidate, last := range m.lastProbe {
+				if oldestKey == "" || last.Before(oldest) {
+					oldestKey, oldest = candidate, last
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(m.lastProbe, oldestKey)
+		}
+	}
+	m.lastProbe[key] = now
 }
 
 func (m *Manager) pruneObservationsLocked(now time.Time) {
@@ -466,6 +511,7 @@ func (m *Manager) retryWait(ctx context.Context, d time.Duration) bool {
 func (m *Manager) Stats() Stats {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneLastProbeLocked(m.now())
 	auto := 0
 	for _, j := range m.inflight {
 		if j.auto {
@@ -480,6 +526,7 @@ func (m *Manager) Stats() Stats {
 func (m *Manager) Disable(ctx context.Context) (queued int, inflight int) {
 	m.mu.Lock()
 	m.disabled = true
+	m.pruneLastProbeLocked(m.now())
 	queued = len(m.queue)
 	for _, q := range m.queue {
 		q.cancel()
@@ -507,6 +554,30 @@ func (m *Manager) Enable() {
 	m.mu.Lock()
 	m.disabled = false
 	m.mu.Unlock()
+}
+
+// CancelOnPolicyChange cancels queued automatic candidates and all in-flight
+// diagnostic jobs, including manual diagnose/recheck stages, after a mode,
+// rule or bypass commit. Canceling the job context closes its current probe
+// (including a pool HTTP preview connection); the worker still owns inflight
+// cleanup and the final eligibility check.
+func (m *Manager) CancelOnPolicyChange() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0
+	}
+	canceled := 0
+	for _, q := range m.queue {
+		q.cancel()
+		canceled++
+	}
+	m.queue = nil
+	for _, j := range m.inflight {
+		j.cancel()
+		canceled++
+	}
+	return canceled
 }
 
 // Close stops the worker and cancels all outstanding diagnostic work.
@@ -563,9 +634,10 @@ func (m *Manager) Reject(id contract.ProposalID, note string) error {
 // registry.
 var ErrNoStore = errors.New("no proposal store configured")
 
-// Diagnose runs one explicit, bounded direct diagnosis. It is independent of
-// Diagnostics.Enabled and of pool health, but it never runs while stopped and
-// never sends application bytes.
+// Diagnose runs one explicit, bounded diagnosis. It is independent of
+// Diagnostics.Enabled and of pool health, but it never runs while stopped.
+// For a hostname on port 443 it uses the D85 fixed minimal HTTP probe; the
+// user's request is never replayed.
 func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (DiagnoseResult, error) {
 	if m.mode() == contract.ModeStopped {
 		return DiagnoseResult{}, &contract.Failure{
@@ -592,7 +664,7 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 	// the probe itself cannot start. It is repeated after the probe in case a
 	// pool source was imported meanwhile.
 	poolEndpoint := m.isPoolEndpoint(dst)
-	results, ev, clean, err := m.runManual(ctx, dst)
+	results, ev, clean, version, err := m.runManual(ctx, dst)
 	m.noteManualProbeResult(dst, ev, clean, err)
 	res := DiagnoseResult{
 		Destination: dst,
@@ -608,7 +680,26 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 	if res.Reason != "" {
 		return res, nil
 	}
+	if ev == nil && manualHTTPNotAccessible(results) {
+		res.Reason = ReasonPoolNotAccessible
+		return res, nil
+	}
 	if ev != nil {
+		// Revalidate the captured D85 policy version and eligibility
+		// immediately before recording; a commit after the probe must not
+		// append stale evidence.
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		if ev.Kind == contract.EvidenceDirectHTTPForbidden {
+			ok := m.httpsEligible(ctx, dst)
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			if !ok || m.policyVersion() != version {
+				return res, nil
+			}
+		}
 		res.Eligible = true
 		if id, err := m.record(dst, *ev); err == nil {
 			res.ProposalID = id
@@ -655,7 +746,7 @@ func (m *Manager) Recheck(ctx context.Context, id contract.ProposalID) (RecheckR
 	// with reason pool_endpoint and no evidence appended, so recheck can never
 	// turn the hidden endpoint into an accepted rule.
 	poolEndpoint := m.isPoolEndpoint(p.Destination)
-	results, ev, clean, err := m.runManual(ctx, p.Destination)
+	results, ev, clean, version, err := m.runManual(ctx, p.Destination)
 	m.noteManualProbeResult(p.Destination, ev, clean, err)
 	out := RecheckResult{Proposal: p, Attempts: attempts(results)}
 	if poolEndpoint || m.isPoolEndpoint(p.Destination) {
@@ -667,7 +758,23 @@ func (m *Manager) Recheck(ctx context.Context, id contract.ProposalID) (RecheckR
 	if out.Reason != "" {
 		return out, nil
 	}
+	if ev == nil && manualHTTPNotAccessible(results) {
+		out.Reason = ReasonPoolNotAccessible
+		return out, nil
+	}
 	if ev != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		if ev.Kind == contract.EvidenceDirectHTTPForbidden {
+			ok := m.httpsEligible(ctx, p.Destination)
+			if ctx.Err() != nil {
+				return out, ctx.Err()
+			}
+			if !ok || m.policyVersion() != version {
+				return out, nil
+			}
+		}
 		out.Eligible = true
 		updated, added, err := m.opts.Store.Recheck(id, *ev, noteFor(p.Destination, *ev))
 		if err != nil {
@@ -679,41 +786,100 @@ func (m *Manager) Recheck(ctx context.Context, id contract.ProposalID) (RecheckR
 	return out, nil
 }
 
-func (m *Manager) runManual(ctx context.Context, dst contract.Destination) ([]contract.ProbeResult, *contract.Evidence, bool, error) {
+func (m *Manager) runManual(ctx context.Context, dst contract.Destination) ([]contract.ProbeResult, *contract.Evidence, bool, contract.PolicyVersion, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return nil, nil, false, ErrClosed
+		return nil, nil, false, 0, ErrClosed
 	}
 	key := targetKey(dst)
+	now := m.now()
+	m.pruneLastProbeLocked(now)
 	if _, busy := m.inflight[key]; busy {
 		m.mu.Unlock()
-		return nil, nil, false, ErrInFlight
+		return nil, nil, false, 0, ErrInFlight
 	}
-	now := m.now()
 	if last, seen := m.lastProbe[key]; seen && now.Sub(last) < m.cooldown() {
 		m.mu.Unlock()
-		return nil, nil, false, ErrCooldown
+		return nil, nil, false, 0, ErrCooldown
 	}
-	probeCtx, cancel := context.WithCancel(ctx)
+	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	j := &job{dst: dst, key: key, auto: false, ctx: probeCtx, cancel: cancel}
+	j := &job{dst: dst, key: key, auto: false, ctx: jobCtx, cancel: cancel}
 	m.inflight[key] = j
-	m.lastProbe[key] = now
+	m.noteLastProbeLocked(key, now)
 	m.mu.Unlock()
 
+	canceledOutcome := false
 	defer func() {
 		m.mu.Lock()
 		if m.inflight[key] == j {
 			delete(m.inflight, key)
+			if j.ctx.Err() != nil || canceledOutcome {
+				delete(m.lastProbe, key)
+			}
 		}
 		m.mu.Unlock()
 	}()
 
-	// A manual command is bounded to one destination and at most two probes.
-	probeCtx, timeout := context.WithTimeout(probeCtx, 2*contract.ProbeTimeout)
+	// A manual command is bounded to one destination and at most two
+	// transport probes plus the D85 HTTP check (direct, then pool on a direct
+	// 403/451) on a hostname:443.
+	probeCtx, timeout := context.WithTimeout(jobCtx, 4*contract.ProbeTimeout)
 	defer timeout()
-	return m.probePlan(probeCtx, dst, contract.TriggerManual)
+	results, ev, clean, err := m.probePlan(probeCtx, dst, contract.TriggerManual)
+	if err == nil && jobCtx.Err() != nil {
+		err = jobCtx.Err()
+	}
+	if err != nil {
+		return results, nil, false, 0, err
+	}
+	if canceledProbeResult(results) {
+		canceledOutcome = true
+		return results, nil, false, 0, context.Canceled
+	}
+	if ev != nil || !clean || dst.Kind != contract.DestDomain || dst.Port != 443 || m.isPoolEndpoint(dst) {
+		return results, ev, clean, 0, nil
+	}
+	httpVersion := m.policyVersion()
+	ok, _ := m.evaluateHTTPS(context.Background(), dst)
+	if err := jobCtx.Err(); err != nil {
+		return results, nil, false, 0, err
+	}
+	if !ok || m.policyVersion() != httpVersion {
+		return results, nil, false, 0, nil
+	}
+	httpResults, httpEv, httpClean, planVersion, httpErr := m.probeHTTPPlan(probeCtx, dst, contract.TriggerManual)
+	results = append(results, httpResults...)
+	if httpErr == nil && jobCtx.Err() != nil {
+		httpErr = jobCtx.Err()
+		httpEv = nil
+		httpClean = false
+	}
+	if httpErr != nil {
+		return results, nil, false, 0, httpErr
+	}
+	if canceledProbeResult(results) {
+		canceledOutcome = true
+		return results, nil, false, 0, context.Canceled
+	}
+	if httpEv != nil {
+		return results, httpEv, false, planVersion, nil
+	}
+	return results, nil, httpClean, 0, nil
+}
+
+// canceledProbeResult reports whether any probe stage returned the canceled
+// outcome. The engine reports cancellation as a normal canceled result with a
+// nil error, so manual commands must translate it instead of treating the
+// stage as a completed non-accessible probe (D85).
+func canceledProbeResult(results []contract.ProbeResult) bool {
+	for _, r := range results {
+		if r.Outcome == contract.OutcomeCanceled {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) record(dst contract.Destination, ev contract.Evidence) (contract.ProposalID, error) {
@@ -745,6 +911,50 @@ func (m *Manager) worker() {
 			m.mu.Unlock()
 			continue
 		}
+		m.pruneLastProbeLocked(m.now())
+		if j.https {
+			if ok, _ := m.evaluateHTTPS(context.Background(), j.dst); !ok {
+				j.cancel()
+				m.mu.Unlock()
+				continue
+			}
+			now := m.now()
+			if last, seen := m.lastProbe[j.key]; seen && now.Sub(last) < m.cooldown() {
+				j.cancel()
+				m.mu.Unlock()
+				continue
+			}
+			m.noteLastProbeLocked(j.key, now)
+			m.inflight[j.key] = j
+			m.mu.Unlock()
+
+			probeCtx, cancel := context.WithTimeout(j.ctx, 3*contract.ProbeTimeout)
+			_, ev, _, planVersion, err := m.probeHTTPPlan(probeCtx, j.dst, contract.TriggerFailure)
+			cancel()
+			stillEligible := false
+			if err == nil && j.ctx.Err() == nil {
+				ok, _ := m.evaluateHTTPS(context.Background(), j.dst)
+				stillEligible = ok
+			}
+			now = m.now()
+			m.mu.Lock()
+			if m.inflight[j.key] == j {
+				delete(m.inflight, j.key)
+			}
+			canceled := errors.Is(err, context.Canceled) || j.ctx.Err() != nil
+			if canceled || !m.enabledLocked() {
+				delete(m.lastProbe, j.key)
+			}
+			m.pruneObservationsLocked(now)
+			if err == nil && ev != nil && !canceled && stillEligible &&
+				m.enabledLocked() && !m.isPoolEndpoint(j.dst) &&
+				m.policyVersion() == planVersion {
+				_, _ = m.record(j.dst, *ev)
+			}
+			m.mu.Unlock()
+			j.cancel()
+			continue
+		}
 		// Re-check eligibility at execution time: a mode or rule change while
 		// the candidate waited must not turn into a probe. Router.Decide is
 		// pure and never dials.
@@ -761,7 +971,7 @@ func (m *Manager) worker() {
 			m.mu.Unlock()
 			continue
 		}
-		m.lastProbe[j.key] = now
+		m.noteLastProbeLocked(j.key, now)
 		m.inflight[j.key] = j
 		m.mu.Unlock()
 
@@ -848,7 +1058,10 @@ func (m *Manager) cooldown() time.Duration {
 func attempts(results []contract.ProbeResult) []Attempt {
 	out := make([]Attempt, 0, len(results))
 	for _, r := range results {
-		out = append(out, Attempt{Kind: r.Kind, Outcome: r.Outcome, Failure: r.Failure, Duration: r.Duration})
+		out = append(out, Attempt{
+			Kind: r.Kind, Outcome: r.Outcome, Failure: r.Failure,
+			HTTPStatus: r.HTTPStatus, Duration: r.Duration,
+		})
 	}
 	return out
 }

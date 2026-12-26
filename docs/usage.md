@@ -219,7 +219,26 @@ RouteLatch never silently falls back to direct for approved traffic.
   manual `diagnose`/`recheck` update or invalidate this state too, and the
   window is re-applied when evidence is recorded. Observations are
   kept only in memory (at most 64 destinations) and are cleared when
-  diagnostics are disabled or the service stops.
+  diagnostics is disabled or the service stops.
+  Regional HTTP blocks are also proposed (D85): a direct TLS connection to an
+  unapproved hostname on port 443 in `targeted` mode is checked by one fixed
+  minimal `GET /` probe (verified TLS, no cookie/auth/query/body/redirect, no
+  user request replay). A direct HTTP **403 or 451** is evidence only after the
+  same fixed probe through the currently selected pool exit returns an
+  accessible HTTP response with any status other than 403/451 (even 404); a
+  pool 403/451 or any pool/TLS/transport/timeout error creates no proposal.
+  The first observation is enough, and the pool probe uses a read-only
+  selection path and never changes selection, health, ranking, cooldown or
+  cooling. `diagnose <host>:443` and
+  `proposals recheck` run these two stages as well and show additive
+  `http_status`; `reason: pool_not_accessible` means the direct 403/451 was not
+  confirmed by the pool. Only hostname:443 in `targeted` mode is eligible;
+  IP literals, pool endpoints, approved/bypassed destinations and other ports
+  are excluded. Probes are bounded by the existing diagnostic queue and
+  cooldown; disabling diagnostics cancels automatic work, mode/rule/bypass
+  changes cancel automatic and in-flight diagnose/recheck work, and stopping
+  the service cancels all diagnostics. Nothing is persisted or logged (D21),
+  and accepting still requires your confirmation.
   `proposals clear --all` discards every proposal, including pending
   ones, without touching approved rules or routing. With TUN active, an
   IP-literal proposal from explicit diagnose/recheck can show a passive DNS

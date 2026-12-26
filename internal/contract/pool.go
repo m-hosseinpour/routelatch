@@ -149,6 +149,16 @@ type PoolDialer interface {
 	DialPool(ctx context.Context, req PoolDialRequest) (PoolDialResult, error)
 }
 
+// PreviewPoolDialer is the optional read-only dial path for the D85 pool HTTP
+// confirmation. It applies the same selection, pin and policy-fence rules as
+// PoolDialer.DialPool, but must not change the selector's current exit or
+// switch time, invoke its selection-changed hook, or alter health, ranking,
+// cooldown, selection or state. Callers that require a non-mutating
+// confirmation fail closed when a dialer does not implement it.
+type PreviewPoolDialer interface {
+	PreviewDialPool(ctx context.Context, req PoolDialRequest) (PoolDialResult, error)
+}
+
 // Dialer is the direct path. Its DNS behaviour is intentionally different:
 // the destination hostname may be resolved locally, because the direct path
 // is the machine's own egress (D15). It must not be used for a pool decision

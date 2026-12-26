@@ -864,7 +864,11 @@ func (c *cli) human(env contract.Envelope) {
 			if attempts, ok := d["attempts"].([]any); ok {
 				for _, item := range attempts {
 					if a, ok := item.(map[string]any); ok {
-						fmt.Fprintf(c.stdout, "  %v: %v %vms\n", a["kind"], a["outcome"], a["duration_ms"])
+						fmt.Fprintf(c.stdout, "  %v: %v", a["kind"], a["outcome"])
+						if status, ok := a["http_status"]; ok && status != nil {
+							fmt.Fprintf(c.stdout, " HTTP %v", status)
+						}
+						fmt.Fprintf(c.stdout, " %vms\n", a["duration_ms"])
 					}
 				}
 			}

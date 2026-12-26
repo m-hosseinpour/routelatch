@@ -27,11 +27,24 @@ type fixedProber struct{ now func() time.Time }
 
 func (p fixedProber) Enqueue(context.Context, contract.ProbeRequest) error { return nil }
 func (p fixedProber) Run(_ context.Context, req contract.ProbeRequest) (contract.ProbeResult, error) {
-	return contract.ProbeResult{
+	res := contract.ProbeResult{
 		Kind: req.Kind, Trigger: req.Trigger, Destination: req.Destination,
 		StartedAt: p.now(), Outcome: contract.OutcomeRefused, Failure: contract.ConnectRefused,
 		Eligible: true,
-	}, nil
+	}
+	switch req.Kind {
+	case contract.ProbeDirectTCP, contract.ProbeDirectTLS:
+		if req.Destination.Port == 443 {
+			res.Outcome, res.Failure, res.Eligible = contract.OutcomeSuccess, "", false
+		}
+	case contract.ProbeDirectHTTP:
+		res.Outcome, res.Failure, res.HTTPStatus, res.Eligible =
+			contract.OutcomeForbidden, "", 403, true
+	case contract.ProbePoolHTTP:
+		res.Outcome, res.Failure, res.HTTPStatus, res.Eligible =
+			contract.OutcomeAccessible, "", 200, false
+	}
+	return res, nil
 }
 func (p fixedProber) CancelQueued(context.Context) (int, error) { return 0, nil }
 
@@ -196,6 +209,7 @@ func (h *canaryHarness) diagnose(t *testing.T, input string) DiagnoseData {
 func TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart(t *testing.T) {
 	canary := canaryName(t)
 	diagnosed := canaryName(t)
+	d85Canary := canaryName(t)
 	var logBuf bytes.Buffer
 	h := newCanaryHarness(t, &logBuf)
 
@@ -248,6 +262,29 @@ func TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart(t *testing.T)
 		t.Fatalf("second reject failed: %+v", env.Error)
 	}
 
+	// 3b. D85 direct 403 + accessible pool 200 on hostname:443: attempts and
+	// evidence carry the status and destination only in the in-memory reply
+	// and proposal registry.
+	d85Diagnosis := h.diagnose(t, d85Canary+":443")
+	if !d85Diagnosis.Eligible || d85Diagnosis.ProposalID == "" || len(d85Diagnosis.Attempts) != 4 {
+		t.Fatalf("D85 diagnose = %+v, want four attempts and a proposal", d85Diagnosis)
+	}
+	if d85Diagnosis.Attempts[2].HTTPStatus != 403 || d85Diagnosis.Attempts[3].HTTPStatus != 200 ||
+		d85Diagnosis.Attempts[2].Kind != contract.ProbeDirectHTTP ||
+		d85Diagnosis.Attempts[3].Kind != contract.ProbePoolHTTP {
+		t.Fatalf("D85 attempts = %+v, want direct_http 403 then pool_http 200", d85Diagnosis.Attempts)
+	}
+	d85Proposal, ok := h.svc.props.Get(d85Diagnosis.ProposalID)
+	if !ok || len(d85Proposal.Evidence) != 1 ||
+		d85Proposal.Evidence[0].Kind != contract.EvidenceDirectHTTPForbidden ||
+		d85Proposal.Evidence[0].HTTPStatus != 403 ||
+		d85Proposal.Evidence[0].ProbeKind != contract.ProbeDirectHTTP {
+		t.Fatalf("D85 proposal evidence = %+v", d85Proposal.Evidence)
+	}
+	if env := h.call(t, Request{Op: OpProposalsReject, ID: string(d85Diagnosis.ProposalID)}); !env.OK {
+		t.Fatalf("D85 reject failed: %+v", env.Error)
+	}
+
 	// 4. Accept a proposal for a destination that is not a canary, so the
 	// accepted-rule path runs while the canary stays unapproved.
 	accepted := h.diagnose(t, "approved-"+strings.TrimPrefix(canary, "rl-canary-")+".example.com:80")
@@ -275,7 +312,8 @@ func TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart(t *testing.T)
 	for _, op := range []Request{{Op: OpStatus}, {Op: OpDoctor}, {Op: OpPoolList}} {
 		env := h.call(t, op)
 		raw, _ := json.Marshal(env)
-		if strings.Contains(string(raw), canary) || strings.Contains(string(raw), diagnosed) {
+		if strings.Contains(string(raw), canary) || strings.Contains(string(raw), diagnosed) ||
+			strings.Contains(string(raw), d85Canary) {
 			t.Fatalf("%s echoed a visited destination", op.Op)
 		}
 	}
@@ -291,7 +329,7 @@ func TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart(t *testing.T)
 
 	// 7. No file under the data root may contain an unapproved canary, and the
 	// file log must have been exercised.
-	for _, want := range []string{canary, diagnosed} {
+	for _, want := range []string{canary, diagnosed, d85Canary} {
 		assertAbsentFromTree(t, h.dir, want)
 	}
 	logPath := filepath.Join(h.paths.LogDir, "routelatch.log")
@@ -299,7 +337,7 @@ func TestVisitedDestinationsNeverReachDiskAndProposalsDieAtRestart(t *testing.T)
 	if err != nil || info.Size() == 0 {
 		t.Fatalf("operational log was not written: %v", err)
 	}
-	for _, want := range []string{canary, diagnosed} {
+	for _, want := range []string{canary, diagnosed, d85Canary} {
 		if strings.Contains(logBuf.String(), want) {
 			t.Fatalf("foreground service log contains %q", want)
 		}

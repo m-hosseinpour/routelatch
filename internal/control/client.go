@@ -111,7 +111,8 @@ func requestClientTimeout(req Request) time.Duration {
 	case OpPoolTest, OpPoolScan:
 		return 10 * time.Minute
 	case OpDiagnose, OpProposalsRecheck:
-		return 90 * time.Second
+		// Outlive the server's 90s diagnose/recheck bound.
+		return 100 * time.Second
 	case OpPoolRefresh:
 		return 95 * time.Second
 	case OpUpdateCheck:

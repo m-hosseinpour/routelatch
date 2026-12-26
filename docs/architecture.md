@@ -206,7 +206,8 @@ resolve محلی به exit داده می‌شود. پیکربندی پیش‌ف�
 شکست مستقیم واجد شرایط → probe محدود مستقل → پیشنهاد با دلیل و تازگی → تأیید/رد/بررسی
 دوباره. درخواست شکست‌خورده بازپخش نمی‌شود و پیشنهاد هرگز خودش قانون نمی‌سازد.
 
-اهلیت فقط از سه شاهد مستقیم می‌آید: refused، timeout و DNS failure. HTTP status،
+اهلیت از سه شاهد مستقیم transport می‌آید: refused، timeout و DNS failure؛ افزون بر
+آن‌ها تنها استثنای D85 (HTTP مستقیم ۴۰۳/۴۵۱ با تأیید pool) شاهد است. سایر HTTP statusها،
 CAPTCHA، rate-limit، گواهی نامعتبر، لغو، تغییر حالت، EOF و هر خطای مسیر pool شاهد
 نیستند. یک `timeout` در handshake TLS پس از TCP موفق هم شاهد `timeout` است، وقتی
 probe مستقل همین
@@ -229,6 +230,29 @@ evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و 
 هر دو از eligibility و `diagnose`/`recheck` با `PolicyDenied` رد می‌شوند و هیچ
 پیشنهادی نمی‌سازند (D37). D21 با همین گیت و تست رگرسیون حالت‌های غیر targeted
 دست‌نخورده می‌ماند.
+
+**HTTP ۴۰۳/۴۵۱ مستقیم با تأیید pool (D85).** پاسخ HTTP داخل TLS است و بدون MITM
+قابل مشاهده نیست؛ پس برای این مورد یک trigger مشاهده‌ای روی تونل direct دامنه:443
+(شروع TLS record، مانند D61 ولی فوری) job تشخیصی جداگانه‌ای می‌سازد. این job با
+`direct_http` یک TCP/TLS کامل (SNI و verification) به مقصد می‌زند و فقط یک `GET /`
+حداقلی با User-Agent ثابت، `Connection: close` و بدون cookie/auth/query/body/redirect
+می‌فرستد؛ فقط status line خوانده و اتصال بسته می‌شود. ۴۰۳/۴۵۱ مستقیم شاهد
+`direct_http_forbidden` با `http_status` است و همان مشاهدهٔ اول کافی است؛ سپس
+`pool_http` همان درخواست را از exit انتخاب‌شدهٔ فعلی pool با همان policy/fence و
+بدون تغییر selection/health/ranking/cooldown/cooling تکرار می‌کند (از مسیر
+فقط‌خواندنی `PreviewPoolDialer`، بدون تغییر `Selector.Current`/`switchedAt`/hook؛
+کلید صف/cooldown آن از jobهای failure D61/D81 جداست تا آن مسیرها و ledger
+مشاهده‌ها دست‌نخورده بمانند؛ تغییر mode/rule/bypass/restore کار در جریان و مراحل
+دستی را لغو می‌کند، اتصال preview تا پایان GET در هر I/O به همان PolicyVersion
+fence است و bumpهایی که job را cancel نمی‌کنند (pool select/remove source/import
+rollback) در I/O بعدی یا بازبینی نهایی/ثبت شاهد stale را رد می‌کنند) و فقط پاسخ HTTP
+غیر۴۰۳/۴۵۱ با TLS کامل «قابل‌دسترس» است (حتی 404). اگر pool هم
+۴۰۳/۴۵۱ داد یا خطای pool/TLS/timeout/transport خورد، پیشنهادی ساخته نمی‌شود.
+IP-literal، pool endpoint، approved/bypass، پورت غیر۴۴۳ و حالت‌های غیر targeted
+خارج‌اند؛ `diagnose <host>:443` و `proposals recheck` دستی همین دو گام را اجرا
+می‌کنند. این تنها مسیر مجاز برای
+فرستادن بایت برنامه در probe است و هیچ درخواست کاربر یا دادهٔ ورود replay نمی‌شود؛
+D21 حفظ می‌شود (فقط حافظه) و پذیرش همچنان دستی است.
 
 آدرس `server` هر exit هم مقصد پیشنهاد نیست (D65): تشخیص خودکار روی آن probe
 نمی‌کند و `diagnose` دستی فقط `reason=pool_endpoint` و تلاش‌های probe را بدون

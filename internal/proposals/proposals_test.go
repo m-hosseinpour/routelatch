@@ -3,6 +3,7 @@ package proposals
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,52 @@ func TestObservedTimeoutEvidenceValidation(t *testing.T) {
 	wrongOutcome.Outcome = contract.OutcomeRefused
 	if _, _, err := r.Upsert(domain("wrong-outcome.example", 443), wrongOutcome, ""); !errors.Is(err, ErrInvalidEvidence) {
 		t.Fatalf("observed evidence with refused outcome error = %v, want ErrInvalidEvidence", err)
+	}
+}
+
+// TestDirectHTTPSEvidenceValidation pins D85's HTTP evidence: only a verified
+// direct 403/451 is valid, with ProbeDirectHTTP and OutcomeForbidden.
+func TestDirectHTTPSEvidenceValidation(t *testing.T) {
+	r, c := newTestRegistry()
+	dst := domain("example.com", 443)
+	for _, status := range []int{403, 451} {
+		good := contract.Evidence{
+			Kind: contract.EvidenceDirectHTTPForbidden, At: c.t,
+			Address: "example.com:443", ProbeKind: contract.ProbeDirectHTTP,
+			Outcome: contract.OutcomeForbidden, HTTPStatus: status,
+		}
+		p, created, err := r.Upsert(domain("status"+strconv.Itoa(status)+".example", 443), good, "direct HTTP probe returned HTTP 403")
+		if err != nil || !created {
+			t.Fatalf("status %d evidence upsert = created=%v err=%v", status, created, err)
+		}
+		if len(p.Evidence) != 1 || p.Evidence[0].Kind != contract.EvidenceDirectHTTPForbidden ||
+			p.Evidence[0].HTTPStatus != status || p.Evidence[0].ProbeKind != contract.ProbeDirectHTTP {
+			t.Fatalf("stored HTTP evidence = %#v", p.Evidence)
+		}
+	}
+	base := contract.Evidence{
+		Kind: contract.EvidenceDirectHTTPForbidden, At: c.t,
+		Address: "example.com:443", ProbeKind: contract.ProbeDirectHTTP,
+		Outcome: contract.OutcomeForbidden, HTTPStatus: 403,
+	}
+	for _, tc := range []struct {
+		name string
+		ev   contract.Evidence
+	}{
+		{"missing status", func() contract.Evidence { e := base; e.HTTPStatus = 0; return e }()},
+		{"status 200", func() contract.Evidence { e := base; e.HTTPStatus = 200; return e }()},
+		{"status 503", func() contract.Evidence { e := base; e.HTTPStatus = 503; return e }()},
+		{"wrong probe", func() contract.Evidence { e := base; e.ProbeKind = contract.ProbeDirectTLS; return e }()},
+		{"wrong outcome", func() contract.Evidence { e := base; e.Outcome = contract.OutcomeSuccess; return e }()},
+	} {
+		if _, _, err := r.Upsert(dst, tc.ev, ""); !errors.Is(err, ErrInvalidEvidence) {
+			t.Fatalf("%s error = %v, want ErrInvalidEvidence", tc.name, err)
+		}
+	}
+	legacy := refused("example.com:443", c.t)
+	legacy.HTTPStatus = 403
+	if _, _, err := r.Upsert(dst, legacy, ""); !errors.Is(err, ErrInvalidEvidence) {
+		t.Fatalf("legacy evidence with http_status error = %v, want ErrInvalidEvidence", err)
 	}
 }
 

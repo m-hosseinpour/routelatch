@@ -61,6 +61,13 @@ const (
 	ReasonDisabled  = "diagnostics_disabled"
 	ReasonCooldown  = "probe_cooldown"
 	ReasonNoProber  = "prober_unavailable"
+	// ReasonHTTPSUnsupported refuses the D85 HTTP observation trigger outside a
+	// hostname on port 443.
+	ReasonHTTPSUnsupported = "https_probe_unsupported"
+	// ReasonPoolNotAccessible refuses a manual D85 result when the direct probe
+	// returned 403/451 but the pool confirmation was not an accessible HTTP
+	// response. It is a command reason, not a stored destination fact.
+	ReasonPoolNotAccessible = "pool_not_accessible"
 )
 
 // EligibleKind maps a failure kind to the evidence it may produce. Only the
