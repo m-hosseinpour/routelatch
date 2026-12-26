@@ -185,9 +185,9 @@ func CommandName(op string) string {
 	case OpPoolRefresh:
 		return "pool refresh"
 	case OpPoolTest:
-		return "pool test"
+		return "pool tcping"
 	case OpPoolScan:
-		return "pool scan"
+		return "pool real-delay"
 	case OpPoolSelect:
 		return "pool select"
 	case OpPoolRerank:

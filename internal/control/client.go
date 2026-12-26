@@ -94,7 +94,7 @@ func (c *Client) Call(ctx context.Context, req Request) (contract.Envelope, erro
 	return env, nil
 }
 
-// requestClientTimeout is the per-operation client budget. pool test and
+// requestClientTimeout is the per-operation client budget. pool tcping/real-delay and
 // diagnose can legitimately exceed the default request deadline; the server
 // enforces the per-operation bound as well.
 func requestClientTimeout(req Request) time.Duration {

@@ -265,13 +265,13 @@ func TestLegacyUnknownRecordsDeriveUnsupported(t *testing.T) {
 
 	// Neither record is dialable: an explicit probe is rejected before any TCP
 	// connection, and the legacy state is never rewritten by the view.
-	probeHTTP := svc.mustOK("pool", "test", "--exit", "x-legacy-http").list(t, "results")
-	probeTUIC := svc.mustOK("pool", "test", "--exit", "x-legacy-tuic").list(t, "results")
+	probeHTTP := svc.mustOK("pool", "tcping", "--exit", "x-legacy-http").list(t, "results")
+	probeTUIC := svc.mustOK("pool", "tcping", "--exit", "x-legacy-tuic").list(t, "results")
 	rejected := func(rows []map[string]any) bool {
 		return len(rows) == 1 && str(rows[0]["outcome"]) == "rejected" && str(rows[0]["failure"]) == "unsupported"
 	}
 	if rejected(probeHTTP) && rejected(probeTUIC) && legacyPort.hits.Load() == 0 {
-		r.pass("R5", "pool test rejects both legacy records as unsupported and neither endpoint was dialed (%d connections)", legacyPort.hits.Load())
+		r.pass("R5", "pool tcping rejects both legacy records as unsupported and neither endpoint was dialed (%d connections)", legacyPort.hits.Load())
 	} else {
 		r.fail("R5", "probes http=%+v tuic=%+v dials=%d", probeHTTP, probeTUIC, legacyPort.hits.Load())
 	}
@@ -436,15 +436,15 @@ func TestLegacyStoredCoolingRecordsDeriveUnsupported(t *testing.T) {
 	// unsupported before a TCP connection, whatever the stored status.
 	rejectedRows := 0
 	for _, want := range rowChecks {
-		results := svc.mustOK("pool", "test", "--exit", want.id).list(t, "results")
+		results := svc.mustOK("pool", "tcping", "--exit", want.id).list(t, "results")
 		if len(results) == 1 && str(results[0]["outcome"]) == "rejected" && str(results[0]["failure"]) == "unsupported" {
 			rejectedRows++
 		} else {
-			r.fail("R5", "pool test --exit %s results=%+v", want.id, results)
+			r.fail("R5", "pool tcping --exit %s results=%+v", want.id, results)
 		}
 	}
 	if rejectedRows == len(rowChecks) && counter.hits.Load() == 0 {
-		r.pass("R5", "pool test rejects all six records and the endpoint saw 0 connections")
+		r.pass("R5", "pool tcping rejects all six records and the endpoint saw 0 connections")
 	} else {
 		r.fail("R5", "rejected=%d/%d dials=%d", rejectedRows, len(rowChecks), counter.hits.Load())
 	}

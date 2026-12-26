@@ -62,7 +62,7 @@ func TestA03ScanKeepsUnapprovedDirect(t *testing.T) {
 
 	// Cool every record so the pool has no usable exit while the records stay
 	// dialable for `pool.scan` (cooling is not an invalid/unsupported record).
-	svc.mustOK("pool", "test")
+	svc.mustOK("pool", "tcping")
 	st := svc.mustOK("status").mapData(t)
 	poolCounts, _ := st["pool"].(map[string]any)
 	if num(poolCounts["usable"]) != 0 || num(poolCounts["cooling"]) != 2 {
@@ -87,8 +87,8 @@ func TestA03ScanKeepsUnapprovedDirect(t *testing.T) {
 		t.Fatalf("pre-scan direct echo: got=%q err=%v", got, err)
 	}
 
-	// Start a real `pool.scan` over the management socket (the tray's "Check
-	// all exits" uses the same operation). It must stay in flight long enough
+	// Start a real `pool.scan` over the management socket (the tray's "Test real
+	// delay" uses the same operation). It must stay in flight long enough
 	// for live traffic to overlap it.
 	scanDone := make(chan scanReply, 1)
 	go func() {
@@ -376,7 +376,7 @@ type scanReply struct {
 }
 
 // scanCall issues one documented `pool.scan` management request over the Unix
-// socket, exactly like the tray's "Check all exits" job. The acceptance suite
+// socket, exactly like the tray's "Test real delay" job. The acceptance suite
 // does not import internal/control, so the request is raw JSON on the
 // documented protocol. It returns errors instead of failing the test so a
 // caller can run it from a goroutine.

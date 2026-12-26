@@ -838,7 +838,7 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 		count   int
 	}{
 		{SectionPoolHealthy, "Healthy", counts.Healthy},
-		{SectionPoolReachable, "Reachable · delay checked", reachable},
+		{SectionPoolReachable, "Reachable · tcping checked", reachable},
 		{SectionPoolUntested, "Untested", untested},
 		{SectionPoolCooling, "Cooling", counts.Cooling},
 		{SectionPoolUnusable, "Unsupported/Invalid", counts.Unsupported + counts.Invalid},
@@ -847,18 +847,15 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 	}
 
 	children = append(children,
-		c.actionItem("pool.scan", "Check all exits", ActionPoolScan, Target{}),
+		c.actionItem("pool.realdelay", "Test real delay", ActionPoolRealDelay, Target{}),
 		c.actionItem("pool.refresh", "Refresh all sources", ActionPoolRefresh, Target{}),
 		c.actionItem("pool.rerank", "Re-rank now", ActionPoolRerank, Target{}),
 	)
 	if c.snap.Status.SelectedExit != "" {
-		children = append(children, c.actionItem("pool.test.selected", "Test selected exit", ActionPoolTest, Target{ExitID: c.snap.Status.SelectedExit}))
+		children = append(children, c.actionItem("pool.tcping.selected", "Test tcping selected exit", ActionPoolTCPing, Target{ExitID: c.snap.Status.SelectedExit}))
 	}
-	// The full batch is the default; the quick batch asks the service for a
-	// smaller --limit so a large pool can still be sampled from one click.
 	children = append(children,
-		c.actionItem("pool.test.all", "Test all usable exits", ActionPoolTestAll, Target{}),
-		c.actionItem("pool.test.first20", fmt.Sprintf("Test first %d usable", contract.PoolTestQuickExits), ActionPoolTestFirst20, Target{}),
+		c.actionItem("pool.tcping.all", "Test tcping", ActionPoolTCPingAll, Target{}),
 	)
 	children = append(children, c.actionItem("pool.import.terminal", "Add/import… (Terminal menu)", ActionTerminalMenu, Target{}))
 	// The root row carries the 2-second status healthy count so pool health is
@@ -898,7 +895,7 @@ func (c *Controller) poolRowNode(row PoolRow) Node {
 	selectNode := c.actionItem(key+".select", "Select exit", ActionPoolSelect, target)
 	selectNode.Enabled = selectNode.Enabled && selectable
 	children = append(children, selectNode)
-	testNode := c.actionItem(key+".test", "Test this exit", ActionPoolTest, target)
+	testNode := c.actionItem(key+".test", "Test tcping this exit", ActionPoolTCPing, target)
 	testNode.Enabled = testNode.Enabled && selectable
 	children = append(children, testNode)
 	children = append(children, c.actionItem(key+".remove", "Remove", ActionPoolRemove, target))
@@ -914,7 +911,7 @@ func poolRowLabel(row PoolRow) string {
 	if row.DelayMS > 0 {
 		label += fmt.Sprintf(" · %d ms", row.DelayMS)
 	} else {
-		label += " · delay —"
+		label += " · tcping —"
 	}
 	if row.Reason != "" {
 		label += " · " + row.Reason

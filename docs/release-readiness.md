@@ -97,6 +97,56 @@ exits` (D83/A28); its evidence and release verification are in "Whole-pool test
 continuation and terminal Check all exits (v1.31.0; D83/A28; released
 2026-12-26)" below.
 
+## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; release gates pending)
+
+**Prepared 2026-12-26 — v2rayN-style naming and terminal-only target check (v2.0.0; D84/A29; release gates pending):** major release `v2.0.0` from
+`v1.31.0` applies the user-approved v2rayN-style names and logic to the pool
+surface without changing probe measurements or health rules. `routelatch pool
+tcping` replaces `pool test` (same endpoint TCP/TLS handshake probe, no
+destination traffic, hysteria2 skipped without a target); `routelatch pool
+real-delay` replaces `pool check` (configured egress targets over the whole
+dialable pool via `pool.scan` stable cursor, same skipped/canceled/empty
+honesty). The old `pool test`/`pool check` commands and compatibility aliases
+were removed by explicit user decision; management op names `pool.test`/`pool.scan`
+and additive `cursor`/`next_cursor`/`offset`/`next` wire fields are unchanged.
+A separate terminal-only target form `pool real-delay --target HOST:PORT
+[--exit ID] [--limit N]` tests one egress target through usable exits; the
+terminal menu adds `Test real delay with a target…` with a target prompt, while
+the tray intentionally has no target input. The tray shows `Test real delay`,
+`Test tcping`, `Test tcping selected exit` (when selected) and per-row `Test
+tcping this exit`; `Test first 20 usable` and `PoolTestQuickExits` are removed
+from menus (CLI `--limit` remains). Display and job wording follow D84
+(`Reachable · tcping checked`, `· tcping —`, `TCPING` column, `pool tcping` /
+`Tcping finished`, `pool real delay` / `Real delay finished`). There are no
+routing, state, config, credential, security, probe-budget, health or cooldown
+changes. The batch is a **major** release under the AGENTS version semantics
+because the old public CLI command names were removed; no helper, wire or lease
+change exists from `v1.31.0`, so by D60 the release note/body must omit
+`## Post-install / migration commands` (normal package/tarball replacement and
+service/tray restart remain the established upgrade flow).
+
+- **Implemented:** `cmd/routelatch/{commands,execute,help,menu,pool_batch}.go`,
+  `internal/control/{ops_pool,protocol,ops_status}.go`,
+  `internal/contract/limits.go`, `internal/trayui/{action,menu,controller}.go`,
+  unit/menu/tray/CLI/acceptance tests, and live docs
+  `docs/{requirements,contracts,architecture,security,usage,release-readiness}.md`,
+  `README.md` and `internal/acceptance/README.md`.
+- **Checks run (2026-12-26, tree with uncommitted batch; re-run after review
+  fixes):** `gofmt`, `git diff --check`; overlay `go vet ./...`; overlay
+  `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m ./...` all packages ok
+  (`internal/acceptance` 133.047s); targeted tests for `internal/control`,
+  `internal/trayui`, `cmd/routelatch` green. No real tray GUI or public exit was
+  exercised; tests are offline/local fixtures.
+- **Review/race (completed 2026-12-26):** independent read-only review round 1
+  returned `Ready with findings` (error-envelope command mismatch for
+  `pool real-delay --target`, stale terminal-target paragraph in
+  `docs/contracts.md`, live-doc/comment consistency); all findings were fixed
+  (including unit and in-process tests for the error-envelope path) and the
+  focused re-review returned `Ready`. `CGO_ENABLED=1 go test -race -count=1
+  ./internal/control ./internal/trayui ./cmd/routelatch` green.
+- **Publication gates:** pending until commit, green CI on main and tag, Release
+  workflow and 17-asset checksum verification.
+
 ## Whole-pool test continuation and terminal Check all exits (v1.31.0; D83/A28; implemented 2026-12-26; released 2026-12-26)
 
 Minor release `v1.31.0` from

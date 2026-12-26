@@ -115,18 +115,18 @@ const (
 	// pool is seen within one or two cycles; unseen and least-recently checked
 	// exits are selected first (docs/contracts.md §6.3, §6.4).
 	HealthProbeBatch = 100
-	// PoolScanBatch bounds one `pool.scan` management call. The tray's full
-	// check calls it repeatedly with the returned cursor until every exit has
-	// been checked; a single call may stop earlier at PoolScanBudget.
+	// PoolScanBatch bounds one `pool.scan` management call. Real delay calls
+	// it repeatedly with the returned cursor until every exit has been
+	// tested; a single call may stop earlier at PoolScanBudget.
 	PoolScanBatch = 100
 	// PoolScanBudget bounds the probe work in one `pool.scan` call so a large
 	// pool cannot exceed the management socket deadline.
 	PoolScanBudget = 8 * time.Minute
-	// PoolTestBudget bounds one resumable `pool test` slice. `pool test` has no
-	// exit cap, so a slice stops before the 10-minute request deadline, commits
-	// its completed measurements with a still-valid context. Cursors are
-	// encoded as NextCursor tokens; callers resume from the returned token
-	// until the batch completes.
+	// PoolTestBudget bounds one resumable `pool.test` slice. Tcping and
+	// real-delay custom-target calls have no exit cap, so a slice stops before
+	// the 10-minute request deadline and commits its completed measurements
+	// with a still-valid context. Cursors are encoded as NextCursor tokens;
+	// callers resume from the returned token until the batch completes.
 	PoolTestBudget = 8 * time.Minute
 	// ProbeCooldownBase is the first cooldown after a transport-level failure.
 	ProbeCooldownBase = 60 * time.Second
@@ -152,10 +152,6 @@ const (
 	SwitchMinSamples = 2
 	// EWMAAlpha weights the newest latency sample.
 	EWMAAlpha = 0.30
-	// PoolTestQuickExits is the fixed quick batch the tray offers next to the
-	// full test. `pool test` without --limit checks every usable exit; the
-	// caller asks for a smaller batch explicitly.
-	PoolTestQuickExits = 20
 
 	// Subscription limits (§5.6).
 	MaxSourceBytes       = 4 << 20 // 4 MiB

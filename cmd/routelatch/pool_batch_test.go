@@ -20,7 +20,7 @@ func TestCollectPoolTestResumesAcrossBudgetCutoffs(t *testing.T) {
 		calls = append(calls, req)
 		switch req.Cursor {
 		case "":
-			return envelopeOK("pool test", control.PoolTestData{
+			return envelopeOK("pool tcping", control.PoolTestData{
 				Results: []control.ProbeTestResult{
 					{Exit: "x-a", Outcome: contract.OutcomeSuccess},
 					{Exit: "x-b", Outcome: contract.OutcomeSuccess},
@@ -28,7 +28,7 @@ func TestCollectPoolTestResumesAcrossBudgetCutoffs(t *testing.T) {
 				NextCursor: "c1", Truncated: true,
 			})
 		case "c1":
-			return envelopeOK("pool test", control.PoolTestData{
+			return envelopeOK("pool tcping", control.PoolTestData{
 				Results: []control.ProbeTestResult{{Exit: "x-c", Outcome: contract.OutcomeSuccess}},
 			})
 		default:
@@ -36,11 +36,11 @@ func TestCollectPoolTestResumesAcrossBudgetCutoffs(t *testing.T) {
 			return contract.Envelope{}, nil
 		}
 	}
-	env, err := collectPoolTest(context.Background(), control.Request{Op: control.OpPoolTest}, stub)
+	env, err := collectPoolTest(context.Background(), "pool tcping", control.Request{Op: control.OpPoolTest}, stub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Command != "pool test" {
+	if !env.OK || env.Command != "pool tcping" {
 		t.Fatalf("envelope = %+v", env)
 	}
 	data, ok := env.Data.(control.PoolTestData)
@@ -64,7 +64,7 @@ func TestCollectPoolTestHonorsLimitAcrossPages(t *testing.T) {
 			if req.Limit != 3 {
 				t.Fatalf("first call limit = %d, want 3", req.Limit)
 			}
-			return envelopeOK("pool test", control.PoolTestData{
+			return envelopeOK("pool tcping", control.PoolTestData{
 				Results: []control.ProbeTestResult{
 					{Exit: "x-a", Outcome: contract.OutcomeSuccess},
 					{Exit: "x-b", Outcome: contract.OutcomeSuccess},
@@ -75,7 +75,7 @@ func TestCollectPoolTestHonorsLimitAcrossPages(t *testing.T) {
 			if req.Limit != 1 {
 				t.Fatalf("second call limit = %d, want remaining 1", req.Limit)
 			}
-			return envelopeOK("pool test", control.PoolTestData{
+			return envelopeOK("pool tcping", control.PoolTestData{
 				Results:    []control.ProbeTestResult{{Exit: "x-c", Outcome: contract.OutcomeSuccess}},
 				NextCursor: "c2",
 			})
@@ -84,7 +84,7 @@ func TestCollectPoolTestHonorsLimitAcrossPages(t *testing.T) {
 			return contract.Envelope{}, nil
 		}
 	}
-	env, err := collectPoolTest(context.Background(), control.Request{Op: control.OpPoolTest, Limit: 3}, stub)
+	env, err := collectPoolTest(context.Background(), "pool tcping", control.Request{Op: control.OpPoolTest, Limit: 3}, stub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,12 +102,12 @@ func TestCollectPoolTestHonorsLimitAcrossPages(t *testing.T) {
 
 func TestCollectPoolTestKeepsGenuineFinalTruncation(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
-		return envelopeOK("pool test", control.PoolTestData{
+		return envelopeOK("pool tcping", control.PoolTestData{
 			Results:   []control.ProbeTestResult{{Exit: "x-a", Outcome: contract.OutcomeCanceled}},
 			Truncated: true,
 		})
 	}
-	env, err := collectPoolTest(context.Background(), control.Request{Op: control.OpPoolTest}, stub)
+	env, err := collectPoolTest(context.Background(), "pool tcping", control.Request{Op: control.OpPoolTest}, stub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestCollectPoolTestFailsOnSameCursorWithoutTruncation(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
 		calls++
 		if calls == 1 {
-			return envelopeOK("pool test", control.PoolTestData{
+			return envelopeOK("pool tcping", control.PoolTestData{
 				Results:    []control.ProbeTestResult{{Exit: "x-a", Outcome: contract.OutcomeSuccess}},
 				NextCursor: "c1",
 			})
@@ -133,9 +133,9 @@ func TestCollectPoolTestFailsOnSameCursorWithoutTruncation(t *testing.T) {
 		if req.Cursor != "c1" {
 			t.Fatalf("second call cursor = %q, want c1", req.Cursor)
 		}
-		return envelopeOK("pool test", control.PoolTestData{NextCursor: "c1"})
+		return envelopeOK("pool tcping", control.PoolTestData{NextCursor: "c1"})
 	}
-	_, err := collectPoolTest(context.Background(), control.Request{Op: control.OpPoolTest}, stub)
+	_, err := collectPoolTest(context.Background(), "pool tcping", control.Request{Op: control.OpPoolTest}, stub)
 	var failure *contract.Failure
 	if !errors.As(err, &failure) || failure.Kind != contract.PoolUnavailable ||
 		!strings.Contains(failure.Message, "made no progress") {
@@ -152,7 +152,7 @@ func TestCollectPoolCheckWalksCursorToCompletion(t *testing.T) {
 		calls = append(calls, req)
 		switch req.Cursor {
 		case "":
-			return envelopeOK("pool scan", control.PoolScanData{
+			return envelopeOK("pool real-delay", control.PoolScanData{
 				Tested: 2, Skipped: 1, Total: 4, Next: 3, NextCursor: "c1", Truncated: true,
 				Results: []control.ProbeTestResult{
 					{Exit: "x-a", Outcome: contract.OutcomeSuccess},
@@ -160,7 +160,7 @@ func TestCollectPoolCheckWalksCursorToCompletion(t *testing.T) {
 				},
 			})
 		case "c1":
-			return envelopeOK("pool scan", control.PoolScanData{
+			return envelopeOK("pool real-delay", control.PoolScanData{
 				Tested: 1, Total: 4, Next: -1,
 				Results: []control.ProbeTestResult{{Exit: "x-d", Outcome: contract.OutcomeSuccess}},
 			})
@@ -169,11 +169,11 @@ func TestCollectPoolCheckWalksCursorToCompletion(t *testing.T) {
 			return contract.Envelope{}, nil
 		}
 	}
-	env, err := collectPoolCheck(context.Background(), stub)
+	env, err := collectPoolRealDelay(context.Background(), stub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Command != "pool check" {
+	if !env.OK || env.Command != "pool real-delay" {
 		t.Fatalf("envelope = %+v", env)
 	}
 	data, ok := env.Data.(control.PoolScanData)
@@ -199,7 +199,7 @@ func TestCollectPoolCheckFallsBackToLegacyCursor(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
 		calls = append(calls, req)
 		if len(calls) == 1 {
-			return envelopeOK("pool scan", control.PoolScanData{
+			return envelopeOK("pool real-delay", control.PoolScanData{
 				Tested: 2, Skipped: 1, Total: 4, Next: 3, Truncated: true,
 				Results: []control.ProbeTestResult{{Exit: "x-a", Outcome: contract.OutcomeSuccess}},
 			})
@@ -207,12 +207,12 @@ func TestCollectPoolCheckFallsBackToLegacyCursor(t *testing.T) {
 		if req.Offset != 3 || req.Cursor != "" {
 			t.Fatalf("legacy continuation request = %+v, want offset 3 without cursor", req)
 		}
-		return envelopeOK("pool scan", control.PoolScanData{
+		return envelopeOK("pool real-delay", control.PoolScanData{
 			Tested: 1, Total: 4, Next: -1,
 			Results: []control.ProbeTestResult{{Exit: "x-d", Outcome: contract.OutcomeSuccess}},
 		})
 	}
-	env, err := collectPoolCheck(context.Background(), stub)
+	env, err := collectPoolRealDelay(context.Background(), stub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,12 +224,12 @@ func TestCollectPoolCheckFallsBackToLegacyCursor(t *testing.T) {
 
 func TestCollectPoolCheckFailsOnFinalTruncatedResult(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
-		return envelopeOK("pool scan", control.PoolScanData{
+		return envelopeOK("pool real-delay", control.PoolScanData{
 			Tested: 1, Total: 2, Next: -1, Truncated: true,
 			Results: []control.ProbeTestResult{{Exit: "x-a", Outcome: contract.OutcomeSuccess}},
 		})
 	}
-	_, err := collectPoolCheck(context.Background(), stub)
+	_, err := collectPoolRealDelay(context.Background(), stub)
 	var failure *contract.Failure
 	if !errors.As(err, &failure) || failure.Kind != contract.PoolUnavailable ||
 		!strings.Contains(failure.Message, "stopped before completing") {
@@ -242,19 +242,19 @@ func TestCollectPoolCheckRetriesOneNoProgressBudgetPage(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
 		calls = append(calls, req)
 		if len(calls) == 1 {
-			return envelopeOK("pool scan", control.PoolScanData{
+			return envelopeOK("pool real-delay", control.PoolScanData{
 				Tested: 0, Total: 1, Next: 0, NextCursor: "start", Truncated: true,
 			})
 		}
 		if req.Cursor != "start" {
 			t.Fatalf("retry cursor = %q, want start", req.Cursor)
 		}
-		return envelopeOK("pool scan", control.PoolScanData{
+		return envelopeOK("pool real-delay", control.PoolScanData{
 			Tested: 1, Total: 1, Next: -1,
 			Results: []control.ProbeTestResult{{Exit: "x-a", Outcome: contract.OutcomeSuccess}},
 		})
 	}
-	env, err := collectPoolCheck(context.Background(), stub)
+	env, err := collectPoolRealDelay(context.Background(), stub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +265,11 @@ func TestCollectPoolCheckRetriesOneNoProgressBudgetPage(t *testing.T) {
 
 func TestCollectPoolCheckFailsWhenNoExitVerified(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
-		return envelopeOK("pool scan", control.PoolScanData{
+		return envelopeOK("pool real-delay", control.PoolScanData{
 			Tested: 0, Skipped: 2, Total: 2, Next: -1,
 		})
 	}
-	_, err := collectPoolCheck(context.Background(), stub)
+	_, err := collectPoolRealDelay(context.Background(), stub)
 	var failure *contract.Failure
 	if !errors.As(err, &failure) || failure.Kind != contract.PoolUnavailable ||
 		!strings.Contains(failure.Message, "verified none") {
@@ -279,11 +279,11 @@ func TestCollectPoolCheckFailsWhenNoExitVerified(t *testing.T) {
 
 func TestCollectPoolCheckEmptyPoolSucceeds(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
-		return envelopeOK("pool scan", control.PoolScanData{
+		return envelopeOK("pool real-delay", control.PoolScanData{
 			Tested: 0, Total: 0, Next: -1,
 		})
 	}
-	env, err := collectPoolCheck(context.Background(), stub)
+	env, err := collectPoolRealDelay(context.Background(), stub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,18 +295,58 @@ func TestCollectPoolCheckEmptyPoolSucceeds(t *testing.T) {
 
 func TestCollectPoolCheckFailsWhenEveryRowCanceled(t *testing.T) {
 	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
-		return envelopeOK("pool scan", control.PoolScanData{
+		return envelopeOK("pool real-delay", control.PoolScanData{
 			Tested: 1, Total: 1, Next: -1,
 			Results: []control.ProbeTestResult{{Exit: "x-a", Outcome: contract.OutcomeCanceled}},
 		})
 	}
-	_, err := collectPoolCheck(context.Background(), stub)
+	_, err := collectPoolRealDelay(context.Background(), stub)
 	var failure *contract.Failure
 	if !errors.As(err, &failure) || failure.Kind != contract.Canceled {
 		t.Fatalf("error = %v, want canceled failure", err)
 	}
-	code := control.ExitCodeForEnvelope(control.EnvelopeFor("pool check", nil, err))
+	code := control.ExitCodeForEnvelope(control.EnvelopeFor("pool real-delay", nil, err))
 	if code != contract.ExitCanceled {
 		t.Fatalf("all-canceled envelope exit = %d, want %d", code, contract.ExitCanceled)
+	}
+}
+
+func TestCollectPoolRealDelayTargetUsesRealDelayCommandName(t *testing.T) {
+	calls := 0
+	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
+		calls++
+		if req.Op != control.OpPoolTest || req.Input != "tls://example.com:443" {
+			t.Fatalf("request = %+v, want one real-delay target probe", req)
+		}
+		return envelopeOK("ignored", control.PoolTestData{
+			Results: []control.ProbeTestResult{{Exit: "x-a", Kind: contract.ProbeEgress, Outcome: contract.OutcomeSuccess}},
+		})
+	}
+	env, err := collectPoolTest(context.Background(), "pool real-delay", control.Request{
+		Op: control.OpPoolTest, Input: "tls://example.com:443",
+	}, stub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Command != "pool real-delay" || calls != 1 {
+		t.Fatalf("envelope = %+v, calls = %d", env, calls)
+	}
+}
+
+func TestCollectPoolRealDelayTargetRewritesErrorCommand(t *testing.T) {
+	stub := func(ctx context.Context, req control.Request) (contract.Envelope, error) {
+		return contract.Envelope{
+			SchemaVersion: 1, OK: false, Command: "pool tcping",
+			Error: &contract.ErrorBody{Kind: contract.Stopped, Path: contract.PathLocal, Message: "the probe engine is not running"},
+		}, nil
+	}
+	env, err := collectPoolTest(context.Background(), "pool real-delay", control.Request{
+		Op: control.OpPoolTest, Input: "tls://example.com:443",
+	}, stub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Command != "pool real-delay" || env.Error == nil {
+		t.Fatalf("error envelope = %+v, want command pool real-delay with the server error preserved", env)
 	}
 }

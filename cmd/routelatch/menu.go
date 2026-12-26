@@ -95,8 +95,9 @@ func menuChoices() []menuChoice {
 		{menuGroupPool, "pool.repoint", "Move a file source to a new file"},
 		{menuGroupPool, "pool.remove-source", "Remove an import source"},
 		{menuGroupPool, "pool.refresh", "Refresh the pool"},
-		{menuGroupPool, "pool.test", "Test all usable exits"},
-		{menuGroupPool, "pool.check", "Check all exits"},
+		{menuGroupPool, "pool.tcping", "Test tcping"},
+		{menuGroupPool, "pool.realdelay", "Test real delay"},
+		{menuGroupPool, "pool.realdelay.target", "Test real delay with a target…"},
 		{menuGroupPool, "pool.select", "Select an exit"},
 		{menuGroupPool, "pool.rerank", "Re-rank exits now"},
 		{menuGroupPool, "pool.remove", "Remove an exit"},
@@ -248,10 +249,12 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 		return append(args, operand), true
 	case "pool.refresh":
 		return []string{"pool", "refresh", "--all"}, true
-	case "pool.test":
-		return []string{"pool", "test"}, true
-	case "pool.check":
-		return []string{"pool", "check"}, true
+	case "pool.tcping":
+		return []string{"pool", "tcping"}, true
+	case "pool.realdelay":
+		return []string{"pool", "real-delay"}, true
+	case "pool.realdelay.target":
+		return []string{"pool", "real-delay", "--target", operand}, true
 	case "pool.select":
 		return []string{"pool", "select", operand}, true
 	case "pool.rerank":
@@ -735,6 +738,12 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, id, "", "")
+	case "pool.realdelay.target":
+		var target string
+		if err := c.input(ctx, "Target host:port, tcp://host:port or tls://host:port", &target); err != nil || strings.TrimSpace(target) == "" {
+			return nil, false
+		}
+		return menuCommand(key, strings.TrimSpace(target), "", "")
 	case "pool.remove-source":
 		id, ok := c.pickSourceID(ctx, "Remove which import source?", false)
 		if !ok {
@@ -1023,7 +1032,7 @@ func (c *cli) pickBypassID(ctx context.Context, title string) (string, bool) {
 }
 
 // pickPoolID lists live pool rows for remove/select. Labels mirror the tray
-// (name · protocol · status · delay · reason) and add the record id so two
+// (name · protocol · status · tcping · reason) and add the record id so two
 // exits with the same name can be told apart.
 func (c *cli) pickPoolID(ctx context.Context, title string, allowAuto bool) (string, bool) {
 	env, err := c.client().Call(ctx, control.Request{Op: control.OpPoolList, Limit: 500})
@@ -1385,7 +1394,7 @@ func poolMenuLabel(row map[string]any) string {
 	if delay := poolDelayMS(row); delay > 0 {
 		label += fmt.Sprintf(" · %d ms", delay)
 	} else {
-		label += " · delay —"
+		label += " · tcping —"
 	}
 	if reason, _ := row["status_reason"].(string); reason != "" {
 		label += " · " + reason
@@ -1393,7 +1402,7 @@ func poolMenuLabel(row map[string]any) string {
 	return label
 }
 
-// poolDelayMS is the tray's measured-delay rule: the last successful endpoint
+// poolDelayMS is the tray's tcping-delay rule: the last successful endpoint
 // round trip, falling back to egress EWMA only for a healthy record.
 func poolDelayMS(row map[string]any) int64 {
 	health, _ := row["health"].(map[string]any)

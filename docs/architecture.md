@@ -168,11 +168,12 @@ skip-verify با دلیل `insecure_tls_removed` در `unsupported` می‌ما�
 **مدل تأخیر/Reachable/Healthy (D36).** سه سطح از هم جدا می‌مانند: transport probe فقط
 endpoint را لمس می‌کند، پس موفقیت آن `TransportLatencyMS`/`TransportSuccessAt` را
 ثبت می‌کند، cooldown را پاک می‌کند و status را `unknown` نگه می‌دارد؛ همین ترکیب
-`unknown` + شاهد endpoint در منو «Reachable · delay checked» است. شکست transport
+`unknown` + شاهد endpoint در منو «Reachable · tcping checked» است (D84). شکست transport
 شواهد endpoint قبلی را پاک می‌کند تا یک موفقیت کهنه exit را reachable نشان ندهد.
 `healthy` فقط از egress اثبات‌شده (اولین بایت یا handshake کامل) می‌آید؛ transport
-هرگز آن را نمی‌سازد. تأخیر نمایشی، آخرین RTT موفق endpoint است و برای exit سالمی که
-هنوز نمونهٔ endpoint ندارد، EWMA خروجی به‌عنوان fallback خوانده می‌شود.
+هرگز آن را نمی‌سازد. تأخیر نمایشی (tcping) آخرین RTT موفق endpoint است و برای exit سالمی که
+هنوز نمونهٔ endpoint ندارد، EWMA خروجی به‌عنوان fallback خوانده می‌شود. real delay
+نتیجهٔ probe egress از طریق exit به targetهای configure است (D84).
 
 **چرخهٔ محدود (D35/D57).** انتخاب چرخه بر «بدون شاهد، سپس قدیمی‌ترین شاهد» استوار
 است، نه یک cursor که با تغییر health می‌تواند رکوردی را جا بیندازد. هر چرخه حداکثر
@@ -237,7 +238,7 @@ exit را سالم کند، و فرستادن آدرس exit از pool می‌ت�
 (دامنهٔ registrable) یکی از serverهای pool را پوشش می‌دهد هم با `policy_denied` رد
 می‌شود، ولی پذیرش exact همان پیشنهاد باز می‌ماند. فقط `server` مقایسه می‌شود؛
 `SNI`/`Host` دامنهٔ استتار یا مشترک‌اند و پنهان‌کردن آن‌ها مقصد واقعی را گم می‌کند.
-سلامت exit با `pool test`/`pool.scan` و health/cooldown می‌ماند.
+سلامت exit با `pool tcping`/`pool real-delay` (opهای `pool.test`/`pool.scan`) و health/cooldown می‌ماند.
 
 evidence فقط مقصد/پورت/نوع/زمان/نتیجه را نگه می‌دارد، نه URL، query، header، body،
 کوکی یا token. retention محدود و پاک‌کردن صریح دارد؛ خاموش‌کردن تشخیص صف را لغو

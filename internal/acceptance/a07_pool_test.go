@@ -84,7 +84,7 @@ func TestA07PoolHealth(t *testing.T) {
 
 	// Positive egress evidence promotes the probed exit to healthy (§5.3/§6.2);
 	// the second live exit stays unknown.
-	egress := svc.mustOK("pool", "test", "--exit", socksID, "--target", fmt.Sprintf("exact.rl.test:%d", greeter.port()))
+	egress := svc.mustOK("pool", "real-delay", "--exit", socksID, "--target", fmt.Sprintf("exact.rl.test:%d", greeter.port()))
 	egressRows := egress.list(t, "results")
 	if len(egressRows) == 1 && str(egressRows[0]["outcome"]) == "success" && num(egressRows[0]["bytes_down"]) >= 1 {
 		r.pass("A07", "an egress probe produced positive byte evidence on the chosen exit (%d bytes down)", num(egressRows[0]["bytes_down"]))
@@ -138,24 +138,24 @@ func TestA07PoolHealth(t *testing.T) {
 	if got, e := tunnelEcho(t, tunnel, tunnelBr, "before-pool-ops"); e != nil || got != "before-pool-ops" {
 		t.Fatalf("live pool echo: got=%q err=%v", got, e)
 	}
-	probe := svc.mustOK("pool", "test", "--exit", deadID)
+	probe := svc.mustOK("pool", "tcping", "--exit", deadID)
 	probeRows := probe.list(t, "results")
-	svc.mustOK("pool", "test", "--exit", socksID)
+	svc.mustOK("pool", "tcping", "--exit", socksID)
 	svc.mustOK("pool", "select", socksID)
 	svc.mustOK("pool", "refresh", "--all")
 	svc.mustOK("pool", "rerank")
 	svc.mustOK("pool", "select", "auto")
 	if got, e := tunnelEcho(t, tunnel, tunnelBr, "after-pool-ops"); e != nil || got != "after-pool-ops" {
-		r.fail("A07", "live pool tunnel after pool test/select/refresh/rerank: got=%q err=%v", got, e)
+		r.fail("A07", "live pool tunnel after pool tcping/select/refresh/rerank: got=%q err=%v", got, e)
 	} else if procStartTime(t, pid) != identity {
 		r.fail("A07", "engine process identity changed across probe/select/refresh/rerank")
 	} else {
-		r.pass("A07", "pool test, select, refresh and rerank keep the engine process and a live compatible pool tunnel intact (start time unchanged, echo preserved)")
+		r.pass("A07", "pool tcping, select, refresh and rerank keep the engine process and a live compatible pool tunnel intact (start time unchanged, echo preserved)")
 	}
 	if len(probeRows) == 1 && str(probeRows[0]["exit"]) == deadID {
-		r.pass("A07", "pool test --exit reported exactly the probed exit (%s, outcome %s)", deadID, str(probeRows[0]["outcome"]))
+		r.pass("A07", "pool tcping --exit reported exactly the probed exit (%s, outcome %s)", deadID, str(probeRows[0]["outcome"]))
 	} else {
-		r.fail("A07", "pool test results=%+v", probeRows)
+		r.fail("A07", "pool tcping results=%+v", probeRows)
 	}
 	r.note("A07", "the explicit rerank path is exercised (shape, policy version, selection and live-tunnel survival); the 10-minute rotation, EWMA/hysteresis switching and latency thresholds are not")
 
@@ -255,7 +255,7 @@ func TestA07RealUsageHealth(t *testing.T) {
 	// one-per-second usage coalescing window so a double count cannot hide.
 	time.Sleep(1100 * time.Millisecond)
 	greeter := newGreeterPeer(t, "g")
-	probe := svc.mustOK("pool", "test", "--exit", usedID, "--target", fmt.Sprintf("exact.rl.test:%d", greeter.port()))
+	probe := svc.mustOK("pool", "real-delay", "--exit", usedID, "--target", fmt.Sprintf("exact.rl.test:%d", greeter.port()))
 	rows := probe.list(t, "results")
 	if len(rows) != 1 || str(rows[0]["outcome"]) != "success" || num(rows[0]["bytes_down"]) < 1 {
 		r.fail("A07", "usage-probe interleaving: rows=%+v", rows)
@@ -304,7 +304,7 @@ func TestA07AllCooling(t *testing.T) {
 	svc.mustOK("import", "file", path)
 	svc.mustOK("rules", "add", "--kind", "domain", "exact.rl.test")
 	for _, row := range svc.mustOK("pool", "list").list(t, "records") {
-		svc.mustOK("pool", "test", "--exit", str(row["id"]))
+		svc.mustOK("pool", "tcping", "--exit", str(row["id"]))
 	}
 	st, _ := svc.statusNow()
 	if st.poolUsable == 0 && st.poolCooling >= 2 {

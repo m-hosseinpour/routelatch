@@ -175,9 +175,10 @@ RouteLatch never silently falls back to direct for approved traffic.
   confirmed a destination and one that only accepted the request. HTTP CONNECT
   retries a tunnel that dies before the destination's first byte on a different
   automatic exit (bounded, never a direct fallback, never from a manual pin).
-- Health keeps three separate signals: a measured endpoint delay, a "reachable"
-  view for an exit whose TCP/TLS endpoint answers, and `healthy` only after an
-  egress proof. With a configured probe target the automatic cycle is
+- Health keeps three separate signals: a measured **tcping** endpoint delay
+  (TCP connect and, for TLS-shaped transports, TLS handshake), a "reachable"
+  view for an exit whose TCP/TLS endpoint answers, and `healthy` only after a
+  **real delay** egress proof through an exit to a configured target. With a configured probe target the automatic cycle is
   egress-only: it keeps promoting every non-healthy exit (there is no healthy
   cap), re-verifies healthy exits after 15 minutes, and never TCP-probes a
   hysteria2 exit whose real endpoint is QUIC/UDP through the sidecar. Without a
@@ -199,8 +200,8 @@ RouteLatch never silently falls back to direct for approved traffic.
   your confirmation, and a failed request is never replayed. Diagnosis and
   proposals run only in `targeted` mode. A destination that is exactly one of
   the pool's exit server addresses is never proposed: `diagnose` reports
-  `reason: pool_endpoint`, and exit health stays with `pool test` and the health
-  alerts. Automatic diagnostics also never propose an IP-literal destination
+  `reason: pool_endpoint`, and exit health stays with `pool tcping`,
+  `pool real-delay` and the health alerts. Automatic diagnostics also never propose an IP-literal destination
   (IPv4 or IPv6, any port): the automatic path refuses it with
   `reason: ip_literal` before queueing a probe, while domain destinations still
   propose automatically. An explicit `diagnose ip:port` and `proposals recheck`
@@ -769,7 +770,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. Add an entry from the Terminal menu. |
-| Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · delay checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its measured delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Check all exits, refresh, re-rank, test selected/all usable/first 20, and remove. Imports stay in the Terminal menu. |
+| Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · tcping checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its tcping delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Test real delay (configured targets), refresh, re-rank, Test tcping selected exit / Test tcping, and remove; there is no tray target input and no 20-exit quick item. Imports stay in the Terminal menu. |
 | Desktop proxy | Status and refresh, a `Desktop proxy (system settings)` checkbox (unchecked applies, checked restores), plus `Restore previous settings…` and `Clear without restoring…` (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
 | Env proxy | Derived status (`Env proxy: <mode> · applied\|not applied`), three single-click radios `Follow desktop proxy` / `Always on` / `Off`, a Refresh status item, and the read-only managed-file view. The files carry no value and the submenu never claims coverage for an already-running process. |
 | Diagnostics | Run doctor, doctor results, warnings, the log path, and the launcher proxy environment (the values `routelatch env` prints). |
@@ -799,12 +800,12 @@ shows the explicit restore-and-quit and keep-and-quit choices instead, and
 reads `desktop.status` fresh before a plain-quit click. A running job does not
 freeze the whole menu: each job holds only its own resource domain, jobs in
 independent domains run together, and the menu shows every running job. Pool
-record edits wait for a pool check, while Auto/Pin/Select exit stays usable
+record edits wait for a pool real delay test, while Auto/Pin/Select exit stays usable
 because it changes only the selection; proposal decisions wait for a recheck,
 and every new mutation waits during a restart, a quit-and-restore or a TUN
 transition.
 Changing the mode, a rule, the UDP setting, the TUN toggle, the env or
-desktop proxy, or starting a backup or doctor run while a pool check runs is
+desktop proxy, or starting a backup or doctor run while a pool real delay test runs is
 therefore possible, and a backup and a doctor run can run beside each other.
 A second job in the same resource domain still waits for the first. Restart,
 quit-with-restore and MAC apply/revert are process jobs: they cannot start while
@@ -812,11 +813,11 @@ any other job runs, because that job's work would be invalidated (a MAC
 apply/revert would also reactivate the link). A manual pool probe resolves the current
 policy version at dial time so the mode change does not invalidate the rest of
 the scan, while the dial fence still rejects a removed exit or a route-changing
-commit crossing that dial. The probe engine is shared, so a pool check and a
+commit crossing that dial. The probe engine is shared, so a pool real delay test and a
 proposal recheck never run at the same time. Stop listening closes the probe
 engine, so it
 interrupts a running probe job and the job reports `Interrupted` (or a
-`Pool test stopped early` result) instead of a completed check. Operations that need typed input (adding a rule, importing a
+`Tcping stopped early` result) instead of a completed test. Operations that need typed input (adding a rule, importing a
 pool, diagnose, `config set`, restoring a backup) stay in the CLI;
 `Terminal menu…` opens that menu in `konsole`, `gnome-terminal` or `xterm`, or
 shows the exact manual command when none is installed.
@@ -859,34 +860,41 @@ disabled while the engine is unavailable or stopped. Dynamic labels are
 sanitized and bounded, and notifications/logs carry counts, modes, short IDs
 and paths, never destination hostnames, share URLs or credentials.
 
-`Test all usable exits` walks resumable `pool test` slices over every usable
-exit in stable pool order using the stable cursor until no `next_cursor`
-remains, so an internal probe budget never
-strands a large pool with `truncated=true`; the `Test first 20 usable` item
-does the same with `--limit 20`. A hysteria2 sidecar exit still needs an egress
-target. Both test forms are jobs in the pool domain and share the probe engine.
-`Check all exits` is a job too: it walks the dialable
-pool in stable pool order with a stable cursor, shows progress in the job name,
-probes all configured targets (even after a transport-probe error), and
-keeps other pool edits and the shared probe engine disabled until it finishes,
-so a large pool can take several minutes. Auto/Pin/Select exit stays usable during the probe: it changes only the
+`Test tcping` walks resumable `pool.test` slices over every usable exit in
+stable pool order using the stable cursor until no `next_cursor` remains, so an
+internal probe budget never strands a large pool with `truncated=true`. It
+measures the exit endpoint only (TCP connect and, for TLS-shaped transports, a
+TLS handshake) and never sends destination traffic; a hysteria2 sidecar has no
+TCP endpoint and is skipped, so a target-based `Test real delay` is needed for
+it. `Test tcping selected exit` (and each row's `Test tcping this exit`) targets
+one explicit exit. The tray has no 20-exit quick item; `--limit N` remains a
+CLI-only option of `pool tcping`/`pool real-delay --target`.
+
+`Test real delay` is a job too: it walks the dialable pool in stable pool order
+with a stable cursor, shows progress in the job name (`pool real delay x/y`),
+probes all configured egress targets (a TLS handshake or first destination byte,
+even after a transport-probe error), and keeps other pool edits and the shared
+probe engine disabled until it finishes, so a large pool can take several
+minutes. Auto/Pin/Select exit stays usable during the probe: it changes only the
 selection in one atomic state commit, while probes target explicit exits. Mode,
-rules, UDP, TUN, env/desktop, backup and proposal decisions stay usable
-while it runs. The scan
-order is the stored pool order; best-first applies only to the displayed
-Healthy and Reachable groups. A hysteria2 exit is reached over QUIC/UDP
-through the sidecar and has no honest TCP endpoint to test, so without a
-configured egress target it is reported as unverified rather than checked or
-cooled. The job result reads `Pool checked (T of N exits; K unverified: no
-egress target)`; if no exit in a non-empty pool could be verified it reports a
-failure instead of claiming a completed check, while an empty pool reports
-`Pool checked (0 exits)`. An exit
-label shows the last measured TCP/TLS round trip (`· N ms`) or `· delay —`; the
-`Reachable` group means its endpoint answered but egress is not proven. Nesting
-one `Page n/m` menu per page keeps navigation inside the open menu but makes the
-menu deeper as a list grows; the practical limit and the untested real D-Bus host
-behaviour are recorded in [contracts.md](contracts.md) §7.3/R-31.
-These pool, clear and nested-paging controls shipped in `v1.4.0`.
+rules, UDP, TUN, env/desktop, backup and proposal decisions stay usable while it
+runs. The scan order is the stored pool order; best-first applies only to the
+displayed Healthy and Reachable groups. A hysteria2 exit is reached over
+QUIC/UDP through the sidecar and has no honest TCP endpoint to test, so without
+a configured egress target it is reported as unverified rather than tested or
+cooled. The job result reads `Real delay finished (T of N exits; K unverified:
+no egress target)`; if no exit in a non-empty pool could be verified it reports a
+failure instead of claiming a completed test, while an empty pool reports
+`Real delay finished (0 exits)`. A custom target is terminal/CLI-only: use
+`routelatch pool real-delay --target HOST:PORT [--exit ID] [--limit N]` or the
+terminal-menu row `Test real delay with a target…`, because the tray has no
+target input. An exit label shows the last measured tcping round trip (`· N ms`)
+or `· tcping —`; the `Reachable · tcping checked` group means its endpoint
+answered but egress is not proven. Nesting one `Page n/m` menu per page keeps
+navigation inside the open menu but makes the menu deeper as a list grows; the
+practical limit and the untested real D-Bus host behaviour are recorded in
+[contracts.md](contracts.md) §7.3/R-31. These pool, clear and nested-paging
+controls shipped in `v1.4.0`.
 
 When `targeted` or `all-proxy` loses every usable exit, the app records the
 moment, immediately starts a sweep over the whole probeable pool, and then
@@ -938,15 +946,18 @@ Destructive rows still ask for the CLI confirmation described above.
 - **VPS-friendly.** With no `DISPLAY`/`WAYLAND_DISPLAY` the tray start and the
   Desktop group are hidden, and `service status|install|uninstall` sit in
   `Mode & runtime`. `Run headless` blocks the menu until Ctrl-C by design.
-- **Pool check and test.** The Pool group has `Check all exits` (the new
-  `routelatch pool check` command) next to `Test all usable exits`. Check uses
-  the same cursor walk as the tray check, including configured egress targets
-  and unverified sidecar reporting, until the full dialable pool is covered;
-  Test uses the resumable `pool test` slices until every usable exit (or the
-  first 20 for the tray's quick form) is tested. Neither reports a page-local
-  probe-budget cutoff as a finished-with-truncation result. In a non-empty pool
-  a check that verifies no exit fails instead of claiming success; an empty
-  pool reports zero checked exits.
+- **Pool tcping and real delay.** The Pool group has `Test tcping` (the
+  `routelatch pool tcping` command: endpoint TCP/TLS latency over every usable
+  exit, with `--exit`/`--limit N` supported in the CLI), `Test real delay` (the
+  `routelatch pool real-delay` command: configured egress targets over the whole
+  dialable pool via the same stable cursor walk as the tray) and the separate
+  terminal-only `Test real delay with a target…` row, which prompts for one
+  `HOST:PORT` target and maps to `routelatch pool real-delay --target`. The last
+  form is not present in the tray because it has no target input. None reports
+  a page-local probe-budget cutoff as a finished-with-truncation result. In a
+  non-empty pool a real-delay test that verifies no exit fails instead of
+  claiming success; an empty pool reports zero tested exits. `Test first 20
+  usable` was removed from the menus; `--limit` stays available in the CLI.
 - **Where is the log?** `routelatch config path` prints
   `log: .../routelatch.log` (also available under `Data & config` in the menu).
 

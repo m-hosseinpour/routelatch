@@ -200,7 +200,7 @@ func TestHumanListsHaveHeaders(t *testing.T) {
 	if pool.code != 0 {
 		t.Fatalf("pool list exit = %d: %s", pool.code, pool.stderr)
 	}
-	for _, want := range []string{"ID", "STATUS", "DELAY", "PROTOCOL", "EXIT", "TRANSPORT", "SECURITY", "NAME", "example.com:443", "trojan", "node"} {
+	for _, want := range []string{"ID", "STATUS", "TCPING", "PROTOCOL", "EXIT", "TRANSPORT", "SECURITY", "NAME", "example.com:443", "trojan", "node"} {
 		if !strings.Contains(pool.stdout, want) {
 			t.Errorf("pool list is missing %q:\n%s", want, pool.stdout)
 		}

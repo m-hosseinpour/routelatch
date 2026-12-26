@@ -36,8 +36,9 @@ func (c *cli) callFailure(command string, err error) int {
 // collectPoolTest walks the service's resumable pool.test slices until the
 // requested batch is complete. Page-local budget cutoffs are transparent: the
 // final envelope reports truncated only when the command itself could not reach
-// the end or requested count.
-func collectPoolTest(ctx context.Context, req control.Request, call controlCall) (contract.Envelope, error) {
+// the end or requested count. command is the user-facing command name used in
+// the envelope and no-progress message; the wire op stays pool.test.
+func collectPoolTest(ctx context.Context, command string, req control.Request, call controlCall) (contract.Envelope, error) {
 	requested := req.Limit
 	remaining := requested
 	cursor := ""
@@ -58,6 +59,7 @@ func collectPoolTest(ctx context.Context, req control.Request, call controlCall)
 			return contract.Envelope{}, err
 		}
 		if !env.OK {
+			env.Command = command
 			return env, nil
 		}
 		var data control.PoolTestData
@@ -88,22 +90,22 @@ func collectPoolTest(ctx context.Context, req control.Request, call controlCall)
 		}
 		return contract.Envelope{}, &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test",
-			Message: fmt.Sprintf("pool test made no progress after %d results", len(results)),
+			Message: fmt.Sprintf("%s made no progress after %d results", command, len(results)),
 		}
 	}
 	return contract.Envelope{
-		SchemaVersion: 1, OK: true, Command: "pool test",
+		SchemaVersion: 1, OK: true, Command: command,
 		Data: control.PoolTestData{Results: results, Truncated: truncated},
 	}, nil
 }
 
-// collectPoolCheck walks pool.scan pages until no cursor remains, so a
-// terminal "Check all exits" covers the whole dialable pool instead of one
+// collectPoolRealDelay walks pool.scan pages until no cursor remains, so a
+// terminal "Test real delay" covers the whole dialable pool instead of one
 // truncated management slice. It uses the stable next_cursor and falls back to
 // the legacy offset/next fields when talking to an older service. The final
-// result keeps the tray's honesty rules: an incomplete check or a check that
-// verified no exit in a non-empty pool fails instead of claiming success.
-func collectPoolCheck(ctx context.Context, call controlCall) (contract.Envelope, error) {
+// result keeps the tray's honesty rules: an incomplete result, or one that
+// verified no exit in a non-empty pool, fails instead of claiming success.
+func collectPoolRealDelay(ctx context.Context, call controlCall) (contract.Envelope, error) {
 	cursor := ""
 	legacyMode := false
 	legacyOffset := 0
@@ -129,7 +131,7 @@ func collectPoolCheck(ctx context.Context, call controlCall) (contract.Envelope,
 			return contract.Envelope{}, err
 		}
 		if !env.OK {
-			env.Command = "pool check"
+			env.Command = "pool real-delay"
 			return env, nil
 		}
 		var data control.PoolScanData
@@ -162,7 +164,7 @@ func collectPoolCheck(ctx context.Context, call controlCall) (contract.Envelope,
 			}
 			return contract.Envelope{}, &contract.Failure{
 				Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-				Message: fmt.Sprintf("pool check made no progress across %d exits", total),
+				Message: fmt.Sprintf("pool real-delay made no progress across %d exits", total),
 			}
 		}
 		if data.NextCursor == "" {
@@ -180,7 +182,7 @@ func collectPoolCheck(ctx context.Context, call controlCall) (contract.Envelope,
 				}
 				return contract.Envelope{}, &contract.Failure{
 					Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-					Message: fmt.Sprintf("pool check made no progress across %d exits", total),
+					Message: fmt.Sprintf("pool real-delay made no progress across %d exits", total),
 				}
 			}
 			truncated = data.Truncated
@@ -198,35 +200,35 @@ func collectPoolCheck(ctx context.Context, call controlCall) (contract.Envelope,
 		}
 		return contract.Envelope{}, &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("pool check made no progress across %d exits", total),
+			Message: fmt.Sprintf("pool real-delay made no progress across %d exits", total),
 		}
 	}
 	if truncated {
 		return contract.Envelope{}, &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("pool check stopped before completing (%d of %d exits)", tested, total),
+			Message: fmt.Sprintf("pool real-delay stopped before completing (%d of %d exits)", tested, total),
 		}
 	}
 	if total > 0 && tested == 0 {
 		if skipped > 0 {
 			return contract.Envelope{}, &contract.Failure{
 				Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-				Message: fmt.Sprintf("pool check verified none of %d exits: %d need a configured egress target", total, skipped),
+				Message: fmt.Sprintf("pool real-delay verified none of %d exits: %d need a configured egress target", total, skipped),
 			}
 		}
 		return contract.Envelope{}, &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("pool check stopped without testing any of %d exits", total),
+			Message: fmt.Sprintf("pool real-delay stopped without testing any of %d exits", total),
 		}
 	}
 	if len(results) > 0 && canceled == len(results) {
 		return contract.Envelope{}, &contract.Failure{
 			Kind: contract.Canceled, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("all %d probe results of the pool check were canceled", canceled),
+			Message: fmt.Sprintf("all %d probe results of the real delay test were canceled", canceled),
 		}
 	}
 	return contract.Envelope{
-		SchemaVersion: 1, OK: true, Command: "pool check",
+		SchemaVersion: 1, OK: true, Command: "pool real-delay",
 		Data: control.PoolScanData{
 			Tested: tested, Skipped: skipped, Total: total, Next: -1,
 			Results: results, Truncated: truncated,
@@ -234,10 +236,18 @@ func collectPoolCheck(ctx context.Context, call controlCall) (contract.Envelope,
 	}, nil
 }
 
-func (c *cli) poolTestCommand(ctx context.Context, req control.Request) int {
-	env, err := collectPoolTest(ctx, req, c.client().Call)
+func (c *cli) poolTCPingCommand(ctx context.Context, req control.Request) int {
+	env, err := collectPoolTest(ctx, "pool tcping", req, c.client().Call)
 	if err != nil {
-		return c.callFailure("pool test", err)
+		return c.callFailure("pool tcping", err)
+	}
+	return c.print(env)
+}
+
+func (c *cli) poolRealDelayTargetCommand(ctx context.Context, req control.Request) int {
+	env, err := collectPoolTest(ctx, "pool real-delay", req, c.client().Call)
+	if err != nil {
+		return c.callFailure("pool real-delay", err)
 	}
 	return c.print(env)
 }
@@ -253,10 +263,10 @@ func countValue(v any) int {
 	}
 }
 
-func (c *cli) poolCheckCommand(ctx context.Context) int {
-	env, err := collectPoolCheck(ctx, c.client().Call)
+func (c *cli) poolRealDelayCommand(ctx context.Context) int {
+	env, err := collectPoolRealDelay(ctx, c.client().Call)
 	if err != nil {
-		return c.callFailure("pool check", err)
+		return c.callFailure("pool real-delay", err)
 	}
 	return c.print(env)
 }

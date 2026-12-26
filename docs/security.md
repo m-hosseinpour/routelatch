@@ -43,8 +43,8 @@ connection, and no hidden fallback listener exists.
   configuration, in private `0600` files. Proposals live only in the running
   process's memory and disappear on restart.
 - **Default egress-proof targets.** A new configuration enables
-  `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` so a pool check can
-  prove real egress and mark an exit `healthy`. A probe completes a TLS
+  `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` so a real delay test can
+  prove egress and mark an exit `healthy`. A probe completes a TLS
   handshake with the target name and system roots; it sends no HTTP request and
   no body, and the name is resolved at the exit, not locally. Each scanned or
   re-verified exit therefore contacts those two endpoints; the same targets feed

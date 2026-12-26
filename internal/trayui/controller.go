@@ -1481,10 +1481,10 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 	if !ok {
 		return "", ErrBlocked
 	}
-	if action == ActionPoolScan {
+	if action == ActionPoolRealDelay {
 		return c.jobPoolScan(ctx, j, req)
 	}
-	if action == ActionPoolTestAll || action == ActionPoolTestFirst20 {
+	if action == ActionPoolTCPingAll {
 		return c.jobPoolTest(ctx, j, req)
 	}
 	env, err := c.call(ctx, req)
@@ -1555,7 +1555,7 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		return envProxySetSummary(data), nil
 	case ActionPoolRefresh:
 		return "Sources refreshed", nil
-	case ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20:
+	case ActionPoolTCPing, ActionPoolTCPingAll:
 		var data control.PoolTestData
 		if err := decodeData(env, &data); err != nil {
 			return "", err
@@ -1563,9 +1563,9 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		if data.Truncated {
 			// A canceled or timed-out probe leaves the batch incomplete. Say
 			// that instead of reporting a finished test with fewer rows.
-			return fmt.Sprintf("Pool test stopped early (%d results; some probes were canceled or timed out)", len(data.Results)), nil
+			return fmt.Sprintf("Tcping stopped early (%d results; some probes were canceled or timed out)", len(data.Results)), nil
 		}
-		return fmt.Sprintf("Pool test finished (%d results)", len(data.Results)), nil
+		return fmt.Sprintf("Tcping finished (%d results)", len(data.Results)), nil
 	case ActionProposalRecheck:
 		return "Proposal rechecked", nil
 	case ActionTunEnable, ActionTunDisable:
@@ -1769,13 +1769,13 @@ func (c *Controller) jobPoolTest(ctx context.Context, j *job, req control.Reques
 		}
 		return "", &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.test",
-			Message: fmt.Sprintf("pool test made no progress after %d results", results),
+			Message: fmt.Sprintf("pool tcping made no progress after %d results", results),
 		}
 	}
 	if truncated {
-		return fmt.Sprintf("Pool test stopped early (%d results; some probes were canceled or timed out)", results), nil
+		return fmt.Sprintf("Tcping stopped early (%d results; some probes were canceled or timed out)", results), nil
 	}
-	return fmt.Sprintf("Pool test finished (%d results)", results), nil
+	return fmt.Sprintf("Tcping finished (%d results)", results), nil
 }
 
 func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Request) (string, error) {
@@ -1792,7 +1792,7 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 	noProgress := func() (string, error) {
 		return "", &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("pool check made no progress across %d exits", total),
+			Message: fmt.Sprintf("pool real delay made no progress across %d exits", total),
 		}
 	}
 	for {
@@ -1820,7 +1820,7 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 		total = data.Total
 		tested += data.Tested
 		skipped += data.Skipped
-		c.setJobName(j, fmt.Sprintf("pool check %d/%d", tested+skipped, total))
+		c.setJobName(j, fmt.Sprintf("pool real delay %d/%d", tested+skipped, total))
 		if legacyMode {
 			if data.Next < 0 {
 				truncated = data.Truncated
@@ -1871,7 +1871,7 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 	if truncated {
 		return "", &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("pool check stopped before completing (%d of %d exits)", tested, total),
+			Message: fmt.Sprintf("pool real delay stopped before completing (%d of %d exits)", tested, total),
 		}
 	}
 	// A scan whose every row was canceled did no useful work; never report it
@@ -1881,30 +1881,30 @@ func (c *Controller) jobPoolScan(ctx context.Context, j *job, req control.Reques
 		if skipped > 0 {
 			return "", &contract.Failure{
 				Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-				Message: fmt.Sprintf("pool check verified none of %d exits: %d need a configured egress target", total, skipped),
+				Message: fmt.Sprintf("pool real delay verified none of %d exits: %d need a configured egress target", total, skipped),
 			}
 		}
 		return "", &contract.Failure{
 			Kind: contract.PoolUnavailable, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("pool check stopped without testing any of %d exits", total),
+			Message: fmt.Sprintf("pool real delay stopped without testing any of %d exits", total),
 		}
 	}
 	if rows > 0 && canceled == rows {
 		return "", &contract.Failure{
 			Kind: contract.Canceled, Path: contract.PathPool, Op: "pool.scan",
-			Message: fmt.Sprintf("all %d probe results of the pool check were canceled", canceled),
+			Message: fmt.Sprintf("all %d probe results of the real delay test were canceled", canceled),
 		}
 	}
 	if skipped > 0 {
 		if canceled > 0 {
-			return fmt.Sprintf("Pool checked (%d of %d exits; %d unverified, %d probes canceled)", tested, total, skipped, canceled), nil
+			return fmt.Sprintf("Real delay finished (%d of %d exits; %d unverified, %d probes canceled)", tested, total, skipped, canceled), nil
 		}
-		return fmt.Sprintf("Pool checked (%d of %d exits; %d unverified: no egress target)", tested, total, skipped), nil
+		return fmt.Sprintf("Real delay finished (%d of %d exits; %d unverified: no egress target)", tested, total, skipped), nil
 	}
 	if canceled > 0 {
-		return fmt.Sprintf("Pool checked (%d of %d exits; %d probes canceled)", tested, total, canceled), nil
+		return fmt.Sprintf("Real delay finished (%d of %d exits; %d probes canceled)", tested, total, canceled), nil
 	}
-	return fmt.Sprintf("Pool checked (%d exits)", tested), nil
+	return fmt.Sprintf("Real delay finished (%d exits)", tested), nil
 }
 
 func (c *Controller) setJobName(j *job, name string) {

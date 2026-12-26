@@ -439,7 +439,7 @@ func (e *Engine) CancelQueued(ctx context.Context) (int, error) {
 // outside targeted/all-proxy modes, so all-direct and stopped never generate
 // background activity; it still prunes stale attempt ids there.
 func (e *Engine) Rotate(now time.Time) []contract.ProbeRequest {
-	// Prune before the mode gate: manual pool test/scan also records attempts,
+	// Prune before the mode gate: manual tcping/real-delay probes also record attempts,
 	// so all-direct/stopped must not accumulate ids for records that left the
 	// pool even though rotation itself never runs there.
 	records, attempts := e.recordsAndAttempts()

@@ -380,7 +380,7 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 	case counts.Total == 0:
 		add("pool", "warn", "pool is empty; approved destinations fail with pool_unavailable", "routelatch pool refresh --all or routelatch pool add <link>")
 	case counts.Usable == 0:
-		add("pool", "warn", fmt.Sprintf("no usable exit (total %d, cooling %d, unsupported %d, invalid %d)", counts.Total, counts.Cooling, counts.Unsupported, counts.Invalid), "run 'pool test' or refresh the source")
+		add("pool", "warn", fmt.Sprintf("no usable exit (total %d, cooling %d, unsupported %d, invalid %d)", counts.Total, counts.Cooling, counts.Unsupported, counts.Invalid), "run 'pool tcping' or 'pool real-delay' or refresh the source")
 	default:
 		add("pool", "ok", fmt.Sprintf("%d usable of %d records", counts.Usable, counts.Total), "")
 	}

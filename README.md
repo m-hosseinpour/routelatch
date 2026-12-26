@@ -34,8 +34,10 @@ version-by-version detail.
   and CIDRs, plus a direct `bypass` list for destinations that must never use
   the pool.
 - Pool ranking with cooldowns and three separate health signals: measured
-  endpoint delay, an endpoint-answered "reachable" view, and `healthy` only
-  after a proven egress check. A bounded automatic sweep keeps retrying when no
+  tcping endpoint delay, an endpoint-answered "reachable" view, and `healthy`
+  only after a proven real-delay egress check. The pool commands are
+  `pool tcping` (endpoint TCP/TLS latency) and `pool real-delay` (configured
+  egress targets, or one terminal-only `--target`). A bounded automatic sweep keeps retrying when no
   exit is usable, without changing mode, rules or live connections.
 - Import from share links, link files, subscription URLs and v2rayN exports.
   Records that fail validation stay quarantined and are never dialed.

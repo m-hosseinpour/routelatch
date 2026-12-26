@@ -818,7 +818,7 @@ func (s *Service) poolSelect(ctx context.Context, rawID string) (PoolSelectData,
 	return PoolSelectData{Selected: after.State.SelectedExit, PolicyVersion: nextPolicy.PolicyVersion()}, nil
 }
 
-// ProbeTestResult is one `pool test --json` row.
+// ProbeTestResult is one `pool.test` result row.
 type ProbeTestResult struct {
 	Exit       contract.ExitID       `json:"exit"`
 	Kind       contract.ProbeKind    `json:"kind"`
@@ -828,7 +828,7 @@ type ProbeTestResult struct {
 	Failure    contract.ErrorKind    `json:"failure,omitempty"`
 }
 
-// PoolTestData is one `pool test` slice. NextCursor is the opaque stable
+// PoolTestData is one `pool.test` slice. NextCursor is the opaque stable
 // cursor for the following call, omitted when the requested slice is complete.
 // Truncated is set only when the slice stopped before its cursor-covered exits
 // finished (for example the probe budget expired); callers resume from
@@ -863,20 +863,20 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 		return PoolTestData{}, &contract.Failure{Kind: contract.Stopped, Path: contract.PathLocal, Op: "pool.test", Message: "the probe engine is not running"}
 	}
 	if req.Limit < 0 {
-		return PoolTestData{}, usage("pool test count must be positive")
+		return PoolTestData{}, usage("pool tcping/real-delay --limit must be a positive count")
 	}
 	if req.ID != "" && req.Limit > 0 {
-		return PoolTestData{}, usage("pool test --limit cannot be combined with --exit")
+		return PoolTestData{}, usage("pool tcping/real-delay --limit cannot be combined with --exit")
 	}
 	if req.ID != "" && req.Cursor != "" && req.Cursor != poolCursorStart {
-		return PoolTestData{}, usage("pool test cursor cannot be combined with --exit")
+		return PoolTestData{}, usage("pool tcping/real-delay cursor cannot be combined with --exit")
 	}
 	var target contract.Destination
 	kind := contract.ProbeTransport
 	if strings.TrimSpace(req.Input) != "" {
 		dst, ok := probes.ParseTarget(req.Input)
 		if !ok {
-			return PoolTestData{}, usage("pool test target must be host:port, tcp://host:port or tls://host:port")
+			return PoolTestData{}, usage("pool real-delay target must be host:port, tcp://host:port or tls://host:port")
 		}
 		target = dst
 		kind = contract.ProbeEgress
@@ -890,14 +890,14 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 		exit := contract.ExitID(req.ID)
 		if kind == contract.ProbeTransport {
 			if rec, ok := p.Record(exit); ok && rec.Protocol.RequiresSidecar() {
-				return PoolTestData{}, usage("a hysteria2 exit is reached over QUIC/UDP through the sidecar and has no TCP endpoint; test it with an egress target: pool test --exit <id> <host:port>")
+				return PoolTestData{}, usage("a hysteria2 exit is reached over QUIC/UDP through the sidecar and has no TCP endpoint; test it with an egress target: pool real-delay --exit <id> --target <host:port>")
 			}
 		}
 		candidates = []poolTestCandidate{{exit: exit, resume: poolCursorStart}}
 	} else {
 		cursor, err := parsePoolCursor(req.Cursor)
 		if err != nil {
-			return PoolTestData{}, usage("pool test cursor is invalid")
+			return PoolTestData{}, usage("pool tcping/real-delay cursor is invalid")
 		}
 		records := p.Records()
 		walk := req.Cursor
@@ -936,7 +936,7 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 			// over QUIC/UDP through the sidecar and has no TCP endpoint, so a
 			// transport probe cannot speak for it. Say that instead of claiming the
 			// pool has no exit, and point at the target that would make it testable.
-			return PoolTestData{}, usage("the usable exits are hysteria2 only and have no TCP endpoint; test them with an egress target: pool test <host:port>")
+			return PoolTestData{}, usage("the usable exits are hysteria2 only and have no TCP endpoint; test them with an egress target: pool real-delay --target <host:port>")
 		}
 		// A cursor past the usable records is a completed empty slice, not an error.
 		return PoolTestData{Results: []ProbeTestResult{}}, nil
@@ -1026,7 +1026,7 @@ func (s *Service) poolTestWithBudget(ctx context.Context, req Request, budget ti
 // actually probed, not probes (an exit with a configured target gets a
 // transport and an egress probe); Skipped counts visited exits that could not be
 // verified honestly and therefore received no probe. Results carries the same
-// documented rows as `pool test`.
+// documented rows as `pool.test`.
 type PoolScanData struct {
 	Tested     int               `json:"tested"`
 	Skipped    int               `json:"skipped,omitempty"`
@@ -1042,7 +1042,7 @@ type PoolScanData struct {
 // that trigger is allowed in all-direct mode, where automatic probes are not.
 // It never changes the mode, connected users or the automatic selection; only
 // health evidence and its cached summary are written. One call is bounded by
-// PoolScanBudget so the tray can show progress through repeated calls instead
+// PoolScanBudget so the tray can show real-delay progress through repeated calls instead
 // of holding one management request for the whole pool.
 func (s *Service) poolScan(ctx context.Context, req Request) (PoolScanData, error) {
 	return s.poolScanWithBudget(ctx, req, contract.PoolScanBudget)
@@ -1087,7 +1087,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 		var err error
 		cursor, err = parsePoolCursor(req.Cursor)
 		if err != nil {
-			return PoolScanData{}, usage("pool scan cursor is invalid")
+			return PoolScanData{}, usage("pool real-delay cursor is invalid")
 		}
 	}
 	start := 0
@@ -1132,7 +1132,7 @@ func (s *Service) poolScanWithBudget(ctx context.Context, req Request, budget ti
 		}
 	}
 	if maxProbes > 0 && probeCeiling*time.Duration(maxProbes)+time.Second > contract.PoolScanBudget {
-		return PoolScanData{}, usage(fmt.Sprintf("pool scan cannot cover %d configured egress targets for one exit within the %s probe slice; reduce probes.targets", len(targets), contract.PoolScanBudget))
+		return PoolScanData{}, usage(fmt.Sprintf("pool real-delay cannot cover %d configured egress targets for one exit within the %s probe slice; reduce probes.targets", len(targets), contract.PoolScanBudget))
 	}
 
 	scanCtx, cancelScan := context.WithTimeout(ctx, budget)

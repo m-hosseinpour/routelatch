@@ -237,24 +237,15 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 			return c.localFailure("pool refresh", usageErr("pool refresh takes no positional arguments"))
 		}
 		return c.call(ctx, control.Request{Op: control.OpPoolRefresh, SourceID: *source, All: *all, AllowEmpty: *allowEmpty})
-	case "check":
-		if len(args) != 1 {
-			return c.localFailure("pool check", usageErr("pool check takes no arguments"))
-		}
-		return c.poolCheckCommand(ctx)
-	case "test":
-		fs := c.newFlags("pool test")
+	case "tcping":
+		fs := c.newFlags("pool tcping")
 		exit := fs.String("exit", "", "one exit id")
 		limit := fs.Int("limit", 0, "test at most N usable exits (default: all)")
-		target := fs.String("target", "", "egress target host:port, tcp://host:port or tls://host:port")
 		if err := fs.Parse(args[1:]); err != nil {
-			return c.localFailure("pool test", usageErr("invalid pool test flags"))
+			return c.localFailure("pool tcping", usageErr("invalid pool tcping flags"))
 		}
-		if fs.NArg() > 1 {
-			return c.localFailure("pool test", usageErr("pool test takes at most one target"))
-		}
-		if fs.NArg() == 1 {
-			*target = fs.Arg(0)
+		if fs.NArg() > 0 {
+			return c.localFailure("pool tcping", usageErr("pool tcping takes no positional arguments; use pool real-delay --target HOST:PORT for one egress target"))
 		}
 		limitSet := false
 		fs.Visit(func(f *flag.Flag) {
@@ -263,12 +254,48 @@ func (c *cli) pool(ctx context.Context, args []string) int {
 			}
 		})
 		if limitSet && *limit <= 0 {
-			return c.localFailure("pool test", usageErr("pool test --limit must be a positive count"))
+			return c.localFailure("pool tcping", usageErr("pool tcping --limit must be a positive count"))
 		}
 		if *exit != "" && *limit > 0 {
-			return c.localFailure("pool test", usageErr("pool test --limit cannot be combined with --exit"))
+			return c.localFailure("pool tcping", usageErr("pool tcping --limit cannot be combined with --exit"))
 		}
-		return c.poolTestCommand(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Input: *target, Limit: *limit})
+		return c.poolTCPingCommand(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Limit: *limit})
+	case "real-delay":
+		fs := c.newFlags("pool real-delay")
+		target := fs.String("target", "", "egress target host:port, tcp://host:port or tls://host:port")
+		exit := fs.String("exit", "", "one exit id (requires --target)")
+		limit := fs.Int("limit", 0, "test at most N usable exits (requires --target; default: all)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return c.localFailure("pool real-delay", usageErr("invalid pool real-delay flags"))
+		}
+		if fs.NArg() > 0 {
+			return c.localFailure("pool real-delay", usageErr("pool real-delay takes no positional arguments; use --target HOST:PORT"))
+		}
+		limitSet, targetSet := false, false
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "limit":
+				limitSet = true
+			case "target":
+				targetSet = true
+			}
+		})
+		if limitSet && *limit <= 0 {
+			return c.localFailure("pool real-delay", usageErr("pool real-delay --limit must be a positive count"))
+		}
+		if *exit != "" && *limit > 0 {
+			return c.localFailure("pool real-delay", usageErr("pool real-delay --limit cannot be combined with --exit"))
+		}
+		if targetSet && strings.TrimSpace(*target) == "" {
+			return c.localFailure("pool real-delay", usageErr("pool real-delay --target must be host:port, tcp://host:port or tls://host:port"))
+		}
+		if strings.TrimSpace(*target) == "" {
+			if *exit != "" || limitSet {
+				return c.localFailure("pool real-delay", usageErr("pool real-delay --exit and --limit require --target"))
+			}
+			return c.poolRealDelayCommand(ctx)
+		}
+		return c.poolRealDelayTargetCommand(ctx, control.Request{Op: control.OpPoolTest, ID: *exit, Input: *target, Limit: *limit})
 	case "select":
 		if len(args) != 2 {
 			return c.localFailure("pool select", usageErr("pool select needs one exit id or 'auto'"))

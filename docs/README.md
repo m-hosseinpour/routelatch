@@ -198,23 +198,24 @@ environment for apps»)، `deploy/README.md` و `packaging/README.md` است؛ �
 `README.md` و R38 پلن است. نصب واقعی helper root/systemd در این جلسه انجام نشد و
 در محدودیت‌های R38 ثبت شده است.
 
-**بازنگری D56 (۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.18.1`):** در طول jobهای probe
-(`Test selected exit`، `Test first 20` و `Check all exits`) آیتم‌های
+**بازنگری D56 (۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.18.1`؛ برچسب‌های D84 در ۲۰۲۶-۱۲-۲۶):** در طول jobهای probe
+(`Test tcping selected exit`، `Test tcping` و `Test real delay`) آیتم‌های
 `Auto select`/`Pin`/`Select exit` فعال می‌مانند، چون probe هدف صریح exit را
 می‌سنجد و انتخاب فقط selection/policy را در یک commit اتمیک عوض می‌کند.
 jobهای refresh و remove همچنان مالک record set‌اند و انتخاب را می‌بندند؛
 TUN/restart/quit+restore هم همهٔ mutationها را می‌بندند. جزئیات در R39 پلن،
 `contracts.md §۷.۳` و بخش R39 در `release-readiness.md`.
 
-**آزمون همهٔ exitها (D63، ۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.19.0`) و تکمیل cursorای (D83، ۲۰۲۶-۱۲-۲۶):** `pool test` به‌طور پیش‌فرض همهٔ exitهای
+**آزمون همهٔ exitها (D63، ۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.19.0`)، تکمیل cursorای (D83، ۲۰۲۶-۱۲-۲۶) و نام‌گذاری v2rayN-وار (D84، ۲۰۲۶-۱۲-۲۶):** `pool tcping` به‌طور پیش‌فرض همهٔ exitهای
 usable را می‌سنجد و `--limit N` یک batch از N مورد اول را می‌گیرد؛ منوی تعاملی
-`Test all usable exits` و tray گزینه‌های `Test all usable exits` و `Test first 20 usable`
-را دارند. `Check all exits` با `pool.scan` جدا می‌ماند. از D83، برش‌های `pool test`
+ردیف‌های `Test tcping`، `Test real delay` و ردیف فقط‌ترمینالی `Test real delay with a target…` را دارد،
+tray گزینه‌های `Test real delay` و `Test tcping` (و در صورت انتخاب، `Test tcping selected exit`) دارد و
+گزینهٔ ۲۰تایی از منوها حذف شده است. `pool real-delay` بدون `--target` همان پیمایش کامل `pool.scan` با targetهای configure و cursor پایدار را دارد و با `--target HOST:PORT` (فقط ترمینال/CLI) یک target دلخواه را از طریق exitها می‌سنجد.
+برش‌های `pool.tcping`/`pool real-delay --target` (`pool.test`) و `pool real-delay` (`pool.scan`)
 با `next_cursor` پایدار ادامه می‌یابند و CLI/منو/tray آن‌ها را تا پایان کامل می‌پیمایند؛ بودجهٔ probe
 داخلی ۸ دقیقه‌ای هر برش دیگر pool بزرگ را با `truncated=true` رها نمی‌کند، probe
-قطع‌شده بدون ردیف نتیجه/شاهد و cursor پیش از همان exit است، و منوی ترمینال هم ردیف
-`Check all exits` با فرمان `pool check` (پیمایش کامل `pool.scan` با `cursor`/`next_cursor` تا پایان) دارد.
-جزئیات در D63/D83، `contracts.md §۴.۶/§۷.۳` و R40 پلن است.
+قطع‌شده بدون ردیف نتیجه/شاهد و cursor پیش از همان exit است.
+جزئیات در D63/D83/D84، `contracts.md §۴.۶/§۷.۳` و R40/R45 پلن است.
 
 | سند | مرجع اصلی برای |
 | --- | --- |

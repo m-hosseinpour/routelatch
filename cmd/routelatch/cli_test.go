@@ -170,23 +170,36 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	if !ok || strings.Join(args, " ") != "config set log_level debug" {
 		t.Fatalf("config.set mapping = %v", args)
 	}
-	args, ok = menuCommand("pool.test", "", "", "")
-	if !ok || strings.Join(args, " ") != "pool test" {
-		t.Fatalf("pool.test mapping = %v", args)
+	args, ok = menuCommand("pool.tcping", "", "", "")
+	if !ok || strings.Join(args, " ") != "pool tcping" {
+		t.Fatalf("pool.tcping mapping = %v", args)
 	}
-	args, ok = menuCommand("pool.check", "", "", "")
-	if !ok || strings.Join(args, " ") != "pool check" {
-		t.Fatalf("pool.check mapping = %v", args)
+	args, ok = menuCommand("pool.realdelay", "", "", "")
+	if !ok || strings.Join(args, " ") != "pool real-delay" {
+		t.Fatalf("pool.realdelay mapping = %v", args)
+	}
+	args, ok = menuCommand("pool.realdelay.target", "example.com:443", "", "")
+	if !ok || strings.Join(args, " ") != "pool real-delay --target example.com:443" {
+		t.Fatalf("pool.realdelay.target mapping = %v", args)
 	}
 	labels := map[string]string{}
 	for _, choice := range menuChoices() {
 		labels[choice.Key] = choice.Label
 	}
-	if labels["pool.test"] != "Test all usable exits" {
-		t.Fatalf("pool.test label = %q, want all exits", labels["pool.test"])
+	if labels["pool.tcping"] != "Test tcping" {
+		t.Fatalf("pool.tcping label = %q, want Test tcping", labels["pool.tcping"])
 	}
-	if labels["pool.check"] != "Check all exits" {
-		t.Fatalf("pool.check label = %q, want Check all exits", labels["pool.check"])
+	if labels["pool.realdelay"] != "Test real delay" {
+		t.Fatalf("pool.realdelay label = %q, want Test real delay", labels["pool.realdelay"])
+	}
+	if labels["pool.realdelay.target"] != "Test real delay with a target…" {
+		t.Fatalf("pool.realdelay.target label = %q", labels["pool.realdelay.target"])
+	}
+	if _, ok := labels["pool.test"]; ok {
+		t.Fatal("old pool.test menu row still exists")
+	}
+	if _, ok := labels["pool.check"]; ok {
+		t.Fatal("old pool.check menu row still exists")
 	}
 	if _, ok := menuCommand("quit", "", "", ""); ok {
 		t.Fatal("quit mapped to a command")
@@ -204,29 +217,86 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	}
 }
 
-// TestPoolTestLimitFlags covers the optional batch count: a negative count and
-// a count combined with one explicit exit are usage errors before any request.
-func TestPoolTestLimitFlags(t *testing.T) {
+// TestMenuRealDelayTargetPrompt covers the terminal-only custom-target item:
+// it asks for one target and maps to `pool real-delay --target`, while blank
+// input cancels without running a command.
+func TestMenuRealDelayTargetPrompt(t *testing.T) {
+	var out, errOut bytes.Buffer
+	var title string
+	c := &cli{
+		stdout: &out, stderr: &errOut,
+		inputFn: func(_ context.Context, prompt string, value *string) error {
+			title = prompt
+			*value = "  tls://example.com:443  "
+			return nil
+		},
+	}
+	args, ok := c.menuArgs(context.Background(), "pool.realdelay.target")
+	if !ok || strings.Join(args, " ") != "pool real-delay --target tls://example.com:443" {
+		t.Fatalf("target prompt mapping = %v, %v; title %q", args, ok, title)
+	}
+	if !strings.Contains(title, "host:port") || !strings.Contains(title, "tls://") {
+		t.Fatalf("target prompt title = %q", title)
+	}
+	c.inputFn = func(_ context.Context, _ string, value *string) error {
+		*value = "   "
+		return nil
+	}
+	if args, ok := c.menuArgs(context.Background(), "pool.realdelay.target"); ok || args != nil {
+		t.Fatalf("blank target still ran: %v, %v", args, ok)
+	}
+}
+
+// TestPoolTCPingAndRealDelayFlags covers usage errors before any request for
+// the two v2rayN-style pool test commands, and verifies the old pool test and
+// pool check commands were removed without aliases.
+func TestPoolTCPingAndRealDelayFlags(t *testing.T) {
 	dir := startInProcess(t)
 
 	for _, args := range [][]string{
-		{"pool", "test", "--limit=0"},
-		{"pool", "test", "--limit=-1"},
-		{"pool", "test", "--exit", "x-1", "--limit", "2"},
+		{"pool", "tcping", "--limit=0"},
+		{"pool", "tcping", "--limit=-1"},
+		{"pool", "tcping", "--exit", "x-1", "--limit", "2"},
+		{"pool", "tcping", "example.com:443"},
+		{"pool", "real-delay", "--limit=0"},
+		{"pool", "real-delay", "--limit=-1"},
+		{"pool", "real-delay", "--exit", "x-1", "--limit", "2"},
+		{"pool", "real-delay", "--exit", "x-1"},
+		{"pool", "real-delay", "--limit", "2"},
+		{"pool", "real-delay", "--target", ""},
+		{"pool", "real-delay", "example.com:443"},
 	} {
 		got := runCLI(t, dir, args...)
 		if got.code != 2 || got.env.Error == nil || got.env.Error.Kind != contract.InvalidDestination {
 			t.Fatalf("%v = exit %d, envelope %+v; want usage exit 2", args, got.code, got.env)
 		}
 	}
+	for _, args := range [][]string{
+		{"pool", "test"},
+		{"pool", "check"},
+	} {
+		got := runCLI(t, dir, args...)
+		if got.code != 2 || got.env.Error == nil || got.env.Error.Kind != contract.InvalidDestination {
+			t.Fatalf("old command %v = exit %d, envelope %+v; want usage exit 2", args, got.code, got.env)
+		}
+	}
 }
 
-func TestPoolTestHumanReportsTruncated(t *testing.T) {
+func TestPoolRealDelayTargetErrorEnvelopeUsesRealDelayCommand(t *testing.T) {
+	dir := startInProcess(t)
+	got := runCLI(t, dir, "pool", "real-delay", "--target", "not-a-target")
+	if got.code != 3 || got.env.OK || got.env.Error == nil ||
+		got.env.Error.Kind != contract.Stopped || got.env.Command != "pool real-delay" {
+		t.Fatalf("error envelope = %+v error=%+v (code %d), want the service error with command pool real-delay", got.env, got.env.Error, got.code)
+	}
+}
+
+func TestPoolTCPingAndRealDelayHumanReportsTruncated(t *testing.T) {
 	var out, errOut bytes.Buffer
 	c := &cli{stdout: &out, stderr: &errOut}
 	c.human(contract.Envelope{
 		OK:      true,
-		Command: "pool test",
+		Command: "pool tcping",
 		Data: map[string]any{
 			"results": []any{map[string]any{
 				"exit": "x-1", "kind": "transport", "outcome": "success",
@@ -236,10 +306,48 @@ func TestPoolTestHumanReportsTruncated(t *testing.T) {
 		},
 	})
 	if !strings.Contains(out.String(), "x-1") {
-		t.Fatalf("human output = %q, want the result row", out.String())
+		t.Fatalf("tcping human output = %q, want the result row", out.String())
 	}
-	if !strings.Contains(errOut.String(), "stopped early") {
-		t.Fatalf("stderr = %q, want the truncated warning", errOut.String())
+	if !strings.Contains(errOut.String(), "pool tcping stopped early") {
+		t.Fatalf("tcping stderr = %q, want the truncated warning", errOut.String())
+	}
+
+	// The custom-target real-delay form has the PoolTestData shape.
+	out.Reset()
+	errOut.Reset()
+	c = &cli{stdout: &out, stderr: &errOut}
+	c.human(contract.Envelope{
+		OK:      true,
+		Command: "pool real-delay",
+		Data: map[string]any{
+			"results": []any{map[string]any{
+				"exit": "x-1", "kind": "egress", "outcome": "success",
+				"duration_ms": float64(8), "bytes_down": float64(0),
+			}},
+			"truncated": true,
+		},
+	})
+	if !strings.Contains(out.String(), "x-1") || !strings.Contains(errOut.String(), "pool real-delay stopped early") {
+		t.Fatalf("real-delay target output = %q, stderr = %q", out.String(), errOut.String())
+	}
+
+	// The configured-targets real-delay form has the PoolScanData shape.
+	out.Reset()
+	errOut.Reset()
+	c = &cli{stdout: &out, stderr: &errOut}
+	c.human(contract.Envelope{
+		OK:      true,
+		Command: "pool real-delay",
+		Data: map[string]any{
+			"results": []any{map[string]any{
+				"exit": "x-1", "kind": "egress", "outcome": "success",
+				"duration_ms": float64(8), "bytes_down": float64(0),
+			}},
+			"tested": float64(2), "skipped": float64(1), "total": float64(3),
+		},
+	})
+	if !strings.Contains(out.String(), "Real delay finished (2 of 3 exits; 1 unverified: no egress target)") {
+		t.Fatalf("real-delay scan output = %q", out.String())
 	}
 }
 

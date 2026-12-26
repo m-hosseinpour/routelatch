@@ -9,7 +9,7 @@ import (
 	"routelatch/internal/contract"
 )
 
-// TestPoolTestDefaultListSkipsSidecarExits keeps `pool test` honest: without a
+// TestPoolTestDefaultListSkipsSidecarExits keeps tcping (`pool.test` without target) honest: without a
 // target it only lists exits a TCP transport probe can speak for, so a
 // hysteria2 exit is not reported as a false transport failure.
 func TestPoolTestDefaultListSkipsSidecarExits(t *testing.T) {
@@ -21,7 +21,7 @@ func TestPoolTestDefaultListSkipsSidecarExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(data.Results) != 1 {
-		t.Fatalf("pool test results = %+v, want only the non-sidecar exit", data.Results)
+		t.Fatalf("tcping results = %+v, want only the non-sidecar exit", data.Results)
 	}
 	row := data.Results[0]
 	if row.Exit != "x-socks" || row.Kind != contract.ProbeTransport || row.Outcome != contract.OutcomeSuccess {
@@ -43,7 +43,7 @@ func TestPoolTestOnlySidecarWithoutTargetNamesEgress(t *testing.T) {
 	svc := newPoolScanService(t, []contract.Record{scanSidecarRecord("x-hy", 0)}, nil, nil)
 	_, err := svc.poolTest(context.Background(), Request{Op: OpPoolTest})
 	if err == nil {
-		t.Fatal("pool test of a sidecar-only pool returned success, want a clear failure")
+		t.Fatal("tcping of a sidecar-only pool returned success, want a clear failure")
 	}
 	var opErr *OpError
 	if !errors.As(err, &opErr) || opErr.Exit != contract.ExitUsage || opErr.Kind != contract.InvalidDestination {
@@ -53,7 +53,7 @@ func TestPoolTestOnlySidecarWithoutTargetNamesEgress(t *testing.T) {
 		t.Fatalf("message = %q, want it to acknowledge the usable sidecar exits", opErr.Message)
 	}
 	if !strings.Contains(opErr.Message, "hysteria2") || !strings.Contains(opErr.Message, "egress target") ||
-		!strings.Contains(opErr.Message, "pool test <host:port>") {
+		!strings.Contains(opErr.Message, "pool real-delay --target <host:port>") {
 		t.Fatalf("message = %q, want it to point at an egress target", opErr.Message)
 	}
 }
@@ -64,7 +64,7 @@ func TestPoolTestEmptyPoolKeepsNoUsableMessage(t *testing.T) {
 	svc := newPoolScanService(t, nil, nil, nil)
 	_, err := svc.poolTest(context.Background(), Request{Op: OpPoolTest})
 	if err == nil {
-		t.Fatal("pool test of an empty pool returned success")
+		t.Fatal("tcping of an empty pool returned success")
 	}
 	var failure *contract.Failure
 	if !errors.As(err, &failure) || failure.Kind != contract.PoolUnavailable || failure.Message != "no usable exit to test" {
@@ -81,7 +81,7 @@ func TestPoolTestExplicitSidecarWithoutTargetIsUsage(t *testing.T) {
 
 	data, err := svc.poolTest(context.Background(), Request{Op: OpPoolTest, ID: "x-hy"})
 	if err == nil {
-		t.Fatalf("pool test --exit x-hy without a target returned %+v, want a usage failure", data)
+		t.Fatalf("tcping --exit x-hy without a target returned %+v, want a usage failure", data)
 	}
 	var opErr *OpError
 	if !errors.As(err, &opErr) || opErr.Exit != contract.ExitUsage || opErr.Kind != contract.InvalidDestination {
@@ -95,6 +95,6 @@ func TestPoolTestExplicitSidecarWithoutTargetIsUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(after.State.Health) != 0 {
-		t.Fatalf("rejected pool test wrote health: %+v", after.State.Health)
+		t.Fatalf("rejected tcping wrote health: %+v", after.State.Health)
 	}
 }

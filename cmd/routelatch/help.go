@@ -405,7 +405,7 @@ var helpEntries = []helpEntry{
 		summary: "manage the exit pool",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] pool <command>"},
 		global: []string{
-			"pool list|sources|add|remove|remove-source|repoint|refresh|check|test|select|rerank",
+			"pool list|sources|add|remove|remove-source|repoint|refresh|tcping|real-delay|select|rerank",
 			"                          manage the exit pool and its sources",
 		},
 	},
@@ -484,27 +484,31 @@ var helpEntries = []helpEntry{
 		},
 	},
 	{
-		path:    "pool check",
-		summary: "check every dialable pool exit to completion",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] pool check"},
+		path:    "pool real-delay",
+		summary: "test real delay across dialable pool exits or one target",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool real-delay [--target HOST:PORT] [--exit ID] [--limit N]"},
+		flags: []helpField{
+			{"--target HOST:PORT", "terminal-only egress target host:port, tcp://host:port or tls://host:port (default: configured probes.targets; without --target it tests the configured targets across the dialable pool)"},
+			{"--exit ID", "with --target: test only this exit (default: every usable exit)"},
+			{"--limit N", "with --target: positive count: test only the first N usable exits in stable pool order (default: all; cannot be combined with --exit)"},
+		},
 		notes: []string{
-			"Takes no arguments or flags. Unlike Test all usable exits, this walks the whole dialable pool in stable pool order with the same configured egress targets the tray check uses, paging until every exit has been visited rather than stopping at one truncated management slice.",
-			"A hysteria2 sidecar exit without a configured egress target cannot be verified honestly and is reported as unverified, not checked or cooled. If no exit in a non-empty pool could be verified the command fails instead of claiming success; an empty pool reports zero checked exits. Management pages use a stable cursor so pool edits between pages do not skip or duplicate exits, and configured egress targets are attempted even after a transport probe error.",
+			"Without --target, this walks the whole dialable pool in stable pool order with the configured egress targets (the same test as the tray Test real delay action), paging until every exit has been visited rather than stopping at one truncated management slice. It proves egress through the exit by a TLS handshake or first destination byte; it does not do endpoint tcping first.",
+			"A hysteria2 sidecar exit without a configured egress target cannot be verified honestly and is reported as unverified, not tested or cooled. If no exit in a non-empty pool could be verified the command fails instead of claiming success; an empty pool reports zero tested exits. Management pages use a stable cursor so pool edits between pages do not skip or duplicate exits, and configured egress targets are attempted even after a transport probe error.",
+			"With --target, it tests that one egress target through every usable exit (or the --exit/--limit selection). This custom-target form is terminal/CLI-only because the tray has no target input.",
 		},
 	},
 	{
-		path:    "pool test",
-		summary: "probe every usable pool exit or one egress target",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] pool test [--exit ID] [--limit N] [--target HOST:PORT] [HOST:PORT]"},
-		args: []helpField{
-			{"[HOST:PORT]", "optional egress target; same as --target (at most one positional)"},
-		},
+		path:    "pool tcping",
+		summary: "test TCP/TLS endpoint latency (tcping) of pool exits",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] pool tcping [--exit ID] [--limit N]"},
 		flags: []helpField{
 			{"--exit ID", "test only this exit (default: every usable exit)"},
 			{"--limit N", "positive count: test only the first N usable exits in stable pool order (default: all; cannot be combined with --exit)"},
-			{"--target HOST:PORT", "egress target host:port, tcp://host:port or tls://host:port (default: the built-in probe transport)"},
 		},
 		notes: []string{
+			"Tcping measures the exit endpoint only: a TCP connect and, for TLS-shaped transports, a TLS handshake. It sends no destination traffic, so it cannot prove egress; use pool real-delay for proof through the exit.",
+			"A hysteria2 exit is reached over QUIC/UDP through the sidecar and has no TCP endpoint; tcping skips it and real-delay can test it with an egress target.",
 			"Management slices are bounded by the internal probe budget; the CLI resumes automatically from the returned cursor until every requested exit is tested, so a large pool is not left truncated.",
 		},
 	},
@@ -550,7 +554,7 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"Diagnosis produces proposals, not active rules, and never replays the user's request. --pool is ignored when --direct is also given.",
-			"A destination that is exactly a pool exit server is reported with reason pool_endpoint and never becomes a proposal; use pool test for exit health.",
+			"A destination that is exactly a pool exit server is reported with reason pool_endpoint and never becomes a proposal; use pool tcping or pool real-delay for exit health.",
 		},
 	},
 	{

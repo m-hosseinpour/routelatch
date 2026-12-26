@@ -28,7 +28,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 	}{
 		{
 			name:  "pool probe",
-			start: ActionPoolTestAll,
+			start: ActionPoolTCPingAll,
 			gate:  control.OpPoolTest,
 			enabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
@@ -40,7 +40,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 				"diagnostics.logpath", "quit.now",
 			},
 			disabled: []string{
-				"pool.scan", "pool.refresh", "pool.rerank", "pool.test.all", "pool.test.first20",
+				"pool.realdelay", "pool.refresh", "pool.rerank", "pool.tcping.all",
 				poolRowKey(fixturePoolID(0)) + ".test",
 				"proposals.pending.p-route-2.recheck", "advanced.restart",
 			},
@@ -59,7 +59,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			disabled: []string{
 				"proposals.pending.p-route-2.accept", "proposals.pending.p-route-2.reject",
 				"proposals.pending.p-route-2.recheck", "proposals.clear", "proposals.clear_all",
-				"pool.scan", "pool.test.all", "pool.test.first20", "advanced.restart",
+				"pool.realdelay", "pool.tcping.all", "advanced.restart",
 			},
 		},
 		{
@@ -71,7 +71,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			},
 			disabled: []string{
 				"mode.targeted", "mode.stop", "udp.mode.off", "rules.r-116.remove",
-				"pool.auto", "pool.scan", "pool.refresh", "pool.test.all", "pool.test.first20",
+				"pool.auto", "pool.realdelay", "pool.refresh", "pool.tcping.all",
 				"proposals.pending.p-route-2.accept", "coverage.toggle",
 				"desktop.toggle", "envproxy.mode.on", "data.backup", "diagnostics.doctor",
 				"settings.autostart", "advanced.restart",
@@ -83,7 +83,7 @@ func TestRunningJobOnlyBlocksItsOwnDomain(t *testing.T) {
 			gate:  control.OpBackup,
 			enabled: []string{
 				"mode.targeted", "udp.mode.off", "rules.r-116.remove", "pool.auto",
-				"pool.scan", "pool.refresh", "pool.test.all", "pool.test.first20",
+				"pool.realdelay", "pool.refresh", "pool.tcping.all",
 				"proposals.pending.p-route-2.accept", "proposals.pending.p-route-2.recheck",
 				"desktop.refresh", "desktop.toggle", "envproxy.refresh", "envproxy.mode.on",
 				"coverage.toggle", "diagnostics.doctor", "settings.autostart",
@@ -143,10 +143,9 @@ func TestPoolSelectionStaysAvailableDuringEveryProbeJob(t *testing.T) {
 		gate   string
 		target Target
 	}{
-		{"test selected exit", ActionPoolTest, control.OpPoolTest, Target{ExitID: contract.ExitID(fixturePoolID(0))}},
-		{"test all usable", ActionPoolTestAll, control.OpPoolTest, Target{}},
-		{"test first 20", ActionPoolTestFirst20, control.OpPoolTest, Target{}},
-		{"check all exits", ActionPoolScan, control.OpPoolScan, Target{}},
+		{"test tcping selected exit", ActionPoolTCPing, control.OpPoolTest, Target{ExitID: contract.ExitID(fixturePoolID(0))}},
+		{"test tcping", ActionPoolTCPingAll, control.OpPoolTest, Target{}},
+		{"test real delay", ActionPoolRealDelay, control.OpPoolScan, Target{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,7 +181,7 @@ func TestJobDomainRejectsClicksAndRunsUnrelatedActions(t *testing.T) {
 	ctx := context.Background()
 	s := newSetup(t, newFixture(), nil)
 	entered, release := s.caller.gateOn(control.OpPoolTest)
-	if _, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(ctx, ActionPoolTCPingAll, Target{}); err != nil {
 		t.Fatal(err)
 	}
 	<-entered
@@ -246,7 +245,7 @@ func TestJobsRunConcurrentlyInDifferentDomains(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 
 	poolEntered, releasePool := s.caller.gateOn(control.OpPoolTest)
-	if res, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil || res.Status != ResultJobStarted {
+	if res, err := s.ctl.Trigger(ctx, ActionPoolTCPingAll, Target{}); err != nil || res.Status != ResultJobStarted {
 		t.Fatalf("pool test start = %+v, %v", res, err)
 	}
 	<-poolEntered
@@ -263,7 +262,7 @@ func TestJobsRunConcurrentlyInDifferentDomains(t *testing.T) {
 	if len(view.Jobs) != 2 {
 		t.Fatalf("jobs = %+v, want the pool probe and the coverage transition", view.Jobs)
 	}
-	if view.Job == nil || view.Job.Name != "pool test" {
+	if view.Job == nil || view.Job.Name != "pool tcping" {
 		t.Fatalf("primary job = %+v, want the oldest running pool probe", view.Job)
 	}
 	for _, key := range []string{"job", "job.tun.enable"} {
@@ -291,7 +290,7 @@ func TestJobsRunConcurrentlyInDifferentDomains(t *testing.T) {
 	releaseCoverage()
 	waitFor(t, "coverage transition end", func() bool { return len(s.ctl.View().Jobs) == 1 })
 	view = s.ctl.View()
-	if view.Jobs[0].Name != "pool test" {
+	if view.Jobs[0].Name != "pool tcping" {
 		t.Fatalf("remaining job = %+v, want the pool probe", view.Jobs)
 	}
 	if n, _ := findNode(view.Root, "coverage.toggle"); !n.Enabled {
@@ -347,8 +346,8 @@ func TestMACActionsWaitForEveryOtherJob(t *testing.T) {
 		gate   string
 		target Target
 	}{
-		{"pool test", ActionPoolTestFirst20, control.OpPoolTest, Target{}},
-		{"pool check", ActionPoolScan, control.OpPoolScan, Target{}},
+		{"pool tcping", ActionPoolTCPingAll, control.OpPoolTest, Target{}},
+		{"pool real delay", ActionPoolRealDelay, control.OpPoolScan, Target{}},
 		{"proposal recheck", ActionProposalRecheck, control.OpProposalsRecheck, Target{ProposalID: "p-route-2"}},
 		{"update install", ActionUpdateInstall, control.OpUpdateInstall, Target{UpdateEngine: "xray"}},
 		{"tun transition", ActionTunEnable, control.OpTunEnable, Target{}},
@@ -400,8 +399,8 @@ func TestMACJobBlocksEveryOtherJob(t *testing.T) {
 		action Action
 		target Target
 	}{
-		{"pool test", ActionPoolTestFirst20, Target{}},
-		{"pool check", ActionPoolScan, Target{}},
+		{"pool tcping", ActionPoolTCPingAll, Target{}},
+		{"pool real delay", ActionPoolRealDelay, Target{}},
 		{"proposal recheck", ActionProposalRecheck, Target{ProposalID: "p-route-2"}},
 		{"update install", ActionUpdateInstall, Target{UpdateEngine: "xray"}},
 		{"tun enable", ActionTunEnable, Target{}},
@@ -415,7 +414,7 @@ func TestMACJobBlocksEveryOtherJob(t *testing.T) {
 		}
 	}
 	view := s.ctl.View()
-	for _, key := range []string{"pool.test.all", "pool.scan", "proposals.pending.p-route-2.recheck", "updates.install.xray", "coverage.toggle", "advanced.restart", "privacy.mac.revert"} {
+	for _, key := range []string{"pool.tcping.all", "pool.realdelay", "proposals.pending.p-route-2.recheck", "updates.install.xray", "coverage.toggle", "advanced.restart", "privacy.mac.revert"} {
 		n, ok := findNode(view.Root, key)
 		if !ok || n.Enabled {
 			t.Errorf("%s enabled = %+v (found %t), want disabled during MAC apply", key, n, ok)
@@ -433,7 +432,7 @@ func TestPrimaryJobPromotesAfterFirstFinishes(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 
 	poolEntered, releasePool := s.caller.gateOn(control.OpPoolTest)
-	if _, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(ctx, ActionPoolTCPingAll, Target{}); err != nil {
 		t.Fatal(err)
 	}
 	<-poolEntered
@@ -472,7 +471,7 @@ func TestStopListeningInterruptsOnlyProbeJobs(t *testing.T) {
 	t.Run("probe job", func(t *testing.T) {
 		s := newSetup(t, newFixture(), nil)
 		entered, release := s.caller.gateOn(control.OpPoolTest)
-		if _, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil {
+		if _, err := s.ctl.Trigger(ctx, ActionPoolTCPingAll, Target{}); err != nil {
 			t.Fatal(err)
 		}
 		<-entered
@@ -530,7 +529,7 @@ func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 			t.Errorf("%s is not marked exclusive", a)
 		}
 	}
-	for _, a := range []Action{ActionPoolRefresh, ActionPoolTest, ActionPoolScan, ActionProposalRecheck, ActionDesktopSet, ActionEnvSet, ActionBackup, ActionDoctor, ActionAutostartToggle, ActionUpdateCheck, ActionUpdateInstall} {
+	for _, a := range []Action{ActionPoolRefresh, ActionPoolTCPing, ActionPoolRealDelay, ActionProposalRecheck, ActionDesktopSet, ActionEnvSet, ActionBackup, ActionDoctor, ActionAutostartToggle, ActionUpdateCheck, ActionUpdateInstall} {
 		if exclusiveJob(a) {
 			t.Errorf("job %s must keep its own domain only", a)
 		}
@@ -569,7 +568,7 @@ func TestExclusiveJobCoversEveryMutation(t *testing.T) {
 			t.Errorf("%s must be a process job", a)
 		}
 	}
-	for _, a := range []Action{ActionTunEnable, ActionTunDisable, ActionBackup, ActionPoolTest, ActionMACReset} {
+	for _, a := range []Action{ActionTunEnable, ActionTunDisable, ActionBackup, ActionPoolTCPing, ActionMACReset} {
 		if processJob(a) {
 			t.Errorf("%s must not require an empty job list", a)
 		}

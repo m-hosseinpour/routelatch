@@ -140,7 +140,7 @@ func TestEndToEnd(t *testing.T) {
 	} else {
 		r.pass("A08", "fixture destination domains do not resolve on the host (exit-side resolution is required)")
 	}
-	egress := svc.cli("pool", "test", "--exit", str(vlessRow["id"]), "--target", fmt.Sprintf("vless.rl.test:%d", greeter.port()))
+	egress := svc.cli("pool", "real-delay", "--exit", str(vlessRow["id"]), "--target", fmt.Sprintf("vless.rl.test:%d", greeter.port()))
 	egressOK := egress.code == 0 &&
 		waitFor(3*time.Second, func() bool { return greeter.contacts.Load() == 1 })
 	if egressOK {

@@ -49,10 +49,9 @@ const (
 	ActionPoolRemove
 	ActionPoolRefresh
 	ActionPoolRerank
-	ActionPoolTest
-	ActionPoolTestAll
-	ActionPoolTestFirst20
-	ActionPoolScan
+	ActionPoolTCPing
+	ActionPoolTCPingAll
+	ActionPoolRealDelay
 	ActionDesktopRefresh
 	ActionDesktopSet
 	ActionDesktopRestore
@@ -107,10 +106,9 @@ var allActions = []Action{
 	ActionPoolRemove,
 	ActionPoolRefresh,
 	ActionPoolRerank,
-	ActionPoolTest,
-	ActionPoolTestAll,
-	ActionPoolTestFirst20,
-	ActionPoolScan,
+	ActionPoolTCPing,
+	ActionPoolTCPingAll,
+	ActionPoolRealDelay,
 	ActionDesktopRefresh,
 	ActionDesktopSet,
 	ActionDesktopRestore,
@@ -192,14 +190,12 @@ func (a Action) String() string {
 		return "pool.refresh"
 	case ActionPoolRerank:
 		return "pool.rerank"
-	case ActionPoolTest:
-		return "pool.test"
-	case ActionPoolTestAll:
-		return "pool.test-all"
-	case ActionPoolTestFirst20:
-		return "pool.test-first20"
-	case ActionPoolScan:
-		return "pool.scan"
+	case ActionPoolTCPing:
+		return "pool.tcping"
+	case ActionPoolTCPingAll:
+		return "pool.tcping-all"
+	case ActionPoolRealDelay:
+		return "pool.real-delay"
 	case ActionDesktopRefresh:
 		return "desktop.refresh"
 	case ActionDesktopSet:
@@ -294,7 +290,7 @@ func kindOf(a Action) actionKind {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllDirect, ActionStopListening,
 		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
 		ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
-		ActionPoolRefresh, ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan,
+		ActionPoolRefresh, ActionPoolRerank, ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
 		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionDNSEnable, ActionDNSDisable, ActionEnvRefresh, ActionEnvSet,
 		ActionConfigSet, ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
@@ -366,13 +362,11 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpPoolRefresh, All: true}, true
 	case ActionPoolRerank:
 		return control.Request{Op: control.OpPoolRerank}, true
-	case ActionPoolTest:
+	case ActionPoolTCPing:
 		return control.Request{Op: control.OpPoolTest, ID: string(t.ExitID)}, true
-	case ActionPoolTestAll:
+	case ActionPoolTCPingAll:
 		return control.Request{Op: control.OpPoolTest}, true
-	case ActionPoolTestFirst20:
-		return control.Request{Op: control.OpPoolTest, Limit: contract.PoolTestQuickExits}, true
-	case ActionPoolScan:
+	case ActionPoolRealDelay:
 		return control.Request{Op: control.OpPoolScan, Limit: contract.PoolScanBatch}, true
 	case ActionDesktopRefresh:
 		return control.Request{Op: control.OpDesktopStatus}, true
@@ -453,7 +447,7 @@ func actionDomain(a Action) jobDomain {
 	case ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove:
 		return domainRules
 	case ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh,
-		ActionPoolRerank, ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan:
+		ActionPoolRerank, ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay:
 		return domainPool
 	case ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear:
 		return domainDesktop
@@ -503,7 +497,7 @@ func processJob(a Action) bool {
 // reporting a completed check.
 func probeJob(a Action) bool {
 	switch a {
-	case ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20, ActionPoolScan, ActionProposalRecheck:
+	case ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay, ActionProposalRecheck:
 		return true
 	default:
 		return false
@@ -526,10 +520,10 @@ func jobName(a Action) (string, bool) {
 		return "quit and restore desktop proxy", true
 	case ActionPoolRefresh:
 		return "pool refresh", true
-	case ActionPoolTest, ActionPoolTestAll, ActionPoolTestFirst20:
-		return "pool test", true
-	case ActionPoolScan:
-		return "pool check", true
+	case ActionPoolTCPing, ActionPoolTCPingAll:
+		return "pool tcping", true
+	case ActionPoolRealDelay:
+		return "pool real delay", true
 	case ActionProposalRecheck:
 		return "proposal recheck", true
 	case ActionDesktopSet:

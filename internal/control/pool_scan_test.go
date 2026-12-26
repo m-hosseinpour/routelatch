@@ -539,7 +539,7 @@ func TestPoolScanAndDesktopClearAreRegisteredOps(t *testing.T) {
 		command string
 		timeout time.Duration
 	}{
-		{OpPoolScan, "pool scan", 10 * time.Minute},
+		{OpPoolScan, "pool real-delay", 10 * time.Minute},
 		{OpDesktopClear, "desktop proxy clear", 30 * time.Second},
 	}
 	for _, tc := range cases {

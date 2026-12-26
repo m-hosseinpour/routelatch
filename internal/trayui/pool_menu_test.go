@@ -56,9 +56,12 @@ func TestPoolGroupsShowCountsAndNestedPages(t *testing.T) {
 	if !reflect.DeepEqual(groupOrder, wantOrder) {
 		t.Fatalf("pool group order = %v, want %v", groupOrder, wantOrder)
 	}
-	scan, ok := findNode(view.Root, "pool.scan")
-	if !ok || !scan.Enabled || scan.Action != ActionPoolScan || scan.Label != "Check all exits" {
-		t.Fatalf("scan node = %+v", scan)
+	scan, ok := findNode(view.Root, "pool.realdelay")
+	if !ok || !scan.Enabled || scan.Action != ActionPoolRealDelay || scan.Label != "Test real delay" {
+		t.Fatalf("real-delay node = %+v", scan)
+	}
+	if _, ok := findNode(view.Root, "pool.tcping.first20"); ok {
+		t.Fatal("the removed 20-exit menu item still exists")
 	}
 
 	groups := []struct {
@@ -68,7 +71,7 @@ func TestPoolGroupsShowCountsAndNestedPages(t *testing.T) {
 		rows     int
 	}{
 		{"pool.group.pool.healthy", "Healthy (100)", "Page 2/5", 20},
-		{"pool.group.pool.reachable", "Reachable · delay checked (0)", "", 0},
+		{"pool.group.pool.reachable", "Reachable · tcping checked (0)", "", 0},
 		{"pool.group.pool.untested", "Untested (40)", "Page 2/2", 20},
 		{"pool.group.pool.cooling", "Cooling (20)", "", 20},
 		{"pool.group.pool.unsupported", "Unsupported/Invalid (16)", "", 16},
@@ -104,6 +107,34 @@ func TestPoolGroupsShowCountsAndNestedPages(t *testing.T) {
 		t.Fatalf("healthy page 2 rows = %d", countDirectChildrenWithPrefix(page2, "pool.row."))
 	} else if _, ok := findNode(page2, want); !ok {
 		t.Fatalf("healthy page 2 does not contain %q", want)
+	}
+}
+
+// TestPoolMenuHasNoTrayTargetOrTwentyItem pins the user-facing surface: the
+// tray has Test tcping and Test real delay only; a custom target is terminal
+// only and the removed first-20 item cannot return.
+func TestPoolMenuHasNoTrayTargetOrTwentyItem(t *testing.T) {
+	fx := newFixture()
+	fx.status["selected_exit"] = string(fixturePoolID(0))
+	s := newSetup(t, fx, nil)
+	poolMenu, ok := findNode(s.ctl.View().Root, "pool")
+	if !ok {
+		t.Fatal("pool submenu missing")
+	}
+	seen := map[string]string{}
+	for _, child := range poolMenu.Children {
+		seen[child.Key] = child.Label
+	}
+	if seen["pool.tcping.all"] != "Test tcping" || seen["pool.realdelay"] != "Test real delay" {
+		t.Fatalf("pool test items = %v", seen)
+	}
+	for key, label := range seen {
+		if strings.Contains(key, "first20") || strings.Contains(label, "first 20") || strings.Contains(label, "20 usable") {
+			t.Fatalf("removed 20-exit item survived: %s=%q", key, label)
+		}
+		if strings.Contains(strings.ToLower(key), "target") || strings.Contains(strings.ToLower(label), "target") {
+			t.Fatalf("tray item exposes a custom target: %s=%q", key, label)
+		}
 	}
 }
 
@@ -231,10 +262,10 @@ func TestPoolSelectAndRemoveReachTheSocketOnce(t *testing.T) {
 	}
 }
 
-// TestPoolTestJobsUseTheBatchAndQuickFormsOnce covers the job classification,
-// the full-batch request shape, the quick --limit request, the duplicate-job
-// rule, and the selected-exit variant.
-func TestPoolTestJobsUseTheBatchAndQuickFormsOnce(t *testing.T) {
+// TestPoolTCPingJobsUseBatchAndSelectedOnce covers the job classification,
+// the full-batch request shape, the duplicate-job rule, and the selected-exit
+// variant after the quick 20-exit menu item was removed.
+func TestPoolTCPingJobsUseBatchAndSelectedOnce(t *testing.T) {
 	fx := newFixture()
 	selected := fixturePoolID(0)
 	fx.status["selected_exit"] = string(selected)
@@ -242,21 +273,20 @@ func TestPoolTestJobsUseTheBatchAndQuickFormsOnce(t *testing.T) {
 	ctx := context.Background()
 	view := s.ctl.View()
 
-	all, ok := findNode(view.Root, "pool.test.all")
-	if !ok || all.Label != "Test all usable exits" {
+	all, ok := findNode(view.Root, "pool.tcping.all")
+	if !ok || all.Label != "Test tcping" {
 		t.Fatalf("all-exits node = %+v", all)
 	}
-	first, ok := findNode(view.Root, "pool.test.first20")
-	if !ok || first.Label != fmt.Sprintf("Test first %d usable", contract.PoolTestQuickExits) {
-		t.Fatalf("first-20 node = %+v", first)
+	if _, ok := findNode(view.Root, "pool.tcping.first20"); ok {
+		t.Fatal("the removed 20-exit menu item still exists")
 	}
-	selectedNode, ok := findNode(view.Root, "pool.test.selected")
-	if !ok || selectedNode.Target.ExitID != contract.ExitID(selected) {
+	selectedNode, ok := findNode(view.Root, "pool.tcping.selected")
+	if !ok || selectedNode.Label != "Test tcping selected exit" || selectedNode.Target.ExitID != contract.ExitID(selected) {
 		t.Fatalf("selected test node = %+v", selectedNode)
 	}
 
 	entered, release := s.caller.gateOn(control.OpPoolTest)
-	res, err := s.ctl.Trigger(ctx, ActionPoolTestAll, Target{})
+	res, err := s.ctl.Trigger(ctx, ActionPoolTCPingAll, Target{})
 	if err != nil || res.Status != ResultJobStarted {
 		t.Fatalf("all-exits trigger = %+v, %v", res, err)
 	}
@@ -266,7 +296,7 @@ func TestPoolTestJobsUseTheBatchAndQuickFormsOnce(t *testing.T) {
 		t.Fatal("pool test job never reached the socket")
 	}
 	view = s.ctl.View()
-	if view.Job == nil || view.Job.Name != "pool test" {
+	if view.Job == nil || view.Job.Name != "pool tcping" {
 		t.Fatalf("job = %+v", view.Job)
 	}
 	// The full batch carries no id and no limit: the service tests every
@@ -278,40 +308,31 @@ func TestPoolTestJobsUseTheBatchAndQuickFormsOnce(t *testing.T) {
 	if s.caller.countOp(control.OpPoolTest) != 1 {
 		t.Fatal("duplicate pool test request was sent")
 	}
-	if _, err := s.ctl.Trigger(ctx, ActionPoolTest, Target{ExitID: contract.ExitID(selected)}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("second pool test while a job runs = %v, want ErrBusy", err)
+	if _, err := s.ctl.Trigger(ctx, ActionPoolTCPing, Target{ExitID: contract.ExitID(selected)}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second tcping while a job runs = %v, want ErrBusy", err)
 	}
 	if s.caller.countOp(control.OpPoolTest) != 1 {
 		t.Fatal("a blocked duplicate reached the socket")
 	}
 
 	release()
-	waitFor(t, "first pool test notification", func() bool {
+	waitFor(t, "first tcping notification", func() bool {
 		notes := s.notifier.all()
-		return len(notes) > 0 && notes[len(notes)-1].Body == "Pool test finished (176 results)"
+		return len(notes) > 0 && notes[len(notes)-1].Body == "Tcping finished (176 results)"
 	})
 	notes := s.notifier.all()
-	if notes[len(notes)-1].Body != "Pool test finished (176 results)" {
-		t.Fatalf("pool test notification = %+v", notes)
+	if notes[len(notes)-1].Body != "Tcping finished (176 results)" {
+		t.Fatalf("tcping notification = %+v", notes)
 	}
 	if strings.Contains(notes[len(notes)-1].Body, "destination") || containsControl(notes[len(notes)-1].Body) {
-		t.Fatalf("unsafe pool test notification: %q", notes[len(notes)-1].Body)
+		t.Fatalf("unsafe tcping notification: %q", notes[len(notes)-1].Body)
 	}
 
-	// The quick form asks the service for a bounded batch.
-	if _, err := s.ctl.Trigger(ctx, ActionPoolTestFirst20, Target{}); err != nil {
+	// A selected-exit tcping is one targeted request, not another batch.
+	if _, err := s.ctl.Trigger(ctx, ActionPoolTCPing, Target{ExitID: contract.ExitID(selected)}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "quick pool test job", func() bool { return s.ctl.View().Job == nil })
-	if got := poolLastRequest(t, s, control.OpPoolTest); got.Limit != contract.PoolTestQuickExits {
-		t.Fatalf("quick test request limit = %d, want %d", got.Limit, contract.PoolTestQuickExits)
-	}
-
-	// A selected-exit test is one targeted request, not another batch.
-	if _, err := s.ctl.Trigger(ctx, ActionPoolTest, Target{ExitID: contract.ExitID(selected)}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "selected pool test job", func() bool { return s.ctl.View().Job == nil })
+	waitFor(t, "selected tcping job", func() bool { return s.ctl.View().Job == nil })
 	if got := poolLastRequest(t, s, control.OpPoolTest); got.ID != string(selected) {
 		t.Fatalf("selected test request id = %q", got.ID)
 	}
@@ -420,7 +441,7 @@ func TestLegacyUndialableRowsAreUnsupportedNotUsable(t *testing.T) {
 func TestPoolJobFailureNotificationIsSanitized(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 	s.caller.setFail(control.OpPoolTest, contract.Timeout, "https://secret.example/exit\x1b[31m\u202e\r\n")
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTestFirst20, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTCPingAll, Target{}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "failed pool test notification", func() bool {
@@ -484,7 +505,7 @@ func TestPoolGroupsSortByDelayAndLabelEachExit(t *testing.T) {
 	}
 	for key, label := range map[string]string{
 		"pool.group.pool.healthy":     "Healthy (4)",
-		"pool.group.pool.reachable":   "Reachable · delay checked (3)",
+		"pool.group.pool.reachable":   "Reachable · tcping checked (3)",
 		"pool.group.pool.untested":    "Untested (1)",
 		"pool.group.pool.cooling":     "Cooling (1)",
 		"pool.group.pool.unsupported": "Unsupported/Invalid (1)",
@@ -538,9 +559,9 @@ func TestPoolGroupsSortByDelayAndLabelEachExit(t *testing.T) {
 	labels := map[string]string{
 		"x-h-ewma":    "· 10 ms",
 		"x-r-fast":    "· 30 ms",
-		"x-h-none":    "· delay —",
-		"x-u-plain":   "· delay —",
-		"x-c-cooling": "· delay —",
+		"x-h-none":    "· tcping —",
+		"x-u-plain":   "· tcping —",
+		"x-c-cooling": "· tcping —",
 	}
 	for id, want := range labels {
 		node, ok := findNode(view.Root, poolRowKey(contract.RecordID(id)))
@@ -588,12 +609,12 @@ func TestPoolScanJobLoopsWithCursorAndProgress(t *testing.T) {
 	}
 	s.caller.mu.Unlock()
 
-	res, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{})
+	res, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{})
 	if err != nil || res.Status != ResultJobStarted {
 		t.Fatalf("scan trigger = %+v, %v", res, err)
 	}
 	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; got != "Pool checked (7 exits)" {
+	if got := s.ctl.View().LastAction; got != "Real delay finished (7 exits)" {
 		t.Fatalf("last action = %q", got)
 	}
 	if got := s.caller.countOp(control.OpPoolScan); got != 3 {
@@ -610,7 +631,7 @@ func TestPoolScanJobLoopsWithCursorAndProgress(t *testing.T) {
 			t.Fatalf("call %d limit = %d, want %d", i, limit, contract.PoolScanBatch)
 		}
 	}
-	if want := []string{"pool check", "pool check 3/7", "pool check 6/7"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"pool real delay", "pool real delay 3/7", "pool real delay 6/7"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("job progress names = %v, want %v", names, want)
 	}
 }
@@ -641,11 +662,11 @@ func TestPoolScanJobFallsBackToLegacyNext(t *testing.T) {
 	}
 	s.caller.mu.Unlock()
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "legacy pool scan job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; got != "Pool checked (7 exits)" {
+	if got := s.ctl.View().LastAction; got != "Real delay finished (7 exits)" {
 		t.Fatalf("last action = %q, want legacy completion", got)
 	}
 	if got := s.caller.countOp(control.OpPoolScan); got != 3 {
@@ -664,7 +685,7 @@ func TestPoolScanJobFallsBackToLegacyNext(t *testing.T) {
 }
 
 // TestPoolScanJobFailsOnNoProgressContinuation keeps a later no-progress page
-// from turning partial work into a completed "Pool checked" result.
+// from turning partial work into a completed "Real delay finished" result.
 func TestPoolScanJobFailsOnNoProgressContinuation(t *testing.T) {
 	fx := newFixture()
 	rows, counts := fixturePool(4)
@@ -691,12 +712,12 @@ func TestPoolScanJobFailsOnNoProgressContinuation(t *testing.T) {
 	}
 	s.caller.mu.Unlock()
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "stalled pool scan job", func() bool { return s.ctl.View().Job == nil })
 	got := s.ctl.View().LastAction
-	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Real delay finished") {
 		t.Fatalf("last action = %q, want failed incomplete continuation", got)
 	}
 }
@@ -710,12 +731,12 @@ func TestPoolScanJobFailsOnFinalTruncated(t *testing.T) {
 	fx.scanTruncated = true
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "truncated pool scan job", func() bool { return s.ctl.View().Job == nil })
 	got := s.ctl.View().LastAction
-	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Real delay finished") {
 		t.Fatalf("last action = %q, want failed truncated check", got)
 	}
 }
@@ -727,11 +748,11 @@ func TestPoolScanJobDoesNotClaimSuccessWhenEveryRowIsCanceled(t *testing.T) {
 	fx.scanOutcome = &canceled
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatalf("scan trigger: %v", err)
 	}
 	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Real delay finished") {
 		t.Fatalf("last action = %q, want a failed check, not success", got)
 	}
 }
@@ -746,11 +767,11 @@ func TestPoolScanJobReportsUnverifiedExits(t *testing.T) {
 	fx.scanSkipped = 1
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatalf("scan trigger: %v", err)
 	}
 	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
-	if got, want := s.ctl.View().LastAction, "Pool checked (2 of 3 exits; 1 unverified: no egress target)"; got != want {
+	if got, want := s.ctl.View().LastAction, "Real delay finished (2 of 3 exits; 1 unverified: no egress target)"; got != want {
 		t.Fatalf("last action = %q, want %q", got, want)
 	}
 }
@@ -765,11 +786,11 @@ func TestPoolScanJobFailsWhenNoExitCouldBeVerified(t *testing.T) {
 	fx.scanSkipped = 2
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatalf("scan trigger: %v", err)
 	}
 	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Real delay finished") {
 		t.Fatalf("last action = %q, want a failed check that names the missing target", got)
 	}
 }
@@ -784,7 +805,7 @@ func TestPoolScanJobNamesCanceledProbes(t *testing.T) {
 	fx.scanOutcome = &canceled
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatalf("scan trigger: %v", err)
 	}
 	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
@@ -801,11 +822,11 @@ func TestPoolScanJobDoesNotClaimSuccessOnZeroProgress(t *testing.T) {
 	fx.scanTested = &noProgress
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolScan, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolRealDelay, Target{}); err != nil {
 		t.Fatalf("scan trigger: %v", err)
 	}
 	waitFor(t, "pool scan job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool checked") {
+	if got := s.ctl.View().LastAction; !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Real delay finished") {
 		t.Fatalf("last action = %q, want a failed check, not success", got)
 	}
 	if got := s.caller.countOp(control.OpPoolScan); got != 1 {
@@ -839,12 +860,12 @@ func TestPoolTestJobLoopsWithCursorAndProgress(t *testing.T) {
 	}
 	s.caller.mu.Unlock()
 
-	res, err := s.ctl.Trigger(context.Background(), ActionPoolTestAll, Target{})
+	res, err := s.ctl.Trigger(context.Background(), ActionPoolTCPingAll, Target{})
 	if err != nil || res.Status != ResultJobStarted {
 		t.Fatalf("pool test trigger = %+v, %v", res, err)
 	}
 	waitFor(t, "pool test job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; got != "Pool test finished (7 results)" {
+	if got := s.ctl.View().LastAction; got != "Tcping finished (7 results)" {
 		t.Fatalf("last action = %q", got)
 	}
 	if got := s.caller.countOp(control.OpPoolTest); got != 3 {
@@ -860,24 +881,10 @@ func TestPoolTestJobLoopsWithCursorAndProgress(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// The quick form still caps the total at 20 while paging through a slow batch.
-	cursors = nil
-	limits = nil
-	res, err = s.ctl.Trigger(context.Background(), ActionPoolTestFirst20, Target{})
-	if err != nil || res.Status != ResultJobStarted {
-		t.Fatalf("quick test trigger = %+v, %v", res, err)
-	}
-	waitFor(t, "quick pool test job", func() bool { return s.ctl.View().Job == nil })
-	if got := s.ctl.View().LastAction; got != "Pool test finished (7 results)" {
-		t.Fatalf("quick last action = %q", got)
-	}
 	mu.Lock()
 	defer mu.Unlock()
 	if want := []string{"", "pos-3", "pos-6"}; !reflect.DeepEqual(cursors, want) {
-		t.Fatalf("quick cursors = %v, want %v", cursors, want)
-	}
-	if want := []int{20, 17, 14}; !reflect.DeepEqual(limits, want) {
-		t.Fatalf("quick remaining limits = %v, want %v", limits, want)
+		t.Fatalf("tcping cursors = %v, want %v", cursors, want)
 	}
 }
 
@@ -889,12 +896,12 @@ func TestPoolTestJobFailsOnSameCursorWithoutTruncation(t *testing.T) {
 	fx.poolTestStuck = true
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTestAll, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTCPingAll, Target{}); err != nil {
 		t.Fatalf("pool test trigger: %v", err)
 	}
 	waitFor(t, "stalled pool test job", func() bool { return s.ctl.View().Job == nil })
 	got := s.ctl.View().LastAction
-	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Pool test finished") {
+	if !strings.HasPrefix(got, "Failed:") || strings.Contains(got, "Tcping finished") {
 		t.Fatalf("last action = %q, want failed stalled continuation", got)
 	}
 }
@@ -904,12 +911,12 @@ func TestPoolTestTruncatedIsNotReportedAsFinished(t *testing.T) {
 	fx.poolTestTruncated = true
 	s := newSetup(t, fx, nil)
 
-	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTestFirst20, Target{}); err != nil {
+	if _, err := s.ctl.Trigger(context.Background(), ActionPoolTCPingAll, Target{}); err != nil {
 		t.Fatalf("pool test trigger: %v", err)
 	}
 	waitFor(t, "pool test job", func() bool { return s.ctl.View().Job == nil })
 	got := s.ctl.View().LastAction
-	if !strings.Contains(got, "stopped early") || strings.Contains(got, "Pool test finished") {
+	if !strings.Contains(got, "stopped early") || strings.Contains(got, "Tcping finished") {
 		t.Fatalf("last action = %q, want an incomplete result, not a finished test", got)
 	}
 	notes := s.notifier.all()
