@@ -102,18 +102,85 @@ in "v2rayN-style pool tcping/real delay naming and terminal-only target
 proposals after direct HTTPS 403/451 responses when the read-only pool
 confirmation is accessible (D85/A30); its evidence and release verification
 are in "Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0;
-D85/A30; implemented 2026-12-26; released 2026-12-26)" below. **v2.2.0** is
-the current public release: it adds pool-confirmed route proposals for direct
-TLS-stage transport failures (timeout/EOF/reset/premature close after TCP
-connects) on eligible HTTPS destinations (D86/A31); its evidence and release
-verification are in "Direct TLS transport failures with pool confirmation
-(v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)" below.
-**v2.3.0** is the current public release: it adds ordinary desktop
+D85/A30; implemented 2026-12-26; released 2026-12-26)" below. **v2.2.0**
+added pool-confirmed route proposals for direct TLS-stage transport failures
+(timeout/EOF/reset/premature close after TCP connects) on eligible HTTPS
+destinations (D86/A31); its evidence and release verification are in "Direct
+TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented
+2026-12-27; released 2026-12-27)" below. **v2.3.0** added ordinary desktop
 notifications with action buttons for new diagnostic proposals, a fast
 additive pending-proposal status signal and the D87 live-text exception; its
 evidence and release verification are in "New-proposal desktop notifications
 with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released
+2026-12-27)" below. **v2.3.1** is the current public release: it adds the
+freedesktop `transient=true` hint only to new-proposal notifications; its
+evidence and release verification are in "Transient hint for new-proposal
+notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released
 2026-12-27)" below.
+
+## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
+
+Patch release `v2.3.1` from `v2.3.0` adds the freedesktop `transient=true`
+D-Bus hint only to new-proposal desktop notifications, asking a compliant host
+to discard them instead of keeping them in notification history. Ordinary
+result/error notifications keep their `desktop-entry`-only hints and persistent
+pool alerts keep `urgency=2`/`expire_timeout=0`. The hint is selected from the
+notification's proposal role (`!Persistent && len(Actions) > 0`), so a
+destination-bearing proposal notification still gets `transient=true` when the
+tray action dispatcher is unavailable and buttons cannot attach. No config key,
+state schema, persisted destination data, TUN helper, wire, lease or packaging
+change; whether the host honors the hint remains outside RouteLatch control.
+
+- **Implementation:** `internal/app/tray.go` passes an explicit `transient`
+  boolean into `notifyWithActionsContext` and `notificationHints`;
+  `NotifyContext` passes false, while the tray send path uses
+  `proposalNotificationTransient(note)`. Checks: `TestNotificationHintsPersistentVersusNormal`
+  covers normal/proposal/persistent hint sets and
+  `TestProposalNotificationTransientSelection` covers proposal, result,
+  persistent and dispatcher-unavailable selection. Live docs
+  (README/requirements D87+A32/contracts §7.3/architecture/security/usage)
+  state the exact scope and that the daemon may ignore the hint.
+- **Checks run (2026-12-27):** `gofmt -l cmd internal` empty, `git diff
+  --check` clean, overlay `go vet ./...` clean; full overlay `CGO_ENABLED=0 go
+  test -count=1 -p 1 -timeout=15m ./...` passed (acceptance 133.357s);
+  `CGO_ENABLED=1 go test -race -count=1` passed for the affected notification
+  and tray lifecycle tests in `internal/app`. A disposable private
+  `dbus-run-session` mock notification service verified the outgoing Notify
+  payload: proposal notifications carried `transient=true` while result and
+  persistent alert notifications did not; the temporary test file was removed.
+  Verification was offline with fixtures and the mock; real installed Plasma
+  notification history/click UI was not exercised.
+- **Review (completed 2026-12-27):** independent read-only review found two
+  Low items (missing wiring coverage for the derived transient choice, and the
+  destination-bearing proposal path when the action dispatcher is unavailable);
+  both were fixed with explicit hint selection/tests, documentation wording was
+  aligned, and the focused follow-up verdict was `Ready` with no concrete
+  findings remaining.
+- **D60 — decision (2026-12-27):** the diff from `v2.3.0` changes no TUN
+  helper, lease/wire, unit/packaging path, persisted state schema or config
+  key, and needs no manual post-install step. The release note omits
+  `## Post-install / migration commands`; normal package/tarball replacement
+  and service/tray restart are the upgrade flow.
+- **Publication (completed 2026-12-27; published 2026-12-27T07:55:35Z):**
+  commit `f0897812fa883ab114120dcdfd235390ca03bcb6` carries annotated tag
+  `v2.3.1` (tag object `96ab46395481dd7dbca5866a33e19aedd993ccf1`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52070945221` on `main` succeeded. Tag CI run
+  `52076929704` initially failed only in an unchanged `internal/control` timing
+  test (`TestDNSServerNameChangeCancelsInflightQuery`, UDP response timeout);
+  the isolated test passed 10 local repetitions and the full local suite
+  passed, and the failed job succeeded on rerun. Release workflow run
+  `52076929790` succeeded and published GitHub Release id `499307966`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v2.3.1, published
+  `2026-12-27T07:55:35Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v2.3.1 notes and omit
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  the published `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `80791b58770f985dbcf1668349cad2ac2edb7a6a3d9379d217f8f4b09bd3a2a3`); the
+  extracted binary reported `RouteLatch v2.3.1`, commit
+  `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v2.3.1`.
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -351,7 +418,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v2.3.0`).
+  was `v2.1.0` (now superseded by `v2.3.1`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
