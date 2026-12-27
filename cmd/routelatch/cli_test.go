@@ -162,6 +162,18 @@ func TestMenuCommandMappingAndSanitizer(t *testing.T) {
 	if !ok || strings.Join(args, " ") != "rules add --kind domain_suffix example.com" {
 		t.Fatalf("rules.add mapping = %v", args)
 	}
+	args, ok = menuCommand("rules.add", "developers.googleapis.com", "domain_suffix", "narrow")
+	if !ok || strings.Join(args, " ") != "rules add --kind domain_suffix --narrow developers.googleapis.com" {
+		t.Fatalf("narrow rules.add mapping = %v", args)
+	}
+	args, ok = menuCommand("rules.set-kind", "r-1", "suffix", "narrow")
+	if !ok || strings.Join(args, " ") != "rules set-kind --narrow r-1 suffix" {
+		t.Fatalf("narrow rules.set-kind mapping = %v", args)
+	}
+	args, ok = menuCommand("bypass.add", "developers.googleapis.com", "domain_suffix", "narrow")
+	if !ok || strings.Join(args, " ") != "bypass add --kind domain_suffix --narrow developers.googleapis.com" {
+		t.Fatalf("narrow bypass.add mapping = %v", args)
+	}
 	args, ok = menuCommand("mode", "all-direct", "", "")
 	if !ok || strings.Join(args, " ") != "mode all-direct" {
 		t.Fatalf("mode mapping = %v", args)

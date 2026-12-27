@@ -57,6 +57,10 @@ type Request struct {
 	// DNS carries the on/off value for dns.on and dns.off (D80). It is separate
 	// from Mode and Failover so a DNS switch can never be read as a routing mode.
 	DNS string `json:"dns,omitempty"`
+	// NarrowSuffix keeps a domain_suffix operand as the normalized typed host
+	// instead of deriving its registrable domain (eTLD+1) for rules.add,
+	// bypass.add and rules.set-kind (D88).
+	NarrowSuffix bool `json:"narrow_suffix,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and

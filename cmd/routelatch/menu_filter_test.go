@@ -236,6 +236,89 @@ func TestHumanListsHaveHeaders(t *testing.T) {
 	}
 }
 
+// TestRulesAddBypassSuffixDeriveRegistrableDomain drives D88 through the CLI
+// and management request: the default suffix operand is the registrable
+// domain, --narrow keeps the typed host, and rules set-kind follows the same
+// default.
+func TestRulesAddBypassSuffixDeriveRegistrableDomain(t *testing.T) {
+	dir := startInProcess(t)
+	add := runCLI(t, dir, "rules", "add", "--kind", "domain_suffix", "developers.googleapis.com")
+	if add.code != 0 {
+		t.Fatalf("rules add exit = %d: %+v", add.code, add.env)
+	}
+	addData, _ := add.env.Data.(map[string]any)
+	rule, _ := addData["rule"].(map[string]any)
+	if addData["normalized"] != "googleapis.com" || rule["host"] != "googleapis.com" {
+		t.Fatalf("default suffix add = %+v, want googleapis.com", add.env.Data)
+	}
+
+	narrow := runCLI(t, dir, "rules", "add", "--kind", "domain_suffix", "--narrow", "storage.googleapis.com")
+	if narrow.code != 0 {
+		t.Fatalf("narrow rules add exit = %d: %+v", narrow.code, narrow.env)
+	}
+	narrowData, _ := narrow.env.Data.(map[string]any)
+	narrowRule, _ := narrowData["rule"].(map[string]any)
+	if narrowData["normalized"] != "storage.googleapis.com" || narrowRule["host"] != "storage.googleapis.com" {
+		t.Fatalf("narrow suffix add = %+v, want storage.googleapis.com", narrow.env.Data)
+	}
+	ruleID, _ := rule["id"].(string)
+
+	exact := runCLI(t, dir, "rules", "add", "api.developer.example.com")
+	if exact.code != 0 {
+		t.Fatalf("exact add exit = %d: %+v", exact.code, exact.env)
+	}
+	exactData, _ := exact.env.Data.(map[string]any)
+	exactRule, _ := exactData["rule"].(map[string]any)
+	exactID, _ := exactRule["id"].(string)
+
+	converted := runCLI(t, dir, "rules", "set-kind", exactID, "suffix")
+	if converted.code != 0 {
+		t.Fatalf("set-kind exit = %d: %+v", converted.code, converted.env)
+	}
+	convertedData, _ := converted.env.Data.(map[string]any)
+	convertedRule, _ := convertedData["rule"].(map[string]any)
+	if convertedData["normalized"] != "example.com" || convertedRule["host"] != "example.com" {
+		t.Fatalf("default set-kind = %+v, want example.com", converted.env.Data)
+	}
+
+	bypass := runCLI(t, dir, "bypass", "add", "--kind", "domain_suffix", "developers.googleapis.com")
+	if bypass.code != 0 {
+		t.Fatalf("bypass add exit = %d: %+v", bypass.code, bypass.env)
+	}
+	bypassData, _ := bypass.env.Data.(map[string]any)
+	entry, _ := bypassData["bypass"].(map[string]any)
+	if bypassData["normalized"] != "googleapis.com" || entry["host"] != "googleapis.com" {
+		t.Fatalf("default bypass suffix add = %+v, want googleapis.com", bypass.env.Data)
+	}
+
+	narrowBypass := runCLI(t, dir, "bypass", "add", "--kind", "domain_suffix", "--narrow", "storage.googleapis.com")
+	if narrowBypass.code != 0 {
+		t.Fatalf("narrow bypass add exit = %d: %+v", narrowBypass.code, narrowBypass.env)
+	}
+	narrowBypassData, _ := narrowBypass.env.Data.(map[string]any)
+	narrowEntry, _ := narrowBypassData["bypass"].(map[string]any)
+	if narrowBypassData["normalized"] != "storage.googleapis.com" || narrowEntry["host"] != "storage.googleapis.com" {
+		t.Fatalf("narrow bypass suffix add = %+v, want storage.googleapis.com", narrowBypass.env.Data)
+	}
+
+	// The default conversion of developers.googleapis.com collides with the
+	// existing googleapis.com suffix and must be refused as a duplicate.
+	dupExact := runCLI(t, dir, "rules", "add", "developers.googleapis.com")
+	if dupExact.code != 0 {
+		t.Fatalf("dup exact add exit = %d: %+v", dupExact.code, dupExact.env)
+	}
+	dupData, _ := dupExact.env.Data.(map[string]any)
+	dupRule, _ := dupData["rule"].(map[string]any)
+	dupID, _ := dupRule["id"].(string)
+	duplicate := runCLI(t, dir, "rules", "set-kind", dupID, "suffix")
+	if duplicate.code != 2 || duplicate.env.Error == nil || duplicate.env.Error.Kind != contract.InvalidDestination {
+		t.Fatalf("duplicate set-kind exit = %d envelope = %+v, want usage refusal", duplicate.code, duplicate.env)
+	}
+	if ruleID == "" || ruleID == dupID {
+		t.Fatalf("fixture rule ids = %q, %q", ruleID, dupID)
+	}
+}
+
 // TestMenuGroupDocumentedOrder pins the section order documented in
 // docs/contracts.md §7.3 so a registry reshuffle is a visible change.
 func TestMenuGroupDocumentedOrder(t *testing.T) {

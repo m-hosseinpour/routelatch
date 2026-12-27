@@ -113,18 +113,24 @@ func (c *cli) rules(ctx context.Context, args []string) int {
 		fs := c.newFlags("rules add")
 		kind := fs.String("kind", "", "domain|domain_suffix|ip|cidr")
 		note := fs.String("note", "", "display note")
+		narrow := fs.Bool("narrow", false, "keep the typed host instead of its registrable domain")
 		if err := fs.Parse(args[1:]); err != nil {
 			return c.localFailure("rules add", usageErr("invalid rules add flags"))
 		}
 		if fs.NArg() != 1 {
 			return c.localFailure("rules add", usageErr("rules add needs one hostname, IP or CIDR"))
 		}
-		return c.call(ctx, control.Request{Op: control.OpRulesAdd, Input: fs.Arg(0), RuleKind: *kind, Note: *note})
+		return c.call(ctx, control.Request{Op: control.OpRulesAdd, Input: fs.Arg(0), RuleKind: *kind, Note: *note, NarrowSuffix: *narrow})
 	case "set-kind":
-		if len(args) != 3 {
+		fs := c.newFlags("rules set-kind")
+		narrow := fs.Bool("narrow", false, "keep the typed host instead of its registrable domain")
+		if err := fs.Parse(args[1:]); err != nil {
+			return c.localFailure("rules set-kind", usageErr("invalid rules set-kind flags"))
+		}
+		if fs.NArg() != 2 {
 			return c.localFailure("rules set-kind", usageErr("rules set-kind needs a rule id and exact or suffix"))
 		}
-		return c.call(ctx, control.Request{Op: control.OpRulesSetKind, ID: args[1], RuleKind: args[2]})
+		return c.call(ctx, control.Request{Op: control.OpRulesSetKind, ID: fs.Arg(0), RuleKind: fs.Arg(1), NarrowSuffix: *narrow})
 	case "remove":
 		if len(args) != 2 {
 			return c.localFailure("rules remove", usageErr("rules remove needs one rule id"))
@@ -146,13 +152,14 @@ func (c *cli) bypass(ctx context.Context, args []string) int {
 		fs := c.newFlags("bypass add")
 		kind := fs.String("kind", "", "domain|domain_suffix|ip|cidr")
 		note := fs.String("note", "", "display note")
+		narrow := fs.Bool("narrow", false, "keep the typed host instead of its registrable domain")
 		if err := fs.Parse(args[1:]); err != nil {
 			return c.localFailure("bypass add", usageErr("invalid bypass add flags"))
 		}
 		if fs.NArg() != 1 {
 			return c.localFailure("bypass add", usageErr("bypass add needs one hostname, IP or CIDR"))
 		}
-		return c.call(ctx, control.Request{Op: control.OpBypassAdd, Input: fs.Arg(0), RuleKind: *kind, Note: *note})
+		return c.call(ctx, control.Request{Op: control.OpBypassAdd, Input: fs.Arg(0), RuleKind: *kind, Note: *note, NarrowSuffix: *narrow})
 	case "remove":
 		if len(args) != 2 {
 			return c.localFailure("bypass remove", usageErr("bypass remove needs one bypass id"))

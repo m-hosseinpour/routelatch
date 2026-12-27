@@ -39,7 +39,7 @@ func TestSetRuleKindBothDirections(t *testing.T) {
 	before := ruleByID(t, svc, id)
 	versionBefore := svc.Snapshot().State.PolicyVersion
 
-	toSuffix, err := svc.setRuleKind(ctx, id, "suffix")
+	toSuffix, err := svc.setRuleKind(ctx, id, "suffix", false)
 	if err != nil {
 		t.Fatalf("set kind suffix: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestSetRuleKindBothDirections(t *testing.T) {
 		t.Fatalf("policy version = %d, want %d", svc.Snapshot().State.PolicyVersion, versionBefore+1)
 	}
 
-	toExact, err := svc.setRuleKind(ctx, id, "exact")
+	toExact, err := svc.setRuleKind(ctx, id, "exact", false)
 	if err != nil {
 		t.Fatalf("set kind exact: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestSetRuleKindIsIdempotent(t *testing.T) {
 	svc, id := setKindFixture(t, "example.com", "domain_suffix", "")
 	before := svc.Snapshot()
 
-	got, err := svc.setRuleKind(context.Background(), id, "domain_suffix")
+	got, err := svc.setRuleKind(context.Background(), id, "domain_suffix", false)
 	if err != nil {
 		t.Fatalf("idempotent set: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestSetRuleKindIsIdempotent(t *testing.T) {
 
 func TestSetRuleKindUnknownID(t *testing.T) {
 	svc, _ := setKindFixture(t, "example.com", "", "")
-	_, err := svc.setRuleKind(context.Background(), "r-missing", "suffix")
+	_, err := svc.setRuleKind(context.Background(), "r-missing", "suffix", false)
 	var failure *contract.Failure
 	if !errors.As(err, &failure) || failure.Kind != contract.NotFound {
 		t.Fatalf("error = %v, want not_found", err)
@@ -110,7 +110,7 @@ func TestSetRuleKindRejectsIPAndCIDR(t *testing.T) {
 		{"203.0.113.0/28", "cidr"},
 	} {
 		svc, id := setKindFixture(t, tc.input, tc.kind, "")
-		if _, err := svc.setRuleKind(context.Background(), id, "suffix"); err == nil {
+		if _, err := svc.setRuleKind(context.Background(), id, "suffix", false); err == nil {
 			t.Fatalf("%s rule was converted", tc.kind)
 		}
 		if got := ruleByID(t, svc, id); string(got.Kind) != tc.kind {
@@ -131,7 +131,7 @@ func TestSetRuleKindRejectsDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.setRuleKind(ctx, string(suffix.Rule.ID), "exact"); err == nil {
+	if _, err := svc.setRuleKind(ctx, string(suffix.Rule.ID), "exact", false); err == nil {
 		t.Fatal("duplicate conversion was accepted")
 	}
 	if got := ruleByID(t, svc, string(suffix.Rule.ID)); got.Kind != contract.RuleDomainSuffix {
@@ -148,7 +148,7 @@ func TestSetRuleKindRejectsInvalidKind(t *testing.T) {
 	svc, id := setKindFixture(t, "example.com", "", "")
 	version := svc.Snapshot().State.PolicyVersion
 	for _, kind := range []string{"", "auto", "ip", "cidr", "nonsense"} {
-		if _, err := svc.setRuleKind(context.Background(), id, kind); err == nil {
+		if _, err := svc.setRuleKind(context.Background(), id, kind, false); err == nil {
 			t.Fatalf("kind %q was accepted", kind)
 		}
 	}
@@ -193,7 +193,7 @@ func TestSetRuleKindClosesFlowsWhoseRouteChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := svc.setRuleKind(ctx, string(added.Rule.ID), "exact")
+	result, err := svc.setRuleKind(ctx, string(added.Rule.ID), "exact", false)
 	if err != nil {
 		t.Fatalf("set kind: %v", err)
 	}
@@ -206,14 +206,24 @@ func TestSetRuleKindClosesFlowsWhoseRouteChanges(t *testing.T) {
 }
 
 // TestSetRuleKindNormalizesOperand proves the stored host is re-normalized with
-// the requested kind rather than copied verbatim.
+// the requested kind and that a suffix conversion derives the registrable
+// domain unless --narrow keeps the exact host (D88).
 func TestSetRuleKindNormalizesOperand(t *testing.T) {
 	svc, id := setKindFixture(t, "Sub.Example.COM", "", "")
-	got, err := svc.setRuleKind(context.Background(), id, "domain_suffix")
+	got, err := svc.setRuleKind(context.Background(), id, "domain_suffix", false)
 	if err != nil {
 		t.Fatalf("set kind: %v", err)
 	}
-	if got.Normalized != "sub.example.com" || got.Rule.Host != "sub.example.com" {
+	if got.Normalized != "example.com" || got.Rule.Host != "example.com" {
 		t.Fatalf("normalized = %q, rule host = %q", got.Normalized, got.Rule.Host)
+	}
+
+	narrowSvc, narrowID := setKindFixture(t, "Sub.Example.COM", "", "")
+	narrow, err := narrowSvc.setRuleKind(context.Background(), narrowID, "domain_suffix", true)
+	if err != nil {
+		t.Fatalf("set narrow kind: %v", err)
+	}
+	if narrow.Normalized != "sub.example.com" || narrow.Rule.Host != "sub.example.com" {
+		t.Fatalf("narrow normalized = %q, rule host = %q", narrow.Normalized, narrow.Rule.Host)
 	}
 }

@@ -60,6 +60,10 @@ func (s *Service) addBypass(ctx context.Context, req Request) (BypassAddData, er
 	if err != nil {
 		return BypassAddData{}, err
 	}
+	parsed, err = normalizeSuffixPolicy(parsed, req.NarrowSuffix)
+	if err != nil {
+		return BypassAddData{}, err
+	}
 	parsed.ID = contract.RuleID(newBypassID())
 	parsed.Origin = contract.RuleOriginUser
 	parsed.AddedAt = s.now().UTC()

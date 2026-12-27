@@ -620,9 +620,12 @@ reaches the service.
    routelatch rules add api.example.com
    routelatch rules add 203.0.113.8
    routelatch rules add --kind domain_suffix example.com
+   routelatch rules add --kind domain_suffix developers.googleapis.com  # stores googleapis.com
+   routelatch rules add --kind domain_suffix --narrow developers.googleapis.com
    routelatch rules add --kind domain_suffix githubusercontent.com
    routelatch rules list
-   routelatch rules set-kind <rule-id> suffix   # exact domain -> domain suffix
+   routelatch rules set-kind <rule-id> suffix   # exact domain -> domain suffix (eTLD+1)
+   routelatch rules set-kind --narrow <rule-id> suffix  # keep the exact host operand
    routelatch rules set-kind <rule-id> exact
    ```
 
@@ -633,14 +636,25 @@ reaches the service.
    back in place: it keeps the rule's id, note, origin and added time, refuses a
    conversion that would duplicate another rule, and closes connections that the
    new kind no longer matches. IP and CIDR rules keep their kind. The tray offers
-   the same conversion as `Convert to domain suffix` / `Convert to exact domain`.
-   A suffix rule may name a provider-controlled private Public Suffix
-   List namespace such as `githubusercontent.com`, which covers every subdomain
-   of that namespace. Many private PSL entries are shared registries
-   (`github.io` user pages, `cloudfront.net` distributions, `s3.amazonaws.com`
-   buckets), so a suffix rule there also approves independent customers' hosts.
-   ICANN public suffixes such as `co.uk` remain rejected, so use the concrete
-   service hostname there.
+   the same conversion as `Convert to domain suffix` / `Convert to exact domain`;
+   its conversion uses the default eTLD+1 operand. For an explicit
+   `domain_suffix` rule, `rules add`/`bypass add`/`rules set-kind` store the
+   registrable domain (eTLD+1) of the typed host by default: `developers.googleapis.com`
+   becomes `googleapis.com` and `api.example.com` becomes `example.com`.
+   The derivation uses the ICANN section of the Public Suffix List only, so
+   private PSL entries are not treated as boundaries: `user.github.io` derives
+   `github.io` and `raw.githubusercontent.com` derives `githubusercontent.com`.
+   Use `--narrow` (or the terminal menu's Narrow choice) to keep the typed host
+   operand, for example `developers.googleapis.com` for that one subtree only.
+   A suffix rule may name a provider-controlled private Public Suffix List
+   namespace such as `githubusercontent.com`, which covers every subdomain of
+   that namespace. Many private PSL entries are shared registries (`github.io`
+   user pages, `cloudfront.net` distributions, `s3.amazonaws.com` buckets), so a
+   derived suffix rule there can also approve independent customers' hosts, and
+   a nested private entry such as `s3.amazonaws.com` or `bucket.s3.amazonaws.com`
+   derives `amazonaws.com`; use `--narrow` to keep a tenant-scoped suffix.
+   ICANN public suffixes such as
+   `co.uk` remain rejected, so use the concrete service hostname there.
 
    To keep a destination **direct** instead — for example a domestic site or a
    bank that rejects a foreign exit — add it to the bypass list:
@@ -648,6 +662,7 @@ reaches the service.
    ```sh
    routelatch bypass add example.ir
    routelatch bypass add --kind domain_suffix example.ir
+   routelatch bypass add --kind domain_suffix --narrow developers.googleapis.com
    routelatch bypass add 203.0.113.8
    routelatch bypass add --kind cidr 198.51.100.0/24
    routelatch bypass list
@@ -656,7 +671,8 @@ reaches the service.
 
    A bypass wins over an approved rule, so the same destination is direct in
    both `targeted` and `all-proxy`, and it is enforced by the router under TUN
-   too. A domain bypass needs the hostname to be known (CONNECT/SOCKS, or TLS/QUIC
+   too. A `domain_suffix` bypass entry is also stored on the host's registrable
+   domain (eTLD+1) by default; `--narrow` keeps the typed host. A domain bypass needs the hostname to be known (CONNECT/SOCKS, or TLS/QUIC
    sniffing under TUN); plain UDP without a host identity matches IP/CIDR entries
    only. Changing the list closes connections whose route changed. Domain
    suffixes, IPs and IPv4 CIDRs are also added to the managed `NO_PROXY`; an

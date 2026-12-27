@@ -79,8 +79,10 @@ embedded است و این حالت جای آن را فقط وقتی می‌گی�
 
 - یک مدل مقصد نوع‌دار و یک فهرست مشترک (D10): دامنهٔ دقیق، زیردامنهٔ انتخابی، IP و
   CIDR؛ بدون wildcard و بدون public suffixهای ICANN؛ پوشش کل namespaceهای
-  private PSL فقط با قانون `domain_suffix` صریح (D46). نرمال‌سازی و جدول
-  ورودی‌های مرزی: `contracts.md §۱`.
+  private PSL فقط با قانون `domain_suffix` صریح (D46). operand پیش‌فرض ساخت
+  `domain_suffix` در افزودن، تبدیل و پذیرش پیشنهاد، eTLD+1 بر پایهٔ بخش ICANN است
+  و `--narrow`/`narrow_suffix` operand تایپ‌شده را نگه می‌دارد (D88). نرمال‌سازی و
+  جدول ورودی‌های مرزی: `contracts.md §۱`.
 - اولویت کلاس قبل از قانون: Self → Local → LAN → Bypass → Approved → Other. loopback،
   link-local و LAN همیشه direct هستند (D17) و هیچ قانونی آن‌ها را pool نمی‌کند؛
   Self فقط با پورت‌های listener پیکربندی‌شده (`routing.Config.SelfPorts`) شناخته

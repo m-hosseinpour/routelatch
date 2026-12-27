@@ -16,14 +16,21 @@ func TestRegistrableDomain(t *testing.T) {
 		{"example.com", "example.com"},
 		{"a.b.example.co.uk", "example.co.uk"},
 		{"service.example", "service.example"},
-		// A private Public Suffix List entry is one tenant boundary: the
-		// registrable domain stays the tenant, not the shared provider suffix.
-		{"user.github.io", "user.github.io"},
-		{"raw.githubusercontent.com", "raw.githubusercontent.com"},
-		// A host that is itself a public suffix has no eTLD+1; the host is the
-		// narrowest suffix operand and is valid under D46 for private entries.
+		// D88: private Public Suffix List entries are provider namespaces, not
+		// registry boundaries, so the ICANN-only eTLD+1 is derived.
+		{"developers.googleapis.com", "googleapis.com"},
+		{"googleapis.com", "googleapis.com"},
+		{"user.github.io", "github.io"},
+		{"foo.github.io", "github.io"},
+		{"raw.githubusercontent.com", "githubusercontent.com"},
+		{"s3.amazonaws.com", "amazonaws.com"},
+		{"bucket.s3.amazonaws.com", "amazonaws.com"},
+		{"a.mid.example", "mid.example"},
 		{"github.io", "github.io"},
 		{"GitHub.IO.", "github.io"},
+		// A host that is itself an ICANN public suffix has no eTLD+1; keeping
+		// it unchanged matches the existing rule validation that refuses it.
+		{"co.uk", "co.uk"},
 		{"", ""},
 	} {
 		t.Run(tc.host, func(t *testing.T) {
@@ -40,7 +47,9 @@ func TestRegistrableDomainIsAValidSuffixOperand(t *testing.T) {
 	for _, host := range []string{
 		"shared.akamai.steamstatic.com",
 		"a.b.example.co.uk",
+		"developers.googleapis.com",
 		"user.github.io",
+		"raw.githubusercontent.com",
 		"github.io",
 	} {
 		rule, err := NormalizeRuleAs(contract.RuleDomainSuffix, RegistrableDomain(host))

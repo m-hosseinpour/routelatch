@@ -981,7 +981,7 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 	case OpRulesAdd:
 		return s.addRule(ctx, req)
 	case OpRulesSetKind:
-		return s.setRuleKind(ctx, req.ID, req.RuleKind)
+		return s.setRuleKind(ctx, req.ID, req.RuleKind, req.NarrowSuffix)
 	case OpRulesRemove:
 		return s.removeRule(ctx, req.ID)
 	case OpBypassList:

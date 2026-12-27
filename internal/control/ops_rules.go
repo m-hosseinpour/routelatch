@@ -236,6 +236,21 @@ func normalizeRule(kind contract.RuleKind, input string) (contract.Rule, error) 
 	return routing.NormalizeRuleAs(kind, input)
 }
 
+// normalizeSuffixPolicy applies the D88 default for explicit suffix rules:
+// unless the caller asks for a narrow operand, a domain_suffix rule is stored
+// on the host's registrable domain (eTLD+1). The derived operand goes through
+// the same NormalizeRuleAs validation as the input.
+func normalizeSuffixPolicy(parsed contract.Rule, narrow bool) (contract.Rule, error) {
+	if parsed.Kind != contract.RuleDomainSuffix || narrow {
+		return parsed, nil
+	}
+	derived := routing.RegistrableDomain(parsed.Host)
+	if derived == parsed.Host {
+		return parsed, nil
+	}
+	return routing.NormalizeRuleAs(contract.RuleDomainSuffix, derived)
+}
+
 func sameRule(a, b contract.Rule) bool {
 	return a.Kind == b.Kind && a.Host == b.Host && a.Addr == b.Addr && a.Prefix == b.Prefix
 }
@@ -250,6 +265,10 @@ func (s *Service) addRule(ctx context.Context, req Request) (RuleAddData, error)
 		return RuleAddData{}, usage("rule kind must be domain, domain_suffix, ip or cidr")
 	}
 	parsed, err := normalizeRule(kind, input)
+	if err != nil {
+		return RuleAddData{}, err
+	}
+	parsed, err = normalizeSuffixPolicy(parsed, req.NarrowSuffix)
 	if err != nil {
 		return RuleAddData{}, err
 	}
@@ -372,7 +391,7 @@ func parseDomainRuleKind(raw string) (contract.RuleKind, bool) {
 // setRuleKind converts one domain or domain_suffix rule in place. It runs as a
 // rule change: one atomic mutation, one policy bump, and the same D13 sweep as
 // adding or removing a rule. An unchanged kind is an idempotent no-op.
-func (s *Service) setRuleKind(ctx context.Context, rawID, rawKind string) (RuleSetKindData, error) {
+func (s *Service) setRuleKind(ctx context.Context, rawID, rawKind string, narrow bool) (RuleSetKindData, error) {
 	id := contract.RuleID(strings.TrimSpace(rawID))
 	if id == "" {
 		return RuleSetKindData{}, usage("rules set-kind needs a rule id")
@@ -404,6 +423,10 @@ func (s *Service) setRuleKind(ctx context.Context, rawID, rawKind string) (RuleS
 	}
 
 	updated, err := routing.NormalizeRuleAs(target, ruleOperand(current))
+	if err != nil {
+		return RuleSetKindData{}, err
+	}
+	updated, err = normalizeSuffixPolicy(updated, narrow)
 	if err != nil {
 		return RuleSetKindData{}, err
 	}

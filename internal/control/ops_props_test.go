@@ -675,17 +675,19 @@ func TestAcceptProposalDomainSuffix(t *testing.T) {
 	}
 }
 
-// TestAcceptProposalSuffixUsesRegistrableDomain covers the revised D34: a
+// TestAcceptProposalSuffixUsesRegistrableDomain covers the revised D34/D88: a
 // hostname proposal is widened to its registrable domain (eTLD+1), so one
-// suffix rule covers the provider instead of a single endpoint. A private PSL
-// namespace keeps its tenant label instead of widening to the shared provider.
+// suffix rule covers the provider instead of a single endpoint. The derivation
+// uses only the ICANN public suffix section, so a private PSL namespace also
+// widens to its provider domain.
 func TestAcceptProposalSuffixUsesRegistrableDomain(t *testing.T) {
 	for _, tc := range []struct{ host, want string }{
 		{"shared.akamai.steamstatic.com", "steamstatic.com"},
 		{"api.example.com", "example.com"},
 		{"layer.edge.example.co.uk", "example.co.uk"},
-		{"user.github.io", "user.github.io"},
-		{"raw.githubusercontent.com", "raw.githubusercontent.com"},
+		{"developers.googleapis.com", "googleapis.com"},
+		{"user.github.io", "github.io"},
+		{"raw.githubusercontent.com", "githubusercontent.com"},
 	} {
 		t.Run(tc.host, func(t *testing.T) {
 			svc := newProposalService(t)

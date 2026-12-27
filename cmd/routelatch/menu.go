@@ -151,7 +151,7 @@ func menuLabel(raw string) string {
 
 // menuCommand maps a static menu key to the exact CLI arguments it executes.
 // Interactive prompts supply the dynamic operands.
-func menuCommand(key, operand, kind, note string) ([]string, bool) {
+func menuCommand(key, operand, kind, extra string) ([]string, bool) {
 	switch key {
 	case "run":
 		return []string{"run"}, true
@@ -218,15 +218,27 @@ func menuCommand(key, operand, kind, note string) ([]string, bool) {
 	case "rules.list":
 		return []string{"rules", "list"}, true
 	case "rules.add":
-		return []string{"rules", "add", "--kind", kind, operand}, true
+		args := []string{"rules", "add", "--kind", kind}
+		if extra == "narrow" {
+			args = append(args, "--narrow")
+		}
+		return append(args, operand), true
 	case "rules.set-kind":
-		return []string{"rules", "set-kind", operand, kind}, true
+		args := []string{"rules", "set-kind"}
+		if extra == "narrow" {
+			args = append(args, "--narrow")
+		}
+		return append(args, operand, kind), true
 	case "rules.remove":
 		return []string{"rules", "remove", operand}, true
 	case "bypass.list":
 		return []string{"bypass", "list"}, true
 	case "bypass.add":
-		return []string{"bypass", "add", "--kind", kind, operand}, true
+		args := []string{"bypass", "add", "--kind", kind}
+		if extra == "narrow" {
+			args = append(args, "--narrow")
+		}
+		return append(args, operand), true
 	case "bypass.remove":
 		return []string{"bypass", "remove", operand}, true
 	case "pool.list":
@@ -673,7 +685,15 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}, &kind); err != nil {
 			return nil, false
 		}
-		return menuCommand(key, host, kind, "")
+		extra := ""
+		if kind == "domain_suffix" {
+			var ok bool
+			extra, ok = c.suffixCoverageChoice(ctx, "Suffix coverage")
+			if !ok {
+				return nil, false
+			}
+		}
+		return menuCommand(key, host, kind, extra)
 	case "rules.remove":
 		id, ok := c.pickRuleID(ctx, "Remove which rule?", false)
 		if !ok {
@@ -697,7 +717,15 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}, &kind); err != nil {
 			return nil, false
 		}
-		return menuCommand(key, host, kind, "")
+		extra := ""
+		if kind == "domain_suffix" {
+			var ok bool
+			extra, ok = c.suffixCoverageChoice(ctx, "Suffix coverage")
+			if !ok {
+				return nil, false
+			}
+		}
+		return menuCommand(key, host, kind, extra)
 	case "bypass.remove":
 		id, ok := c.pickBypassID(ctx, "Remove which bypass entry?")
 		if !ok {
@@ -719,10 +747,18 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		}, &kind); err != nil {
 			return nil, false
 		}
+		extra := ""
+		if kind == "suffix" {
+			var ok bool
+			extra, ok = c.suffixCoverageChoice(ctx, "Suffix coverage")
+			if !ok {
+				return nil, false
+			}
+		}
 		if !c.confirm(ctx, "Convert rule "+menuLabel(id)+"? Connections that no longer match close.") {
 			return nil, false
 		}
-		return menuCommand(key, id, kind, "")
+		return menuCommand(key, id, kind, extra)
 	case "pool.add":
 		var input string
 		if err := c.input(ctx, "Share link or file path", &input); err != nil || input == "" {
@@ -1287,6 +1323,23 @@ func (c *cli) toggleConfig(ctx context.Context, key, label string, on bool) ([]s
 		return nil, false
 	}
 	return menuCommand("config.set", key, "on", "")
+}
+
+// suffixCoverageChoice asks whether a domain_suffix operand uses the host's
+// registrable domain (the D88 default) or a narrow operand as typed. It returns
+// the menuCommand extra marker, empty for the registrable domain.
+func (c *cli) suffixCoverageChoice(ctx context.Context, title string) (string, bool) {
+	var coverage string
+	if err := c.selectPrompt(ctx, title, []huh.Option[string]{
+		huh.NewOption("Registrable domain (covers its subdomains)", "registrable"),
+		huh.NewOption("Narrow (this host and its subdomains)", "narrow"),
+	}, &coverage); err != nil {
+		return "", false
+	}
+	if coverage == "narrow" {
+		return "narrow", true
+	}
+	return "", true
 }
 
 func (c *cli) inputID(ctx context.Context, title string) (string, bool) {

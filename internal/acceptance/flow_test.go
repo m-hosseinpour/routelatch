@@ -86,14 +86,22 @@ func TestEndToEnd(t *testing.T) {
 
 	rulesBase := []struct {
 		kind, operand string
+		narrow        bool
 	}{
-		{"domain", "exact.rl.test"},
-		{"domain_suffix", "suffix.rl.test"},
-		{"ip", "2001:db8::10"},
-		{"cidr", "203.0.113.0/24"},
+		{"domain", "exact.rl.test", false},
+		// The reserved .test TLD has a two-label eTLD+1, so --narrow keeps the
+		// fixture's own suffix.rl.test operand and leaves auto.rl.test outside.
+		{"domain_suffix", "suffix.rl.test", true},
+		{"ip", "2001:db8::10", false},
+		{"cidr", "203.0.113.0/24", false},
 	}
 	for _, rule := range rulesBase {
-		svc.mustOK("rules", "add", "--kind", rule.kind, rule.operand)
+		args := []string{"rules", "add", "--kind", rule.kind}
+		if rule.narrow {
+			args = append(args, "--narrow")
+		}
+		args = append(args, rule.operand)
+		svc.mustOK(args...)
 	}
 	rules := svc.mustOK("rules", "list").list(t, "rules")
 	gotKinds := map[string]string{}

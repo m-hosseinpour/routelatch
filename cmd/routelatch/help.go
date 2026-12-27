@@ -323,28 +323,32 @@ var helpEntries = []helpEntry{
 	{
 		path:    "rules add",
 		summary: "approve one destination",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] rules add [--kind KIND] [--note NOTE] <hostname|ip|cidr>"},
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules add [--kind KIND] [--note NOTE] [--narrow] <hostname|ip|cidr>"},
 		args: []helpField{
 			{"<hostname|ip|cidr>", "required: the destination to approve"},
 		},
 		flags: []helpField{
 			{"--kind KIND", "domain, domain_suffix, ip or cidr (default: auto-detect from the input)"},
 			{"--note NOTE", "display note stored with the rule (default: empty)"},
+			{"--narrow", "for domain_suffix, keep the typed host instead of deriving its registrable domain (eTLD+1) (default: off)"},
 		},
 		notes: []string{
-			"domain matches one exact hostname; domain_suffix also matches subdomains. Adding a rule never weakens destination TLS or replays a request.",
+			"domain matches one exact hostname; domain_suffix also matches subdomains. A domain_suffix rule is stored on the host's registrable domain (developers.googleapis.com becomes googleapis.com) unless --narrow is set. Adding a rule never weakens destination TLS or replays a request.",
 		},
 	},
 	{
 		path:    "rules set-kind",
 		summary: "switch one rule between exact host and domain suffix",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] rules set-kind <rule-id> <exact|suffix>"},
+		usage:   []string{"routelatch [--json] [--data-dir DIR] rules set-kind [--narrow] <rule-id> <exact|suffix>"},
 		args: []helpField{
 			{"<rule-id>", "required: the id shown by 'rules list'"},
 			{"<exact|suffix>", "required: exact for one hostname, suffix for its subdomains too"},
 		},
+		flags: []helpField{
+			{"--narrow", "when converting to suffix, keep the typed host instead of deriving its registrable domain (eTLD+1) (default: off)"},
+		},
 		notes: []string{
-			"Only domain and domain_suffix rules can be converted; an IP or CIDR rule keeps its kind. The rule keeps its id, note, origin and added time, and the result is normalized and validated like a new rule.",
+			"Only domain and domain_suffix rules can be converted; an IP or CIDR rule keeps its kind. The rule keeps its id, note, origin and added time, and the result is normalized and validated like a new rule. Converting to suffix derives the registrable domain (eTLD+1) unless --narrow is set.",
 			"A conversion that would duplicate another rule is refused. Connections that the new kind no longer matches are closed.",
 		},
 	},
@@ -378,16 +382,17 @@ var helpEntries = []helpEntry{
 	{
 		path:    "bypass add",
 		summary: "keep one destination direct",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] bypass add [--kind KIND] [--note NOTE] <hostname|ip|cidr>"},
+		usage:   []string{"routelatch [--json] [--data-dir DIR] bypass add [--kind KIND] [--note NOTE] [--narrow] <hostname|ip|cidr>"},
 		args: []helpField{
 			{"<hostname|ip|cidr>", "required: the destination to keep direct"},
 		},
 		flags: []helpField{
 			{"--kind KIND", "domain, domain_suffix, ip or cidr (default: auto-detect from the input)"},
 			{"--note NOTE", "display note stored with the entry (default: empty)"},
+			{"--narrow", "for domain_suffix, keep the typed host instead of deriving its registrable domain (eTLD+1) (default: off)"},
 		},
 		notes: []string{
-			"domain matches one exact hostname; domain_suffix also matches subdomains. A local, LAN or public-suffix operand is refused like an approved rule.",
+			"domain matches one exact hostname; domain_suffix also matches subdomains. A domain_suffix entry is stored on the host's registrable domain (developers.googleapis.com becomes googleapis.com) unless --narrow is set. A local, LAN or public-suffix operand is refused like an approved rule.",
 			"TCP and UDP/QUIC follow the entry. A domain entry matches only a destination whose hostname is known; plain UDP without sniffable identity matches IP/CIDR entries only.",
 			"Changing the list advances the policy version and closes connections whose route no longer matches.",
 		},

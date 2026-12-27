@@ -157,9 +157,14 @@ layout and the upgrade from the old packaged unit are in
    ```sh
    routelatch rules add api.example.com
    routelatch rules add --kind domain_suffix example.com
+   routelatch rules add --kind domain_suffix developers.googleapis.com  # stores googleapis.com
    routelatch bypass add example.ir
    routelatch rules list
    ```
+
+   A `domain_suffix` rule is stored on the registrable domain (eTLD+1) by
+   default; `--narrow` keeps the typed host (see
+   [approved destinations](docs/usage.md#quick-start)).
 
 4. Select a mode. `targeted` is the default, so this step is only needed after
    a change:

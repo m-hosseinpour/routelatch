@@ -102,6 +102,58 @@ func TestBypassDuplicateAndValidation(t *testing.T) {
 	}
 }
 
+// TestBypassSuffixDerivesRegistrableDomain pins D88 for the bypass list: the
+// default is the registrable domain, and narrow keeps the typed host.
+func TestBypassSuffixDerivesRegistrableDomain(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		input  string
+		narrow bool
+		want   string
+	}{
+		{"default derives", "developers.googleapis.com", false, "googleapis.com"},
+		{"narrow keeps host", "developers.googleapis.com", true, "developers.googleapis.com"},
+		{"private PSL widens", "raw.githubusercontent.com", false, "githubusercontent.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, paths := newServiceStore(t)
+			svc := newTestService(t, st, paths)
+			got, err := svc.addBypass(context.Background(), Request{
+				Input: tc.input, RuleKind: "suffix", NarrowSuffix: tc.narrow,
+			})
+			if err != nil {
+				t.Fatalf("add bypass %q: %v", tc.input, err)
+			}
+			if got.Bypass.Kind != contract.RuleDomainSuffix || got.Bypass.Host != tc.want || got.Normalized != tc.want {
+				t.Fatalf("bypass = %+v, normalized = %q, want host %q", got.Bypass, got.Normalized, tc.want)
+			}
+		})
+	}
+}
+
+func TestBypassSuffixReusesDerivedEntry(t *testing.T) {
+	st, paths := newServiceStore(t)
+	svc := newTestService(t, st, paths)
+	ctx := context.Background()
+	first, err := svc.addBypass(ctx, Request{Input: "developers.googleapis.com", RuleKind: "suffix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.addBypass(ctx, Request{Input: "storage.googleapis.com", RuleKind: "suffix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Bypass.ID != first.Bypass.ID || second.Bypass.Host != "googleapis.com" {
+		t.Fatalf("second bypass = %+v, want existing entry %+v", second.Bypass, first.Bypass)
+	}
+	if !strings.Contains(second.Notice, "already in the bypass list") {
+		t.Fatalf("second notice = %q, want duplicate notice", second.Notice)
+	}
+	if entries := svc.Snapshot().State.Bypass; len(entries) != 1 {
+		t.Fatalf("bypass = %+v, want one stored entry", entries)
+	}
+}
+
 func TestBypassPolicyWinsOverApprovedRule(t *testing.T) {
 	st, paths := newServiceStore(t)
 	svc := newTestService(t, st, paths)
@@ -130,7 +182,7 @@ func TestBypassPolicyWinsOverApprovedRule(t *testing.T) {
 func TestBypassRefreshesManagedNoProxy(t *testing.T) {
 	f := newEnvTestService(t)
 	f.env(t, Request{Op: OpEnvSet, Mode: "on"})
-	if _, err := f.svc.addBypass(context.Background(), Request{Input: "direct.example.net", RuleKind: "suffix"}); err != nil {
+	if _, err := f.svc.addBypass(context.Background(), Request{Input: "direct.example.net", RuleKind: "suffix", NarrowSuffix: true}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(f.home, ".config", "routelatch", "env.sh"))

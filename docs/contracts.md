@@ -140,21 +140,40 @@ loopback یا آدرس دیگری تبدیل نمی‌شوند، تا ورودی
 میزبان را match می‌کند و فقط `domain_suffix` تمام namespace ارائه‌دهنده را می‌گیرد
 (D46).
 
-**پذیرش پیشنهاد به‌صورت suffix (D34).** `proposals.accept` با
+**operand پیش‌فرض suffix (D88).** افزودن صریح `domain_suffix` در `rules.add`،
+`bypass.add` و تبدیل `rules.set-kind` به suffix، operand را پس از normalization از
+hostname تایپ‌شده به **دامنهٔ registrable (eTLD+1)** تبدیل می‌کند: مثال‌ها
+`developers.googleapis.com` → `googleapis.com`، `api.example.com` → `example.com`،
+`a.b.example.co.uk` → `example.co.uk`، `user.github.io` → `github.io` و
+`raw.githubusercontent.com` → `githubusercontent.com`؛ استخراج فقط بخش **ICANN**
+فهرست Public Suffix را مرز می‌داند و entryهای private را نادیده می‌گیرد. hostی که
+خودش ICANN public suffix است یا eTLD+1 ندارد دست‌نخورده می‌ماند/رد می‌شود و hostی که
+خودش private PSL entry است و **برابر** ICANN eTLD+1 خود است (مثل
+`githubusercontent.com`) همان host می‌ماند؛ entryهای private تودرتو که با ICANN
+eTLD+1 خود برابر نیستند (مثل `s3.amazonaws.com` یا `bucket.s3.amazonaws.com`) به
+parent ICANN یعنی `amazonaws.com` مشتق می‌شوند مگر `--narrow` بخواهند. operand مشتق‌شده با همان
+`NormalizeRuleAs` اعتبارسنجی می‌شود، پاسخ `normalized`/rule همان operand نهایی را
+نشان می‌دهد و notice اضافه‌ای ندارد. فیلد additive boolean `narrow_suffix` در
+request (CLI `--narrow` روی `rules add`، `bypass add` و `rules set-kind`) این
+استخراج را خاموش می‌کند و host تایپ‌شده را نگه می‌دارد؛ منوی ترمینال برای
+kind=`domain_suffix` یا تبدیل به suffix همین دو حالت را صریح می‌پرسد (پیش‌فرض
+Registrable domain) و action تبدیل tray همان پیش‌فرض eTLD+1 را با
+`narrow_suffix` غایب/false می‌فرستد. قانون‌های ذخیره‌شدهٔ قبلی مهاجرت نمی‌شوند و
+duplicate check روی operand نهایی است.
+
+**پذیرش پیشنهاد به‌صورت suffix (D34، بازنگری D88).** `proposals.accept` با
 `rule_kind=domain_suffix` روی پیشنهاد hostname، operand را از خود hostname به
 **دامنهٔ registrable (eTLD+1)** تغییر می‌دهد: `shared.akamai.steamstatic.com` →
 `steamstatic.com`، `api.example.com` → `example.com`، `a.b.example.co.uk` →
-`example.co.uk`. استخراج با `publicsuffix.EffectiveTLDPlusOne` روی hostname
-canonical انجام می‌شود، نه با حذف شمار ثابتی برچسب. یک hostname که خودش entry
-خصوصی PSL است هیچ eTLD+1 ندارد و بدون تغییر می‌ماند (`github.io` → `github.io`)،
-و یک tenant زیر suffix خصوصی مرز خودش را نگه می‌دارد (`user.github.io` →
-`user.github.io`، `raw.githubusercontent.com` → `raw.githubusercontent.com`)؛
-یعنی قانون هرگز خودکار به namespace مشترک ارائه‌دهنده گشاد نمی‌شود. operand
-مشتق‌شده پیش از مصرف پیشنهاد با همان `NormalizeRuleAs` بررسی می‌شود و یک
-درخواست ردشده پیشنهاد را pending نگه می‌دارد؛ `addRule` پس از آن `ValidateRule`،
-duplicate check، persist و sweep معمول را اجرا می‌کند. پاسخ `proposals list`
-فیلد additive `suffix` را فقط برای پیشنهاد hostname دارد تا tray operand را در
-label آیتم نشان دهد؛ این فیلد مقصد جدیدی به state/log اضافه نمی‌کند (D21).
+`example.co.uk`. استخراج با `publicsuffix` و فقط بخش ICANN انجام می‌شود، نه با حذف
+شمار ثابتی برچسب؛ entryهای بخش private مرز محسوب نمی‌شوند، پس
+`developers.googleapis.com` → `googleapis.com`، `user.github.io` → `github.io` و
+`raw.githubusercontent.com` → `githubusercontent.com`. operand مشتق‌شده پیش از مصرف
+پیشنهاد با همان `NormalizeRuleAs` بررسی می‌شود و یک درخواست ردشده پیشنهاد را
+pending نگه می‌دارد؛ `addRule` پس از آن `ValidateRule`، duplicate check، persist و
+sweep معمول را اجرا می‌کند. پاسخ `proposals list` فیلد additive `suffix` را فقط
+برای پیشنهاد hostname دارد تا tray operand را در label آیتم نشان دهد؛ این فیلد
+مقصد جدیدی به state/log اضافه نمی‌کند (D21).
 
 ### ۱.۳ URL → hostname
 
@@ -1425,7 +1444,10 @@ point برای تلاش بعدی می‌ماند.
 
 - ID، Note، Origin و AddedAt حفظ می‌شوند و فقط kind و operand عوض می‌شود.
   normalization/validation همان `NormalizeRuleAs`/`ValidateRule` است
-  (`rules.add`)، پس قاعدهٔ public suffix/IDNA/دسترس‌پذیری یکسان است.
+  (`rules.add`)، پس قاعدهٔ public suffix/IDNA/دسترس‌پذیری یکسان است. طبق D88
+  تبدیل به `suffix` به‌طور پیش‌فرض operand را به eTLD+1 (با مرز ICANN) تبدیل می‌کند
+  و فیلد additive `narrow_suffix=true` (CLI `--narrow`) operand تایپ‌شده را نگه
+  می‌دارد.
 - یک mutation اتمیک با یک `policy_version` bump، persist و سپس همان sweep
   تغییر rule (D13)؛ `closed` تعداد اتصال‌های بسته‌شده است و اتصال‌های سازگار
   می‌مانند.
@@ -2146,11 +2168,11 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `mac revert [--yes]` | همان شکل `mac apply` | 0، 1، 2، 3، 7، 8، 10 | — |
 | `mac reset --force [--yes]` | `present, unsafe?, unsafe_reason?, uuid?, name?, phase?, previous_value?, applied_value?`؛ فقط journal را دور می‌ریزد | 0، 1، 2، 3، 7، 10 | — |
 | `rules list` | `rules[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست مقصدها» |
-| `rules add <input>` | `rule{...}, normalized, notice?` | 0، 2، 3، 6، 7 | «افزودن مقصد» |
-| `rules set-kind <id> <exact\|suffix>` | `rule{...}, normalized, closed` | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
+| `rules add [--kind KIND] [--note NOTE] [--narrow] <input>` | `rule{...}, normalized, notice?`؛ برای `domain_suffix` operand پیش‌فرض eTLD+1 (مرز ICANN) و `--narrow`/`narrow_suffix` host تایپ‌شده را نگه می‌دارد (D88) | 0، 2، 3، 6، 7 | «افزودن مقصد» |
+| `rules set-kind [--narrow] <id> <exact\|suffix>` | `rule{...}, normalized, closed`؛ تبدیل به suffix پیش‌فرض eTLD+1 و `--narrow` operand دقیق را نگه می‌دارد (D88) | 0، 2، 3، 5، 6 | «Convert to domain suffix/exact domain» |
 | `rules remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف مقصد» |
 | `bypass list` | `bypass[{id,kind,host,addr,prefix,note,origin,added_at}]` | 0، 3 | «فهرست bypass» |
-| `bypass add <input>` | `bypass{...}, normalized, notice?` | 0، 2، 3، 6، 7، 8 | «افزودن bypass» |
+| `bypass add [--kind KIND] [--note NOTE] [--narrow] <input>` | `bypass{...}, normalized, notice?`؛ برای `domain_suffix` operand پیش‌فرض eTLD+1 و `--narrow`/`narrow_suffix` host تایپ‌شده را نگه می‌دارد (D88) | 0، 2، 3، 6، 7، 8 | «افزودن bypass» |
 | `bypass remove <id>` | `removed, closed, notice?` | 0، 3، 5، 6، 8 | «حذف bypass» |
 | `pool list [--limit] [--offset]` | `records[{id,status,status_reason,protocol,server,port,transport,security,sources,health{exit,status,last_success_at,last_egress_success_at,last_failure_at,consecutive_failures,ewma_latency_ms,samples,egress_check_failures,transport_latency_ms,transport_success_at,cooldown_until,last_failure_kind}}], counts, truncated` | 0، 3 | «pool» |
 | `pool add <link\|file>` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6 | «افزودن خروجی» |
@@ -2270,7 +2292,9 @@ Cancel یا هر action دیگر state را پاک می‌کند. این تأی�
 
 `bypass` همان شکل `Rule` و همان normalization را دارد، ولی فهرست مستقل است:
 `bypass add` entry تازه را prepend می‌کند، `bypass remove` ترتیب بقیه را حفظ می‌کند و
-هیچ‌کدام proposal نمی‌سازند. یک domain دقیق در NO_PROXY نوشته نمی‌شود (کلاینت آن را
+هیچ‌کدام proposal نمی‌سازند. طبق D88 برای `bypass add --kind domain_suffix` operand
+پیش‌فرض eTLD+1 (مرز ICANN) است و فیلد additive request `narrow_suffix=true` /
+CLI `--narrow` host تایپ‌شده را نگه می‌دارد. یک domain دقیق در NO_PROXY نوشته نمی‌شود (کلاینت آن را
 suffix می‌فهمد) و یک IPv6 CIDR هم نوشته نمی‌شود (httpx 0.27–0.29 روی آن شکست
 می‌خورد)؛ suffix/IP/IPv4 CIDR نوشته می‌شوند و فایل‌های env/desktop/npm به‌صورت
 best-effort تازه می‌شوند. در پاسخ `bypass add`/`remove`، فیلد `notice` این محدودیت‌ها و
@@ -3010,7 +3034,11 @@ update install، TUN transition، restart و quit+restore — هم‌زمان ش
 `add/import` pool، `rules add`، `bypass add`، `diagnose`، `config set`، `restore
 <path>` و `exec` در tray نیستند و از `Terminal menu…` یا CLI انجام می‌شوند؛
 `Rules → Add rule…`، `Bypass → Add bypass…` و `Pool → Add/import…` فقط همان
-action ترمینال را باز می‌کنند (متن در ترمینال وارد می‌شود، نه در tray). حذف یک
+action ترمینال را باز می‌کنند (متن در ترمینال وارد می‌شود، نه در tray). برای
+kind=`domain_suffix` در Add rule/Add bypass و تبدیل به suffix، منوی ترمینال طبق
+D88 انتخاب صریح «Registrable domain» (پیش‌فرض، بدون `--narrow`) یا «Narrow»
+(`--narrow`) می‌پرسد؛ action Convert to domain suffix در tray فقط پیش‌فرض
+eTLD+1 را می‌فرستد. حذف یک
 bypass از tray یک کلیک صریح است (D33). مدیریت
 `service install/uninstall/status` هم در tray نیست؛ این یک اقدام نصب/میزبان است
 و با app/tray هم‌زمان تعارض دارد. برای unroute proposal، `Recheck` غیرفعال است

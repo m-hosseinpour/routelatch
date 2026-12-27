@@ -50,6 +50,18 @@ connection, and no hidden fallback listener exists.
   approved list, pool records (including credentials), health summaries and
   configuration, in private `0600` files. Proposals live only in the running
   process's memory and disappear on restart.
+- **Suffix rules widen to the registrable domain by default (D88).** A
+  `domain_suffix` rule or bypass entry added for `developers.googleapis.com`
+  stores `googleapis.com` so its sibling subdomains are covered too. The
+  derivation uses only the ICANN Public Suffix List section, so private PSL
+  entries are not boundaries: `user.github.io` derives `github.io` (covering
+  every GitHub Pages tenant), `raw.githubusercontent.com` derives
+  `githubusercontent.com`, and a nested private entry such as `s3.amazonaws.com`
+  or `bucket.s3.amazonaws.com` derives `amazonaws.com`. `--narrow` keeps the
+  typed host; proposal acceptance
+  with `rule_kind=domain_suffix` uses the same default, while exact acceptance
+  keeps the proposal hostname. The derived operand is validated like any other
+  rule and is the operand shown in `normalized`/`proposals list`.
 - **Default egress-proof targets.** A new configuration enables
   `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` so a real delay test can
   prove egress and mark an exit `healthy`. A probe completes a TLS
