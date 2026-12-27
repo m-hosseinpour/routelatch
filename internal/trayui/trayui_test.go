@@ -60,6 +60,32 @@ func (n *fakeNotifier) all() []Notification {
 	return append([]Notification(nil), n.notes...)
 }
 
+// resultNotes drops actionable new-proposal notifications so existing tests
+// that assert job/alert outcome notifications stay scoped to those outcomes.
+func resultNotes(notes []Notification) []Notification {
+	out := make([]Notification, 0, len(notes))
+	for _, note := range notes {
+		if len(note.Actions) == 0 {
+			out = append(out, note)
+		}
+	}
+	return out
+}
+
+func proposalNotes(notes []Notification) []Notification {
+	out := make([]Notification, 0, len(notes))
+	for _, note := range notes {
+		if len(note.Actions) > 0 {
+			out = append(out, note)
+		}
+	}
+	return out
+}
+
+func sameNotification(note Notification, title, body string, persistent bool) bool {
+	return note.Title == title && note.Body == body && note.Persistent == persistent && len(note.Actions) == 0
+}
+
 type fakeLifecycle struct {
 	mu       sync.Mutex
 	quits    int
@@ -852,6 +878,29 @@ func (f *fixtureCaller) setTun(st contract.TunStatus) {
 func (f *fixtureCaller) setProxyEnv(e control.EnvStateData) {
 	f.mu.Lock()
 	f.fx.proxyEnv = e
+	f.mu.Unlock()
+}
+
+func (f *fixtureCaller) setProposals(p []control.ProposalView) {
+	f.mu.Lock()
+	f.fx.proposals = p
+	f.mu.Unlock()
+}
+
+// setPendingProposalSignal sets the additive status diagnostics count. Passing
+// nil removes the key to model an older service that never reported it.
+func (f *fixtureCaller) setPendingProposalSignal(count *int) {
+	f.mu.Lock()
+	diag := map[string]any{"enabled": true, "queued": 0}
+	if count != nil {
+		diag["pending_proposals"] = *count
+	}
+	next := make(map[string]any, len(f.fx.status))
+	for k, v := range f.fx.status {
+		next[k] = v
+	}
+	next["diagnostics"] = diag
+	f.fx.status = next
 	f.mu.Unlock()
 }
 

@@ -138,7 +138,7 @@ func TestUDPMenuRadioDispatchesThroughManagement(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != want {
 		t.Fatalf("last action = %q, want %q", got, want)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 || notes[0].Body != want || notes[0].Title != "RouteLatch" {
 		t.Fatalf("notifications = %+v", notes)
 	}
@@ -358,7 +358,7 @@ func TestUDPMenuAndResultCarryNoDestination(t *testing.T) {
 			}
 		}
 	})
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		for _, forbidden := range []string{"example", "://", "secret", "routed."} {
 			if strings.Contains(note.Body, forbidden) {
 				t.Fatalf("UDP notification leaked %q: %+v", forbidden, note)

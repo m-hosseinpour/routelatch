@@ -94,6 +94,11 @@ type Status struct {
 	Pool                  PoolStatus
 	ConnectionsOpen       int
 	DiagnosticsEnabled    bool
+	// PendingProposals is the additive status.diagnostics.pending_proposals
+	// count when Known is true. Unknown is an older payload without the key;
+	// the tray then waits for the regular list poll instead of guessing.
+	PendingProposals      int
+	PendingProposalsKnown bool
 	// UDPMode is the configured UDP proxy preference (the wish), not proof of
 	// the applied route. Empty means the payload did not carry it.
 	UDPMode contract.UDPMode
@@ -468,6 +473,10 @@ func statusFromData(d control.StatusData) Status {
 			Reason:    SanitizeLabel(d.Engine.Reason),
 		}
 	}
+	pendingProposals, pendingProposalsKnown := 0, false
+	if d.Diagnostics.PendingProposals != nil {
+		pendingProposals, pendingProposalsKnown = *d.Diagnostics.PendingProposals, true
+	}
 	return Status{
 		Known:                 true,
 		Ready:                 d.Ready,
@@ -489,14 +498,16 @@ func statusFromData(d control.StatusData) Status {
 				NextRetryAt: alertInstant(d.Pool.Alert.NextRetryAt),
 			},
 		},
-		ConnectionsOpen:    d.Connections.Open,
-		DiagnosticsEnabled: d.Diagnostics.Enabled,
-		UDPMode:            d.UDPMode,
-		Tun:                tun,
-		DNS:                dns,
-		Engine:             engine,
-		Update:             updateFromData(d.Update),
-		Warnings:           warnings,
+		ConnectionsOpen:       d.Connections.Open,
+		DiagnosticsEnabled:    d.Diagnostics.Enabled,
+		PendingProposals:      pendingProposals,
+		PendingProposalsKnown: pendingProposalsKnown,
+		UDPMode:               d.UDPMode,
+		Tun:                   tun,
+		DNS:                   dns,
+		Engine:                engine,
+		Update:                updateFromData(d.Update),
+		Warnings:              warnings,
 	}
 }
 

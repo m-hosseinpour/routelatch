@@ -2089,7 +2089,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
             "healthy_count": 6, "cooling": 2, "active_exit": "x-3f9a",
             "alert": { "active": false, "retrying": false } },
   "connections": { "open": 3, "dialing": 1, "proofs": { "confirmed": 0, "accepted": 2 } },
-  "diagnostics": { "enabled": true, "queued": 0 },
+  "diagnostics": { "enabled": true, "queued": 0, "pending_proposals": 0 },
   "udp_mode": "on-block",
   "engine": { "mode": "embedded", "available": true, "healthy": true, "version": "26.11.9" },
   "update": { "enabled": true, "auto_install": false, "checking": false, "checked_at": "",
@@ -2117,6 +2117,12 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 > وقتی می‌آید که یک uid مجازِ مالک قابل‌اثبات باقی مانده باشد (در uninstall
 > idempotent بدون unit، کلید حذف می‌شود و هرگز `0` گزارش نمی‌شود).
 
+> `status.diagnostics.pending_proposals` (D87) یک شمارندهٔ additive از پیشنهادهای
+> pending در حافظهٔ سرویس است. سرویس جاری همیشه آن را به‌صورت عدد می‌فرستد؛ payload
+> قدیمی‌تر کلید را ندارد و مصرف‌کننده آن را «نامعلوم» می‌بیند (نه صفر واقعی). تغییر
+> این شمارنده به tray اجازه می‌دهد فهرست پیشنهادها را در همان poll دوثانیه‌ای status
+> تازه کند؛ نبود یا ثابت‌بودن آن cadence معمول ۱۵ثانیه‌ای list را تغییر نمی‌دهد.
+
 | فرمان | `data` (خلاصه) | exitهای ممکن | معادل منو |
 | --- | --- | --- | --- |
 | `run [--headless]` | پیش‌فرض: `pid, listeners, log, already_running?` یا `state/reason`؛ `--headless`: `listeners` در shutdown | 0، 1، 2، 4، 6، 7، 8، 9، 10، 12 | «Start app with tray (desktop)» / «Start headless (blocks this menu; Ctrl-C stops)» |
@@ -2124,7 +2130,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `service install\|uninstall\|status` | `unit, enabled, active, linger, managed, conflict?` | 0، 1، 2، 6، 7، 8، 9، 10، 12 | «سرویس (وضعیت/نصب/حذف)» |
 | `version` (`-v`/`--version`) | `version, commit, build_date` | 0 | — |
 | `help [command [subcommand]]` | — (صفحهٔ help روی stderr؛ `--json` آن را عوض نمی‌کند) | 0، 2 (هدف ناشناخته) | — |
-| `status` (آلیاس `st`) | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, engine{mode,available,healthy,version?,failure?,reason?}, update{enabled,auto_install,checking,checked_at,engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]}, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,usable_count,healthy_count,cooling,active_exit,alert{active,reason?,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
+| `status` (آلیاس `st`) | `mode, ready, listeners_open, resume_requires_restart (R15), policy_version, selected_exit, udp_mode, engine{mode,available,healthy,version?,failure?,reason?}, update{enabled,auto_install,checking,checked_at,engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]}, udp_counters{blocked_pool,blocked_capability,blocked_payload,blocked_direct_rejected,blocked_frag,policy_fallbacks,blocked_engine_down,flushed_flows}, listeners, pool{total,usable,healthy,usable_count,healthy_count,cooling,active_exit,alert{active,reason?,since?,retrying,next_retry_at?}}, connections{open,dialing,proofs{confirmed,accepted}}, diagnostics{enabled,queued,pending_proposals?}, tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings` | 0، 3، 10 | «وضعیت» |
 | `mode <mode>` (prefix یکتا مجاز) | `mode, policy_version, closed{count,pending}, kept` | 0، 2، 3، 6، 7 | «تغییر حالت» |
 | `tun status` | `{tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings, udp_counters}`؛ counters بیرون از `tun` | 0، 1، 3 | «TUN coverage» |
 | `tun on` | همان `tun` | 0، 1، 3، 6، 7 | «TUN coverage» |
@@ -2881,7 +2887,25 @@ Clear decided/expired باز می‌مانند. **Accept as domain suffix (D34).
 `rule_kind=domain_suffix` را می‌فرستد و سرویس قانون را روی دامنهٔ registrable
 می‌سازد، نه روی hostname پیشنهاد (مثلاً `shared.akamai.steamstatic.com` →
 `steamstatic.com`). برای پیشنهاد IP/CIDR و `unroute` این آیتم وجود ندارد و
-notification نتیجه همچنان بدون مقصد است (D21). **برچسب مقصد پیشنهاد IP (D78).**
+notification نتیجه همچنان بدون مقصد است (D21). **اعلان دسکتاپ پیشنهاد جدید (D87).** tray هر پیشنهاد pending را یک‌بار در هر
+فرایند tray (و همچنین pendingهای موجود در اولین بارگذاری) با یک نوتیف معمولی
+غیرماندگار اعلان می‌کند؛ متن `New route proposal: <destination>` یا
+`New unroute proposal: <destination>` است و برای مقصد redacted همان برچسب
+`pool exit (address hidden)` می‌آید. دکمه‌های نوتیف دقیقاً همان actionهای فعال
+همان پیشنهاد در منو هستند: `Accept`، `Reject` و `Recheck` (برای route) و در
+صورت hostname بودن route مجاز `Accept as domain suffix (<eTLD+1>)`؛ redacted
+route دکمهٔ Accept/suffix ندارد، redacted unroute همچنان Accept دارد و unroute
+دکمهٔ Recheck ندارد. کلیک هر دکمه همان Action/Target بستهٔ منو را از مسیر
+`Runner.ClickAction` وارد click queue می‌کند و کنترلر guardهای pending،
+diagnostics و دسترس‌پذیری را دوباره اعمال می‌کند؛ کلیک کهنه/تکراری/نامعتبر
+هیچ rule یا proposal نمی‌سازد و نوتیف نتیجه نمی‌دهد. متن این نوتیف تنها
+استثنای نمایش مقصد در notification است (D87/D21): از نمای زندهٔ حافظه می‌آید،
+هرگز log/state/backup/launch log نمی‌شود؛ notifier بدنهٔ actionable را برای
+dedupe نگه نمی‌دارد، نگاشت دکمه‌ها تا زمان نمایش فقط Action/Target و
+labelهای sanitize‌شده را در حافظه دارد و با `ActionInvoked` یا
+`NotificationClosed` آزاد و با `Close` پاک می‌شود. نوتیف‌های actionable صف FIFO جدا از slot نتیجه/هشدار دارند، بر اساس بدنه dedupe نمی‌شوند و در سقف ثابت حذف نمی‌شوند (به مجموعهٔ pendingهای یکتا محدودند)؛ `Close` صف را بدون ارسال پاک می‌کند. سیگنال‌های `ActionInvoked`/`NotificationClosed` فقط از sender نام `org.freedesktop.Notifications` شنیده می‌شوند. سرویس
+نوتیف میزبان متن را می‌بیند و تاریخچه/لاگ مستقل خودش خارج از کنترل برنامه است.
+**برچسب مقصد پیشنهاد IP (D78).**
 ردیف‌های پیشنهاد در جدول CLI، انتخاب‌گر منوی ترمینال و tray از یک ترکیب نمایشی
 استفاده می‌کنند: اگر پیشنهاد redacted باشد متن ثابت `pool exit (address hidden)`
 است و هیچ hint نمی‌گیرد؛ وگرنه برای پیشنهاد IP-literal با `destination_hint` متن
@@ -3023,7 +3047,8 @@ env set، backup، doctor، restart، tun enable/disable، quit+restore و autos
 پیشرفت («pool real delay x/y») به‌روز می‌کند و فقط وقتی `next_cursor` تمام شد یا batch پیشرفت
 نکرد تمام می‌شود؛ توقف بدون هیچ probe یا صفحهٔ تماماً canceled موفقیت گزارش
 نمی‌شود. status هر ۲ ثانیه و لیست‌ها هر ۱۵
-ثانیه (و بلافاصله پس از action) refresh می‌شوند؛ فراخوانی status/list یک
+ثانیه (و بلافاصله پس از action) refresh می‌شوند؛ تغییر `status.diagnostics.pending_proposals`
+بلافاصله `proposals.list` را هم تازه می‌کند (D87)؛ فراخوانی status/list یک
 deadline کوتاه (۱–۲ ثانیه) دارد، در goroutine جدا اجرا می‌شود و tick بعدی را
 بلوکه نمی‌کند؛ تغییرها با fingerprint مقایسه می‌شوند تا rebuild بی‌مورد رخ
 ندهد. وضعیت پروکسی دسکتاپ و محیط سیستم با یک cadence مستقل هر ۲۰ ثانیه
@@ -3099,9 +3124,12 @@ rune بیشتر شود، میان آن با `…` کوتاه می‌شود تا 
 سقف label آیتم **۸۰ rune** و سقف هدر/notification **۱۲۰ rune** است و متن
 بریده‌شده با `…` مشخص می‌شود. CR/LF/TAB، ESC/C0/C1 و کنترل‌های bidi حذف
 می‌شوند. actionها یک enum بسته‌اند و
-label هرگز منبع id فرمان نیست. notificationها فقط شمارنده، mode، id کوتاه،
+label هرگز منبع id فرمان نیست. notificationهای نتیجه/هشدار فقط شمارنده، mode، id کوتاه،
 مسیر log یا پیام خطای sanitize‌شده دارند و هیچ مقصد، host مقصد/exit، share URL
-یا credentialی در آن‌ها نیست. logهای tray فقط نام action و outcome را دارند، نه
+یا credentialی در آن‌ها نیست؛ تنها استثنا متن زندهٔ نوتیف پیشنهاد جدید D87 است که
+مقصد را فقط در همان نمایش حافظه‌ای نشان می‌دهد و نه log می‌شود و نه persist؛
+پس از بسته‌شدن نوتیف نگاشت دکمه‌ها هم چیزی نگه نمی‌دارد. label دکمه‌های این نوتیف هم از همان sanitize/سقف
+label آیتم عبور می‌کند و کلید D-Bus آن‌ها شماره‌ای opaque است، نه label یا id. logهای tray فقط نام action و outcome را دارند، نه
 label/input. منوی rules/proposals مقصدها را به‌عنوان نمای زندهٔ حافظه نشان
 می‌دهد (D21) و هیچ‌جا persist نمی‌کند؛ backup/state/launch log مسیر متفاوتی
 دارند. منو روی session bus قابل خواندن برای همان کاربر است و مرز ذخیره‌سازی
@@ -4099,7 +4127,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 ### ۱۰.۷ حریم خصوصی، امنیت و محدودیت‌ها
 
 - D21: هیچ مقصد/دامنه/flow در log، state، backup، notification، label tray یا
-  helper log نوشته نمی‌شود. sniffing metadata فقط در حافظهٔ همان flow است.
+  helper log نوشته نمی‌شود (تنها استثنای نمایشی، متن زندهٔ نوتیف دسکتاپ پیشنهاد
+  جدید طبق D87 است که هرگز log/ذخیره نمی‌شود). sniffing metadata فقط در حافظهٔ همان flow است.
   hintهای DNS (D78) هم فقط در حافظهٔ سرویس TUN و پاسخ خصوصی `dns_hints` هستند،
   با disable/stop پاک می‌شوند و در status عمومی/lease/log/state/backup و سابقهٔ
   مقصد نمی‌آیند؛ فقط برچسب نمایشی زندهٔ پیشنهاد می‌تواند آن‌ها را نشان دهد.

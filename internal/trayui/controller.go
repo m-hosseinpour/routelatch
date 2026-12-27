@@ -63,6 +63,9 @@ type job struct {
 	restart     bool
 	restartSeen bool
 	deadline    time.Time
+	// previousLastAction lets a stale proposal recheck failure restore the
+	// pre-click Last action when no newer action replaced the job-started text.
+	previousLastAction string
 }
 
 // ResultStatus describes what Trigger did.
@@ -130,6 +133,15 @@ type Controller struct {
 	alertKnown  bool
 	alertActive bool
 
+	// Proposal-notification edge state. notifiedProposals holds only proposal
+	// IDs already announced in this tray process (no destination text);
+	// removing an ID when it leaves the pending list lets a later fresh
+	// proposal with the same stable ID notify again. proposalListRefresh is
+	// set when the fast status count disagrees with the current pending view,
+	// so the runner can pull the list before the slower 15-second cadence.
+	notifiedProposals   map[contract.ProposalID]struct{}
+	proposalListRefresh bool
+
 	// pendingAllProxyConfirm is the D70 two-step switch. The first All proxy
 	// click with no healthy exit only arms this flag; a Confirm click sends the
 	// unchanged OpMode request and Cancel (or any other action) clears it.
@@ -162,8 +174,9 @@ func New(opts Options) (*Controller, error) {
 		opts.RestartTimeout = defaultRestartTimeout
 	}
 	return &Controller{
-		opts: opts,
-		snap: Snapshot{Engine: EngineLoading, Paths: opts.Paths},
+		opts:              opts,
+		snap:              Snapshot{Engine: EngineLoading, Paths: opts.Paths},
+		notifiedProposals: make(map[contract.ProposalID]struct{}),
 	}, nil
 }
 
@@ -376,6 +389,41 @@ func needsFreshDesktopStatus(a Action) bool {
 
 // Trigger is the click entry point: an enabled menu item executes its action
 // directly. Labels are never parsed.
+// isProposalDecisionAction reports actions that can arrive from a stale
+// proposal notification button. Their rejection is silent: no request,
+// Last action change or outcome notification (D87).
+func isProposalDecisionAction(action Action) bool {
+	switch action {
+	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck:
+		return true
+	default:
+		return false
+	}
+}
+
+// staleProposalError reports a management rejection caused by the proposal no
+// longer being pending (decided, cleared or expired between the tray snapshot
+// and the call). It matches the service's fixed stale-proposal messages so a
+// recheck cooldown/in-flight state_locked or an unroute rule-removal miss is
+// still reported as a failure. A stale notification click is silent.
+func staleProposalError(action Action, err error) bool {
+	if !isProposalDecisionAction(action) || err == nil {
+		return false
+	}
+	var envErr *EnvelopeError
+	if !errors.As(err, &envErr) {
+		return false
+	}
+	switch envErr.Kind {
+	case contract.NotFound:
+		return envErr.Message == "proposal not found"
+	case contract.StateLocked:
+		return envErr.Message == "proposal was already decided" || envErr.Message == "proposal expired"
+	default:
+		return false
+	}
+}
+
 func (c *Controller) Trigger(ctx context.Context, action Action, target Target) (Result, error) {
 	if needsFreshDesktopStatus(action) {
 		// The read is best effort and outside c.mu: a bounded management call
@@ -399,18 +447,20 @@ func (c *Controller) Trigger(ctx context.Context, action Action, target Target) 
 		c.pendingAllProxyConfirm = false
 	}
 	if err := c.allowedLocked(action, target); err != nil {
-		message := "Action unavailable: " + errorKindLabel(err)
-		if action == ActionQuit && errors.Is(err, ErrBlocked) && c.desktopAppliedOrUnknownLocked() {
-			// A stale plain-Quit click is rejected after the fresh desktop read.
-			// Say why instead of leaving the user with a closed menu and no
-			// visible outcome.
-			message = "Quit needs an explicit desktop proxy choice: restore or keep"
-			if c.allowedLocked(ActionQuitRestoreDesktop, Target{}) != nil {
-				message = "Quit needs an explicit desktop proxy choice: keep (restore is unavailable here)"
+		if !isProposalDecisionAction(action) {
+			message := "Action unavailable: " + errorKindLabel(err)
+			if action == ActionQuit && errors.Is(err, ErrBlocked) && c.desktopAppliedOrUnknownLocked() {
+				// A stale plain-Quit click is rejected after the fresh desktop read.
+				// Say why instead of leaving the user with a closed menu and no
+				// visible outcome.
+				message = "Quit needs an explicit desktop proxy choice: restore or keep"
+				if c.allowedLocked(ActionQuitRestoreDesktop, Target{}) != nil {
+					message = "Quit needs an explicit desktop proxy choice: keep (restore is unavailable here)"
+				}
+				notes = append(notes, Notification{Title: "RouteLatch", Body: message})
 			}
-			notes = append(notes, Notification{Title: "RouteLatch", Body: message})
+			c.lastAction = message
 		}
-		c.lastAction = message
 		c.mu.Unlock()
 		c.notify(notes)
 		return Result{}, err
@@ -450,7 +500,9 @@ func (c *Controller) Trigger(ctx context.Context, action Action, target Target) 
 func (c *Controller) dispatch(ctx context.Context, action Action, target Target) (Result, error) {
 	c.mu.Lock()
 	if err := c.allowedLocked(action, target); err != nil {
-		c.lastAction = "Action unavailable: " + errorKindLabel(err)
+		if !isProposalDecisionAction(action) {
+			c.lastAction = "Action unavailable: " + errorKindLabel(err)
+		}
 		c.mu.Unlock()
 		return Result{}, err
 	}
@@ -659,21 +711,26 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if !c.snap.Status.DiagnosticsEnabled {
 			return ErrBlocked
 		}
+		// A notification button can outlive its proposal: require the live
+		// snapshot to still show the target as pending so a stale, decided,
+		// cleared or unknown click is rejected with no request, outcome
+		// notification or Last action change (D87).
+		p, ok := c.proposalByIDLocked(target.ProposalID)
+		if !ok || p.Status != contract.ProposalPending {
+			return ErrBlocked
+		}
 		// An unroute suggestion has no probe evidence to recheck. The menu
 		// disables the item and a click must be rejected by the same rule
 		// (§7.3).
-		if action == ActionProposalRecheck {
-			if p, ok := c.proposalByIDLocked(target.ProposalID); ok && p.Kind == contract.ProposalUnroute {
-				return ErrBlocked
-			}
+		if action == ActionProposalRecheck && p.Kind == contract.ProposalUnroute {
+			return ErrBlocked
 		}
 		// A redacted pool-endpoint route proposal cannot be accepted, but an
 		// unroute suggestion may be: accepting it only removes a rule (D65).
 		// Recheck stays available for both.
-		if action == ActionProposalAccept || action == ActionProposalAcceptSuffix {
-			if p, ok := c.proposalByIDLocked(target.ProposalID); ok && !proposalAcceptAllowed(p.Kind, p.DestinationRedacted) {
-				return ErrBlocked
-			}
+		if (action == ActionProposalAccept || action == ActionProposalAcceptSuffix) &&
+			!proposalAcceptAllowed(p.Kind, p.DestinationRedacted) {
+			return ErrBlocked
 		}
 	case ActionDesktopSet:
 		if !c.desktopSetAllowedLocked() {
@@ -1012,11 +1069,12 @@ func (c *Controller) startJobLocked(action Action, target Target, name string) *
 	c.nextJob++
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &job{
-		Job:    Job{ID: c.nextJob, Name: name, StartedAt: c.opts.Now()},
-		ctx:    ctx,
-		cancel: cancel,
-		action: action,
-		target: target,
+		Job:                Job{ID: c.nextJob, Name: name, StartedAt: c.opts.Now()},
+		ctx:                ctx,
+		cancel:             cancel,
+		action:             action,
+		target:             target,
+		previousLastAction: c.lastAction,
 	}
 	if action == ActionRestartEngine {
 		j.restart = true
@@ -1079,6 +1137,19 @@ func (c *Controller) finishJob(j *job, message string, err error) {
 		interrupted = true
 	}
 	c.removeJobLocked(index)
+	if !interrupted && staleProposalError(j.action, err) {
+		// The click came from a notification whose proposal was decided,
+		// cleared or expired between the list refresh and the call. The
+		// service remains authoritative; the tray rejects the stale click
+		// silently instead of showing a failure outcome (D87). Restore the
+		// pre-click Last action only when no newer action replaced the
+		// job-started text.
+		if c.lastAction == "Job started: "+j.Name {
+			c.lastAction = j.previousLastAction
+		}
+		c.mu.Unlock()
+		return
+	}
 	switch {
 	case interrupted:
 		message = "Interrupted"
@@ -1238,10 +1309,117 @@ func (c *Controller) notify(notes []Notification) {
 		return
 	}
 	for _, n := range notes {
-		c.opts.Notifier.Notify(Notification{
+		note := Notification{
 			Title: SanitizeLabel(n.Title), Body: SanitizeHeader(n.Body), Persistent: n.Persistent,
+		}
+		if len(n.Actions) > 0 {
+			note.Actions = make([]NotificationAction, 0, len(n.Actions))
+			for _, a := range n.Actions {
+				label := SanitizeLabel(a.Label)
+				if label == "" {
+					continue
+				}
+				note.Actions = append(note.Actions, NotificationAction{
+					Label: label, Action: a.Action, Target: a.Target,
+				})
+			}
+		}
+		c.opts.Notifier.Notify(note)
+	}
+}
+
+// proposalNotification builds the destination-bearing live notification for
+// one newly pending proposal (D87). The action set mirrors the enabled items
+// in the tray submenu for that proposal; labels never carry ids to parse.
+func proposalNotification(p Proposal) Notification {
+	kind := string(p.Kind)
+	switch p.Kind {
+	case contract.ProposalUnroute:
+		kind = "unroute"
+	case contract.ProposalRoute, "":
+		kind = "route"
+	}
+	body := "New " + kind + " proposal"
+	if p.Destination != "" {
+		body += ": " + p.Destination
+	}
+	note := Notification{Title: "RouteLatch", Body: body}
+	target := Target{ProposalID: p.ID}
+	if proposalAcceptAllowed(p.Kind, p.DestinationRedacted) {
+		note.Actions = append(note.Actions, NotificationAction{
+			Label: "Accept", Action: ActionProposalAccept, Target: target,
 		})
 	}
+	if p.SuffixOK && !p.DestinationRedacted {
+		label := "Accept as domain suffix"
+		if p.Suffix != "" {
+			label += " (" + p.Suffix + ")"
+		}
+		note.Actions = append(note.Actions, NotificationAction{
+			Label: label, Action: ActionProposalAcceptSuffix, Target: target,
+		})
+	}
+	note.Actions = append(note.Actions, NotificationAction{
+		Label: "Reject", Action: ActionProposalReject, Target: target,
+	})
+	if p.Kind != contract.ProposalUnroute {
+		note.Actions = append(note.Actions, NotificationAction{
+			Label: "Recheck", Action: ActionProposalRecheck, Target: target,
+		})
+	}
+	return note
+}
+
+// reconcileProposalNotificationsLocked announces each pending proposal once
+// per tray process and drops IDs that are no longer pending, keeping the tray
+// notification state purely in memory.
+func (c *Controller) reconcileProposalNotificationsLocked(list []Proposal) []Notification {
+	pending := make(map[contract.ProposalID]Proposal)
+	for _, p := range list {
+		if p.Status == contract.ProposalPending {
+			pending[p.ID] = p
+		}
+	}
+	for id := range c.notifiedProposals {
+		if _, ok := pending[id]; !ok {
+			delete(c.notifiedProposals, id)
+		}
+	}
+	var notes []Notification
+	// The service lists newest first; notify oldest first so a multi-item
+	// catch-up keeps chronological order and leaves the newest visible last.
+	for i := len(list) - 1; i >= 0; i-- {
+		p := list[i]
+		if p.Status != contract.ProposalPending {
+			continue
+		}
+		if _, ok := c.notifiedProposals[p.ID]; ok {
+			continue
+		}
+		c.notifiedProposals[p.ID] = struct{}{}
+		notes = append(notes, proposalNotification(p))
+	}
+	return notes
+}
+
+func pendingProposalCount(list []Proposal) int {
+	count := 0
+	for _, p := range list {
+		if p.Status == contract.ProposalPending {
+			count++
+		}
+	}
+	return count
+}
+
+// ConsumeProposalRefresh reports and clears the fast status signal that the
+// pending proposal set may have changed and the list should be refreshed now.
+func (c *Controller) ConsumeProposalRefresh() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pending := c.proposalListRefresh
+	c.proposalListRefresh = false
+	return pending
 }
 
 func (c *Controller) notifyNow(body string) {
@@ -1348,6 +1526,9 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 	defer cancel()
 	env, err := c.call(callCtx, req)
 	if err != nil {
+		if staleProposalError(action, err) {
+			return Result{}, err
+		}
 		return c.failSync(action, err)
 	}
 	if action == ActionStopListening {

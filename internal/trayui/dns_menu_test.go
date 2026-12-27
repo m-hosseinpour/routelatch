@@ -497,7 +497,7 @@ func TestDNSMenuUnavailableResultNeverFalseDirect(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Failed: internal" {
 		t.Fatalf("failed dns.off last action = %q", got)
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		if strings.Contains(note.Body, "203.0.113.10") || strings.Contains(note.Body, "https://") {
 			t.Fatalf("failed dns.off notification leaked resolver text: %+v", note)
 		}
@@ -578,7 +578,7 @@ func TestDNSMenuToggleRoundTripUpdatesTunMirror(t *testing.T) {
 			t.Fatalf("tray label leaked the resolver: %q", label)
 		}
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		if strings.Contains(note.Body, canary) || strings.Contains(note.Body, "://") || strings.Contains(note.Body, "203.0.113.10") {
 			t.Fatalf("notification leaked the resolver: %+v", note)
 		}

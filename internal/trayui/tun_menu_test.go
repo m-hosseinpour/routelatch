@@ -337,7 +337,7 @@ func TestTunActionsRunOnTheClickAndRejectDuplicates(t *testing.T) {
 	if n := s.caller.countOp(control.OpTunEnable); n != 1 {
 		t.Fatalf("enable requests = %d, want 1", n)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Body, "TUN") {
 		t.Fatalf("notifications = %+v", notes)
 	}
@@ -381,10 +381,10 @@ func TestTunDisableDoesNotClaimOffWhenCoverageUncertain(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "uncertain disable", func() bool {
-		notes := s.notifier.all()
+		notes := resultNotes(s.notifier.all())
 		return len(notes) > 0 && strings.Contains(notes[len(notes)-1].Body, "not confirmed off")
 	})
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Body, "not confirmed off") {
 		t.Fatalf("notifications = %+v, want an uncertain-off result", notes)
 	}

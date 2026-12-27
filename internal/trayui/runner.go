@@ -281,6 +281,28 @@ func (r *Runner) Click(key string) error {
 	}
 }
 
+// ClickAction enqueues a notification-button action from the closed action
+// vocabulary. The adapter supplies only actions it sent and registered for an
+// active notification; the controller still applies the same availability and
+// proposal-state checks as a menu click. It never resolves a label.
+func (r *Runner) ClickAction(action Action, target Target) error {
+	r.mu.Lock()
+	stopped := r.stopping || r.stopped
+	r.mu.Unlock()
+	if stopped {
+		return ErrRunnerStopped
+	}
+	if action == ActionNone {
+		return ErrUnknownNode
+	}
+	select {
+	case r.clicks <- clickRequest{action: action, target: target}:
+		return nil
+	default:
+		return ErrClickBusy
+	}
+}
+
 // ErrClickBusy means the bounded click queue is full. The backend should let
 // the user retry; no action was queued.
 var ErrClickBusy = errors.New("the tray click queue is full")
@@ -400,6 +422,14 @@ func (r *Runner) refreshLoop() {
 				err = r.ctl.RefreshAll(r.ctx)
 			case refreshStatus:
 				err = r.ctl.RefreshStatus(r.ctx)
+				if r.ctx.Err() == nil && r.ctl.ConsumeProposalRefresh() {
+					// The two-second status count moved; pull the proposal list
+					// now instead of waiting for the slower list cadence so the
+					// new-proposal notification is prompt (D87).
+					if listErr := r.ctl.RefreshLists(r.ctx); listErr != nil && err == nil {
+						err = listErr
+					}
+				}
 			case refreshLists:
 				err = r.ctl.RefreshLists(r.ctx)
 			case refreshCore:

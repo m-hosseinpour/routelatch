@@ -176,7 +176,7 @@ func TestErrorEnvelopeIsNotSuccess(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Failed: state_locked" {
 		t.Fatalf("last action = %q", got)
 	}
-	for _, n := range s.notifier.all() {
+	for _, n := range resultNotes(s.notifier.all()) {
 		if strings.Contains(strings.ToLower(n.Body), "secret") || strings.Contains(n.Body, "http") {
 			t.Fatalf("notification leaked caller text: %q", n.Body)
 		}
@@ -210,13 +210,195 @@ func TestStatusAndListPollsAreSeparate(t *testing.T) {
 	}
 }
 
+// TestPendingProposalsNotifyWithLiveDestinationAndButtons covers D87's
+// new-proposal desktop notification: one per pending proposal, a live
+// destination body, and only the proposal's enabled tray actions as buttons.
+func TestPendingProposalsNotifyWithLiveDestinationAndButtons(t *testing.T) {
+	fx := newFixture()
+	fx.proposals = nil
+	s := newSetup(t, fx, nil)
+
+	if got := proposalNotes(s.notifier.all()); len(got) != 0 {
+		t.Fatalf("empty proposal list notified: %+v", got)
+	}
+
+	s.caller.setProposals([]control.ProposalView{
+		{ID: "p-route-1", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "routed.example", Port: 443}, Status: contract.ProposalPending, Suffix: "routed.example"},
+		{ID: "p-unroute-1", Kind: contract.ProposalUnroute, RuleID: "r-000", Destination: contract.Destination{Kind: contract.DestDomain, Host: "rule-000.example", Port: 443}, Status: contract.ProposalPending},
+		{ID: "p-redacted-route", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: control.PoolExitDestinationLabel, Port: 443}, Status: contract.ProposalPending, DestinationRedacted: true},
+		{ID: "p-redacted-unroute", Kind: contract.ProposalUnroute, RuleID: "r-001", Destination: contract.Destination{Kind: contract.DestDomain, Host: control.PoolExitDestinationLabel, Port: 443}, Status: contract.ProposalPending, DestinationRedacted: true},
+		{ID: "p-decided", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "decided.example", Port: 443}, Status: contract.ProposalRejected},
+	})
+	if err := s.ctl.RefreshLists(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	notes := proposalNotes(s.notifier.all())
+	if len(notes) != 4 {
+		t.Fatalf("proposal notifications = %d (%+v), want 4", len(notes), notes)
+	}
+	byID := make(map[contract.ProposalID]Notification)
+	for _, note := range notes {
+		if note.Persistent {
+			t.Fatalf("proposal notification is durable: %+v", note)
+		}
+		if note.Title != "RouteLatch" {
+			t.Fatalf("proposal notification title = %q", note.Title)
+		}
+		hasAccept, hasSuffix, hasReject, hasRecheck := false, false, false, false
+		for _, a := range note.Actions {
+			id := a.Target.ProposalID
+			if _, ok := byID[id]; !ok {
+				byID[id] = note
+			}
+			switch a.Action {
+			case ActionProposalAccept:
+				hasAccept = true
+			case ActionProposalAcceptSuffix:
+				hasSuffix = true
+			case ActionProposalReject:
+				hasReject = true
+			case ActionProposalRecheck:
+				hasRecheck = true
+			default:
+				t.Fatalf("unexpected proposal notification action %v", a.Action)
+			}
+			if a.Label == "" || containsControl(a.Label) {
+				t.Fatalf("unsafe button label %q", a.Label)
+			}
+			if a.Target.ProposalID == "" {
+				t.Fatalf("button %v has no proposal target", a.Action)
+			}
+		}
+		id := noteID(note)
+		switch id {
+		case "p-route-1":
+			if !hasAccept || !hasSuffix || !hasReject || !hasRecheck {
+				t.Fatalf("route buttons = %+v", note.Actions)
+			}
+			if !strings.Contains(note.Body, "routed.example:443") || !strings.Contains(note.Body, "route proposal") {
+				t.Fatalf("route notification body = %q", note.Body)
+			}
+		case "p-unroute-1":
+			if !hasAccept || hasSuffix || !hasReject || hasRecheck {
+				t.Fatalf("unroute buttons = %+v", note.Actions)
+			}
+			if !strings.Contains(note.Body, "rule-000.example:443") || !strings.Contains(note.Body, "unroute proposal") {
+				t.Fatalf("unroute notification body = %q", note.Body)
+			}
+		case "p-redacted-route":
+			if hasAccept || hasSuffix || !hasReject || !hasRecheck {
+				t.Fatalf("redacted route buttons = %+v", note.Actions)
+			}
+			if strings.Contains(note.Body, "203.0.113") || !strings.Contains(note.Body, control.PoolExitDestinationLabel) {
+				t.Fatalf("redacted route body = %q", note.Body)
+			}
+		case "p-redacted-unroute":
+			if !hasAccept || hasSuffix || !hasReject || hasRecheck {
+				t.Fatalf("redacted unroute buttons = %+v", note.Actions)
+			}
+		default:
+			t.Fatalf("notification for %q was not expected: %+v", id, note)
+		}
+	}
+	if len(byID) != 4 {
+		t.Fatalf("notifications by proposal = %d, want 4", len(byID))
+	}
+
+	// A repeated list poll announces nothing again until the proposal leaves
+	// the pending set and later reappears as a fresh pending proposal.
+	if err := s.ctl.RefreshLists(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(proposalNotes(s.notifier.all())); got != 4 {
+		t.Fatalf("repeated list poll notifications = %d, want 4", got)
+	}
+
+	// Clicking a notification action uses the exact target from the sent note.
+	routeNote := byID["p-route-1"]
+	var acceptAction Action
+	for _, a := range routeNote.Actions {
+		if a.Action == ActionProposalAcceptSuffix {
+			acceptAction = a.Action
+			if res, err := s.ctl.Trigger(context.Background(), a.Action, a.Target); err != nil || res.Status != ResultCompleted {
+				t.Fatalf("notification action trigger = %+v, %v", res, err)
+			}
+		}
+	}
+	if acceptAction != ActionProposalAcceptSuffix {
+		t.Fatal("suffix action missing from route notification")
+	}
+	sent := false
+	for _, req := range s.caller.requests() {
+		if req.Op == control.OpProposalsAccept && req.ID == "p-route-1" && req.RuleKind == string(contract.RuleDomainSuffix) {
+			sent = true
+		}
+	}
+	if !sent {
+		t.Fatal("notification action did not send the selected suffix acceptance")
+	}
+
+	// Once the route proposal is no longer pending, a fresh pending proposal
+	// with the same stable ID is announced again.
+	s.caller.setProposals([]control.ProposalView{
+		{ID: "p-route-removed", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "removed.example", Port: 443}, Status: contract.ProposalPending},
+	})
+	if err := s.ctl.RefreshLists(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(proposalNotes(s.notifier.all()))
+	s.caller.setProposals([]control.ProposalView{
+		{ID: "p-route-removed", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "removed.example", Port: 443}, Status: contract.ProposalPending},
+		{ID: "p-route-1", Kind: contract.ProposalRoute, Destination: contract.Destination{Kind: contract.DestDomain, Host: "routed.example", Port: 443}, Status: contract.ProposalPending, Suffix: "routed.example"},
+	})
+	if err := s.ctl.RefreshLists(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(proposalNotes(s.notifier.all())); got != before+1 {
+		t.Fatalf("reappeared proposal notifications = %d, want %d", got, before+1)
+	}
+}
+
+func noteID(note Notification) contract.ProposalID {
+	for _, a := range note.Actions {
+		if a.Target.ProposalID != "" {
+			return a.Target.ProposalID
+		}
+	}
+	return ""
+}
+
+// TestInitialPendingProposalsNotifyOnceOnFirstLoad covers the agreed startup
+// announcement for already-pending proposals, without repeating on polling.
+func TestInitialPendingProposalsNotifyOnceOnFirstLoad(t *testing.T) {
+	s := newSetup(t, newFixture(), nil)
+	notes := proposalNotes(s.notifier.all())
+	if len(notes) != 3 {
+		t.Fatalf("initial proposal notifications = %d (%+v), want 3", len(notes), notes)
+	}
+	seen := make(map[contract.ProposalID]bool)
+	for _, note := range notes {
+		seen[noteID(note)] = true
+	}
+	for _, id := range []contract.ProposalID{"p-route-1", "p-route-2", "p-unroute-1"} {
+		if !seen[id] {
+			t.Fatalf("initial pending proposal %q was not notified: %+v", id, notes)
+		}
+	}
+	if err := s.ctl.RefreshLists(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(proposalNotes(s.notifier.all())); got != 3 {
+		t.Fatalf("list poll repeated initial proposals: %d", got)
+	}
+}
+
 func TestRuleRemovalNotificationHasNoDestination(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 	ctx := context.Background()
 	if _, err := s.ctl.Trigger(ctx, ActionRuleRemove, Target{RuleID: "r-000"}); err != nil {
 		t.Fatal(err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 || notes[0].Body != "Rule removed (1 connections closed)" {
 		t.Fatalf("notifications = %+v", notes)
 	}

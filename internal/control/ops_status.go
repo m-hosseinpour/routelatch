@@ -71,6 +71,11 @@ type connectionsData struct {
 type diagnosticsData struct {
 	Enabled bool `json:"enabled"`
 	Queued  int  `json:"queued"`
+	// PendingProposals is the additive count of pending diagnostic proposals
+	// in service memory. Older payloads omit the key; the pointer keeps
+	// "not reported" distinct from a real zero so the tray can use count
+	// changes as a fast refresh signal without inventing refreshes on skew.
+	PendingProposals *int `json:"pending_proposals,omitempty"`
 }
 
 // StatusData is the documented `status` payload.
@@ -170,6 +175,8 @@ func (s *Service) status(ctx context.Context) (StatusData, error) {
 		// instead of reading a persisted list that no longer exists.
 		out.Diagnostics.Queued = len(s.props.Pending())
 	}
+	pendingProposals := s.props.PendingCount()
+	out.Diagnostics.PendingProposals = &pendingProposals
 	for _, ci := range s.reg.Snapshot() {
 		switch ci.State {
 		case contract.ConnDialing:

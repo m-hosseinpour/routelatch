@@ -268,6 +268,23 @@ func (r *Registry) Pending() []contract.Proposal {
 	return out
 }
 
+// PendingCount returns the number of pending route and unroute proposals in
+// one locked snapshot. Status uses it as an additive change signal; counting
+// only Pending() would miss pending unroute suggestions and make the tray
+// refresh its list on every status tick.
+func (r *Registry) PendingCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.expireLocked(r.now().UTC())
+	count := 0
+	for _, p := range r.byID {
+		if p.Status == contract.ProposalPending {
+			count++
+		}
+	}
+	return count
+}
+
 // Get returns one proposal by ID, of either kind. The caller decides what it
 // can do with an unroute suggestion; the route-only operations (Accept,
 // Reject, Recheck) reject an unroute ID as not found.

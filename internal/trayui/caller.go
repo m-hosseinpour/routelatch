@@ -65,18 +65,32 @@ type LifecycleEvent struct {
 	Kind LifecycleEventKind
 }
 
+// NotificationAction is one optional button on a desktop notification. The
+// action and target stay in the closed controller vocabulary; the D-Bus
+// adapter maps them to opaque button keys and never parses labels for them.
+type NotificationAction struct {
+	Label  string
+	Action Action
+	Target Target
+}
+
 // Notification is already sanitized and bounded. Body never contains a
-// destination, URL, credential or raw caller message. Persistent marks the
-// durable pool alert the host keeps until the user dismisses it; every other
-// notification stays an ordinary, dismissible result.
+// destination, URL, credential or raw caller message, except the dedicated
+// live new-proposal notification whose text is an in-memory display view
+// (D87) and is never logged or persisted. Persistent marks the durable pool
+// alert the host keeps until the user dismisses it; every other notification
+// stays an ordinary, dismissible result.
 type Notification struct {
 	Title      string
 	Body       string
 	Persistent bool
+	// Actions are the optional notification buttons. An empty slice keeps the
+	// ordinary one-way result notification.
+	Actions []NotificationAction
 }
 
-// Notifier receives completed action/job outcomes only. Polling and rejected
-// clicks do not notify.
+// Notifier receives completed action/job outcomes and one alert per new
+// pending proposal. Polling and rejected clicks do not notify.
 type Notifier interface {
 	Notify(Notification)
 }
@@ -334,7 +348,9 @@ func (c *Controller) storeCore(core coreLoad) []Notification {
 	c.snap.Pool = core.pool
 	c.snap.Proposals = core.proposals
 	c.snap.ListsKnown = true
-	return c.reconcilePoolAlertLocked(core.engine)
+	c.proposalListRefresh = false
+	notes := c.reconcileProposalNotificationsLocked(core.proposals)
+	return append(notes, c.reconcilePoolAlertLocked(core.engine)...)
 }
 
 func (c *Controller) storeStatus(st statusLoad) []Notification {
@@ -349,22 +365,28 @@ func (c *Controller) storeStatus(st statusLoad) []Notification {
 	c.snap.Engine = st.engine
 	c.snap.EngineDetail = st.detail
 	c.snap.Status = st.status
+	if st.status.PendingProposalsKnown &&
+		st.status.PendingProposals != pendingProposalCount(c.snap.Proposals) {
+		c.proposalListRefresh = true
+	}
 	return c.reconcilePoolAlertLocked(st.engine)
 }
 
-func (c *Controller) storeLists(lists listLoad, err error) {
+func (c *Controller) storeLists(lists listLoad, err error) []Notification {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.snap.LoadedAt = c.opts.Now()
 	if err != nil {
 		c.storeUnavailableLocked(errorKindLabel(err))
-		return
+		return nil
 	}
 	c.snap.Rules = lists.rules
 	c.snap.Bypass = lists.bypass
 	c.snap.Pool = lists.pool
 	c.snap.Proposals = lists.proposals
 	c.snap.ListsKnown = true
+	c.proposalListRefresh = false
+	return c.reconcileProposalNotificationsLocked(lists.proposals)
 }
 
 func (c *Controller) storeUnavailableLocked(detail string) {
@@ -534,7 +556,7 @@ func (c *Controller) RefreshLists(ctx context.Context) error {
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
 	lists, err := c.loadLists(ctx)
-	c.storeLists(lists, err)
+	c.notify(c.storeLists(lists, err))
 	if err == nil {
 		env, _ := c.loadEnv(ctx)
 		c.applyEnv(env)

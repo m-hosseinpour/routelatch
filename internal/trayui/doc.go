@@ -19,8 +19,11 @@
 // preceded by restarting is not evidence for this restart; the job reports
 // "unconfirmed" at its deadline instead.
 //
-// Notifier receives only completed action/job outcomes. The controller never
-// passes a destination, URL, credential or raw caller message to it.
+// Notifier receives completed action/job outcomes and one alert per new
+// pending proposal. The only destination-bearing notification is the live
+// new-proposal card (D87), built from the in-memory proposal view and never
+// logged or persisted; result and alert notifications remain destination-free.
+// Polling and rejected clicks do not notify.
 //
 // AutostartManager is the optional local XDG-autostart boundary. It matches
 // *autostart.Manager, so internal/app can pass the manager directly.

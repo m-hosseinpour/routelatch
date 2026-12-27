@@ -408,9 +408,21 @@ TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرد
   job دارد، probe engine مشترک است، و jobهای انحصاری restart/quit-restore/TUN
   هنگام اجرا همهٔ mutationها را می‌بندند (D56). probe دستی نسخهٔ سیاست را هنگام dial می‌گیرد تا تغییر mode در
   میانهٔ scan بقیهٔ probeهای همان صفحه را canceled نکند (§۶.۱ قراردادها). labelها از همان
-  `SanitizeTerminal` می‌گذرند و notification/log هیچ مقصد/URL/credentialی ندارد
-  (D21). عملیات نیازمند متن در CLI/`Terminal menu` می‌مانند. جزئیات درخت منو،
+  `SanitizeTerminal` می‌گذرند و notificationهای نتیجه/هشدار و log هیچ
+  مقصد/URL/credentialی ندارند (D21)؛ تنها استثنا متن زندهٔ نوتیف دسکتاپ پیشنهاد
+  جدید (D87) است که مقصد را فقط از حافظهٔ tray نمایش می‌دهد، هرگز log یا ذخیره
+  نمی‌شود و با `ActionInvoked`/`NotificationClosed` نگاشت دکمه‌هایش آزاد می‌شود. عملیات نیازمند متن در CLI/`Terminal menu` می‌مانند. جزئیات درخت منو،
   آیکن، refresh و حالت‌ها در `contracts.md §۷.۳` است. این تصمیم GUI کامل نیست (D24).
+- **اعلان دسکتاپ پیشنهاد جدید (D87).** سرویس شمار pendingهای حافظه را additive در
+  `status.diagnostics.pending_proposals` می‌دهد؛ poll دوثانیه‌ای tray با دیدن تغییر
+  آن `proposals.list` را جلو از cadence ۱۵ثانیه‌ای تازه می‌کند. `internal/trayui`
+  هر pending را یک‌بار با نوتیف معمولی دارای دکمه‌های همان actionهای فعالش
+  می‌سازد و `internal/app` آن را با کلیدهای opaque به
+  `org.freedesktop.Notifications` می‌فرستد؛ سیگنال‌های `ActionInvoked` و
+  `NotificationClosed` فقط نگاشت درون‌حافظهٔ کلید→Action/Target را آزاد می‌کنند و
+  کلیک به همان click queue/controller validation می‌رود. متن نوتیف (تنها استثنای
+  نمایش مقصد) هرگز در log/state/backup یا بدنهٔ نگه‌داشته‌شدهٔ notifier نوشته
+  نمی‌شود؛ سرویس نوتیف میزبان متن را می‌بیند و تاریخچهٔ خودش خارج از کنترل اپ است.
 - **ترتیب و صفحه‌بندی (D38/D40).** فهرست rules در state، `rules list` و منو یک
   ترتیب دارد: جدیدترین اول. tray برای نمایش معکوس نمی‌کند و `Match` مستقل از
   ترتیب است؛ مهاجرت schema یک‌باره و با backup انجام می‌شود. صفحه‌بندی state در
@@ -885,7 +897,8 @@ readiness کل app را به آن گره نمی‌زند، چون نبود helpe
 on/off/starting/error و دلیل امن دارد؛ بج TUN در پایین-راست برای
 active/error/desired-off رنگ/شکل متفاوت دارد. عملیات متنی و نصب helper در CLI می‌مانند (`routelatch tun setup|
 uninstall|status|on|off`)؛ tray فقط پس از نصب helper toggle می‌کند. هیچ مقصد،
-URL، نام exit یا credentialی در label/notification/log نمی‌رود (D21/D28).
+URL، نام exit یا credentialی در label/notification/log نمی‌رود (D21/D28؛ تنها
+استثنای زندهٔ اعلان پیشنهاد جدید طبق D87 هرگز log/ذخیره نمی‌شود).
 
 **محدودیت سطح ۳.** stack پیش از اثبات اتصال مقصد به TCP پاسخ می‌دهد؛ بنابراین
 شکست pool در TUN به‌صورت بستن/reset همان flow دیده می‌شود، نه refuse فوری.

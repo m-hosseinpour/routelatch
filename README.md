@@ -68,6 +68,11 @@ version-by-version detail.
   system DNS. Hostname resolvers are resolved only at the exit, an optional
   `dns.resolver_server_name` overrides TLS/HTTP identity for IP-literal
   resolvers, and up to three bounded redirects are followed fail-closed.
+- Tray desktop notifications for each new pending proposal with buttons for the
+  same enabled actions (Accept, Accept as domain suffix when offered, Reject,
+  Recheck); the live proposal destination is shown only in that transient
+  notification and is never logged or persisted by RouteLatch (D87). The host
+  notification daemon still receives the text and owns its own history.
 - A CLI with `--json` output, a type-to-filter terminal menu, a tray control
   surface and documented exit codes. Offline `doctor`, `backup` and `restore`
   work without a running instance.
@@ -395,7 +400,9 @@ and never use the pool. See
   with fresh pooled TLS per hop, bounded hops and no retry/cache/direct
   fallback.
 - **No access log.** Destinations carried through the app are not written to
-  the log, state, config, backups or proposal history.
+  the log, state, config, backups or proposal history. The new-proposal
+  desktop notification is transient and never written by RouteLatch; the desktop
+  notification daemon still receives its text and keeps its own history.
 - **Egress probes are visible.** A new configuration uses
   `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` to prove pool
   egress; a probe sends no HTTP request or body, and

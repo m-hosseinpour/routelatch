@@ -95,6 +95,70 @@ func (p probeRecording) Run(ctx context.Context, req contract.ProbeRequest) (con
 	return p.fixedProber.Run(ctx, req)
 }
 
+func TestStatusReportsPendingProposalCountAdditively(t *testing.T) {
+	svc := newProposalService(t)
+	ctx := context.Background()
+	status, err := svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Diagnostics.PendingProposals == nil || *status.Diagnostics.PendingProposals != 0 {
+		t.Fatalf("empty pending proposals = %v, want a known 0", status.Diagnostics.PendingProposals)
+	}
+	dst := contract.Destination{Kind: contract.DestDomain, Host: "count.example", Port: 443}
+	p := seedRouteProposal(t, svc, dst)
+	status, err = svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Diagnostics.PendingProposals == nil || *status.Diagnostics.PendingProposals != 1 {
+		t.Fatalf("pending proposals = %v, want 1", status.Diagnostics.PendingProposals)
+	}
+	rule, err := svc.addRule(ctx, Request{Input: "count-unroute.example"})
+	if err != nil {
+		t.Fatalf("seed unroute rule: %v", err)
+	}
+	unrouteDst := contract.Destination{Kind: contract.DestDomain, Host: "count-unroute.example", Port: 443}
+	unroute, _, err := svc.props.SuggestUnroute(rule.Rule.ID, unrouteDst, "")
+	if err != nil {
+		t.Fatalf("seed unroute suggestion: %v", err)
+	}
+	status, err = svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Diagnostics.PendingProposals == nil || *status.Diagnostics.PendingProposals != 2 {
+		t.Fatalf("pending proposals with unroute = %v, want 2", status.Diagnostics.PendingProposals)
+	}
+	raw, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"pending_proposals":2`) {
+		t.Fatalf("status JSON missing pending_proposals:2: %s", raw)
+	}
+	if _, err := svc.Handle(ctx, Request{Op: OpProposalsReject, ID: string(p.ID)}); err != nil {
+		t.Fatal(err)
+	}
+	status, err = svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Diagnostics.PendingProposals == nil || *status.Diagnostics.PendingProposals != 1 {
+		t.Fatalf("pending proposals after route reject = %v, want 1 (unroute still pending)", status.Diagnostics.PendingProposals)
+	}
+	if _, err := svc.Handle(ctx, Request{Op: OpProposalsReject, ID: string(unroute.ID)}); err != nil {
+		t.Fatal(err)
+	}
+	status, err = svc.status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Diagnostics.PendingProposals == nil || *status.Diagnostics.PendingProposals != 0 {
+		t.Fatalf("pending proposals after both rejects = %v, want 0", status.Diagnostics.PendingProposals)
+	}
+}
+
 // TestStalePoolEndpointProposalIsRedactedAndRecheckable covers proposals
 // recorded before their destination became an imported pool exit: the view
 // hides the endpoint, its port and any derived suffix in list, recheck and

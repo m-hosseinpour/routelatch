@@ -273,7 +273,7 @@ func TestSettingsSurfaceOutcomeD21(t *testing.T) {
 	}
 	record()
 
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		texts = append(texts, note.Title, note.Body)
 	}
 	for _, text := range texts {

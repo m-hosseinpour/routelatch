@@ -96,11 +96,11 @@ func TestPoolAlertNotifiesOncePerEpisodeAndOnRecovery(t *testing.T) {
 	s := newSetup(t, fx, nil)
 	ctx := context.Background()
 
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 {
 		t.Fatalf("initial notifications = %+v, want one", notes)
 	}
-	if notes[0] != (Notification{Title: "RouteLatch", Body: poolAlertBody, Persistent: true}) {
+	if !sameNotification(notes[0], "RouteLatch", poolAlertBody, true) {
 		t.Fatalf("alert notification = %+v", notes[0])
 	}
 
@@ -108,7 +108,7 @@ func TestPoolAlertNotifiesOncePerEpisodeAndOnRecovery(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.notifier.all(); len(got) != 1 {
+	if got := resultNotes(s.notifier.all()); len(got) != 1 {
 		t.Fatalf("repeated alert notifications = %+v", got)
 	}
 
@@ -118,14 +118,14 @@ func TestPoolAlertNotifiesOncePerEpisodeAndOnRecovery(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err == nil {
 		t.Fatal("expected the status read to fail")
 	}
-	if got := s.notifier.all(); len(got) != 1 {
+	if got := resultNotes(s.notifier.all()); len(got) != 1 {
 		t.Fatalf("status failure produced notifications: %+v", got)
 	}
 	s.caller.setFail("", contract.Internal, "")
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.notifier.all(); len(got) != 1 {
+	if got := resultNotes(s.notifier.all()); len(got) != 1 {
 		t.Fatalf("same episode after a failure repeated: %+v", got)
 	}
 
@@ -134,14 +134,14 @@ func TestPoolAlertNotifiesOncePerEpisodeAndOnRecovery(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	notes = s.notifier.all()
-	if len(notes) != 2 || notes[1] != (Notification{Title: "RouteLatch", Body: poolRecoveredBody}) {
+	notes = resultNotes(s.notifier.all())
+	if len(notes) != 2 || !sameNotification(notes[1], "RouteLatch", poolRecoveredBody, false) {
 		t.Fatalf("recovery notifications = %+v", notes)
 	}
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.notifier.all(); len(got) != 2 {
+	if got := resultNotes(s.notifier.all()); len(got) != 2 {
 		t.Fatalf("recovery repeated: %+v", got)
 	}
 }
@@ -155,7 +155,7 @@ func TestPoolAlertNeverAlertsOutsideTargetedOrAllProxy(t *testing.T) {
 	fx.status["mode"] = string(contract.ModeDirectAll)
 	fx.status["pool"] = poolStatusData(true)
 	s := newSetup(t, fx, nil)
-	if got := s.notifier.all(); len(got) != 0 {
+	if got := resultNotes(s.notifier.all()); len(got) != 0 {
 		t.Fatalf("all-direct alerted: %+v", got)
 	}
 	if view := s.ctl.View(); view.PoolAlert {
@@ -171,7 +171,7 @@ func TestPoolAlertNeverAlertsOutsideTargetedOrAllProxy(t *testing.T) {
 	fx.status["ready"] = false
 	fx.status["pool"] = poolStatusData(true)
 	s = newSetup(t, fx, nil)
-	if got := s.notifier.all(); len(got) != 0 {
+	if got := resultNotes(s.notifier.all()); len(got) != 0 {
 		t.Fatalf("starting engine alerted: %+v", got)
 	}
 	if view := s.ctl.View(); view.PoolAlert {
@@ -181,7 +181,7 @@ func TestPoolAlertNeverAlertsOutsideTargetedOrAllProxy(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 || notes[0].Body != poolAlertBody || !notes[0].Persistent {
 		t.Fatalf("first ready alert = %+v", notes)
 	}
@@ -191,7 +191,7 @@ func TestPoolAlertNeverAlertsOutsideTargetedOrAllProxy(t *testing.T) {
 	fx.status["mode"] = string(contract.ModeStopped)
 	fx.status["pool"] = poolStatusData(true)
 	s = newSetup(t, fx, nil)
-	if got := s.notifier.all(); len(got) != 0 {
+	if got := resultNotes(s.notifier.all()); len(got) != 0 {
 		t.Fatalf("stopped alerted: %+v", got)
 	}
 	if view := s.ctl.View(); view.PoolAlert {
@@ -208,7 +208,7 @@ func TestPoolAlertNeverAlertsOutsideTargetedOrAllProxy(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.notifier.all(); len(got) != 1 {
+	if got := resultNotes(s.notifier.all()); len(got) != 1 {
 		t.Fatalf("all-direct transition notified: %+v", got)
 	}
 	s.caller.setStatusField("mode", string(contract.ModeTargeted))
@@ -216,7 +216,7 @@ func TestPoolAlertNeverAlertsOutsideTargetedOrAllProxy(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	notes = s.notifier.all()
+	notes = resultNotes(s.notifier.all())
 	if len(notes) != 2 || notes[1].Body != poolAlertBody || !notes[1].Persistent {
 		t.Fatalf("new targeted episode = %+v", notes)
 	}
@@ -290,8 +290,8 @@ func TestPoolAlertNothingProbeableUsesNoRetryText(t *testing.T) {
 	fx.status["pool"] = poolStatusActiveNoRetry()
 	s := newSetup(t, fx, nil)
 
-	notes := s.notifier.all()
-	if len(notes) != 1 || notes[0] != (Notification{Title: "RouteLatch", Body: poolAlertNothingBody, Persistent: true}) {
+	notes := resultNotes(s.notifier.all())
+	if len(notes) != 1 || !sameNotification(notes[0], "RouteLatch", poolAlertNothingBody, true) {
 		t.Fatalf("no-retry alert notification = %+v", notes)
 	}
 	view := s.ctl.View()
@@ -332,8 +332,8 @@ func TestPoolAlertNoHealthyReasonAndCounts(t *testing.T) {
 	}
 	s := newSetup(t, fx, nil)
 
-	notes := s.notifier.all()
-	if len(notes) != 1 || notes[0] != (Notification{Title: "RouteLatch", Body: poolNoHealthyBody, Persistent: true}) {
+	notes := resultNotes(s.notifier.all())
+	if len(notes) != 1 || !sameNotification(notes[0], "RouteLatch", poolNoHealthyBody, true) {
 		t.Fatalf("no-healthy alert notification = %+v", notes)
 	}
 	view := s.ctl.View()
@@ -363,7 +363,7 @@ func TestPoolAlertNoHealthyReasonAndCounts(t *testing.T) {
 	if err := s2.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := s2.notifier.all(); len(got) != 1 {
+	if got := resultNotes(s2.notifier.all()); len(got) != 1 {
 		t.Fatalf("reason change repeated the alert: %+v", got)
 	}
 
@@ -376,8 +376,8 @@ func TestPoolAlertNoHealthyReasonAndCounts(t *testing.T) {
 	if err := s.ctl.RefreshStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	notes = s.notifier.all()
-	if len(notes) != 2 || notes[1] != (Notification{Title: "RouteLatch", Body: poolRecoveredBody}) {
+	notes = resultNotes(s.notifier.all())
+	if len(notes) != 2 || !sameNotification(notes[1], "RouteLatch", poolRecoveredBody, false) {
 		t.Fatalf("recovery notifications = %+v", notes)
 	}
 	view = s.ctl.View()
@@ -423,7 +423,7 @@ func TestPoolAlertAndAllProxyConfirmationD21(t *testing.T) {
 		}
 		walk(node, func(n Node) { texts = append(texts, n.Label) })
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		texts = append(texts, note.Title, note.Body)
 	}
 	for _, text := range texts {
@@ -451,7 +451,7 @@ func TestPoolAlertNoHealthyNothingProbeable(t *testing.T) {
 		},
 	}
 	s := newSetup(t, fx, nil)
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 || notes[0].Body != poolNoHealthyNothingBody || !notes[0].Persistent {
 		t.Fatalf("no-healthy no-retry notification = %+v", notes)
 	}

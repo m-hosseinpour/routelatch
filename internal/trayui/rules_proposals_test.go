@@ -111,7 +111,7 @@ func TestRuleRemoveRunsOnClickWithTheSelectedRule(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Rule removed (1 connections closed)" {
 		t.Fatalf("last action = %q", got)
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		if strings.Contains(note.Body, "rule-005.example") {
 			t.Fatalf("notification leaked the rule destination: %q", note.Body)
 		}
@@ -188,6 +188,119 @@ func TestRuleKindConversion(t *testing.T) {
 	}
 }
 
+// TestStaleOrUnknownProposalActionsAreRejectedSilently covers stale
+// notification buttons: a decided, expired or unknown proposal target is
+// blocked before any management request, Last action or outcome notification.
+func TestStaleOrUnknownProposalActionsAreRejectedSilently(t *testing.T) {
+	s := newSetup(t, newFixture(), nil)
+	ctx := context.Background()
+	requestsBefore := len(s.caller.requests())
+	notesBefore := len(resultNotes(s.notifier.all()))
+	lastActionBefore := s.ctl.View().LastAction
+	for _, action := range []Action{ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck} {
+		for _, id := range []contract.ProposalID{"p-missing", "p-accepted", "p-expired"} {
+			if _, err := s.ctl.Trigger(ctx, action, Target{ProposalID: id}); !errors.Is(err, ErrBlocked) {
+				t.Fatalf("%v on %q = %v, want ErrBlocked", action, id, err)
+			}
+		}
+	}
+	if got := len(s.caller.requests()); got != requestsBefore {
+		t.Fatalf("stale proposal actions sent %d management requests", got-requestsBefore)
+	}
+	if got := len(resultNotes(s.notifier.all())); got != notesBefore {
+		t.Fatalf("stale proposal actions emitted outcome notifications: %+v", resultNotes(s.notifier.all()))
+	}
+	if got := s.ctl.View().LastAction; got != lastActionBefore {
+		t.Fatalf("stale proposal action changed Last action to %q", got)
+	}
+}
+
+// TestStaleProposalServiceRejectionIsSilent covers the refresh window: the
+// snapshot still shows pending, but the service rejects the call as already
+// decided/expired or missing. Sync accept/reject/recheck and the recheck job
+// must neither emit an outcome notification nor change Last action.
+func TestStaleProposalServiceRejectionIsSilent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    contract.ErrorKind
+		message string
+	}{
+		{"already decided", contract.StateLocked, "proposal was already decided"},
+		{"expired", contract.StateLocked, "proposal expired"},
+		{"missing", contract.NotFound, "proposal not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSetup(t, newFixture(), nil)
+			ctx := context.Background()
+			notesBefore := len(resultNotes(s.notifier.all()))
+			lastBefore := s.ctl.View().LastAction
+			s.caller.setFail(control.OpProposalsAccept, tc.kind, tc.message)
+			if _, err := s.ctl.Trigger(ctx, ActionProposalAccept, Target{ProposalID: "p-route-1"}); err == nil {
+				t.Fatal("stale accept unexpectedly succeeded")
+			}
+			s.caller.setFail(control.OpProposalsReject, tc.kind, tc.message)
+			if _, err := s.ctl.Trigger(ctx, ActionProposalReject, Target{ProposalID: "p-route-1"}); err == nil {
+				t.Fatal("stale reject unexpectedly succeeded")
+			}
+			s.caller.setFail(control.OpProposalsRecheck, tc.kind, tc.message)
+			res, err := s.ctl.Trigger(ctx, ActionProposalRecheck, Target{ProposalID: "p-route-1"})
+			if err != nil || res.Status != ResultJobStarted {
+				t.Fatalf("recheck trigger = %+v, %v", res, err)
+			}
+			waitFor(t, "stale recheck job to finish", func() bool { return s.ctl.View().Job == nil })
+			if got := len(resultNotes(s.notifier.all())); got != notesBefore {
+				t.Fatalf("stale proposal rejection emitted outcome notifications: %+v", resultNotes(s.notifier.all()))
+			}
+			if got := s.ctl.View().LastAction; got != lastBefore {
+				t.Fatalf("stale proposal rejection changed Last action to %q", got)
+			}
+		})
+	}
+}
+
+// TestProposalStateLockedNonStaleFailuresStillReport covers state_locked
+// outcomes that are not stale proposals: cooldown/in-flight recheck and an
+// unroute acceptance whose rule disappeared after acceptance still report a
+// failure instead of being silently swallowed.
+func TestProposalStateLockedNonStaleFailuresStillReport(t *testing.T) {
+	for _, message := range []string{
+		"probe cooldown has not elapsed",
+		"a probe for this destination is already running",
+	} {
+		t.Run(message, func(t *testing.T) {
+			s := newSetup(t, newFixture(), nil)
+			ctx := context.Background()
+			notesBefore := len(resultNotes(s.notifier.all()))
+			s.caller.setFail(control.OpProposalsRecheck, contract.StateLocked, message)
+			res, err := s.ctl.Trigger(ctx, ActionProposalRecheck, Target{ProposalID: "p-route-1"})
+			if err != nil || res.Status != ResultJobStarted {
+				t.Fatalf("recheck trigger = %+v, %v", res, err)
+			}
+			waitFor(t, "failed recheck job", func() bool { return s.ctl.View().Job == nil })
+			if got := len(resultNotes(s.notifier.all())); got != notesBefore+1 {
+				t.Fatalf("recheck failure notifications = %d, want %d: %+v", got-notesBefore, 1, resultNotes(s.notifier.all()))
+			}
+			last := resultNotes(s.notifier.all())
+			if last[len(last)-1].Body != "Failed: state_locked" {
+				t.Fatalf("recheck failure body = %q", last[len(last)-1].Body)
+			}
+			if got := s.ctl.View().LastAction; got != "Failed: state_locked" {
+				t.Fatalf("recheck failure Last action = %q", got)
+			}
+		})
+	}
+
+	if staleProposalError(ActionProposalAccept, &EnvelopeError{Kind: contract.NotFound, Message: "rule not found"}) {
+		t.Fatal("accept unroute missing-rule failure was classified as stale")
+	}
+	if !staleProposalError(ActionProposalAccept, &EnvelopeError{Kind: contract.StateLocked, Message: "proposal was already decided"}) {
+		t.Fatal("stale accept was not classified as stale")
+	}
+	if staleProposalError(ActionProposalAccept, &EnvelopeError{Kind: contract.Internal, Message: "proposal was already decided"}) {
+		t.Fatal("unrelated internal error was classified as stale")
+	}
+}
+
 func TestProposalAcceptRouteRunsOnTheClick(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 	ctx := context.Background()
@@ -216,7 +329,7 @@ func TestProposalAcceptRouteRunsOnTheClick(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Proposal accepted" {
 		t.Fatalf("last action = %q", got)
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		if strings.Contains(note.Body, "other.example") {
 			t.Fatalf("notification leaked the proposal destination: %q", note.Body)
 		}
@@ -265,7 +378,7 @@ func TestProposalAcceptSuffixOnlyForHostnameRoutes(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Proposal accepted as a domain suffix" {
 		t.Fatalf("last action = %q", got)
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		if strings.Contains(note.Body, "routed.example") {
 			t.Fatalf("notification leaked the proposal destination: %q", note.Body)
 		}
@@ -426,7 +539,7 @@ func TestProposalAcceptUnrouteRunsOnClickWithTheSelectedProposal(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Unroute accepted; rule removed" {
 		t.Fatalf("last action = %q", got)
 	}
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		if strings.Contains(note.Body, "rule-000.example") {
 			t.Fatalf("notification leaked the unroute destination: %q", note.Body)
 		}
@@ -588,7 +701,7 @@ func TestProposalActionsNeverPutDestinationsInOutcomeText(t *testing.T) {
 	step(ActionProposalsClear, Target{})
 	record()
 
-	for _, note := range s.notifier.all() {
+	for _, note := range resultNotes(s.notifier.all()) {
 		texts = append(texts, note.Title, note.Body)
 	}
 	for _, text := range texts {

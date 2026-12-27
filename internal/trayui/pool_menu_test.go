@@ -253,7 +253,7 @@ func TestPoolSelectAndRemoveReachTheSocketOnce(t *testing.T) {
 	if s.caller.countOp(control.OpPoolRemove) != before+1 {
 		t.Fatal("remove did not run exactly once")
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || notes[len(notes)-1].Body != "Exit removed (0 connections closed)" {
 		t.Fatalf("remove notification = %+v", notes)
 	}
@@ -317,10 +317,10 @@ func TestPoolTCPingJobsUseBatchAndSelectedOnce(t *testing.T) {
 
 	release()
 	waitFor(t, "first tcping notification", func() bool {
-		notes := s.notifier.all()
+		notes := resultNotes(s.notifier.all())
 		return len(notes) > 0 && notes[len(notes)-1].Body == "Tcping finished (176 results)"
 	})
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if notes[len(notes)-1].Body != "Tcping finished (176 results)" {
 		t.Fatalf("tcping notification = %+v", notes)
 	}
@@ -426,7 +426,7 @@ func TestLegacyUndialableRowsAreUnsupportedNotUsable(t *testing.T) {
 	if view.LastAction != "Failed: state_locked" {
 		t.Fatalf("last action = %q", view.LastAction)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 {
 		t.Fatal("legacy select produced no notification")
 	}
@@ -445,13 +445,13 @@ func TestPoolJobFailureNotificationIsSanitized(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "failed pool test notification", func() bool {
-		notes := s.notifier.all()
+		notes := resultNotes(s.notifier.all())
 		return len(notes) > 0 && notes[len(notes)-1].Body == "Failed: timeout"
 	})
 	if got := s.ctl.View().LastAction; got != "Failed: timeout" {
 		t.Fatalf("last action = %q", got)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 {
 		t.Fatal("failed pool job produced no notification")
 	}
@@ -919,7 +919,7 @@ func TestPoolTestTruncatedIsNotReportedAsFinished(t *testing.T) {
 	if !strings.Contains(got, "stopped early") || strings.Contains(got, "Tcping finished") {
 		t.Fatalf("last action = %q, want an incomplete result, not a finished test", got)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Body, "stopped early") {
 		t.Fatalf("notifications = %+v, want the incomplete result", notes)
 	}

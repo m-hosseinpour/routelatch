@@ -132,7 +132,7 @@ func TestJobInterruptedWhenEngineBecomesUnavailable(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Interrupted" {
 		t.Fatalf("final last action = %q", got)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || notes[len(notes)-1].Body != "Interrupted" {
 		t.Fatalf("notifications = %+v", notes)
 	}
@@ -176,7 +176,7 @@ func TestRestartEventOrdering(t *testing.T) {
 	if view.LastAction != "Engine restart confirmed" {
 		t.Fatalf("last action = %q", view.LastAction)
 	}
-	if notes := s.notifier.all(); len(notes) == 0 || notes[len(notes)-1].Body != "Engine restart confirmed" {
+	if notes := resultNotes(s.notifier.all()); len(notes) == 0 || notes[len(notes)-1].Body != "Engine restart confirmed" {
 		t.Fatalf("notifications = %+v", notes)
 	}
 }
@@ -199,7 +199,7 @@ func TestRestartReadyWithoutRestartingIsUnconfirmed(t *testing.T) {
 	if view.LastAction != "Engine restart unconfirmed" {
 		t.Fatalf("last action = %q", view.LastAction)
 	}
-	if notes := s.notifier.all(); len(notes) == 0 || notes[len(notes)-1].Body != "Engine restart unconfirmed" {
+	if notes := resultNotes(s.notifier.all()); len(notes) == 0 || notes[len(notes)-1].Body != "Engine restart unconfirmed" {
 		t.Fatalf("notifications = %+v", notes)
 	}
 }
@@ -571,7 +571,7 @@ func TestQuitKeepDesktopQuitsWithoutRestore(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Quit requested; desktop proxy kept" {
 		t.Fatalf("last action = %q", got)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || notes[len(notes)-1].Body != "Quit requested; desktop proxy kept" {
 		t.Fatalf("notifications = %+v", notes)
 	}
@@ -601,7 +601,7 @@ func TestQuitRestoreDesktopRestoresThenQuits(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Quit requested; desktop proxy restored" {
 		t.Fatalf("last action = %q", got)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 || notes[len(notes)-1].Body != "Quit requested; desktop proxy restored" {
 		t.Fatalf("notifications = %+v", notes)
 	}

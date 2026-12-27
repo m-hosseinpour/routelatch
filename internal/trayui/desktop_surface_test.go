@@ -16,7 +16,7 @@ func waitForJobEnd(t *testing.T, s *controllerSetup) {
 }
 
 func lastNotification(s *controllerSetup) (Notification, bool) {
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) == 0 {
 		return Notification{}, false
 	}

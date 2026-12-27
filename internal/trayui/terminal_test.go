@@ -57,7 +57,7 @@ func TestTerminalMenuEntryPointsLaunchOnce(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "Terminal menu opened" {
 		t.Fatalf("last action = %q", got)
 	}
-	if notes := s.notifier.all(); len(notes) != 0 {
+	if notes := resultNotes(s.notifier.all()); len(notes) != 0 {
 		t.Fatalf("successful terminal launch notified: %+v", notes)
 	}
 }
@@ -77,7 +77,7 @@ func TestTerminalMenuMissingShowsManualCommand(t *testing.T) {
 	if got := s.ctl.View().LastAction; got != "No supported terminal found" {
 		t.Fatalf("last action = %q", got)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 {
 		t.Fatalf("notifications = %+v, want one", notes)
 	}
@@ -98,7 +98,7 @@ func TestTerminalManualCommandLongDataDirKeepsMenuSuffix(t *testing.T) {
 	if _, err := s.ctl.Trigger(context.Background(), ActionTerminalMenu, Target{}); !errors.Is(err, ErrNoTerminal) {
 		t.Fatalf("trigger error = %v, want ErrNoTerminal", err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 {
 		t.Fatalf("notifications = %+v, want one", notes)
 	}
@@ -134,7 +134,7 @@ func TestTerminalMenuFailureIsExplicit(t *testing.T) {
 			if got := s.ctl.View().LastAction; got != "Failed: terminal unavailable" {
 				t.Fatalf("last action = %q", got)
 			}
-			notes := s.notifier.all()
+			notes := resultNotes(s.notifier.all())
 			if len(notes) != 1 || notes[0].Body != "Failed: terminal unavailable" {
 				t.Fatalf("notifications = %+v", notes)
 			}
@@ -151,7 +151,7 @@ func TestTerminalManualCommandIsSanitized(t *testing.T) {
 	if _, err := s.ctl.Trigger(context.Background(), ActionTerminalMenu, Target{}); !errors.Is(err, ErrNoTerminal) {
 		t.Fatalf("trigger error = %v", err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 {
 		t.Fatalf("notifications = %+v", notes)
 	}
@@ -169,7 +169,7 @@ func TestTerminalManualCommandOnlyControlsFallsBackToUnavailable(t *testing.T) {
 	if _, err := s.ctl.Trigger(context.Background(), ActionTerminalMenu, Target{}); !errors.Is(err, ErrNoTerminal) {
 		t.Fatalf("trigger error = %v", err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 || notes[0].Body != "No supported terminal found" {
 		t.Fatalf("notifications = %+v", notes)
 	}
@@ -230,7 +230,7 @@ func TestTerminalSurfaceOutcomeD21(t *testing.T) {
 	if _, err := s.ctl.Trigger(context.Background(), ActionTerminalMenu, Target{}); !errors.Is(err, ErrNoTerminal) {
 		t.Fatalf("trigger error = %v", err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 {
 		t.Fatalf("notifications = %+v", notes)
 	}

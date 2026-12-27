@@ -36,7 +36,12 @@ connection, and no hidden fallback listener exists.
   [DNS through the pool](usage.md#dns-through-the-pool). It never changes the
   system resolver, installs a root CA or intercepts TLS.
 - **No access log.** Destinations carried through the app are not written to the
-  log, state, config, backups or a proposal history. The same redaction applies
+  log, state, config, backups or a proposal history. The one live display
+  exception is the new-proposal desktop notification (D87): its destination
+  text is only sent to the desktop notification daemon and kept in tray memory
+  while shown; RouteLatch never logs or persists it and releases its button
+  mapping on click/close, though the notification daemon itself receives the
+  text and owns its own history. The same redaction applies
   to `diagnose`/`doctor` output and helper diagnostics output: they expose fixed
   identifiers, not destinations, resolver URLs or query data. What is stored is the
   approved list, pool records (including credentials), health summaries and

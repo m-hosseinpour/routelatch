@@ -568,7 +568,7 @@ func TestShowLogPathNotifiesOnlyThePath(t *testing.T) {
 	if _, err := s.ctl.Trigger(context.Background(), ActionShowLogPath, Target{}); err != nil {
 		t.Fatal(err)
 	}
-	notes := s.notifier.all()
+	notes := resultNotes(s.notifier.all())
 	if len(notes) != 1 || notes[0].Body != "Log: /data/log/routelatch.log" {
 		t.Fatalf("notifications = %+v", notes)
 	}

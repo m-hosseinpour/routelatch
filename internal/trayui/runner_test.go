@@ -566,6 +566,91 @@ func TestRunnerConcurrentClicks(t *testing.T) {
 	waitFor(t, "concurrent click", func() bool { return h.ctlSetup.caller.countOp(control.OpMode) >= 1 })
 }
 
+// TestRunnerNotificationActionsUseTheClosedActionVocabulary covers the
+// callback from an accepted notification button into the normal click queue.
+func TestRunnerNotificationActionsUseTheClosedActionVocabulary(t *testing.T) {
+	h := startRunner(t, newFixture())
+	if err := h.runner.ClickAction(ActionNone, Target{}); !errors.Is(err, ErrUnknownNode) {
+		t.Fatalf("ActionNone click = %v, want ErrUnknownNode", err)
+	}
+	if err := h.runner.ClickAction(ActionProposalAccept, Target{ProposalID: "p-route-1"}); err != nil {
+		t.Fatalf("notification action click: %v", err)
+	}
+	waitFor(t, "notification action request", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpProposalsAccept) == 1
+	})
+	var sent control.Request
+	for _, req := range h.ctlSetup.caller.requests() {
+		if req.Op == control.OpProposalsAccept {
+			sent = req
+		}
+	}
+	if sent.ID != "p-route-1" {
+		t.Fatalf("notification action id = %q, want p-route-1", sent.ID)
+	}
+}
+
+// TestRunnerStatusSignalRefreshesProposalsBeforeSlowListCadence covers the
+// additive pending_proposals count: a change on the two-second status tick
+// immediately pulls proposals.list and emits the new-proposal notification,
+// while an unchanged or absent (older service) counter adds no list call.
+func TestRunnerStatusSignalRefreshesProposalsBeforeSlowListCadence(t *testing.T) {
+	fx := newFixture()
+	fx.proposals = nil
+	fx.status["diagnostics"] = map[string]any{"enabled": true, "queued": 0, "pending_proposals": 0}
+	h := startRunner(t, fx)
+	waitFor(t, "runner initial proposals list", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpProposalsList) >= 2
+	})
+
+	beforeList := h.ctlSetup.caller.countOp(control.OpProposalsList)
+	beforeStatus := h.ctlSetup.caller.countOp(control.OpStatus)
+	h.tick(2 * time.Second)
+	waitFor(t, "unchanged status tick", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpStatus) > beforeStatus
+	})
+	time.Sleep(50 * time.Millisecond)
+	if n := h.ctlSetup.caller.countOp(control.OpProposalsList); n != beforeList {
+		t.Fatalf("unchanged count issued %d proposal list calls, want %d", n-beforeList, 0)
+	}
+
+	// An older service omits pending_proposals: polling stays on the slow
+	// cadence instead of issuing a refresh every two seconds.
+	seen := 1
+	h.ctlSetup.caller.setPendingProposalSignal(nil)
+	beforeList = h.ctlSetup.caller.countOp(control.OpProposalsList)
+	beforeStatus = h.ctlSetup.caller.countOp(control.OpStatus)
+	h.tick(2 * time.Second)
+	waitFor(t, "status tick without additive counter", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpStatus) > beforeStatus
+	})
+	time.Sleep(50 * time.Millisecond)
+	if n := h.ctlSetup.caller.countOp(control.OpProposalsList); n != beforeList {
+		t.Fatalf("missing counter issued %d proposal list calls, want %d", n-beforeList, 0)
+	}
+
+	// A new pending proposal changes the status count and its list is pulled
+	// immediately, before the 15-second list interval has elapsed.
+	h.ctlSetup.caller.setProposals([]control.ProposalView{{
+		ID: "p-new-runner", Kind: contract.ProposalRoute,
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: "runner-new.example", Port: 443},
+		Status:      contract.ProposalPending, Suffix: "runner-new.example",
+	}})
+	h.ctlSetup.caller.setPendingProposalSignal(&seen)
+	beforeList = h.ctlSetup.caller.countOp(control.OpProposalsList)
+	h.tick(2 * time.Second)
+	waitFor(t, "prompt proposal list refresh", func() bool {
+		return h.ctlSetup.caller.countOp(control.OpProposalsList) > beforeList
+	})
+	waitFor(t, "prompt proposal notification", func() bool {
+		return len(proposalNotes(h.ctlSetup.notifier.all())) == 1
+	})
+	note := proposalNotes(h.ctlSetup.notifier.all())[0]
+	if !strings.Contains(note.Body, "runner-new.example:443") || len(note.Actions) == 0 {
+		t.Fatalf("prompt notification = %+v", note)
+	}
+}
+
 func countFDs() (int, error) {
 	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {

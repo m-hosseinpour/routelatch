@@ -713,6 +713,25 @@ proposals clear` removes only decided/expired entries after retention;
 `routelatch proposals clear --all` removes every proposal, including pending
 ones, and leaves approved rules and routing untouched.
 
+While the tray app is running, each pending proposal (including pending items
+present on first load) also raises one ordinary, dismissible desktop
+notification with the live destination text (`New route proposal: …` or
+`New unroute proposal: …`) and buttons for the same actions that are enabled in
+its tray submenu: **Accept**, **Reject**, and **Recheck** for route proposals,
+plus **Accept as domain suffix** only when offered; a redacted pool-exit route
+hides the address and its unacceptable actions, while a redacted unroute still
+offers **Accept**. Clicking a button sends the same management request as the
+menu entry and revalidates that the proposal is still pending and allowed;
+stale or repeated clicks create no rule. The tray notices new proposals on its
+2-second status poll through the additive `status.diagnostics.pending_proposals`
+count and refreshes the proposal list immediately instead of waiting for the
+15-second list cadence. The desktop notification daemon receives the
+destination-bearing text and keeps whatever history/logging its own settings
+allow; RouteLatch itself never logs, persists, or stores that text after the
+notification is dismissed or times out, and releases the button mapping on
+click/close. Result notifications, pool alerts, `Last action`, state, backups
+and logs remain destination-free (D21/D87).
+
 ## Keeping engines updated
 
 RouteLatch can check GitHub for newer Xray-core and sing-box releases and install
@@ -807,7 +826,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | TUN | `TUN: <state> · desired <on\|off>`, helper/interface status and fixed warnings, plus one `TUN mode (system-wide)` checkbox: unchecked enables TUN, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
 | DNS | `DNS: Direct`, `DNS: Pool (DoH)` or `DNS: Pool unavailable` status line plus one `DNS through the pool (DoH)` checkbox that sends the same `dns on`/`dns off` request. It never shows the resolver URL, a query, domain, destination or exit; editing the resolver URL stays in the CLI or Terminal menu. |
-| Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. |
+| Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. Each new pending proposal also raises one ordinary desktop notification with the live destination and buttons for its enabled actions; RouteLatch never logs or persists that text and releases button mappings on click/close (D87). |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
 | Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. Add an entry from the Terminal menu. |
 | Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · tcping checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its tcping delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Test real delay (configured targets), refresh, re-rank, Test tcping selected exit / Test tcping, and remove; there is no tray target input and no 20-exit quick item. Imports stay in the Terminal menu. |
@@ -897,8 +916,11 @@ tested for this surface; the acceptance run used Plasma 6 on X11. Starting at
 login is offered only for the default data directory (a `--data-dir` session
 shows why it is unavailable). Commands and lists that need a live engine are
 disabled while the engine is unavailable or stopped. Dynamic labels are
-sanitized and bounded, and notifications/logs carry counts, modes, short IDs
-and paths, never destination hostnames, share URLs or credentials.
+sanitized and bounded, and result notifications, pool alerts and logs carry
+counts, modes, short IDs and paths, never destination hostnames, share URLs or
+credentials; the one exception is the live new-proposal notification, which
+shows the destination without logging or persisting it and leaves the host
+notification daemon's own history outside RouteLatch control (D87).
 
 `Test tcping` walks resumable `pool.test` slices over every usable exit in
 stable pool order using the stable cursor until no `next_cursor` remains, so an

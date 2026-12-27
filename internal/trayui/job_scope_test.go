@@ -480,11 +480,11 @@ func TestStopListeningInterruptsOnlyProbeJobs(t *testing.T) {
 			t.Fatalf("stop during a probe job = %+v, %v", res, err)
 		}
 		waitFor(t, "probe job end", func() bool { return s.ctl.View().Job == nil })
-		if !notified(s.notifier.all(), "Interrupted") {
-			t.Fatalf("notifications = %+v, want Interrupted", s.notifier.all())
+		if !notified(resultNotes(s.notifier.all()), "Interrupted") {
+			t.Fatalf("notifications = %+v, want Interrupted", resultNotes(s.notifier.all()))
 		}
-		if !notified(s.notifier.all(), "Stopped listening") {
-			t.Fatalf("notifications = %+v, want the stop result", s.notifier.all())
+		if !notified(resultNotes(s.notifier.all()), "Stopped listening") {
+			t.Fatalf("notifications = %+v, want the stop result", resultNotes(s.notifier.all()))
 		}
 	})
 

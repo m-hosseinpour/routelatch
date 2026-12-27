@@ -208,16 +208,44 @@ func Notify(conn *dbus.Conn, summary, body string) error {
 // NotifyContext is Notify with a caller-chosen bound so the tray's
 // notification worker can never wait indefinitely on a rate-limited host.
 // persistent asks the host to keep the alert until the user dismisses it.
+// Actionable proposal notifications use notifyWithActionsContext instead.
 func NotifyContext(ctx context.Context, conn *dbus.Conn, summary, body string, persistent bool) error {
+	_, err := notifyWithActionsContext(ctx, conn, summary, body, persistent, nil)
+	return err
+}
+
+// NotifyButton is one D-Bus action button: an opaque key chosen by this
+// process and an already-sanitized label. The key is never parsed from text.
+type NotifyButton struct {
+	Key   string
+	Label string
+}
+
+// notifyWithActionsContext sends one notification and returns the host's
+// notification id so the caller can bind button keys to the exact action and
+// proposal target until ActionInvoked or NotificationClosed.
+func notifyWithActionsContext(ctx context.Context, conn *dbus.Conn, summary, body string, persistent bool, buttons []NotifyButton) (uint32, error) {
 	if conn == nil {
-		return errors.New("no session bus")
+		return 0, errors.New("no session bus")
 	}
+	actions := notificationActionPairs(buttons)
 	var id uint32
-	return conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(
+	err := conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(
 		ctx, "org.freedesktop.Notifications.Notify", 0,
 		"RouteLatch", uint32(0), "", summary, body,
-		[]string{}, notificationHints(persistent), int32(-1),
+		actions, notificationHints(persistent), int32(-1),
 	).Store(&id)
+	return id, err
+}
+
+// notificationActionPairs builds the D-Bus action array: alternating opaque
+// key and label strings, as required by the notification protocol.
+func notificationActionPairs(buttons []NotifyButton) []string {
+	actions := make([]string, 0, len(buttons)*2)
+	for _, b := range buttons {
+		actions = append(actions, b.Key, b.Label)
+	}
+	return actions
 }
 
 // notificationHints returns the D-Bus hints for one notification. A persistent
@@ -330,8 +358,42 @@ func RunTray(opts TrayOptions) error {
 		return unsupportedTray(firstErr(err, errors.New("no StatusNotifierHost")))
 	}
 
-	notifier := newTrayNotifier(func(ctx context.Context, title, body string, persistent bool) error {
-		return NotifyContext(ctx, conn, title, body, persistent)
+	var runner *trayui.Runner
+	var dispatcher *notificationActionDispatcher
+	if d, err := newNotificationActionDispatcher(conn, func(action trayui.Action, target trayui.Target) {
+		if runner == nil {
+			return
+		}
+		if err := runner.ClickAction(action, target); err != nil {
+			trayLogf("tray: notification action %s rejected: %s", action.String(), err)
+		}
+	}); err != nil {
+		trayLogf("tray: notification actions unavailable")
+	} else {
+		dispatcher = d
+	}
+	if dispatcher != nil {
+		defer dispatcher.Close()
+	}
+
+	notifier := newTrayActionNotifier(func(ctx context.Context, note trayui.Notification) (uint32, error) {
+		var buttons []NotifyButton
+		var registered []trayui.NotificationAction
+		if dispatcher != nil && len(note.Actions) > 0 {
+			buttons = make([]NotifyButton, 0, len(note.Actions))
+			registered = make([]trayui.NotificationAction, 0, len(note.Actions))
+			for i, action := range note.Actions {
+				buttons = append(buttons, NotifyButton{Key: strconv.Itoa(i), Label: action.Label})
+				registered = append(registered, action)
+			}
+		}
+		send := func() (uint32, error) {
+			return notifyWithActionsContext(ctx, conn, note.Title, note.Body, note.Persistent, buttons)
+		}
+		if dispatcher != nil && len(registered) > 0 {
+			return dispatcher.sendAndRegister(send, registered)
+		}
+		return send()
 	})
 	defer notifier.Close()
 
@@ -353,7 +415,6 @@ func RunTray(opts TrayOptions) error {
 	// The backend closure resolves a D-Bus click through the runner's stable
 	// key map; Runner.Click performs Binder.Lookup and enqueues the action
 	// without waiting for management work in the D-Bus handler.
-	var runner *trayui.Runner
 	backend := newTrayBackend(func(key string) error {
 		if runner == nil {
 			return nil

@@ -212,14 +212,18 @@ func (l *trayLifecycle) Close() error {
 	return nil
 }
 
-// trayNotifier adapts the controller's Notifier to the existing
-// destination-free desktop notification call. Ordinary results keep the
-// bounded newest-only slot so a rate-limited host can never block a click or
-// grow an unbounded queue; duplicate bodies within five seconds are coalesced.
-// The durable pool alert gets its own slot so an unrelated job notification
-// cannot replace it before the host shows it.
+type trayNotificationSender func(ctx context.Context, note trayui.Notification) (uint32, error)
+
+// trayNotifier adapts the controller's Notifier to desktop notifications.
+// Ordinary results keep the bounded newest-only slot so a rate-limited host
+// can never block a click or grow an unbounded queue; duplicate ordinary
+// bodies within five seconds are coalesced. The durable pool alert gets its
+// own slot so an unrelated job notification cannot replace it before the host
+// shows it. Actionable new-proposal notifications (D87) get a separate bounded
+// queue so each pending proposal keeps its own host notification and buttons,
+// and their destination-bearing body is never stored for deduplication.
 type trayNotifier struct {
-	send func(ctx context.Context, title, body string, persistent bool) error
+	send trayNotificationSender
 	now  func() time.Time
 
 	ch        chan trayui.Notification
@@ -228,18 +232,34 @@ type trayNotifier struct {
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 
+	// Actionable new-proposal notifications are queued per pending proposal
+	// until handed to the host; the controller deduplicates them by proposal
+	// ID, so the queue is bounded by the live pending set rather than a fixed
+	// drop threshold.
+	proposalMu    sync.Mutex
+	proposalQueue []trayui.Notification
+	proposalWake  chan struct{}
+
 	mu       sync.Mutex
 	lastBody string
 	lastAt   time.Time
 }
 
 func newTrayNotifier(send func(ctx context.Context, title, body string, persistent bool) error) *trayNotifier {
+	return newTrayActionNotifier(func(ctx context.Context, note trayui.Notification) (uint32, error) {
+		err := send(ctx, note.Title, note.Body, note.Persistent)
+		return 0, err
+	})
+}
+
+func newTrayActionNotifier(send trayNotificationSender) *trayNotifier {
 	n := &trayNotifier{
-		send:    send,
-		now:     time.Now,
-		ch:      make(chan trayui.Notification, 1),
-		durable: make(chan trayui.Notification, 1),
-		done:    make(chan struct{}),
+		send:         send,
+		now:          time.Now,
+		ch:           make(chan trayui.Notification, 1),
+		durable:      make(chan trayui.Notification, 1),
+		done:         make(chan struct{}),
+		proposalWake: make(chan struct{}, 1),
 	}
 	n.wg.Add(1)
 	go n.loop()
@@ -255,11 +275,40 @@ func (n *trayNotifier) Notify(note trayui.Notification) {
 	if title == "" {
 		title = "RouteLatch"
 	}
-	note = trayui.Notification{Title: title, Body: body, Persistent: note.Persistent}
+	out := trayui.Notification{Title: title, Body: body, Persistent: note.Persistent}
+	if len(note.Actions) > 0 {
+		out.Actions = make([]trayui.NotificationAction, 0, len(note.Actions))
+		for _, a := range note.Actions {
+			label := trayui.SanitizeLabel(a.Label)
+			if label == "" {
+				continue
+			}
+			out.Actions = append(out.Actions, trayui.NotificationAction{
+				Label: label, Action: a.Action, Target: a.Target,
+			})
+		}
+	}
+	note = out
 	select {
 	case <-n.done:
 		return
 	default:
+	}
+	if len(note.Actions) > 0 {
+		n.proposalMu.Lock()
+		select {
+		case <-n.done:
+			n.proposalMu.Unlock()
+			return
+		default:
+		}
+		n.proposalQueue = append(n.proposalQueue, note)
+		n.proposalMu.Unlock()
+		select {
+		case n.proposalWake <- struct{}{}:
+		default:
+		}
+		return
 	}
 	// Replace only the pending notification of the same durability class.
 	pending := n.ch
@@ -276,9 +325,32 @@ func (n *trayNotifier) Notify(note trayui.Notification) {
 	}
 }
 
+func (n *trayNotifier) popProposal() (trayui.Notification, bool) {
+	n.proposalMu.Lock()
+	defer n.proposalMu.Unlock()
+	if len(n.proposalQueue) == 0 {
+		return trayui.Notification{}, false
+	}
+	note := n.proposalQueue[0]
+	n.proposalQueue[0] = trayui.Notification{}
+	n.proposalQueue = n.proposalQueue[1:]
+	if len(n.proposalQueue) == 0 {
+		n.proposalQueue = nil
+	}
+	return note, true
+}
+
 func (n *trayNotifier) loop() {
 	defer n.wg.Done()
 	for {
+		// Shutdown wins over pending work: a closed notifier must not deliver
+		// queued destination-bearing proposal cards or block Stop for one
+		// timeout per queued item.
+		select {
+		case <-n.done:
+			return
+		default:
+		}
 		// The durable slot is checked before the ordinary one: an ordinary
 		// result must not delay the notification that stays until dismissed.
 		select {
@@ -287,11 +359,16 @@ func (n *trayNotifier) loop() {
 			continue
 		default:
 		}
+		if note, ok := n.popProposal(); ok {
+			n.deliver(note)
+			continue
+		}
 		select {
 		case <-n.done:
 			return
 		case note := <-n.durable:
 			n.deliver(note)
+		case <-n.proposalWake:
 		case note := <-n.ch:
 			n.deliver(note)
 		}
@@ -299,11 +376,14 @@ func (n *trayNotifier) loop() {
 }
 
 func (n *trayNotifier) deliver(note trayui.Notification) {
-	if n.duplicate(note.Body) {
+	// Proposal notifications are keyed by the controller's pending-set edge;
+	// skipping body dedupe also avoids retaining a destination-bearing body
+	// after delivery.
+	if len(note.Actions) == 0 && n.duplicate(note.Body) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	err := n.send(ctx, note.Title, note.Body, note.Persistent)
+	_, err := n.send(ctx, note)
 	cancel()
 	if err != nil {
 		trayLogf("tray: notification failed")
@@ -322,9 +402,29 @@ func (n *trayNotifier) duplicate(body string) bool {
 	return false
 }
 
-// Close stops the worker and waits for an in-flight bounded call.
+// Close stops the worker, discards queued destination-bearing proposal cards,
+// and waits for an in-flight bounded call.
 func (n *trayNotifier) Close() error {
 	n.closeOnce.Do(func() { close(n.done) })
 	n.wg.Wait()
-	return nil
+	n.proposalMu.Lock()
+	clear(n.proposalQueue)
+	n.proposalQueue = nil
+	n.proposalMu.Unlock()
+drainWake:
+	for {
+		select {
+		case <-n.proposalWake:
+		default:
+			break drainWake
+		}
+	}
+	for {
+		select {
+		case <-n.ch:
+		case <-n.durable:
+		default:
+			return nil
+		}
+	}
 }
