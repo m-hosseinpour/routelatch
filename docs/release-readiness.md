@@ -112,11 +112,90 @@ notifications with action buttons for new diagnostic proposals, a fast
 additive pending-proposal status signal and the D87 live-text exception; its
 evidence and release verification are in "New-proposal desktop notifications
 with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released
-2026-12-27)" below. **v2.3.1** is the current public release: it adds the
-freedesktop `transient=true` hint only to new-proposal notifications; its
-evidence and release verification are in "Transient hint for new-proposal
-notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released
+2026-12-27)" below. **v2.3.1** added the freedesktop `transient=true` hint
+only to new-proposal notifications; its evidence and release verification are
+in "Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up;
+implemented 2026-12-27; released 2026-12-27)" below. **v2.4.0** is the current
+public release: it derives the default suffix operand from the ICANN
+registrable domain (eTLD+1) for explicit suffix rules, bypass entries, kind
+conversions and proposal acceptance, and adds the `--narrow` / `narrow_suffix`
+opt-out; its evidence and release verification are in "Registrable-domain
+default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released
 2026-12-27)" below.
+
+## Registrable-domain default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released 2026-12-27)
+
+Minor release `v2.4.0` from `v2.3.1` makes explicit domain suffix rules default
+to the registrable domain (eTLD+1) of the typed hostname instead of storing the
+full subdomain. `rules add --kind domain_suffix`, `bypass add --kind
+domain_suffix`, `rules set-kind ... suffix` and `proposals.accept` with
+`rule_kind=domain_suffix` apply the same derivation. The derivation uses only
+the ICANN section of the Public Suffix List, ignoring private-section boundaries:
+`developers.googleapis.com` becomes `googleapis.com`, `user.github.io` becomes
+`github.io`, `raw.githubusercontent.com` becomes `githubusercontent.com`, and
+nested private entries such as `s3.amazonaws.com` become `amazonaws.com`.
+
+The opt-out is an explicit `--narrow` flag on the three CLI commands and an
+additive boolean `narrow_suffix` request field that keeps the normalized typed
+hostname; the terminal menu offers Registrable domain (default) or Narrow, and
+the tray `Convert to domain suffix` action uses the default eTLD+1. Existing
+stored rules and bypass entries are not migrated. Outputs show only the stored
+operand in the existing `normalized`/rule fields and emit no extra widening
+notice. ICANN public suffixes remain rejected, and a private PSL host equal to
+its own ICANN eTLD+1 (such as `githubusercontent.com`) stays itself.
+
+- **Implementation:** `internal/routing/suffix.go` derives the ICANN-only
+  eTLD+1 with the existing fallback; `internal/control/ops_rules.go`,
+  `ops_bypass.go`, `protocol.go` and `service.go` share
+  `normalizeSuffixPolicy` and carry additive `NarrowSuffix`;
+  `cmd/routelatch/commands.go`, `menu.go` and `help.go` add `--narrow` and the
+  terminal-menu coverage prompt. Focused control/routing/cmd tests and the
+  acceptance scenario cover derivation, narrow, URL/case/trailing-dot input,
+  duplicate reuse/refusal, nested private entries, unknown-TLD subdomains and
+  proposal acceptance. Live docs in `README.md`, `requirements.md`
+  (D34/D51/D88), `contracts.md`, `usage.md`, `architecture.md`, `security.md`
+  and the implementation plan were updated.
+- **Checks run (2026-12-27):** `gofmt -l cmd internal` empty, `git diff
+  --check` clean, overlay `go vet ./...` clean; full overlay `CGO_ENABLED=0 go
+  test -count=1 -p 1 -timeout=15m ./...` passed (acceptance 132.417s);
+  `CGO_ENABLED=1 go test -race -count=1 ./internal/routing ./internal/control
+  ./cmd/routelatch ./internal/trayui` passed. Independent behavioral testing
+  passed against the real CLI/service with temporary data directories, raw
+  `narrow_suffix` JSON requests, routing-policy checks and a pty-driven
+  terminal menu on a built binary; the tray GUI was not physically clicked and
+  no live public-exit traffic was run, reported as gaps.
+- **Review (completed 2026-12-27):** independent read-only round 1 verdict
+  `Not ready` solely for two live-documentation inconsistencies (contradictory
+  D34 text and misleading nested-private-entry wording) plus non-blocking test
+  and wording notes; fixed with wording updates and additional coverage tests.
+  Follow-up verdict `Ready with findings` left one wording refinement
+  (`equal to its ICANN eTLD+1`), which was applied; a fresh final check
+  returned `Ready` with no material finding.
+- **D60 — decision (2026-12-27):** the diff from `v2.3.1` changes no TUN
+  helper, lease/wire, unit/packaging path, persisted state schema or config
+  key, and needs no manual post-install step. The release note omits
+  `## Post-install / migration commands`; existing stored rules stay
+  untouched and normal package/tarball replacement plus service/tray restart
+  are the upgrade flow.
+- **Publication (completed 2026-12-27; published 2026-12-27T11:22:33Z):**
+  commit `3e5b8b591d92424afddf7c5e3da22fda084af3eb` carries annotated tag
+  `v2.4.0` (tag object `d358d9f07d2a292bd7e3062362a64fbcd9a1dd2e`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52098431332` on `main` succeeded after the unchanged
+  DNS timing test `TestDNSServerNameChangeCancelsInflightQuery` timed out once
+  on the first attempt and the failed job was rerun; tag CI run `52100044781`
+  succeeded. Release workflow run `52100044740` succeeded and published GitHub
+  Release id `499471496`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v2.4.0, published
+  `2026-12-27T11:22:33Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v2.4.0 notes and omit
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  the published `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `f4eb8effe9d8f5d4cf0d7ced5d4eaa826b3559e9d1b4c9ebe1a65bcc39c4df70`); the
+  extracted binary reported `RouteLatch v2.4.0`, commit
+  `3e5b8b591d92424afddf7c5e3da22fda084af3eb`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v2.4.0`.
 
 ## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
 
@@ -180,7 +259,8 @@ change; whether the host honors the hint remains outside RouteLatch control.
   extracted binary reported `RouteLatch v2.3.1`, commit
   `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v2.3.1`.
+  publication-destination change. At that release the current public release
+  was `v2.3.1` (now superseded by `v2.4.0`).
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -418,7 +498,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v2.3.1`).
+  was `v2.1.0` (now superseded by `v2.4.0`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
