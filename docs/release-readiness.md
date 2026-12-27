@@ -108,6 +108,83 @@ TLS-stage transport failures (timeout/EOF/reset/premature close after TCP
 connects) on eligible HTTPS destinations (D86/A31); its evidence and release
 verification are in "Direct TLS transport failures with pool confirmation
 (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)" below.
+**v2.3.0** is the current public release: it adds ordinary desktop
+notifications with action buttons for new diagnostic proposals, a fast
+additive pending-proposal status signal and the D87 live-text exception; its
+evidence and release verification are in "New-proposal desktop notifications
+with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released
+2026-12-27)" below.
+
+## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
+
+Minor release `v2.3.0` from `v2.2.0` adds ordinary, dismissible desktop
+notifications for pending diagnostic proposals while the tray app runs. Each
+pending proposal is announced once per tray process (including pending items
+present at startup) with the live destination text (`New route proposal:
+<destination>` / `New unroute proposal: <destination>`, or `pool exit (address
+hidden)` when redacted) and buttons mirroring the enabled tray actions:
+Accept, Accept as domain suffix only when offered, Reject, and Recheck for
+route proposals. Notification button clicks use the same closed action/target
+vocabulary and controller pending/availability/redaction checks as the menu;
+stale, repeated, unknown or tampered clicks are rejected silently with no
+rule/proposal, outcome notification or Last action change, including
+refresh-window service rejections and recheck job failures classified by the
+fixed stale-proposal messages.
+
+- **Implementation:** `internal/proposals.PendingCount()` counts pending route
+  and unroute suggestions in one locked snapshot for the additive
+  `status.diagnostics.pending_proposals` field; the tray's 2-second status
+  poll uses a change to pull `proposals.list` immediately while older payloads
+  without the key keep the 15-second list cadence. `internal/trayui` builds
+  the live proposal notification and action set, tracks announced IDs until
+  they leave pending, and adds `Runner.ClickAction`. `internal/app` sends
+  D-Bus actions with opaque numeric keys, binds mappings under the dispatcher
+  lock before processing signals, matches ActionInvoked/NotificationClosed
+  from `org.freedesktop.Notifications` only, keeps a FIFO proposal queue
+  without a fixed drop threshold, discards it on Close and releases mappings
+  on signal/Close. D87/D21 documents the live-text exception: RouteLatch never
+  logs/persists destination text, does not retain actionable bodies for dedupe
+  and keeps result/alert notifications destination-free; the desktop
+  notification daemon receives the text and owns its own history.
+- **Checks run (2026-12-27):** `gofmt -l cmd internal` empty, `git diff
+  --check` clean, overlay `go vet ./...` clean; full overlay `CGO_ENABLED=0 go
+  test -count=1 -p 1 -timeout=15m ./...` passed (acceptance 132.011s);
+  `CGO_ENABLED=1 go test -race -count=1` passed for `internal/trayui`,
+  `internal/control`, `internal/proposals`, and app notification/notifier
+  tests; known `TestSessionBusHandshakeHonoursDeadline/tray_probe` environment
+  flake passed on isolated rerun. A disposable private `dbus-run-session` mock
+  notification service verified Notify with actions, ActionInvoked delivery,
+  sender filtering and NotificationClosed cleanup; the temporary test file was
+  removed. Verification was offline with fixtures and the mock; no physical
+  Plasma desktop click, installed-service or public-exit run was exercised.
+- **Review (completed 2026-12-27):** multiple independent read-only rounds
+  found and verified fixes for pending-unroute counting, stale/unknown and
+  refresh-window notification clicks, send/register signal races, fixed queue
+  drops, shutdown queue draining, sender filtering, stale-vs-cooldown/
+  in-flight error classification and package documentation; the final
+  follow-up verdict was no remaining concrete findings.
+- **D60 — decision (2026-12-27):** the diff from `v2.2.0` changes no TUN
+  helper, lease token, wire, unit/packaging path, persisted state schema or
+  config key, and needs no manual post-install step. The release note omits
+  `## Post-install / migration commands`; normal package/tarball replacement
+  and a service/tray restart are the upgrade flow.
+- **Publication (completed 2026-12-27; published 2026-12-27T06:14:50Z):**
+  commit `cc151ea3445b6f669af27e6494af1867494658f1` carries annotated tag
+  `v2.3.0` (tag object `aceb7f75eb16a71633e995379b99500b759d5aa3`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52065868571` on `main` and tag CI run `52066539794`
+  succeeded. Release workflow run `52066539772` succeeded and published GitHub
+  Release id `499240984`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v2.3.0, published
+  `2026-12-27T06:14:50Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v2.3.0 notes and omit
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  the published `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `2fc7517a41567993850f9b267689c04fd7eefe97e9ba9ec1e32ec17a087436df`); the
+  extracted binary reported `RouteLatch v2.3.0`, commit
+  `cc151ea3445b6f669af27e6494af1867494658f1`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v2.3.0`.
 
 ## Direct TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)
 
@@ -274,7 +351,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v2.2.0`).
+  was `v2.1.0` (now superseded by `v2.3.0`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
