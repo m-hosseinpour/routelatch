@@ -210,7 +210,7 @@ func Notify(conn *dbus.Conn, summary, body string) error {
 // persistent asks the host to keep the alert until the user dismisses it.
 // Actionable proposal notifications use notifyWithActionsContext instead.
 func NotifyContext(ctx context.Context, conn *dbus.Conn, summary, body string, persistent bool) error {
-	_, err := notifyWithActionsContext(ctx, conn, summary, body, persistent, nil)
+	_, err := notifyWithActionsContext(ctx, conn, summary, body, persistent, false, nil)
 	return err
 }
 
@@ -224,7 +224,7 @@ type NotifyButton struct {
 // notifyWithActionsContext sends one notification and returns the host's
 // notification id so the caller can bind button keys to the exact action and
 // proposal target until ActionInvoked or NotificationClosed.
-func notifyWithActionsContext(ctx context.Context, conn *dbus.Conn, summary, body string, persistent bool, buttons []NotifyButton) (uint32, error) {
+func notifyWithActionsContext(ctx context.Context, conn *dbus.Conn, summary, body string, persistent, transient bool, buttons []NotifyButton) (uint32, error) {
 	if conn == nil {
 		return 0, errors.New("no session bus")
 	}
@@ -233,9 +233,15 @@ func notifyWithActionsContext(ctx context.Context, conn *dbus.Conn, summary, bod
 	err := conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications").CallWithContext(
 		ctx, "org.freedesktop.Notifications.Notify", 0,
 		"RouteLatch", uint32(0), "", summary, body,
-		actions, notificationHints(persistent), int32(-1),
+		actions, notificationHints(persistent, transient), int32(-1),
 	).Store(&id)
 	return id, err
+}
+
+// proposalNotificationTransient marks only new-proposal notifications as
+// transient, even when action dispatch is unavailable and no buttons attach.
+func proposalNotificationTransient(note trayui.Notification) bool {
+	return !note.Persistent && len(note.Actions) > 0
 }
 
 // notificationActionPairs builds the D-Bus action array: alternating opaque
@@ -250,9 +256,14 @@ func notificationActionPairs(buttons []NotifyButton) []string {
 
 // notificationHints returns the D-Bus hints for one notification. A persistent
 // pool alert is critical and never expires on its own; an ordinary result keeps
-// today's quiet desktop-entry hint and lets the host dismiss it normally.
-func notificationHints(persistent bool) map[string]dbus.Variant {
+// today's quiet desktop-entry hint and lets the host dismiss it normally. Only
+// new-proposal notifications ask the host to treat them as transient so a
+// compliant daemon discards them instead of keeping them in history.
+func notificationHints(persistent, transient bool) map[string]dbus.Variant {
 	hints := map[string]dbus.Variant{"desktop-entry": dbus.MakeVariant("routelatch")}
+	if transient {
+		hints["transient"] = dbus.MakeVariant(true)
+	}
 	if persistent {
 		hints["urgency"] = dbus.MakeVariant(byte(2))
 		hints["expire_timeout"] = dbus.MakeVariant(int32(0))
@@ -388,7 +399,7 @@ func RunTray(opts TrayOptions) error {
 			}
 		}
 		send := func() (uint32, error) {
-			return notifyWithActionsContext(ctx, conn, note.Title, note.Body, note.Persistent, buttons)
+			return notifyWithActionsContext(ctx, conn, note.Title, note.Body, note.Persistent, proposalNotificationTransient(note), buttons)
 		}
 		if dispatcher != nil && len(registered) > 0 {
 			return dispatcher.sendAndRegister(send, registered)

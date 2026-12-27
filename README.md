@@ -71,8 +71,10 @@ version-by-version detail.
 - Tray desktop notifications for each new pending proposal with buttons for the
   same enabled actions (Accept, Accept as domain suffix when offered, Reject,
   Recheck); the live proposal destination is shown only in that transient
-  notification and is never logged or persisted by RouteLatch (D87). The host
-  notification daemon still receives the text and owns its own history.
+  notification and is never logged or persisted by RouteLatch (D87). The new-proposal notification carries the freedesktop `transient=true`
+  hint so a compliant host discards it instead of keeping it in history; the
+  host notification daemon still receives the text, may ignore the hint, and
+  owns its own history.
 - A CLI with `--json` output, a type-to-filter terminal menu, a tray control
   surface and documented exit codes. Offline `doctor`, `backup` and `restore`
   work without a running instance.
@@ -401,8 +403,10 @@ and never use the pool. See
   fallback.
 - **No access log.** Destinations carried through the app are not written to
   the log, state, config, backups or proposal history. The new-proposal
-  desktop notification is transient and never written by RouteLatch; the desktop
-  notification daemon still receives its text and keeps its own history.
+  desktop notification is transient and never written by RouteLatch; new-proposal
+  notifications also send the `transient=true` hint, while the desktop
+  notification daemon still receives the text, may ignore the hint, and keeps
+  its own history.
 - **Egress probes are visible.** A new configuration uses
   `tls://cloudflare.com:443` and `tls://www.gstatic.com:443` to prove pool
   egress; a probe sends no HTTP request or body, and

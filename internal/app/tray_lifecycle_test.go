@@ -271,10 +271,16 @@ func TestTrayNotifierKeepsDurableAlertPastOrdinaryNotifications(t *testing.T) {
 }
 
 func TestNotificationHintsPersistentVersusNormal(t *testing.T) {
-	normal := notificationHints(false)
-	if _, ok := normal["desktop-entry"]; !ok {
-		t.Fatalf("normal hints = %v, want desktop-entry", normal)
+	for name, persistent := range map[string]bool{"normal": false, "persistent": true} {
+		hints := notificationHints(persistent, false)
+		if _, ok := hints["desktop-entry"]; !ok {
+			t.Fatalf("%s hints = %v, want desktop-entry", name, hints)
+		}
+		if _, ok := hints["transient"]; ok {
+			t.Fatalf("%s hints contain transient: %v", name, hints)
+		}
 	}
+	normal := notificationHints(false, false)
 	if _, ok := normal["urgency"]; ok {
 		t.Fatalf("normal hints contain urgency: %v", normal)
 	}
@@ -282,15 +288,45 @@ func TestNotificationHintsPersistentVersusNormal(t *testing.T) {
 		t.Fatalf("normal hints contain expire_timeout: %v", normal)
 	}
 
-	persistent := notificationHints(true)
-	if _, ok := persistent["desktop-entry"]; !ok {
-		t.Fatalf("persistent hints = %v, want desktop-entry", persistent)
-	}
+	persistent := notificationHints(true, false)
 	if got := persistent["urgency"].Value(); got != byte(2) {
 		t.Fatalf("persistent urgency = %#v, want byte(2)", got)
 	}
 	if got := persistent["expire_timeout"].Value(); got != int32(0) {
 		t.Fatalf("persistent expire_timeout = %#v, want int32(0)", got)
+	}
+
+	proposal := notificationHints(false, true)
+	if _, ok := proposal["desktop-entry"]; !ok {
+		t.Fatalf("proposal hints = %v, want desktop-entry", proposal)
+	}
+	if got, ok := proposal["transient"]; !ok || got.Value() != true {
+		t.Fatalf("proposal transient = %#v, present=%v, want true", got.Value(), ok)
+	}
+	if _, ok := proposal["urgency"]; ok {
+		t.Fatalf("proposal hints contain urgency: %v", proposal)
+	}
+	if _, ok := proposal["expire_timeout"]; ok {
+		t.Fatalf("proposal hints contain expire_timeout: %v", proposal)
+	}
+}
+
+func TestProposalNotificationTransientSelection(t *testing.T) {
+	action := []trayui.NotificationAction{{Label: "Accept"}}
+	for _, tc := range []struct {
+		name string
+		note trayui.Notification
+		want bool
+	}{
+		{name: "proposal", note: trayui.Notification{Actions: action}, want: true},
+		{name: "proposal without dispatcher", note: trayui.Notification{Title: "RouteLatch", Body: "New route proposal: x", Actions: action}, want: true},
+		{name: "result", note: trayui.Notification{Title: "RouteLatch", Body: "Rule removed"}, want: false},
+		{name: "persistent alert", note: trayui.Notification{Title: "RouteLatch", Body: "No usable exit", Persistent: true}, want: false},
+		{name: "persistent with actions", note: trayui.Notification{Persistent: true, Actions: action}, want: false},
+	} {
+		if got := proposalNotificationTransient(tc.note); got != tc.want {
+			t.Fatalf("%s transient = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

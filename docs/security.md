@@ -40,8 +40,11 @@ connection, and no hidden fallback listener exists.
   exception is the new-proposal desktop notification (D87): its destination
   text is only sent to the desktop notification daemon and kept in tray memory
   while shown; RouteLatch never logs or persists it and releases its button
-  mapping on click/close, though the notification daemon itself receives the
-  text and owns its own history. The same redaction applies
+  mapping on click/close. Only these new-proposal notifications also
+  send the freedesktop `transient=true` hint so a compliant daemon discards
+  them rather than keeping them in history; result and persistent pool-alert
+  notifications keep their existing hints. The notification daemon still
+  receives the text, may ignore the hint, and owns its own history/logging. The same redaction applies
   to `diagnose`/`doctor` output and helper diagnostics output: they expose fixed
   identifiers, not destinations, resolver URLs or query data. What is stored is the
   approved list, pool records (including credentials), health summaries and

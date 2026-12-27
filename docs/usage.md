@@ -725,8 +725,11 @@ menu entry and revalidates that the proposal is still pending and allowed;
 stale or repeated clicks create no rule. The tray notices new proposals on its
 2-second status poll through the additive `status.diagnostics.pending_proposals`
 count and refreshes the proposal list immediately instead of waiting for the
-15-second list cadence. The desktop notification daemon receives the
-destination-bearing text and keeps whatever history/logging its own settings
+15-second list cadence. The new-proposal notification also carries the freedesktop
+`transient=true` hint so a compliant daemon discards it instead of keeping it
+in history; result notifications and persistent pool alerts do not. The
+desktop notification daemon still receives the destination-bearing text,
+may ignore the hint, and keeps whatever history/logging its own settings
 allow; RouteLatch itself never logs, persists, or stores that text after the
 notification is dismissed or times out, and releases the button mapping on
 click/close. Result notifications, pool alerts, `Last action`, state, backups
@@ -919,8 +922,10 @@ disabled while the engine is unavailable or stopped. Dynamic labels are
 sanitized and bounded, and result notifications, pool alerts and logs carry
 counts, modes, short IDs and paths, never destination hostnames, share URLs or
 credentials; the one exception is the live new-proposal notification, which
-shows the destination without logging or persisting it and leaves the host
-notification daemon's own history outside RouteLatch control (D87).
+shows the destination without logging or persisting it, adds the `transient=true`
+hint for new-proposal notifications, and leaves whether the host honors
+that hint and the notification daemon's own history outside RouteLatch control
+(D87).
 
 `Test tcping` walks resumable `pool.test` slices over every usable exit in
 stable pool order using the stable cursor until no `next_cursor` remains, so an
