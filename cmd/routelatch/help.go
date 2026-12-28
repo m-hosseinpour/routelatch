@@ -560,6 +560,7 @@ var helpEntries = []helpEntry{
 		notes: []string{
 			"Diagnosis produces proposals, not active rules, and never replays the user's request. --pool is ignored when --direct is also given.",
 			"A destination that is exactly a pool exit server is reported with reason pool_endpoint and never becomes a proposal; use pool tcping or pool real-delay for exit health.",
+			"Manual diagnose takes priority over automatic diagnostics for the same destination: queued or in-flight automatic work for it is canceled or skipped, an automatic probe cooldown does not reject the manual diagnosis, and automatic work for that destination waits through the manual 60-second cooldown.",
 			"For a hostname on port 443 in targeted mode, diagnose also sends one fixed minimal GET / (no cookie, auth, query, body, redirect or user header). A direct HTTP 403/451, or a direct TLS handshake that ends in a transport EOF, reset or premature close after TCP connects (not a TLS alert/certificate error; a TLS timeout keeps the existing D61 direct_timeout path without a pool attempt), then gets one read-only pool HTTP confirmation through the currently selected pool exit; a proposal is created only when the pool response is an accessible non-403/451 status. The transport-close attempt is direct_tls with outcome tls_blocked; the reason pool_not_accessible means the pool confirmation did not pass.",
 		},
 	},
@@ -609,6 +610,7 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"A rejected proposal stays rejected when recheck appends fresh evidence; accepted or expired proposals are refused before any probe.",
+			"Manual recheck takes priority over automatic diagnostics for the same destination: queued or in-flight automatic work for it is canceled or skipped, an automatic probe cooldown does not reject the manual recheck, and automatic work for that destination waits through the manual 60-second cooldown.",
 			"For a hostname on port 443 in targeted mode, recheck also sends one fixed minimal GET / (no cookie, auth, query, body, redirect or user header). A direct HTTP 403/451 attempt gives direct_http/pool_http with http_status; a direct TLS handshake that ends in a transport EOF, reset or premature close after TCP connects appears as direct_tls with outcome tls_blocked followed by pool_http (a TLS timeout keeps the existing D61 direct_timeout path without a pool attempt). Evidence is added only when the pool response is an accessible non-403/451 status. The reason pool_not_accessible means the pool confirmation did not pass.",
 		},
 	},

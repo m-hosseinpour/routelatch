@@ -98,6 +98,10 @@ connection, and no hidden fallback listener exists.
   when every probe in it succeeded (`tls_failure` is not clean and invalidates
   earlier clean state); manual `diagnose`/`recheck` update or invalidate that
   state too, and the rolling window is re-applied when evidence is recorded.
+  A manual `diagnose`/`recheck` takes priority over automatic diagnostic work
+  for the same destination: queued/in-flight automatic probes for it are
+  canceled, its automatic cooldown does not reject the manual probe, and
+  automatic probes for that destination wait through the manual cooldown.
   For a direct HTTP **403 or 451** on an unapproved hostname:443 in `targeted`
   mode (D85), a separate fixed minimal `GET /` probe is sent with verified TLS
   and no cookie, auth, query, body, redirect or user request replay. Only when

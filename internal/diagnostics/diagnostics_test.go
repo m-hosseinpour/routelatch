@@ -21,8 +21,26 @@ type fakeProber struct {
 	calls       []contract.ProbeRequest
 	fn          func(context.Context, contract.ProbeRequest) (contract.ProbeResult, error)
 	cancelCalls int
+	cleared     []contract.Destination
+	clearFn     func(contract.Destination)
 	started     chan contract.ProbeRequest
 	finished    chan contract.ProbeRequest
+}
+
+func (f *fakeProber) ClearDestinationCooldown(dst contract.Destination) {
+	f.mu.Lock()
+	f.cleared = append(f.cleared, dst)
+	fn := f.clearFn
+	f.mu.Unlock()
+	if fn != nil {
+		fn(dst)
+	}
+}
+
+func (f *fakeProber) clearedDestinations() []contract.Destination {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]contract.Destination(nil), f.cleared...)
 }
 
 func newFakeProber() *fakeProber {

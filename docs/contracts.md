@@ -860,7 +860,9 @@ rollback) فقط در I/O بعدی fence و در بازبینی نهایی/ثب�
 `ProbeDirectHTTP`/`ProbePoolHTTP` در صف/هم‌زمانی diagnostic (یک worker) و cooldown
 مقصد bounded هستند (ورودی‌های cooldown منقضی prune و سقف ثابت دارند)؛ job و cooldown آن با کلید مجزای HTTP از jobهای failure
 D61/D81 جدا است تا trigger فوری TLS مسیر بازتولید `direct_tls` یا ledger
-مشاهده‌ها/`cleanAt` را سرکوب نکند و خودش هم در آن ledger نوشته نکند. disable کار
+مشاهده‌ها/`cleanAt` را سرکوب نکند و خودش هم در آن ledger نوشته نکند. این cooldown
+خودکار مانع `diagnose`/`recheck` دستی نمی‌شود و درخواست دستی job خودکار همان مقصد
+را لغو/کنار می‌گذارد. disable کار
 خودکار را لغو می‌کند؛ mode-change/stop/close و تغییر rule/bypass/restore همهٔ
 کار تشخیصی در جریان (job خودکار و diagnose/recheck دستی) را cancel می‌کند؛
 مراحل HTTP دستی پیش از هر probe و ثبت شاهد eligibility و همان `PolicyVersion` شروع
@@ -895,9 +897,10 @@ probe دوم فقط‌خواندنی `pool_http` با `PreviewPoolDialer` و ه�
 از TLS همچنان `tls_failure`/خطای غیرشاهد است؛ pool ۴۰۳/۴۵۱ یا خطای pool/TLS/timeout/
 transport پیشنهاد نمی‌سازد و هیچ selection/health/ranking/cooldown/cooling/DNS/
 `PolicyVersion`/attribution تغییر نمی‌کند. صف/cooldown و کلید job HTTP از jobهای
-failure D61/D81 جداست و ledger مشاهده‌ها/`cleanAt` دست‌نخورده می‌ماند؛ لغو/disable/
-mode/rule/bypass/restore/stop/close و بازبینی eligibility/PolicyVersion پیش از pool
-و ثبت شاهد مثل D85 است. `diagnose <host>:443` و `proposals recheck` دستی برای
+failure D61/D81 جداست و ledger مشاهده‌ها/`cleanAt` دست‌نخورده می‌ماند؛ cooldown
+خودکار HTTP مانع `diagnose`/`recheck` دستی نمی‌شود و درخواست دستی job خودکار همان
+مقصد را لغو/کنار می‌گذارد؛ لغو/disable/mode/rule/bypass/restore/stop/close و
+بازبینی eligibility/PolicyVersion پیش از pool و ثبت شاهد مثل D85 است. `diagnose <host>:443` و `proposals recheck` دستی برای
 TLS transport close/reset/premature close بعد از TCP موفق یک `pool_http` فقط‌خواندنی
 اجرا می‌کنند، attempt `direct_tls` با `outcome=tls_blocked` دارند و در صورت تأیید
 pool شاهد `direct_tls_blocked` با `probe_kind=direct_tls` می‌سازند؛ اگر pool اجرا
@@ -920,9 +923,12 @@ timeoutهای تکراری مشاهده‌شده (از جمله همین TLS sta
 دقیقه و با probe مستقلِ clean، evidence `observed_direct_timeout` می‌سازند. job
 خودکار failure-triggered تا `DiagnosticProbeAttempts` (۳) دور probe مستقل را با
 فاصلهٔ `DiagnosticProbeRetryDelay` (۱s) تکرار می‌کند و در اولین شاهد بازتولیدشده
-متوقف می‌شود؛ این دورها فقط برای direct probe با trigger `failure` از cooldown
-per-kind مقصد معاف‌اند، در حالی که cooldown بین jobها و `diagnose`/`recheck` دستی
-دست‌نخورده است. mode/rule change یا disable/cancel دورهای بعدی را متوقف می‌کند.
+متوقف می‌شود؛ probeهای مقصد با trigger `failure` (این دورها و مراحل خودکار
+D85/D86) از cooldown per-kind مقصد معاف‌اند و آن را ثبت نمی‌کنند؛ probe لغوشده
+هم cooldown مقصد per-kind ثبت نمی‌کند. `diagnose`/`recheck` دستی بر job
+خودکار همان مقصد اولویت دارد (صف/در حال اجرا لغو و سپس probe دستی اجرا می‌شود) و
+cooldown بین خودِ فرمان‌های دستی و بین jobهای خودکار حفظ است؛ تا پایان cooldown
+دستی، job خودکار همان مقصد اجرا نمی‌شود. mode/rule change یا disable/cancel دورهای بعدی را متوقف می‌کند.
 ledger مشاهده‌ها در حافظه و bounded (۶۴ مقصد) است، با coalescing هر ۵ ثانیه و
 پنجرهٔ ۱۰ دقیقه، با disable/stop پاک می‌شود و هیچ‌جا persist/log/status نمی‌شود
 (D21)؛ evidence مشاهده‌ای `probe_kind` خالی و `outcome=timeout` دارد و note آن
@@ -1919,9 +1925,14 @@ process به‌خاطر وضعیت سراسری مجاز نیست.
 `DiagnosticProbeRetryDelay` (۱s) تکرار می‌کند و در اولین شاهد بازتولیدشده متوقف
 می‌شود. mode/rule change پیش/در/پس از wait و disable، close یا cancel دورهای بعدی را
 متوقف می‌کند و ثبت evidence/مشاهده پس از probe هم eligibility جاری را دوباره
-می‌سنجد. فقط direct probe با `Trigger=TriggerFailure` از cooldown مقصد per-kind معاف
-است؛ `diagnose`/`recheck` دستی و probeهای زمان‌بندی‌شده cooldown را نگه می‌دارند و
-cooldown بین jobهای خودکار هم برقرار است. plan فقط وقتی clean است که همهٔ probeهای
+می‌سنجد. فقط probe مقصد با `Trigger=TriggerFailure` (مراحل خودکار D61/D81 و D85/D86) از cooldown مقصد per-kind معاف
+است و آن cooldown را ثبت نمی‌کند؛ probe لغوشده هم cooldown مقصد per-kind ثبت نمی‌کند و پنجره از زمان شروع probe حساب می‌شود؛ `diagnose`/`recheck` دستی cooldown خود را نگه
+می‌دارد و cooldown بین jobهای خودکار هم برقرار است. درخواست دستی برای یک مقصد بر
+job خودکار همان مقصد اولویت دارد: candidateهای صف حذف و probe خودکار در جریان
+cancel می‌شود، تا آزادشدن gate مشترک صبر می‌شود و سپس probe دستی بدون محدودیت از
+cooldown خودکار اجرا می‌شود؛ تا پایان cooldown ۶۰ثانیه‌ای آن probe دستی هیچ job
+خودکار برای همان مقصد پذیرفته یا اجرا نمی‌شود و cooldown دستی از زمان شروع probe
+دستی حساب می‌شود. plan فقط وقتی clean است که همهٔ probeهای
 آن `OutcomeSuccess` باشند و evidence نسازند؛ `tls_failure` و هر نتیجهٔ غیرموفق clean
 نیست و clean قبلی را باطل می‌کند. `diagnose`/`recheck` دستی هم `cleanAt` همان مقصد
 را به‌روز/باطل می‌کند و evidence بازتولیدشده ledger مشاهده را پاک می‌کند؛ پنجرهٔ
@@ -2097,7 +2108,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | هم‌زمانی probe | health ۲، diagnostic ۱، صف ۳۲ | سقف منابع |
 | نمونه/نگهداری | ۲۰۰ نمونه، ۷ روز (ring حافظه‌ای) | — |
 | پیشنهاد | ۳۰ روز (TTL حافظه؛ persist نمی‌شود) | — |
-| retry خودکار probe تشخیصی (D81) | تا ۳ دور، فاصلهٔ ۱s | فقط trigger=`failure`؛ اولین شاهد متوقف می‌کند؛ cooldown دستی/بین‌job حفظ می‌شود |
+| retry خودکار probe تشخیصی (D81) | تا ۳ دور، فاصلهٔ ۱s | فقط trigger=`failure`؛ اولین شاهد متوقف می‌کند؛ cooldown بین خودِ دستی‌ها و بین jobهای خودکار حفظ می‌شود؛ دستی بر job خودکار همان مقصد اولویت دارد و از cooldown خودکار عبور می‌کند |
 | مشاهدهٔ timeout برای evidence مشاهده‌ای (D81) | ۲ مشاهده در ۱۰m؛ coalescing ۵s؛ سقف ۶۴ مقصد | فقط timeout واجد شرایط پس از probe clean؛ ledger فقط حافظه (D21) |
 
 **نگهداری نمونه.** تاریخ نمونه‌ها (۲۰۰ نمونه و ۷ روز برای هر exit) یک ring حافظه‌ای

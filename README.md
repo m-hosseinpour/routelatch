@@ -288,9 +288,12 @@ two steps:
 1. The automatic diagnostic job repeats its bounded independent probe (TCP,
    then verified TLS on port 443) up to **3 rounds**, 1 second apart, and stops
    at the first reproduced evidence. Mode or rule changes, disabling
-   diagnostics, and stopping cancel the remaining rounds. Only these automatic
-   failure-triggered rounds skip the per-destination probe cooldown; manual
-   `diagnose` and scheduled probes keep it.
+   diagnostics, and stopping cancel the remaining rounds. Automatic
+   failure-triggered probes skip and do not record the per-destination probe
+   cooldown, so they cannot block a manual `diagnose`/`recheck`; a manual
+   command preempts/cancels automatic work for the same destination, keeps its
+   own 60-second cooldown between manual commands, and blocks automatic
+   diagnostics for that destination during that window.
 2. Repeated eligible direct `timeout` triggers (dial timeouts and the 10-second
    TLS stall of D61) are counted in memory per destination: a burst is
    coalesced into one observation every **5 seconds**, and **2** separate
@@ -343,9 +346,13 @@ read-only `pool_http` confirmation and report `tls_blocked`. `reason:
 pool_not_accessible` means the pool confirmation did not pass. IP literals
 (`ip_literal`), pool endpoints (`pool_endpoint`), approved/bypassed
 destinations, non-443 ports and non-targeted modes are excluded. Probes stay in
-the bounded diagnostic queue/cooldown; disabling diagnostics cancels automatic
-work, mode/rule/bypass changes cancel automatic and in-flight diagnose/recheck
-work, and stopping the service cancels all diagnostics. Nothing is persisted or
+the bounded diagnostic queue/cooldown; a manual `diagnose`/`recheck` cancels or
+skips automatic diagnostic work for the same destination and is not blocked by
+an automatic probe's cooldown, while its own 60-second cooldown still spaces
+manual commands and keeps automatic work away for that window; disabling
+diagnostics cancels automatic work, mode/rule/bypass changes cancel automatic
+and in-flight diagnose/recheck work, and stopping the service cancels all
+diagnostics. Nothing is persisted or
 logged (D21). The probe is an extra request sent by RouteLatch to the visited
 hostname (and once more through the pool after a direct 403/451 or TLS-stage
 transport interruption); accepting the proposal still requires your explicit

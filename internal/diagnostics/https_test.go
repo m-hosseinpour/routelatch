@@ -601,9 +601,10 @@ func TestDirectHTTPSManualJobCanceledOnPolicyChange(t *testing.T) {
 		t.Fatal("manual diagnose did not stop after policy-change cancellation")
 	}
 	key := targetKey(dst)
+	manualKey := manualProbeKey(dst)
 	h.m.mu.Lock()
 	_, inflight := h.m.inflight[key]
-	_, cooldown := h.m.lastProbe[key]
+	_, cooldown := h.m.lastProbe[manualKey]
 	h.m.mu.Unlock()
 	if inflight || cooldown {
 		t.Fatalf("canceled manual job left inflight=%v cooldown=%v", inflight, cooldown)
@@ -767,9 +768,10 @@ func TestDirectHTTPSManualCanceledOutcomeBecomesError(t *testing.T) {
 		t.Fatalf("canceled manual probe produced %d proposals", h.store.count())
 	}
 	key := targetKey(dst)
+	manualKey := manualProbeKey(dst)
 	h.m.mu.Lock()
 	_, inflight := h.m.inflight[key]
-	_, cooldown := h.m.lastProbe[key]
+	_, cooldown := h.m.lastProbe[manualKey]
 	h.m.mu.Unlock()
 	if inflight || cooldown {
 		t.Fatalf("canceled manual probe left inflight=%v cooldown=%v", inflight, cooldown)
@@ -850,9 +852,10 @@ func TestDirectHTTPSManualCanceledResultWithoutContextCancel(t *testing.T) {
 					res, h.store.count())
 			}
 			key := targetKey(dst)
+			manualKey := manualProbeKey(dst)
 			h.m.mu.Lock()
 			_, inflight := h.m.inflight[key]
-			_, cooldown := h.m.lastProbe[key]
+			_, cooldown := h.m.lastProbe[manualKey]
 			h.m.mu.Unlock()
 			if inflight || cooldown {
 				t.Fatalf("canceled manual result left inflight=%v cooldown=%v", inflight, cooldown)
@@ -1359,9 +1362,10 @@ func TestDirectHTTPSTLSBlockedStageGating(t *testing.T) {
 			t.Fatalf("diagnose=%#v proposals=%d, want canceled without proposal", res, h.store.count())
 		}
 		key := targetKey(dst)
+		manualKey := manualProbeKey(dst)
 		h.m.mu.Lock()
 		_, inflight := h.m.inflight[key]
-		_, cooldown := h.m.lastProbe[key]
+		_, cooldown := h.m.lastProbe[manualKey]
 		h.m.mu.Unlock()
 		if inflight || cooldown {
 			t.Fatalf("canceled pool confirmation left inflight=%v cooldown=%v", inflight, cooldown)

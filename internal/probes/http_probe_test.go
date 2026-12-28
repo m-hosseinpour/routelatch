@@ -697,7 +697,7 @@ func TestProbeCooldownEntriesArePruned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.releaseProbe(key)
+	e.releaseProbe(key, current, e.opts.Clock(), true)
 	e.mu.Lock()
 	_, stale := e.lastProbe[oldKey]
 	_, present := e.lastProbe[key]

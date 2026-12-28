@@ -151,15 +151,21 @@ const maxCooldownEntries = 256
 type Manager struct {
 	opts Options
 
-	mu           sync.Mutex
-	cond         *sync.Cond
-	wg           sync.WaitGroup
-	queue        []*job
-	inflight     map[string]*job
-	lastProbe    map[string]time.Time
-	observations map[string]*observedFailures
-	closed       bool
-	disabled     bool
+	mu            sync.Mutex
+	cond          *sync.Cond
+	wg            sync.WaitGroup
+	queue         []*job
+	inflight      map[string]*job
+	active        map[*job]bool // probes that have started and not yet unwound
+	manualWaiting map[string]int
+	lastProbe     map[string]time.Time
+	observations  map[string]*observedFailures
+	closed        bool
+	disabled      bool
+	// cancelEpoch increments on every policy-change cancellation so a manual
+	// command waiting for an in-flight automatic probe to release can stop
+	// before it starts probing under the new policy.
+	cancelEpoch uint64
 }
 
 // New starts the diagnostic worker. Call Close when the service stops.
@@ -168,10 +174,12 @@ func New(opts Options) *Manager {
 		opts.Clock = time.Now
 	}
 	m := &Manager{
-		opts:         opts,
-		inflight:     make(map[string]*job),
-		lastProbe:    make(map[string]time.Time),
-		observations: make(map[string]*observedFailures),
+		opts:          opts,
+		inflight:      make(map[string]*job),
+		active:        make(map[*job]bool),
+		manualWaiting: make(map[string]int),
+		lastProbe:     make(map[string]time.Time),
+		observations:  make(map[string]*observedFailures),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// §6.4 fixes the diagnostic budget at one concurrent probe: the manager
@@ -256,6 +264,9 @@ func (m *Manager) Submit(ctx context.Context, ev FailureEvent) (SubmitResult, er
 		m.observeTimeoutLocked(dst, key, now)
 	}
 	m.pruneLastProbeLocked(now)
+	if m.manualBlocksAutoLocked(dst, now) {
+		return SubmitResult{Reason: ReasonCooldown}, nil
+	}
 	for _, q := range m.queue {
 		if q.key == key {
 			return SubmitResult{Accepted: true, Duplicate: true}, nil
@@ -541,7 +552,13 @@ func (m *Manager) Disable(ctx context.Context) (queued int, inflight int) {
 		j.cancel()
 		delete(m.inflight, key)
 	}
+	for j := range m.active {
+		if j.auto {
+			j.cancel()
+		}
+	}
 	m.observations = make(map[string]*observedFailures)
+	m.cond.Broadcast()
 	m.mu.Unlock()
 	if m.opts.Prober != nil {
 		_, _ = m.opts.Prober.CancelQueued(ctx)
@@ -568,6 +585,7 @@ func (m *Manager) CancelOnPolicyChange() int {
 	if m.closed {
 		return 0
 	}
+	m.cancelEpoch++
 	canceled := 0
 	for _, q := range m.queue {
 		q.cancel()
@@ -794,22 +812,79 @@ func (m *Manager) runManual(ctx context.Context, dst contract.Destination) ([]co
 		return nil, nil, false, 0, ErrClosed
 	}
 	key := targetKey(dst)
+	manualKey := manualProbeKey(dst)
 	now := m.now()
 	m.pruneLastProbeLocked(now)
-	if _, busy := m.inflight[key]; busy {
+	if last, seen := m.lastProbe[manualKey]; seen && now.Sub(last) < m.cooldown() {
+		m.mu.Unlock()
+		return nil, nil, false, 0, ErrCooldown
+	}
+	if j, ok := m.inflight[key]; ok && !j.auto {
 		m.mu.Unlock()
 		return nil, nil, false, 0, ErrInFlight
 	}
-	if last, seen := m.lastProbe[key]; seen && now.Sub(last) < m.cooldown() {
+	// A manual diagnose/recheck takes priority over background diagnostics for
+	// the same destination: drop queued automatic candidates and cancel any
+	// automatic probe already running, then wait for the worker to release the
+	// shared gate/probe before starting the user's probe.
+	epoch := m.cancelEpoch
+	m.manualWaiting[key]++
+	releaseWaiting := func() {
+		if m.manualWaiting[key] <= 1 {
+			delete(m.manualWaiting, key)
+		} else {
+			m.manualWaiting[key]--
+		}
+	}
+	m.preemptAutomaticLocked(key)
+	for m.autoInflightLocked(key) {
+		if m.closed {
+			releaseWaiting()
+			m.mu.Unlock()
+			return nil, nil, false, 0, ErrClosed
+		}
+		if err := ctx.Err(); err != nil {
+			releaseWaiting()
+			m.mu.Unlock()
+			return nil, nil, false, 0, err
+		}
+		m.cond.Wait()
+	}
+	if m.closed {
+		releaseWaiting()
+		m.mu.Unlock()
+		return nil, nil, false, 0, ErrClosed
+	}
+	if m.cancelEpoch != epoch {
+		releaseWaiting()
+		m.mu.Unlock()
+		return nil, nil, false, 0, context.Canceled
+	}
+	now = m.now()
+	m.pruneLastProbeLocked(now)
+	if last, seen := m.lastProbe[manualKey]; seen && now.Sub(last) < m.cooldown() {
+		releaseWaiting()
 		m.mu.Unlock()
 		return nil, nil, false, 0, ErrCooldown
+	}
+	if _, busy := m.inflight[key]; busy {
+		releaseWaiting()
+		m.mu.Unlock()
+		return nil, nil, false, 0, ErrInFlight
 	}
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	j := &job{dst: dst, key: key, auto: false, ctx: jobCtx, cancel: cancel}
 	m.inflight[key] = j
-	m.noteLastProbeLocked(key, now)
+	releaseWaiting()
+	m.noteLastProbeLocked(manualKey, now)
 	m.mu.Unlock()
+	// A manual command owns the destination for its window; clear any stale
+	// per-stage engine cooldown left by an earlier manual attempt (or a
+	// canceled stage) so no stage can partially reject it with state_locked.
+	if clearer, ok := m.opts.Prober.(destinationCooldownClearer); ok {
+		clearer.ClearDestinationCooldown(dst)
+	}
 
 	canceledOutcome := false
 	defer func() {
@@ -817,8 +892,9 @@ func (m *Manager) runManual(ctx context.Context, dst contract.Destination) ([]co
 		if m.inflight[key] == j {
 			delete(m.inflight, key)
 			if j.ctx.Err() != nil || canceledOutcome {
-				delete(m.lastProbe, key)
+				delete(m.lastProbe, manualKey)
 			}
+			m.cond.Broadcast()
 		}
 		m.mu.Unlock()
 	}()
@@ -959,14 +1035,19 @@ func (m *Manager) worker() {
 			m.mu.Unlock()
 			continue
 		}
-		m.pruneLastProbeLocked(m.now())
+		now := m.now()
+		m.pruneLastProbeLocked(now)
+		if m.manualBlocksAutoLocked(j.dst, now) {
+			j.cancel()
+			m.mu.Unlock()
+			continue
+		}
 		if j.https {
 			if ok, _ := m.evaluateHTTPS(context.Background(), j.dst); !ok {
 				j.cancel()
 				m.mu.Unlock()
 				continue
 			}
-			now := m.now()
 			if last, seen := m.lastProbe[j.key]; seen && now.Sub(last) < m.cooldown() {
 				j.cancel()
 				m.mu.Unlock()
@@ -974,6 +1055,7 @@ func (m *Manager) worker() {
 			}
 			m.noteLastProbeLocked(j.key, now)
 			m.inflight[j.key] = j
+			m.active[j] = true
 			m.mu.Unlock()
 
 			probeCtx, cancel := context.WithTimeout(j.ctx, 3*contract.ProbeTimeout)
@@ -988,6 +1070,10 @@ func (m *Manager) worker() {
 			m.mu.Lock()
 			if m.inflight[j.key] == j {
 				delete(m.inflight, j.key)
+			}
+			if m.active[j] {
+				delete(m.active, j)
+				m.cond.Broadcast()
 			}
 			canceled := errors.Is(err, context.Canceled) || j.ctx.Err() != nil
 			if canceled || !m.enabledLocked() {
@@ -1013,7 +1099,7 @@ func (m *Manager) worker() {
 			m.mu.Unlock()
 			continue
 		}
-		now := m.now()
+		now = m.now()
 		if last, seen := m.lastProbe[j.key]; seen && now.Sub(last) < m.cooldown() {
 			j.cancel()
 			m.mu.Unlock()
@@ -1021,6 +1107,7 @@ func (m *Manager) worker() {
 		}
 		m.noteLastProbeLocked(j.key, now)
 		m.inflight[j.key] = j
+		m.active[j] = true
 		m.mu.Unlock()
 
 		var ev *contract.Evidence
@@ -1056,6 +1143,10 @@ func (m *Manager) worker() {
 		m.mu.Lock()
 		if m.inflight[j.key] == j {
 			delete(m.inflight, j.key)
+		}
+		if m.active[j] {
+			delete(m.active, j)
+			m.cond.Broadcast()
 		}
 		canceled := errors.Is(err, context.Canceled) || j.ctx.Err() != nil
 		if canceled || !m.enabledLocked() {
@@ -1112,6 +1203,79 @@ func attempts(results []contract.ProbeResult) []Attempt {
 		})
 	}
 	return out
+}
+
+// destinationCooldownClearer is implemented by the production probe engine so
+// a manual command that passed the manual cooldown cannot be partially rejected
+// by a per-stage engine cooldown left from an earlier attempt.
+type destinationCooldownClearer interface {
+	ClearDestinationCooldown(contract.Destination)
+}
+
+// manualProbeKey namespaces the manual diagnose/recheck cooldown so automatic
+// background diagnostics can never satisfy or extend it. A manual operation is
+// still bounded against the previous manual operation on the same destination.
+func manualProbeKey(dst contract.Destination) string {
+	return "manual|" + targetKey(dst)
+}
+
+// manualBlocksAutoLocked reports whether an automatic diagnostic for dst must
+// stay out of the way of a manual diagnose/recheck: either a manual probe is
+// running now or one ran within the manual cooldown window.
+func (m *Manager) manualBlocksAutoLocked(dst contract.Destination, now time.Time) bool {
+	key := targetKey(dst)
+	if m.manualWaiting[key] > 0 {
+		return true
+	}
+	if j, ok := m.inflight[key]; ok && !j.auto {
+		return true
+	}
+	if last, seen := m.lastProbe[manualProbeKey(dst)]; seen && now.Sub(last) < m.cooldown() {
+		return true
+	}
+	return false
+}
+
+func (m *Manager) autoInflightLocked(key string) bool {
+	for _, j := range m.inflight {
+		if j.auto && targetKey(j.dst) == key {
+			return true
+		}
+	}
+	for j := range m.active {
+		if j.auto && targetKey(j.dst) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// preemptAutomaticLocked removes queued automatic candidates for dst and
+// cancels automatic probes for it that are already in flight. The worker owns
+// cleanup of canceled in-flight entries; runManual waits for that release.
+func (m *Manager) preemptAutomaticLocked(key string) {
+	kept := m.queue[:0]
+	for _, q := range m.queue {
+		if targetKey(q.dst) == key {
+			q.cancel()
+			continue
+		}
+		kept = append(kept, q)
+	}
+	for i := len(kept); i < len(m.queue); i++ {
+		m.queue[i] = nil
+	}
+	m.queue = kept
+	for _, j := range m.inflight {
+		if j.auto && targetKey(j.dst) == key {
+			j.cancel()
+		}
+	}
+	for j := range m.active {
+		if j.auto && targetKey(j.dst) == key {
+			j.cancel()
+		}
+	}
 }
 
 func targetKey(dst contract.Destination) string {

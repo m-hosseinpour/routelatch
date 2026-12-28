@@ -244,7 +244,11 @@ RouteLatch never silently falls back to direct for approved traffic.
   cooling. `diagnose <host>:443` and
   `proposals recheck` run these two stages as well and show additive
   `http_status`; `reason: pool_not_accessible` means the direct 403/451 was not
-  confirmed by the pool. Only hostname:443 in `targeted` mode is eligible;
+  confirmed by the pool. A manual `diagnose`/`recheck` cancels or skips
+  automatic diagnostic work for the same destination and is not blocked by
+  automatic probe cooldown; the manual 60-second cooldown still spaces manual
+  commands and keeps automatic probes for that destination away until it
+  elapses. Only hostname:443 in `targeted` mode is eligible;
   IP literals, pool endpoints, approved/bypassed destinations and other ports
   are excluded. Probes are bounded by the existing diagnostic queue and
   cooldown; disabling diagnostics cancels automatic work, mode/rule/bypass
@@ -263,7 +267,9 @@ RouteLatch never silently falls back to direct for approved traffic.
   cooldown and cooling unchanged. `diagnose <host>:443` and `proposals recheck`
   add the pool confirmation attempt for a TLS transport close/reset/premature
   close and show `tls_blocked`; `reason: pool_not_accessible` means it was not
-  confirmed. Existing D61 timeout proposals and their behavior remain intact.
+  confirmed. Manual diagnose/recheck takes priority over automatic work for the
+  same destination and is not blocked by its cooldown. Existing D61 timeout
+  proposals and their behavior remain intact.
   The same exclusions (IP literals, pool endpoints, approved/bypassed
   destinations, non-443 ports, non-targeted modes), bounded queue/cooldown,
   cancellation rules and D21 privacy boundary apply; no user request is

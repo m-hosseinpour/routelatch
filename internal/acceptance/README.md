@@ -269,9 +269,12 @@ can change a desktop proxy setting.
   died right after the reply because the returned session was owned by a
   dial-scoped context (10 s deadline + deferred cancel). The suite now asserts a
   working byte stream on HTTP-via-SOCKS5, HTTP-via-VLESS and the SOCKS5 frontend.
-* **F2 (found here, fixed in `3c2817e`)** — `probes.ErrProbeCooldown` escaped the
-  diagnostic error mapping as `kind=internal`, exit 1. The suite now requires the
-  documented conflict (exit 6) for a recheck inside the probe cooldown.
+* **F2 (found here, fixed in `3c2817e`; expectation revised for manual priority
+  2026-12-28)** — `probes.ErrProbeCooldown` escaped the diagnostic error mapping as
+  `kind=internal`, exit 1. The suite now requires the documented conflict (exit 6)
+  for a recheck inside the configured manual cooldown, and requires a recheck
+  after that cooldown to succeed even inside the engine's fixed 60 s destination
+  window.
 * **F3 (found here, fixed in `3c2817e`)** — the policy fence was held across the
   pool dial, so a mode change returned exit 8 after ~5 s and applied at ~9.8 s.
   The suite requires `duration_ms ≤ 50 ms` and the pending dial to be swept

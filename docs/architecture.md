@@ -224,7 +224,10 @@ probe مستقل همین
 kind `observed_direct_timeout` می‌سازد که `probe_kind` خالی و `outcome=timeout` دارد
 و note آن صریح می‌گوید probe مستقل شکست را بازتولید نکرد. clean یعنی همهٔ probeهای plan
 موفق بوده‌اند (`tls_failure` clean نیست) و `diagnose`/`recheck` دستی هم همین حالت را
-به‌روز/باطل می‌کند؛ پنجرهٔ ۱۰ دقیقه هنگام ثبت evidence دوباره اعمال می‌شود. ledger مشاهده‌ها فقط در
+به‌روز/باطل می‌کند؛ پنجرهٔ ۱۰ دقیقه هنگام ثبت evidence دوباره اعمال می‌شود. probe خودکار
+cooldown مقصد را ثبت نمی‌کند و `diagnose`/`recheck` دستی بر job خودکار همان مقصد
+اولویت دارد (صف/در حال اجرا لغو و سپس probe دستی اجرا می‌شود)؛ cooldown ۶۰ثانیه‌ای
+بین خودِ دستی‌ها حفظ است و تا پایان آن هیچ job خودکارِ همان مقصد اجرا نمی‌شود. ledger مشاهده‌ها فقط در
 حافظه است (سقف ۶۴ ورودی، پاک‌شدن با disable/stop/close)، و در all-proxy/all-direct/
 stopped، `diagnostics.enabled=false`، `pool_endpoint` و `ip_literal` هیچ مشاهده‌ای
 evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و `ProbeResult.Eligible` تنها دروازهٔ
@@ -246,7 +249,8 @@ evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و 
 بدون تغییر selection/health/ranking/cooldown/cooling تکرار می‌کند (از مسیر
 فقط‌خواندنی `PreviewPoolDialer`، بدون تغییر `Selector.Current`/`switchedAt`/hook؛
 کلید صف/cooldown آن از jobهای failure D61/D81 جداست تا آن مسیرها و ledger
-مشاهده‌ها دست‌نخورده بمانند؛ تغییر mode/rule/bypass/restore کار در جریان و مراحل
+مشاهده‌ها دست‌نخورده بمانند؛ cooldown خودکار HTTP مانع `diagnose`/`recheck` دستی
+نیست و درخواست دستی job خودکار همان مقصد را لغو/کنار می‌گذارد؛ تغییر mode/rule/bypass/restore کار در جریان و مراحل
 دستی را لغو می‌کند، اتصال preview تا پایان GET در هر I/O به همان PolicyVersion
 fence است و bumpهایی که job را cancel نمی‌کنند (pool select/remove source/import
 rollback) در I/O بعدی یا بازبینی نهایی/ثبت شاهد stale را رد می‌کنند) و فقط پاسخ HTTP

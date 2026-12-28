@@ -266,14 +266,19 @@ func (e *Engine) measureRequest(ctx context.Context, req contract.ProbeRequest, 
 	if err != nil {
 		return Measurement{}, err
 	}
-	defer e.releaseProbe(key)
+	parentCtx := ctx
+	var start time.Time
+	measured := false
+	defer func() {
+		e.releaseProbe(key, req, start, measured && parentCtx.Err() == nil)
+	}()
 	var sem chan struct{}
 	if acquire {
 		sem = e.semaphore(req)
 		select {
 		case sem <- struct{}{}:
 			defer func() { <-sem }()
-		case <-ctx.Done():
+		case <-parentCtx.Done():
 			return Measurement{}, canceledFailure("probes.run")
 		}
 	}
@@ -281,10 +286,11 @@ func (e *Engine) measureRequest(ctx context.Context, req contract.ProbeRequest, 
 	// applicable evidence; rotation uses this timestamp to rotate the head.
 	e.recordAttempt(req.Exit)
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	probeCtx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
-	start := e.opts.Clock()
-	m := e.measure(ctx, req, start)
+	start = e.opts.Clock()
+	measured = true
+	m := e.measure(probeCtx, req, start)
 	switch {
 	case m.Result.Kind == contract.ProbePoolHTTP:
 		// A pool HTTP confirmation is read-only for selection/health and is
@@ -329,9 +335,9 @@ func (e *Engine) admit(req contract.ProbeRequest) (string, error) {
 		return "", ErrProbeInFlight
 	}
 	// A destination has at most one probe per cooldown window and one probe in
-	// flight regardless of trigger. Direct failure triggers may run the
-	// bounded automatic diagnostic retry rounds of D81 within one diagnostics
-	// job; manual and scheduled probes keep the per-kind destination cooldown.
+	// flight regardless of trigger. Automatic failure-triggered probes skip the
+	// per-kind destination cooldown and do not record it (D81 revision); manual
+	// probes keep their own per-kind destination cooldown.
 	if isDestinationProbe(req) && req.Trigger != contract.TriggerFailure {
 		if last, ok := e.lastProbe[key]; ok && now.Sub(last) < contract.ProbeCooldownBase {
 			return "", ErrProbeCooldown
@@ -356,7 +362,18 @@ func (e *Engine) pruneLastProbeLocked(now time.Time) {
 // burst of distinct destinations inside one cooldown window. The oldest entry
 // is evicted deterministically; the caller holds e.mu.
 func (e *Engine) noteLastProbeLocked(key string, now time.Time) {
+	e.noteLastProbeAtLocked(key, now, now)
+}
+
+// noteLastProbeAtLocked records a cooldown entry whose window starts at at
+// (the probe start) while pruning against now. Measuring from the probe start
+// keeps the engine and diagnostics cooldowns aligned for slow probes; a probe
+// already older than one window leaves no entry behind. The caller holds e.mu.
+func (e *Engine) noteLastProbeAtLocked(key string, at, now time.Time) {
 	e.pruneLastProbeLocked(now)
+	if at.IsZero() || now.Sub(at) >= contract.ProbeCooldownBase {
+		return
+	}
 	if _, exists := e.lastProbe[key]; !exists {
 		for len(e.lastProbe) >= maxProbeCooldownEntries {
 			var oldestKey string
@@ -372,15 +389,44 @@ func (e *Engine) noteLastProbeLocked(key string, now time.Time) {
 			delete(e.lastProbe, oldestKey)
 		}
 	}
-	e.lastProbe[key] = now
+	e.lastProbe[key] = at
 }
 
-func (e *Engine) releaseProbe(key string) {
+// releaseProbe releases the in-flight admission. Automatic failure destination
+// probes (TriggerFailure) and canceled destination probes record no cooldown,
+// so background diagnostics can never block a later manual diagnose/recheck;
+// other destination probes record the window from their start. Transport and
+// egress probe keys keep completion-time bookkeeping.
+func (e *Engine) releaseProbe(key string, req contract.ProbeRequest, start time.Time, record bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := e.opts.Clock()
-	e.noteLastProbeLocked(key, now)
+	if isDestinationProbe(req) {
+		if record && req.Trigger != contract.TriggerFailure {
+			e.noteLastProbeAtLocked(key, start, e.opts.Clock())
+		}
+	} else {
+		// Preserve the existing completion-time cooldown bookkeeping for
+		// transport/egress probe keys.
+		e.noteLastProbeLocked(key, e.opts.Clock())
+	}
 	delete(e.inflight, key)
+}
+
+// ClearDestinationCooldown removes the per-kind destination cooldown entries
+// for dst. A manual diagnose/recheck that passed the diagnostics manager's
+// manual cooldown calls this before probing so an earlier stage or canceled
+// attempt cannot leave a stale engine cooldown that rejects a later stage with
+// ErrProbeCooldown.
+func (e *Engine) ClearDestinationCooldown(dst contract.Destination) {
+	dest := destinationKey(dst)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, kind := range []contract.ProbeKind{
+		contract.ProbeDirectTCP, contract.ProbeDirectTLS,
+		contract.ProbeDirectHTTP, contract.ProbePoolHTTP,
+	} {
+		delete(e.lastProbe, string(kind)+"|"+dest)
+	}
 }
 
 // recordAttempt remembers that a health probe started for an exit. It is the

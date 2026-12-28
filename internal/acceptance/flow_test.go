@@ -639,9 +639,10 @@ func TestEndToEnd(t *testing.T) {
 		r.fail("A05", "reject status=%q rule created=%v", rejStatus, hasRuleAddr(svc.mustOK("rules", "list").list(t, "rules"), "2001:db8::62"))
 	}
 
-	// Recheck: the probe engine rate-limits destination probes independently
-	// of the diagnostic queue. Within that window the command must stay a
-	// documented command outcome, not an internal error.
+	// Recheck: manual commands keep a configured cooldown. Inside it the
+	// command must be a documented command outcome, not an internal error; after
+	// it, manual priority lets the recheck proceed even inside the engine's
+	// fixed 60s destination cooldown window.
 	reDiag := svc.mustOK("diagnose", fmt.Sprintf("[2001:db8::63]:%d", dstPort))
 	reID := str(reDiag.mapData(t)["proposal_id"])
 	reDiag2 := svc.mustOK("diagnose", fmt.Sprintf("[2001:db8::65]:%d", dstPort))
@@ -655,14 +656,19 @@ func TestEndToEnd(t *testing.T) {
 		r.fail("A05", "recheck within the probe cooldown returned exit=%d kind=%q message=%q; contract lists exits 0/3/5/6 for proposals, so this is finding F2",
 			early.code, errorKind(early), errorMessage(early))
 	}
-	// Past the diagnostics cooldown but inside the probe engine's fixed 60s
-	// destination cooldown, the expected command outcome is again a conflict.
+	// Past the configured manual cooldown but inside the probe engine's fixed
+	// 60s destination cooldown, manual priority lets the recheck run.
 	time.Sleep(3200 * time.Millisecond)
 	late := svc.cli("proposals", "recheck", reID)
-	if late.code == 6 {
-		r.pass("A05", "recheck during the probe engine cooldown reports a documented conflict (exit 6, kind %q)", errorKind(late))
+	if late.code == 0 {
+		lateData := late.mapData(t)
+		if eligible, _ := lateData["eligible"].(bool); eligible {
+			r.pass("A05", "recheck after the manual cooldown succeeds inside the engine's old 60s destination window")
+		} else {
+			r.fail("A05", "recheck after the manual cooldown returned eligible=%v, want true", lateData["eligible"])
+		}
 	} else {
-		r.fail("A05", "recheck inside the probe cooldown returned exit=%d kind=%q message=%q: an expected cooldown surfaces as an internal error instead of a command conflict (finding F2)",
+		r.fail("A05", "recheck after the manual cooldown returned exit=%d kind=%q message=%q; want success",
 			late.code, errorKind(late), errorMessage(late))
 	}
 
@@ -852,8 +858,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 	_ = directLive.Close()
 
-	// Recheck after the probe cooldown: fresh evidence on a pending proposal,
-	// and a rejected proposal stays rejected.
+	// Recheck again after the probe destination cooldown window: fresh evidence
+	// on a pending proposal, and a rejected proposal stays rejected.
 	if wait := 63*time.Second - time.Since(recheckEarlyAt); wait > 0 {
 		r.note("A05", "waiting %s for the probe engine's fixed 60s destination cooldown", wait.Round(time.Second))
 		time.Sleep(wait)

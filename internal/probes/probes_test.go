@@ -1035,6 +1035,148 @@ func TestProbeCooldownAndInflight(t *testing.T) {
 	}
 }
 
+func TestAutomaticFailureProbeDoesNotBlockManualCooldown(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		server.Close()
+		return client, nil
+	})
+	opts.Clock = func() time.Time { return now }
+	e := NewEngine(opts)
+	defer e.Close()
+	req := contract.ProbeRequest{
+		Kind: contract.ProbeDirectTCP, Trigger: contract.TriggerManual,
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: "example.com", Port: 443},
+	}
+	automatic := req
+	automatic.Trigger = contract.TriggerFailure
+	if _, err := e.RunMeasurement(context.Background(), automatic); err != nil {
+		t.Fatalf("automatic failure probe: %v", err)
+	}
+	if _, err := e.RunMeasurement(context.Background(), req); err != nil {
+		t.Fatalf("manual probe after automatic failure probe: %v", err)
+	}
+	if _, err := e.RunMeasurement(context.Background(), req); !errors.Is(err, ErrProbeCooldown) {
+		t.Fatalf("second manual probe err=%v, want ErrProbeCooldown", err)
+	}
+}
+
+func TestCanceledManualProbeLeavesNoCooldown(t *testing.T) {
+	var calls int32
+	started := make(chan struct{})
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		client, server := net.Pipe()
+		server.Close()
+		return client, nil
+	}
+	e := NewEngine(baseOptions(nil, dial))
+	defer e.Close()
+	req := contract.ProbeRequest{
+		Kind: contract.ProbeDirectTCP, Trigger: contract.TriggerManual,
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: "cancel.example", Port: 443},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_, _ = e.RunMeasurement(ctx, req)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("manual probe did not start")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("canceled manual probe did not return")
+	}
+	if _, err := e.RunMeasurement(context.Background(), req); err != nil {
+		t.Fatalf("manual probe after cancel: %v", err)
+	}
+}
+
+func TestManualCooldownUsesProbeStartTime(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls int32
+	dial := func(_ context.Context, _, _ string) (net.Conn, error) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			close(started)
+			<-release
+		}
+		client, server := net.Pipe()
+		server.Close()
+		return client, nil
+	}
+	opts := baseOptions(nil, dial)
+	opts.Clock = clock
+	e := NewEngine(opts)
+	defer e.Close()
+	req := contract.ProbeRequest{
+		Kind: contract.ProbeDirectTCP, Trigger: contract.TriggerManual,
+		Destination: contract.Destination{Kind: contract.DestDomain, Host: "slow-start.example", Port: 443},
+	}
+	done := make(chan struct{})
+	go func() {
+		_, _ = e.RunMeasurement(context.Background(), req)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("manual probe did not start")
+	}
+	mu.Lock()
+	now = now.Add(contract.ProbeCooldownBase + time.Second)
+	mu.Unlock()
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("slow manual probe did not return")
+	}
+	if _, err := e.RunMeasurement(context.Background(), req); err != nil {
+		t.Fatalf("manual probe after start-based cooldown expired: %v", err)
+	}
+}
+
+func TestClearDestinationCooldownAllowsNextManualProbe(t *testing.T) {
+	opts := baseOptions(nil, func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		server.Close()
+		return client, nil
+	})
+	e := NewEngine(opts)
+	defer e.Close()
+	dst := contract.Destination{Kind: contract.DestDomain, Host: "clear-cooldown.example", Port: 443}
+	req := contract.ProbeRequest{Kind: contract.ProbeDirectTCP, Trigger: contract.TriggerManual, Destination: dst}
+	if _, err := e.RunMeasurement(context.Background(), req); err != nil {
+		t.Fatalf("first manual probe: %v", err)
+	}
+	if _, err := e.RunMeasurement(context.Background(), req); !errors.Is(err, ErrProbeCooldown) {
+		t.Fatalf("probe before clear err=%v, want ErrProbeCooldown", err)
+	}
+	e.ClearDestinationCooldown(dst)
+	if _, err := e.RunMeasurement(context.Background(), req); err != nil {
+		t.Fatalf("manual probe after clear: %v", err)
+	}
+}
+
 func TestRunRecordsRetention(t *testing.T) {
 	client, server := net.Pipe()
 	server.Close()

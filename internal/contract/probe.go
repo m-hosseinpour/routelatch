@@ -141,10 +141,11 @@ type ProbeResult struct {
 //     bounded by QueueLimit and a full queue drops the oldest diagnostic
 //     request, never a health sample.
 //   - A destination has at most one probe per cooldown window, and one probe in
-//     flight regardless of trigger. Bounded automatic diagnostic retry rounds
-//     (TriggerFailure direct probes within one diagnostics job, D81) are the
+//     flight regardless of trigger. TriggerFailure destination probes
+//     (bounded D81 retry rounds and automatic D85/D86 HTTP stages) are the
 //     only per-kind destination-cooldown exception; manual and scheduled
-//     probes keep the cooldown.
+//     probes keep the cooldown. A canceled destination probe records no
+//     cooldown, and a recorded window starts at probe start.
 //   - CancelQueued cancels queued diagnostic probes and is called when
 //     Diagnostics.Enabled becomes false, when the mode changes and when the
 //     service stops; it never cancels a probe that is already reporting a

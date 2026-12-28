@@ -38,6 +38,9 @@ func (m *Manager) SubmitDirectHTTPS(ctx context.Context, dst contract.Destinatio
 		return SubmitResult{Reason: ReasonDisabled}, nil
 	}
 	m.pruneLastProbeLocked(now)
+	if m.manualBlocksAutoLocked(dst, now) {
+		return SubmitResult{Reason: ReasonCooldown}, nil
+	}
 	for _, q := range m.queue {
 		if q.key == key {
 			return SubmitResult{Accepted: true, Duplicate: true}, nil
