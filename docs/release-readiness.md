@@ -120,14 +120,109 @@ default suffix operand from the ICANN registrable domain (eTLD+1) for explicit
 suffix rules, bypass entries, kind conversions and proposal acceptance, and
 added the `--narrow` / `narrow_suffix` opt-out; its evidence and release
 verification are in "Registrable-domain default for suffix rules (v2.4.0;
-D88/R50; implemented 2026-12-27; released 2026-12-27)" below. **v3.0.0** is the
-current public release: it removes the embedded main routing engine and always
-uses the managed external Xray process for Xray-native exits with TCP, UDP, TUN
-and DNS-through-pool parity, startup auto-install and bounded retry, staged TUN
-bypass replacement, schema-3 migration, and removal of `engine.external`; its
-evidence and release verification are in "Always-external Xray engine and
-embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released
-2026-12-28)" below.
+D88/R50; implemented 2026-12-27; released 2026-12-27)" below. **v3.0.0** removed
+the embedded main routing engine and always used the managed external Xray
+process for Xray-native exits with TCP, UDP, TUN and DNS-through-pool parity,
+startup auto-install and bounded retry, staged TUN bypass replacement,
+schema-3 migration, and removal of `engine.external`; its evidence and release
+verification are in "Always-external Xray engine and embedded routing-engine
+removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)" below.
+**v3.0.1** is the current public release: it generates the flat outbound
+settings schema required by Xray 26.12.22 for VLESS/Trojan/Shadowsocks/VMess
+and raises the external Xray minimum version to 26.12.22; its evidence and
+release verification are in "Xray 26.12.22 flat outbound schema and minimum
+version (v3.0.1; D90; implemented 2026-12-28; released 2026-12-28)" below.
+
+## Xray 26.12.22 flat outbound schema and minimum version (v3.0.1; D90; implemented 2026-12-28; released 2026-12-28)
+
+Patch release `v3.0.1` from `v3.0.0` fixes external Xray startup with Xray
+26.12.22, which removed the nested `settings.vnext`/`settings.servers` outbound
+shapes for VLESS, Trojan, Shadowsocks and VMess and requires flat protocol
+`settings` (`address`/`port` and credentials/flow/security directly in
+`settings`). RouteLatch now emits only the flat schema, refuses the removed
+nested keys at its configuration boundary, and raises the external Xray
+minimum version from `26.11.9` to `26.12.22`; older or incomparable binaries
+are refused by the gate, manual install, startup auto-install, background
+automatic install and status decision paths. Existing records and state/config
+schema 3 are unchanged, so Xray-native exits that had been excluded as
+`external_unavailable` recover after upgrade and restart without re-import.
+The separate TUN helper, its pinned/patched Xray core (`26.11.9`), capabilities,
+wire/lease contract, packaging and existing opt-in newer-release policy remain
+unchanged; users with an external Xray older than `26.12.22` update it with the
+conditional command in the release notes.
+
+- **Implementation:** `internal/engine/config.go` emits flat VLESS/Trojan/
+  Shadowsocks/VMess settings; `internal/xrayexec/config.go` rejects legacy
+  `vnext`/`servers`; `internal/control/engine_external.go` sets the `26.12.22`
+  gate minimum; `internal/update/policy.go` (`MinimumVersion`) and
+  `internal/control/ops_update.go` (`autoInstallMinimumVersion`) enforce the
+  floor for status and background auto-install; `internal/xrayfixture/` is a
+  nested test-only module pinned to upstream Xray 26.12.22 (tag v26.12.22,
+  commit cb0b20ee851d) for `internal/engine` and `internal/acceptance`;
+  `.github/workflows/ci.yml` downloads its modules with `GOFLAGS=` cleared;
+  `CONTRIBUTING.md` and `docs/usage.md` document that offline fixture download.
+  Live docs `README.md`, `docs/{requirements,contracts,architecture,usage,security}.md`
+  and `internal/acceptance/README.md`, plus `cmd/routelatch/help.go`, were
+  updated (D90).
+- **Checks run (2026-12-28):** `gofmt -l cmd internal` empty, `git diff
+  --check` clean, overlay `go vet ./...` clean; full non-acceptance overlay
+  `CGO_ENABLED=0 go test -count=1 -p 1 -timeout=15m` passed on every package
+  (`internal/engine` 100.232s); isolated acceptance with real upstream Xray
+  26.12.22 fixture passed in 132.094s with 295 PASS, 0 FAIL and 15 NOTE;
+  `CGO_ENABLED=1 go test -race -count=1` passed for
+  `internal/{contract,store,update,xrayexec,engine,control}` and
+  `cmd/routelatch` (`internal/engine` 196.838s); the fixture module built
+  reproducibly offline with `GOFLAGS=`/`GOPROXY=off`; a generated configuration
+  for the 165 live Xray-native records on the reporting workstation was accepted
+  by Xray 26.12.22 `run -test` (`Configuration OK`) with the temporary private
+  config removed securely; no live service/TUN/network change was made.
+- **Independent review (completed 2026-12-28):** initial read-only round
+  returned `Not ready` for a blocking gap where background `updates.auto_install`
+  could install an Xray release below `26.12.22`, plus two non-blocking gaps
+  (a cancellation test silently skipped above the old fixture version and
+  fixture/offline documentation hardening). All three were fixed with policy
+  `MinimumVersion`, control floor wiring, explicit below-floor tests and
+  `GOFLAGS=`-clearing fixture handling. Focused re-review returned `Ready` with
+  no new blocking issue; only a non-blocking observation that background
+  auto-install skips a below-floor release silently while status reports the
+  reason.
+- **Independent behavioral testing (completed 2026-12-28):** `Pass for
+  requested fix` with gaps. A fresh real Xray 26.12.22 fixture built offline
+  verified flat configs for 27 synthetic records covering VLESS/Trojan/
+  Shadowsocks/VMess variants (flow, REALITY, XHTTP, AEAD/SS2022, VMess ciphers),
+  real TCP and UDP loopback flows for all four protocols, rejection of legacy
+  nested config by the real binary, gate fail-closed rejection of 26.11.9 and
+  26.12.21 (HTTP 502 pool unavailable, no direct fallback, records retained),
+  CLI help/docs minimum wording, reproducible fixture build, unchanged TUN
+  helper/core, and the auto-install floor tests on the final tree. Gaps: no
+  full acceptance rerun by the independent tester, no live GitHub install,
+  host TUN or public-exit flow.
+- **D60 — decision (2026-12-28):** because the minimum external Xray version
+  rose, instances using Xray-native exits with external Xray older than
+  `26.12.22` need a manual update command. The annotated release note carries
+  `## Post-install / migration commands` scoped to the same desktop user and
+  state data directory (`$XDG_STATE_HOME/routelatch`/`~/.local/state/routelatch`
+  or custom `--data-dir`): optional `routelatch update status`, required
+  `routelatch update install xray`, then normal activation (`Advanced →
+  Restart engine` for tray or `systemctl --user restart routelatch.service` for
+  the opt-in user service). No TUN helper reinstall, state/config migration or
+  command is needed when Xray is already `26.12.22` or newer.
+- **Publication (completed 2026-12-28; published 2026-12-28T15:52:01Z):**
+  commit `4eb64a698081996422bf005ecd737c53f2c0b21d` carries annotated tag
+  `v3.0.1` (tag object `69707a199c9936f76583ef5edf920e4a9de86388`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52327221692` on `main`, tag CI run `52328744364` and
+  Release workflow run `52328744324` succeeded; GitHub Release id `501101086`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.1, published
+  `2026-12-28T15:52:01Z`) has 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed notes and include
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `adbeecfb445d4c29ad8718de6241f02c109a4da7fd3822ddc2d3a5d5e1b790e2`); the
+  extracted binary reported `RouteLatch v3.0.1`, commit
+  `4eb64a698081996422bf005ecd737c53f2c0b21d`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v3.0.1`.
 
 ## Always-external Xray engine and embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)
 
@@ -228,7 +323,7 @@ unchanged.
   extracted binary reported `RouteLatch v3.0.0`, commit
   `ba099cd0256b5fa00d0c227ded26b305e2529b1f`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v3.0.0`.
+  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.0.1`).
 
 ## Registrable-domain default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released 2026-12-27)
 
@@ -303,7 +398,7 @@ its own ICANN eTLD+1 (such as `githubusercontent.com`) stays itself.
   `3e5b8b591d92424afddf7c5e3da22fda084af3eb`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.4.0` (now superseded by `v3.0.0`).
+  was `v2.4.0` (now superseded by `v3.0.1`).
 
 ## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
 
@@ -368,7 +463,7 @@ change; whether the host honors the hint remains outside RouteLatch control.
   `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.3.1` (now superseded by `v3.0.0`).
+  was `v2.3.1` (now superseded by `v3.0.1`).
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -439,7 +534,7 @@ fixed stale-proposal messages.
   extracted binary reported `RouteLatch v2.3.0`, commit
   `cc151ea3445b6f669af27e6494af1867494658f1`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v2.3.0`.
+  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.0.1`).
 
 ## Direct TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)
 
@@ -524,7 +619,7 @@ destination data, TUN helper, wire, lease, unit or package-layout change.
   extracted binary reported `RouteLatch v2.2.0`, commit
   `003217009eafd759ce676b91a4d78add46df5ae4`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v2.2.0`.
+  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.0.1`).
 
 ## Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)
 
@@ -606,7 +701,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v3.0.0`).
+  was `v2.1.0` (now superseded by `v3.0.1`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
