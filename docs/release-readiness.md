@@ -127,11 +127,101 @@ startup auto-install and bounded retry, staged TUN bypass replacement,
 schema-3 migration, and removal of `engine.external`; its evidence and release
 verification are in "Always-external Xray engine and embedded routing-engine
 removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)" below.
-**v3.0.1** is the current public release: it generates the flat outbound
-settings schema required by Xray 26.12.22 for VLESS/Trojan/Shadowsocks/VMess
-and raises the external Xray minimum version to 26.12.22; its evidence and
-release verification are in "Xray 26.12.22 flat outbound schema and minimum
-version (v3.0.1; D90; implemented 2026-12-28; released 2026-12-28)" below.
+**v3.0.1** generated the flat outbound settings schema required by Xray
+26.12.22 for VLESS/Trojan/Shadowsocks/VMess and raised the external Xray
+minimum version to 26.12.22; its evidence and release verification are in
+"Xray 26.12.22 flat outbound schema and minimum version (v3.0.1; D90;
+implemented 2026-12-28; released 2026-12-28)" below. **v3.0.2** is the current
+public release: it gives manual `diagnose`/`recheck` priority over background
+automatic diagnostics for the same destination, removes spurious
+`state_locked` failures from automatic probes, and preserves the manual
+cooldown semantics; its evidence and release verification are in "Manual
+proposal recheck priority over automatic diagnostics (v3.0.2; D81/A26
+revision; implemented 2026-12-28; released 2026-12-28)" below.
+
+## Manual proposal recheck priority over automatic diagnostics (v3.0.2; D81/A26 revision; implemented 2026-12-28; released 2026-12-28)
+
+Patch release `v3.0.2` from `v3.0.1` fixes manual proposal `recheck` and
+`diagnose` being rejected or partially stopped with `state_locked` because
+background automatic diagnostics for the same destination (D61/D81 failure
+jobs and D85/D86 HTTP jobs) held the shared diagnostics cooldown/in-flight
+state or probe-engine admission, while the automatic job later updated the
+proposal. A manual command now removes queued automatic candidates for that
+destination, cancels an in-flight automatic probe, waits for the shared worker
+and probe gate to unwind, and is not blocked by an automatic probe cooldown.
+Manual commands keep their existing configured manual cooldown (default 60
+seconds) and automatic diagnostics for that destination stay out through that
+window. Automatic failure-triggered destination probes and canceled destination
+probes record no per-kind engine cooldown, recorded windows start at probe
+start, and stale per-stage destination engine cooldowns are cleared before a
+manual command. The separate D85/D86 HTTP key, D61/D81 queued-retry behavior,
+and the D81 observation ledger are preserved; disable/policy change while a
+manual command waits for automatic work to unwind is handled without exposing
+the engine in-flight error. No state/config schema migration, new command or
+configuration key is required, and D60 requires no post-install/migration
+commands.
+
+- **Implementation:** `internal/diagnostics/manager.go` adds manual-keyed
+  cooldowns, manual waiting/reference counting, active-job tracking through
+  worker cleanup, preemption/cancellation, and destination cooldown-clearing
+  wiring; `internal/diagnostics/https.go` rejects D85/D86 automatic jobs during
+  manual priority; `internal/probes/engine.go` scopes destination cooldown
+  recording and clears per-kind destination stage cooldowns; tests were added
+  in `internal/diagnostics/manual_priority_test.go` and
+  `internal/probes/probes_test.go`. Live docs `README.md`,
+  `docs/{requirements,contracts,architecture,security,usage}.md`,
+  `internal/acceptance/README.md`, acceptance A05, and help for `proposals
+  recheck`/`diagnose` were updated (D81/A26 revision).
+- **Checks run (2026-12-28):** `gofmt -l cmd internal` empty and `git diff
+  --check` clean; overlay `go vet ./...` and `CGO_ENABLED=0 go build ./...`
+  passed; `CGO_ENABLED=1 go test -race -count=1
+  ./internal/{diagnostics,probes,control,trayui,proposals}` passed; isolated
+  namespace acceptance `./internal/acceptance/` passed in `133.065s`
+  (`TestEndToEnd` passed in 66.80s in independent focused testing); full
+  non-acceptance overlay tests passed for every package except one
+  load-sensitive DNS swap timing check that passed immediately in isolation
+  (`0.016s`), and `go test ./cmd/routelatch` passed in isolation (`28.009s`).
+  An earlier parallel `TestAppModeRealEnginePortConflict` timeout was not
+  reproduced in isolated/package runs. No live service, host TUN, public-exit
+  network or physical tray action was changed or exercised.
+- **Independent review (completed 2026-12-28):** first read-only round found
+  two Important issues — `Disable` could release a waiting manual command
+  before the worker unwound the engine gate, and manual cooldown could allow a
+  later stage to hit a stale engine per-stage cooldown — plus non-blocking
+  notes. Both were fixed (active-job tracking/broadcast, stale engine cooldown
+  clearing, scoped engine release behavior, contract/comment/acceptance
+  alignment, and test assertions). Focused re-review returned `Ready` with no
+  Blocking or Important findings; the remaining timeout-observation wording is
+  intentionally consistent with D81's independent observation rule.
+- **Independent behavioral testing (completed 2026-12-28):** focused testing
+  returned `Pass`: the previously failing real-engine `Disable` scenario now
+  passes without `ErrProbeInFlight`/`state_locked`, race runs
+  (`./internal/diagnostics ./internal/probes -count=5`) passed, queued and
+  in-flight preemption, stale stage-cooldown clearing, D85/D86 coexist, and
+  updated isolated acceptance A05 behavior (early conflict inside manual
+  cooldown, then success inside the engine's old 60s window) passed. The
+  independent run also observed `TestAppModeRealEnginePortConflict` timeout
+  under concurrent load, not reproduced in the package isolated run; no
+  repository files were modified by the tester.
+- **D60 — decision (2026-12-28):** no manual post-install or migration action
+  is needed for this patch: no schema/config migration, new key or helper change
+  is required. The annotated release note has no `Post-install / migration
+  commands` section.
+- **Publication (completed 2026-12-28; published 2026-12-28T19:19:51Z):**
+  commit `cdcdbe4fb4438c260c26768c9a9e6bf37d55a65e` carries annotated tag
+  `v3.0.2` (tag object `045a6e2e8a89d78881bb60c2c5cc0e3109b32e4c`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52362437410` on `main`, tag CI run `52365711677` and
+  Release workflow run `52365711834` succeeded; GitHub Release id `501354111`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.2, published
+  `2026-12-28T19:19:51Z`) has 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed notes and contain no
+  `Post-install / migration commands` section. The downloaded amd64 tarball
+  matched `SHA256SUMS` (`sha256sum --check` reported `OK`); the extracted binary
+  reported `RouteLatch v3.0.2`, commit
+  `cdcdbe4fb4438c260c26768c9a9e6bf37d55a65e`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v3.0.2`.
 
 ## Xray 26.12.22 flat outbound schema and minimum version (v3.0.1; D90; implemented 2026-12-28; released 2026-12-28)
 
@@ -222,7 +312,8 @@ conditional command in the release notes.
   extracted binary reported `RouteLatch v3.0.1`, commit
   `4eb64a698081996422bf005ecd737c53f2c0b21d`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v3.0.1`.
+  publication-destination change. At that release the current public release
+  was `v3.0.1` (now superseded by `v3.0.2`).
 
 ## Always-external Xray engine and embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)
 
@@ -323,7 +414,7 @@ unchanged.
   extracted binary reported `RouteLatch v3.0.0`, commit
   `ba099cd0256b5fa00d0c227ded26b305e2529b1f`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.0.1`).
+  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.0.2`).
 
 ## Registrable-domain default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released 2026-12-27)
 
@@ -398,7 +489,7 @@ its own ICANN eTLD+1 (such as `githubusercontent.com`) stays itself.
   `3e5b8b591d92424afddf7c5e3da22fda084af3eb`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.4.0` (now superseded by `v3.0.1`).
+  was `v2.4.0` (now superseded by `v3.0.2`).
 
 ## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
 
@@ -463,7 +554,7 @@ change; whether the host honors the hint remains outside RouteLatch control.
   `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.3.1` (now superseded by `v3.0.1`).
+  was `v2.3.1` (now superseded by `v3.0.2`).
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -534,7 +625,7 @@ fixed stale-proposal messages.
   extracted binary reported `RouteLatch v2.3.0`, commit
   `cc151ea3445b6f669af27e6494af1867494658f1`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.0.1`).
+  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.0.2`).
 
 ## Direct TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)
 
@@ -619,7 +710,7 @@ destination data, TUN helper, wire, lease, unit or package-layout change.
   extracted binary reported `RouteLatch v2.2.0`, commit
   `003217009eafd759ce676b91a4d78add46df5ae4`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.0.1`).
+  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.0.2`).
 
 ## Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)
 
@@ -701,7 +792,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v3.0.1`).
+  was `v2.1.0` (now superseded by `v3.0.2`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 

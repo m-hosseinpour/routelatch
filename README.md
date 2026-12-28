@@ -16,11 +16,14 @@ back to direct for approved traffic.
 
 ## Status
 
-`v3.0.1` is the current public release: 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.1)
+`v3.0.2` is the current public release: 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.2)
 (four Linux tarballs, four `.deb` packages, four RPM `.spec` files, four binary
-RPMs and `SHA256SUMS`). The project is a working Linux v1, not a finished
-multi-platform product. Only `amd64` has been executed in testing; `arm64`,
+RPMs and `SHA256SUMS`). This patch makes manual `diagnose`/`recheck` take
+priority over background automatic diagnostics for the same destination so
+they no longer fail with `state_locked` from an automatic probe. The project
+is a working Linux v1, not a finished multi-platform product. Only `amd64`
+has been executed in testing; `arm64`,
 `riscv64` and `ppc64le` are built but runtime-untested. TUN mode shipped
 opt-in in `v1.2.0`; the UDP pilot has been on by default since `v1.5.0` and can
 be rolled back with `udp_mode=off`. See
@@ -120,8 +123,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 From a tarball:
 
 ```sh
-tar xzf routelatch-v3.0.1-linux-amd64.tar.gz
-cd routelatch-v3.0.1-linux-amd64
+tar xzf routelatch-v3.0.2-linux-amd64.tar.gz
+cd routelatch-v3.0.2-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
@@ -130,8 +133,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_3.0.1_amd64.deb
-sudo rpm -i routelatch-3.0.1-1.x86_64.rpm
+sudo apt install ./routelatch_3.0.2_amd64.deb
+sudo rpm -i routelatch-3.0.2-1.x86_64.rpm
 ```
 
 Full installation paths, desktop menu and icon setup, source builds, package
