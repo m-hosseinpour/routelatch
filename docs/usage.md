@@ -112,13 +112,18 @@ exits` (`pool check`) (D83/A28). `v2.0.0` renamed the public pool commands to
 were removed without aliases), added the terminal-only `pool real-delay
 --target HOST:PORT` check, removed the first-20 menu option, and updated the
 tray/terminal labels (D84/A29).
-`v3.0.0` is the current release and the major release that removes the embedded main routing engine:
-Xray-native exits (TCP, UDP, TUN and DNS-through-pool) always use the managed
-external Xray process, a missing mandatory binary is installed automatically at
-startup with bounded background retry, TUN toggling regenerates that process
-with `sockopt.interface`, and the obsolete `engine.external` setting is removed
-with a state/config schema 3 migration. None of these releases changes the TUN
-helper or lease contract, and none needs a new helper setup step.
+`v3.0.1` is the current patch release: it emits the flat outbound `settings`
+schema required by Xray 26.12.22 for VLESS/Trojan/Shadowsocks/VMess and raises
+the minimum external Xray version to `26.12.22` (D90); existing Xray-native
+records recover after upgrade and restart without re-import (update an older
+external Xray first if you have one). `v3.0.0` was the major release that
+removes the embedded main routing engine: Xray-native exits (TCP, UDP, TUN and
+DNS-through-pool) always use the managed external Xray process, a missing
+mandatory binary is installed automatically at startup with bounded background
+retry, TUN toggling regenerates that process with `sockopt.interface`, and the
+obsolete `engine.external` setting is removed with a state/config schema 3
+migration. None of these releases changes the TUN helper or lease contract, and
+none needs a new helper setup step.
 `v1.25.1` is the patch that fixed a manual restart request race: a request
 observed after `ready` was published was dropped, so the engine was never
 replaced. `v1.25.0` added the passive per-exit `udp_capability` display
@@ -328,16 +333,16 @@ sweep finishes.
 
 ## Install
 
-The current published release, `v3.0.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.0):
+The current published release, `v3.0.1`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.1):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-3.0.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v3.0.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-3.0.1-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v3.0.1` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v3.0.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v3.0.1` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -368,7 +373,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v3.0.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v3.0.1` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -384,14 +389,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v3.0.0-linux-amd64.tar.gz
-cd routelatch-v3.0.0-linux-amd64
+tar xzf routelatch-v3.0.1-linux-amd64.tar.gz
+cd routelatch-v3.0.1-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v3.0.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v3.0.1` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -423,8 +428,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_3.0.0_amd64.deb
-sudo rpm -i routelatch-3.0.0-1.x86_64.rpm
+sudo apt install ./routelatch_3.0.1_amd64.deb
+sudo rpm -i routelatch-3.0.1-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under
@@ -473,9 +478,15 @@ core. For direct Go commands without `build.sh`, run the overlay script and use:
 ```sh
 scripts/xray-overlay.sh .build/xray-core/overlay.json
 export GOFLAGS="-modfile=.build/xray-core/overlay.mod -overlay=.build/xray-core/overlay.json"
+(cd internal/xrayfixture && GOFLAGS= go mod download)
 go build ./...
 go test -count=1 ./...
 ```
+
+The fixture download is needed once for `internal/engine` and
+`internal/acceptance` to build the real external Xray 26.12.22 test binary
+offline; clearing `GOFLAGS` for that nested module keeps the root TUN overlay
+out of it.
 
 This produces static `CGO_ENABLED=0` binaries, `SHA256SUMS` and `BUILD-INFO`
 under `dist/` (gitignored):
@@ -1611,8 +1622,11 @@ The executable is resolved only from:
   `routelatch update install xray` or automatically at startup when missing.
 
 Relative paths and `PATH` lookup are refused. The binary must report a calendar
-`YY.MM.BUILD` version at least `26.11.9`; an incomparable or older version is
-refused. If the managed binary is missing, a non-stopped startup attempts one verified
+`YY.MM.BUILD` version at least `26.12.22`; an incomparable or older version is
+refused. Xray 26.12.22 removed the old nested `vnext`/`servers` outbound shape,
+so RouteLatch emits flat outbound settings for VLESS, Trojan, Shadowsocks and
+VMess and does not support older Xray releases for the external engine (the
+separate TUN helper keeps its pinned/patched core unchanged). If the managed binary is missing, a non-stopped startup attempts one verified
 install from the existing GitHub release channel (digest, size, extraction and smoke
 test) with a 45-second bound. Success is used for that start; an offline or
 failed install attempt keeps Xray-native exits fail-closed and arms a bounded

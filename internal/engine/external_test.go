@@ -160,6 +160,13 @@ func TestExternalStartPublishesHandoffsWithoutEmbeddedFallback(t *testing.T) {
 		if outbound["tag"] != exit.Tag || outbound["protocol"] != "trojan" {
 			t.Fatalf("outbound = %s, want tag %q and protocol trojan", exit.Outbound, exit.Tag)
 		}
+		settings, ok := outbound["settings"].(map[string]any)
+		if !ok || settings["address"] == "" || settings["port"] == nil || settings["password"] == nil {
+			t.Fatalf("outbound settings are not flat: %s", exit.Outbound)
+		}
+		if _, nested := settings["servers"]; nested {
+			t.Fatalf("outbound kept removed nested settings: %s", exit.Outbound)
+		}
 	}
 
 	raw := e.ConfigForTest()

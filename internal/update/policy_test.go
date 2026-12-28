@@ -46,6 +46,17 @@ func TestDecideAutoInstallPolicy(t *testing.T) {
 			wantKind:    UpdateMinor,
 		},
 		{
+			name: "xray release below minimum is refused even when newer",
+			input: AutoInstallInput{
+				Engine:         EngineXray,
+				Current:        "26.12.20",
+				Release:        policyRelease(EngineXray, "v26.12.21", "Xray-linux-64.zip", goodDigest),
+				Platform:       platform,
+				MinimumVersion: "26.12.22",
+			},
+			wantKind: UpdatePatch,
+		},
+		{
 			name: "xray year jump needs confirmation",
 			input: AutoInstallInput{
 				Engine:   EngineXray,

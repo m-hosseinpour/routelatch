@@ -16,8 +16,8 @@ back to direct for approved traffic.
 
 ## Status
 
-`v3.0.0` is the current public release: 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.0)
+`v3.0.1` is the current public release: 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.1)
 (four Linux tarballs, four `.deb` packages, four RPM `.spec` files, four binary
 RPMs and `SHA256SUMS`). The project is a working Linux v1, not a finished
 multi-platform product. Only `amd64` has been executed in testing; `arm64`,
@@ -84,10 +84,11 @@ version-by-version detail.
   `routelatch desktop entry install|status|remove` for a user-only install.
 - Opt-in TUN mode, installed once with `sudo routelatch tun setup`.
 - All Xray-native exits (TCP, UDP, TUN and DNS-through-pool) use a managed
-  external Xray process; there is no embedded routing-engine fallback or
-  `engine.external` setting. A missing mandatory binary is auto-installed at
-  startup from the verified release channel, with fail-closed Xray-native exits
-  and bounded background retry when offline or invalid.
+  external Xray process, calendar-coded `26.12.22` or newer; there is no
+  embedded routing-engine fallback or `engine.external` setting. A missing
+  mandatory binary is auto-installed at startup from the verified release
+  channel, with fail-closed Xray-native exits and bounded background retry when
+  offline or invalid.
 - Opt-in MAC randomization for the active Wi-Fi/Ethernet NetworkManager profile
   (layer 2 only).
 
@@ -119,8 +120,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 From a tarball:
 
 ```sh
-tar xzf routelatch-v3.0.0-linux-amd64.tar.gz
-cd routelatch-v3.0.0-linux-amd64
+tar xzf routelatch-v3.0.1-linux-amd64.tar.gz
+cd routelatch-v3.0.1-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
@@ -129,8 +130,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_3.0.0_amd64.deb
-sudo rpm -i routelatch-3.0.0-1.x86_64.rpm
+sudo apt install ./routelatch_3.0.1_amd64.deb
+sudo rpm -i routelatch-3.0.1-1.x86_64.rpm
 ```
 
 Full installation paths, desktop menu and icon setup, source builds, package

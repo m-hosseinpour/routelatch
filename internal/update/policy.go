@@ -5,13 +5,16 @@ import "fmt"
 // AutoInstallInput describes one decision. Current is the version actually
 // running; Release is the stable release returned by Checker. ConfirmMinorMajor
 // is the caller's explicit approval for a sing-box minor/major jump or an xray
-// year/major jump.
+// year/major jump. MinimumVersion, when non-empty, is a caller-owned supported
+// floor: a release below it is never installed, even when it is newer than
+// Current.
 type AutoInstallInput struct {
 	Engine            Engine
 	Current           string
 	Release           Release
 	Platform          Platform
 	ConfirmMinorMajor bool
+	MinimumVersion    string
 }
 
 // AutoInstallDecision is a fail-closed recommendation. Install is true only
@@ -27,6 +30,7 @@ type AutoInstallDecision struct {
 // DecideAutoInstall applies the automatic-update policy:
 //   - drafts and prereleases are never installed;
 //   - an equal or older version is not installed;
+//   - a release below MinimumVersion is refused without confirmation;
 //   - xray calendar releases may auto-install only when the exact asset (and
 //     therefore its expected archive shape) is still available, and a
 //     year/major jump needs ConfirmMinorMajor;
@@ -66,6 +70,19 @@ func DecideAutoInstall(in AutoInstallInput) (AutoInstallDecision, error) {
 	}
 	if kind == UpdateNone {
 		return AutoInstallDecision{Kind: UpdateNone, Reason: "already current or newer"}, nil
+	}
+	if in.MinimumVersion != "" {
+		cmp, err := CompareVersions(in.Engine, latest, in.MinimumVersion)
+		if err != nil {
+			return AutoInstallDecision{}, fmt.Errorf("%w: minimum version: %v", ErrInvalidInput, err)
+		}
+		if cmp < 0 {
+			return AutoInstallDecision{
+				Kind: kind,
+				Reason: fmt.Sprintf("%s release %s is older than the minimum supported version %s",
+					in.Engine, sanitizeText(latest), sanitizeText(in.MinimumVersion)),
+			}, nil
+		}
 	}
 	asset, err := SelectAsset(release, platformForEngine(in.Platform, in.Engine))
 	if err != nil {

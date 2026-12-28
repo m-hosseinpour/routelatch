@@ -34,11 +34,10 @@ const (
 	engineModeExternal = "external"
 
 	// minimumExternalXrayVersion is the oldest calendar-coded Xray release this
-	// build supports. It is the former pinned embedded version and still
-	// includes the outbound features RouteLatch emits (TLS finalmask,
-	// pinnedPeerCertSha256/verifyPeerCertByName, XHTTP fields). The external
-	// binary can be updated independently; newer releases are accepted.
-	minimumExternalXrayVersion = "26.11.9"
+	// build supports. 26.12.22 is the first release with the flat outbound
+	// settings schema RouteLatch emits; older releases reject that schema. The
+	// external binary can be updated independently; newer releases are accepted.
+	minimumExternalXrayVersion = "26.12.22"
 
 	// externalUnhealthyReason is the status reason when the process that owns
 	// the exits is not running. It never names a destination.

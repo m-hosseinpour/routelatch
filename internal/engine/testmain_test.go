@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -20,8 +21,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	bin := filepath.Join(dir, "xray")
-	build := exec.Command("go", "build", "-o", bin, "github.com/xtls/xray-core/main")
-	build.Env = os.Environ()
+	build := exec.Command("go", "build", "-mod=readonly", "-o", bin, "github.com/xtls/xray-core/main")
+	build.Dir = filepath.Join("..", "..", "internal", "xrayfixture")
+	build.Env = withoutGOFLAGS(os.Environ())
 	out, err := build.CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "engine test setup: cannot build external xray binary: %v\n%s\n", err, out)
@@ -32,4 +34,15 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func withoutGOFLAGS(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "GOFLAGS=") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "GOFLAGS=")
 }

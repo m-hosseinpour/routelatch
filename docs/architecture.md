@@ -1064,7 +1064,9 @@ inbound را به tag همان outbound می‌رساند، با outbound مسد
 نهایی. app هیچ‌وقت مقصد را مستقیم یا از طریق هستهٔ داخلی به‌جای شکست external dial
 نمی‌کند. باینری از `ROUTELATCH_XRAY_EXEC` مطلق (اولویت) یا
 `<state>/engines/xray/current/xray` (بدون `PATH`) و با کد تقویمی `YY.MM.BUILD`
-دست‌کم `26.11.9` خوانده می‌شود. باینری لازم غایب در شروع/ارتقا با کانال تأییدشدهٔ
+دست‌کم `26.12.22` خوانده می‌شود (D90؛ outboundها برای VLESS/Trojan/Shadowsocks/VMess
+با `settings` مسطح Xray `26.12.22` تولید می‌شوند و `vnext`/`servers` تودرتو حذف شده‌اند).
+باینری لازم غایب در شروع/ارتقا با کانال تأییدشدهٔ
 GitHub (digest/اندازه/smoke) در یک تلاش ۴۵ثانیه‌ای نصب می‌شود؛ شکست/offline مسیر
 Xray-native را fail-closed (exitها unavailable، بدون fallback) نگه می‌دارد و retry
 پس‌زمینهٔ bounded (حداکثر پنج شکست شامل شروع، تأخیرهای ۱/۲/۴/۸ دقیقه) را بدون هیچ

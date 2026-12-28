@@ -209,6 +209,7 @@ func TestExternalGateCasesAndStatus(t *testing.T) {
 		{name: "relative override", override: "relative/xray", stub: true, reasonSub: "absolute path"},
 		{name: "not executable", stub: true, chmod644: true, reasonSub: "not executable"},
 		{name: "older than minimum", stub: true, version: "25.1.1", reasonSub: "older than the minimum supported version"},
+		{name: "just below minimum", stub: true, version: "26.12.21", reasonSub: "older than the minimum supported version"},
 		{name: "not calendar coded", stub: true, version: "1.8.24", reasonSub: "not a calendar-coded"},
 		{name: "minimum supported", stub: true, version: minimumExternalXrayVersion, accept: true},
 		{name: "newer", stub: true, version: stubXrayVersion, accept: true},

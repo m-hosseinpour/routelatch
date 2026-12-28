@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	vlessOutbound  = `{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[{"address":"a.example.com","port":443,"users":[{"id":"11111111-1111-1111-1111-111111111111","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"a.example.com"}}}`
-	trojanOutbound = `{"protocol":"trojan","tag":"rl-x2","settings":{"servers":[{"address":"b.example.com","port":8443,"password":"secret"}]},"streamSettings":{"network":"grpc","grpcSettings":{"serviceName":"svc"},"security":"tls","tlsSettings":{"serverName":"b.example.com"}}}`
+	vlessOutbound  = `{"protocol":"vless","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","encryption":"none"},"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"a.example.com"}}}`
+	trojanOutbound = `{"protocol":"trojan","tag":"rl-x2","settings":{"address":"b.example.com","port":8443,"password":"secret"},"streamSettings":{"network":"grpc","grpcSettings":{"serviceName":"svc"},"security":"tls","tlsSettings":{"serverName":"b.example.com"}}}`
 )
 
 func testExit(id, tag, outbound string) Exit {
@@ -67,9 +67,9 @@ func TestGenerateGolden(t *testing.T) {
 	  ],
 	  "outbounds": [
 	    {"protocol": "blackhole", "tag": "rl-blocked"},
-	    {"protocol": "vless", "tag": "rl-x1", "settings": {"vnext": [{"address": "a.example.com", "port": 443, "users": [{"id": "11111111-1111-1111-1111-111111111111", "encryption": "none"}]}]},
+	    {"protocol": "vless", "tag": "rl-x1", "settings": {"address": "a.example.com", "port": 443, "id": "11111111-1111-1111-1111-111111111111", "encryption": "none"},
 	     "streamSettings": {"network": "tcp", "security": "tls", "tlsSettings": {"serverName": "a.example.com"}}},
-	    {"protocol": "trojan", "tag": "rl-x2", "settings": {"servers": [{"address": "b.example.com", "port": 8443, "password": "secret"}]},
+	    {"protocol": "trojan", "tag": "rl-x2", "settings": {"address": "b.example.com", "port": 8443, "password": "secret"},
 	     "streamSettings": {"network": "grpc", "grpcSettings": {"serviceName": "svc"}, "security": "tls", "tlsSettings": {"serverName": "b.example.com"}}}
 	  ],
 	  "routing": {
@@ -92,8 +92,8 @@ func TestGenerateGolden(t *testing.T) {
 }
 
 func TestGenerateGoldenBypassMerge(t *testing.T) {
-	withStream := `{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[]},"streamSettings":{"network":"ws","security":"tls","tlsSettings":{"serverName":"a.example.com"},"wsSettings":{"host":"a.example.com","path":"/ws"},"sockopt":{"mark":7,"tcpFastOpen":true}}}`
-	withoutStream := `{"protocol":"trojan","tag":"rl-x2","settings":{"servers":[]}}`
+	withStream := `{"protocol":"vless","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","encryption":"none"},"streamSettings":{"network":"ws","security":"tls","tlsSettings":{"serverName":"a.example.com"},"wsSettings":{"host":"a.example.com","path":"/ws"},"sockopt":{"mark":7,"tcpFastOpen":true}}}`
+	withoutStream := `{"protocol":"trojan","tag":"rl-x2","settings":{"address":"b.example.com","port":8443,"password":"secret"}}`
 	exits := []Exit{
 		testExit("x1", "rl-x1", withStream),
 		testExit("x2", "rl-x2", withoutStream),
@@ -113,11 +113,11 @@ func TestGenerateGoldenBypassMerge(t *testing.T) {
 	  ],
 	  "outbounds": [
 	    {"protocol": "blackhole", "tag": "rl-blocked"},
-	    {"protocol": "vless", "tag": "rl-x1", "settings": {"vnext": []},
+	    {"protocol": "vless", "tag": "rl-x1", "settings": {"address": "a.example.com", "port": 443, "id": "11111111-1111-1111-1111-111111111111", "encryption": "none"},
 	     "streamSettings": {"network": "ws", "security": "tls", "tlsSettings": {"serverName": "a.example.com"},
 	                        "wsSettings": {"host": "a.example.com", "path": "/ws"},
 	                        "sockopt": {"mark": 7, "tcpFastOpen": true, "interface": "eth0"}}},
-	    {"protocol": "trojan", "tag": "rl-x2", "settings": {"servers": []},
+	    {"protocol": "trojan", "tag": "rl-x2", "settings": {"address": "b.example.com", "port": 8443, "password": "secret"},
 	     "streamSettings": {"sockopt": {"interface": "eth0"}}}
 	  ],
 	  "routing": {
@@ -223,7 +223,9 @@ func TestGenerateRejectsUntrustedOutboundShapes(t *testing.T) {
 		{"unknown streamSettings key", `{"protocol":"vless","tag":"rl-x1","settings":{},"streamSettings":{"transport":"ws"}}`},
 		{"dialerProxy in sockopt", `{"protocol":"vless","tag":"rl-x1","settings":{},"streamSettings":{"sockopt":{"dialerProxy":"x"}}}`},
 		{"unknown sockopt key", `{"protocol":"vless","tag":"rl-x1","settings":{},"streamSettings":{"sockopt":{"acceptProxyProtocol":true}}}`},
-		{"forbidden key inside settings", `{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[],"sendThrough":"x"}}`},
+		{"forbidden key inside settings", `{"protocol":"vless","tag":"rl-x1","settings":{"address":"a.example.com","sendThrough":"x"}}`},
+		{"legacy nested vnext", `{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[]}}`},
+		{"legacy nested servers", `{"protocol":"trojan","tag":"rl-x1","settings":{"servers":[]}}`},
 		{"non-object settings", `{"protocol":"vless","tag":"rl-x1","settings":[]}`},
 		{"non-object streamSettings", `{"protocol":"vless","tag":"rl-x1","settings":{},"streamSettings":[]}`},
 		{"non-object sockopt", `{"protocol":"vless","tag":"rl-x1","settings":{},"streamSettings":{"sockopt":"all"}}`},
@@ -237,12 +239,12 @@ func TestGenerateRejectsUntrustedOutboundShapes(t *testing.T) {
 
 func TestGenerateAcceptsAllowedProtocolsAndNullSections(t *testing.T) {
 	outbounds := []string{
-		`{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[]},"streamSettings":null}`,
-		`{"protocol":"vmess","tag":"rl-x1","settings":{"vnext":[]}}`,
-		`{"protocol":"trojan","tag":"rl-x1","settings":{"servers":[]}}`,
-		`{"protocol":"shadowsocks","tag":"rl-x1","settings":{"servers":[]}}`,
-		`{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[]},"streamSettings":{"sockopt":null}}`,
-		`{"protocol":"vless","tag":"rl-x1","settings":{"vnext":[]},"streamSettings":{"network":"tcp","sockopt":{"tcpFastOpen":true,"mark":7}}}`,
+		`{"protocol":"vless","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","encryption":"none"},"streamSettings":null}`,
+		`{"protocol":"vmess","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","security":"auto"}}`,
+		`{"protocol":"trojan","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"password":"secret"}}`,
+		`{"protocol":"shadowsocks","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"method":"aes-128-gcm","password":"secret"}}`,
+		`{"protocol":"vless","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","encryption":"none"},"streamSettings":{"sockopt":null}}`,
+		`{"protocol":"vless","tag":"rl-x1","settings":{"address":"a.example.com","port":443,"id":"11111111-1111-1111-1111-111111111111","encryption":"none"},"streamSettings":{"network":"tcp","sockopt":{"tcpFastOpen":true,"mark":7}}}`,
 	}
 	for _, outbound := range outbounds {
 		if _, err := Generate([]Exit{testExit("x1", "rl-x1", outbound)}, GenerateOptions{}); err != nil {

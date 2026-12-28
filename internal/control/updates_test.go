@@ -240,9 +240,9 @@ func TestUpdateAutoInstallPolicyAndRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	patch := updateTestRelease(t, update.EngineXray, "v26.3.28")
+	patch := updateTestRelease(t, update.EngineXray, "v26.12.23")
 	patchStatus := []update.Status{{
-		Engine: update.EngineXray, Current: "26.3.27", Latest: patch.Version,
+		Engine: update.EngineXray, Current: minimumExternalXrayVersion, Latest: patch.Version,
 		UpdateAvailable: true, Release: patch,
 	}}
 	// Automatic install is off by default.
@@ -268,9 +268,17 @@ func TestUpdateAutoInstallPolicyAndRefusal(t *testing.T) {
 	if installer.installCount() != 1 {
 		t.Fatalf("patch installs = %d, want 1", installer.installCount())
 	}
+	below := updateTestRelease(t, update.EngineXray, "v26.12.21")
+	svc.autoInstallUpdates(context.Background(), []update.Status{{
+		Engine: update.EngineXray, Current: "26.12.20", Latest: below.Version,
+		UpdateAvailable: true, Release: below,
+	}})
+	if installer.installCount() != 1 {
+		t.Fatal("a release below the minimum Xray version was auto-installed")
+	}
 	major := updateTestRelease(t, update.EngineXray, "v27.1.1")
 	svc.autoInstallUpdates(context.Background(), []update.Status{{
-		Engine: update.EngineXray, Current: "26.3.28", Latest: major.Version,
+		Engine: update.EngineXray, Current: patch.Version, Latest: major.Version,
 		UpdateAvailable: true, Release: major,
 	}})
 	if installer.installCount() != 1 {
@@ -1036,9 +1044,9 @@ func TestUpdateAutoInstallIsCanceledAndJoinedOnClose(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	release := updateTestRelease(t, update.EngineXray, "v26.11.10")
+	release := updateTestRelease(t, update.EngineXray, "v26.12.23")
 	if cmp, err := update.CompareVersions(update.EngineXray, release.Version, minimumExternalXrayVersion); err != nil || cmp <= 0 {
-		t.Skipf("test release %s is not newer than minimum %s", release.Version, minimumExternalXrayVersion)
+		t.Fatalf("test release %s is not newer than minimum %s (cmp=%d err=%v)", release.Version, minimumExternalXrayVersion, cmp, err)
 	}
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineXray: {Latest: release.Version, UpdateAvailable: true, Release: release},

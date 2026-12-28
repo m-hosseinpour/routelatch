@@ -9,9 +9,12 @@ through the CLI/management surface and the two loopback traffic listeners.
 ## Command
 
 `TestMain` builds both the shipped RouteLatch binary (with the TUN overlay) and
-a separate upstream `xray` binary from the local module cache, then gives every
-child `ROUTELATCH_XRAY_EXEC=<that xray>` so the offline suite never contacts the
-release channel. Run offline:
+a separate upstream `xray` 26.12.22 binary from the local module cache (the
+pinned fixture module in `internal/xrayfixture`), then gives every child
+`ROUTELATCH_XRAY_EXEC=<that xray>` so the offline suite never contacts the
+release channel. Download both module sets once (CI does this in its pinned
+modules step): `go mod download` and
+`(cd internal/xrayfixture && GOFLAGS= go mod download)`. Run offline:
 
 ```sh
 export PATH=$PWD/.toolchain/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off

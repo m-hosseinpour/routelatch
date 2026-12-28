@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -68,9 +69,9 @@ func TestMain(m *testing.M) {
 	// upstream binary once and hand every child its absolute path so the
 	// offline suite never reaches the release channel.
 	xray := filepath.Join(dir, "xray")
-	buildXray := exec.Command("go", "build", "-o", xray, "github.com/xtls/xray-core/main")
-	buildXray.Dir = root
-	buildXray.Env = os.Environ()
+	buildXray := exec.Command("go", "build", "-mod=readonly", "-o", xray, "github.com/xtls/xray-core/main")
+	buildXray.Dir = filepath.Join(root, "internal", "xrayfixture")
+	buildXray.Env = withoutGOFLAGS(os.Environ())
 	buildXray.Stdout = os.Stdout
 	buildXray.Stderr = os.Stderr
 	if err := buildXray.Run(); err != nil {
@@ -102,4 +103,15 @@ func (r report) fail(item, format string, args ...any) {
 func (r report) note(item, format string, args ...any) {
 	fmt.Printf("NOTE %-4s %s\n", item, fmt.Sprintf(format, args...))
 	r.t.Logf("NOTE %s %s", item, fmt.Sprintf(format, args...))
+}
+
+func withoutGOFLAGS(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "GOFLAGS=") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "GOFLAGS=")
 }

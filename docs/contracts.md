@@ -14,7 +14,7 @@
 | مورد | تصمیم |
 | --- | --- |
 | پلتفرم v1 | Linux `amd64` و `arm64`؛ Go `1.27.4` با `GOTOOLCHAIN=local` |
-| هستهٔ موتور | `github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0` (کامیت tag `v26.11.9`) |
+| هستهٔ موتور | هستهٔ pin‌شده/پچ‌شدهٔ TUN helper و اعتبارسنجی config: `github.com/xtls/xray-core v1.260327.1-0.20261109052709-676eaf66f8f0` (کامیت tag `v26.11.9`)؛ موتور مسیریابی خارجی حداقل `26.12.22` (D90) |
 | SOCKS5 | `github.com/things-go/go-socks5 v0.1.4` با resolver بدون lookup و `WithDialAndRequest` |
 | HTTP | `net/http` استاندارد؛ `goproxy v1.9.4` رد شده و در محصول نیست |
 | منو | `github.com/charmbracelet/huh v1.0.0` |
@@ -577,9 +577,13 @@ username/password تازه و یک rule صریح `inbound→outbound tag` ساخ
 
 **باینری و نسخه.** مسیر `xray` از `ROUTELATCH_XRAY_EXEC` مطلق (اولویت) یا
 `<state>/engines/xray/current/xray` می‌آید؛ هیچ جست‌وجویی در `PATH` نیست و مسیر
-نسبی رد می‌شود. باینری باید `YY.MM.BUILD` را گزارش کند و دست‌کم `26.11.9` باشد؛
+نسبی رد می‌شود. باینری باید `YY.MM.BUILD` را گزارش کند و دست‌کم `26.12.22` باشد؛
 نسخهٔ semantic یا نامقایسه و نسخهٔ قدیمی‌تر رد می‌شوند. نسخه‌های جدیدتر با همان
-سیاست opt-in `updates.auto_install` (D74) نصب می‌شوند.
+سیاست opt-in `updates.auto_install` (D74) نصب می‌شوند. برای هر outbound
+VLESS/Trojan/Shadowsocks/VMess، `settings` به‌شکل مسطح Xray `26.12.22` است
+(`address`، `port` و در صورت لزوم `id`/`encryption`/`flow`/`password`/`method`/`security`
+مستقیم در `settings`)؛ شکل‌های حذف‌شدهٔ تودرتوی `vnext` و `servers` دیگر تولید
+نمی‌شوند و پشتیبانی هم‌زمان دو schema وجود ندارد (D90).
 
 **نصب خودکار و retry کران‌دار.** اگر override تنظیم نشده و باینری مدیریت‌شده
 غایب باشد، شروع شبکه در mode غیر `stopped` یک تلاش نصب خودکار با همان کانال
@@ -1727,8 +1731,8 @@ plugin از جمله `obfs-local`، `v2ray-plugin` و `shadow-tls` با
 با `unsupported`/`shadowsocks_setting_unsupported` رد می‌شود، نه حذف بی‌صدا.
 base64 خراب و فیلد اجباری غایب به
 ترتیب `invalid_json` و reason موجود سرور/پورت/credential می‌گیرند. outbound
-تولیدی `protocol: "shadowsocks"` با `servers[0].method`/`password` است و هیچ
-`streamSettings` غیرلازم یا fallback ندارد.
+تولیدی `protocol: "shadowsocks"` با `settings.method`/`password`/`address`/`port`
+مسطح است و هیچ `streamSettings` غیرلازم یا fallback ندارد.
 
 **VMess (تصمیم ۲۰۲۶-۱۲-۰۲، D58):** `vmess://` به‌صورت base64 JSON سبک v2rayN و
 profile/outbound v2rayN نوع `1` پذیرفته می‌شود. `add`/`address`، `port`، `id`
@@ -1761,7 +1765,7 @@ VLESS/Trojan روی `raw` از قبل `host` را می‌پذیرند و در `D
 قرنطینهٔ `insecure_tls_removed` را دارد، ولی با pin/name، verification روشن
 می‌ماند و downgrade نادیده گرفته می‌شود (D18)، همان رفتار VLESS/Trojan. base64
 خراب `invalid_json` و فیلد غایب reasonهای موجود را می‌گیرد. outbound
-تولیدی `protocol: "vmess"` با `vnext[0].users[0].{id,security}` و **بدون**
+تولیدی `protocol: "vmess"` با `settings.{id,security,address,port}` مسطح و **بدون**
 `alterId` است.
 
 **حذف‌شده و شمارش‌شده (بدون اجرا):** کلیدهای ریشه‌ای `routing`, `dns`, `api`, `env`,
@@ -2150,9 +2154,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
   "connections": { "open": 3, "dialing": 1, "proofs": { "confirmed": 0, "accepted": 2 } },
   "diagnostics": { "enabled": true, "queued": 0, "pending_proposals": 0 },
   "udp_mode": "on-block",
-  "engine": { "mode": "external", "available": true, "healthy": true, "version": "26.11.9" },
+  "engine": { "mode": "external", "available": true, "healthy": true, "version": "26.12.22" },
   "update": { "enabled": true, "auto_install": false, "checking": false, "checked_at": "",
-              "engines": [{ "engine": "xray", "current": "26.11.9", "latest": "",
+              "engines": [{ "engine": "xray", "current": "26.12.22", "latest": "",
                             "update_available": false, "kind": "none", "installed": false,
                             "path": "", "error": "", "confirmation_required": false,
                             "reason": "not checked yet" }] },
@@ -2199,7 +2203,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `udp mode <on-block\|on-fallback\|off>` (prefix یکتا مجاز) | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
 | `update status` | `enabled, auto_install, checking, checked_at, engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]`؛ بدون شبکه، فقط cache حافظه | 0، 3 | «Updates» |
 | `update check` | همان شیء `update.status` پس از یک بررسی صریح دو موتور؛ single-flight | 0، 1، 3، 6، 7، 8 | «Updates» |
-| `update install <xray\|sing-box>` | `engine, current?, version?, path?, previous_version?, installed, notice?`؛ نصب تأییدشده و بدون restart خودکار؛ برای engine نصب‌نشده هم انجام می‌شود (برای xray نسخهٔ کمتر از 26.11.9 رد می‌شود) | 0، 1، 2، 3، 6، 7، 8، 9 | «Updates» |
+| `update install <xray\|sing-box>` | `engine, current?, version?, path?, previous_version?, installed, notice?`؛ نصب تأییدشده و بدون restart خودکار؛ برای engine نصب‌نشده هم انجام می‌شود (برای xray نسخهٔ کمتر از 26.12.22 رد می‌شود) | 0، 1، 2، 3، 6، 7، 8، 9 | «Updates» |
 | `mac status` | `target{uuid,name,type,device,kind}, profile_cloned_mac, profile_randomizes, system_randomizes, live_mac, permanent_mac, modify_permission, own_modify_permission, can_modify`؛ فقط‌خواندنی | 0، 3، 7 | — |
 | `mac apply <stable\|random> [--yes]` | `status?, changed, already_applied?, rolled_back?, recovered?, live_verified?`؛ روی ترمینال تعاملی تأیید می‌خواهد و در غیرتعاملی `--yes` لازم است | 0، 1، 2، 3، 7، 8، 10 | — |
 | `mac revert [--yes]` | همان شکل `mac apply` | 0، 1، 2، 3، 7، 8، 10 | — |
@@ -2275,8 +2279,8 @@ engine است، با single-flight (بررسی هم‌زمان `state_locked`/`6
 می‌کند تا یک commit موفق به timeout کاذب تبدیل نشود. `update install
 <xray|sing-box>` سرویس زنده، ریشهٔ نصب نوشتنی و check موفق می‌خواهد. نصب وقتی
 باینری بیرونی هنوز نصب نشده هم کار می‌کند: برای xray مبنا حداقل پشتیبانی‌شدهٔ
-`26.11.9` است و آخرین stable باید دست‌کم آن باشد (نسخهٔ قدیمی‌تر با
-`policy_denied` رد می‌شود)؛ برای sing-box مبنا نسخهٔ فعلی/`0.0.0` است. سپس
+`26.12.22` است و آخرین stable باید دست‌کم آن باشد (نسخهٔ قدیمی‌تر با
+`policy_denied` رد می‌شود؛ D90)؛ برای sing-box مبنا نسخهٔ فعلی/`0.0.0` است. سپس
 archive را زیر `<state>/engines/<engine>/<version>/` باز می‌کند، member
 موردانتظار و smoke `version` را تطبیق می‌دهد و با pointerهای `current`/`previous`
 به‌صورت اتمیک commit می‌کند. هر خطای شبکه/digest/اندازه/استخراج/smoke
@@ -2287,6 +2291,10 @@ patch همان minor؛ Xray با پرش سال/major نیازمند تأیید) 
 نبود باینری لازم Xray در شروع طبق §۲.۸ با یک تلاش ۴۵ثانیه‌ای و retry پس‌زمینهٔ
 bounded نصب می‌شود؛ خطای آن در `update.engines[].error` و `status.engine.reason`
 می‌آید و پس از نصب پس‌زمینه تا restart engine همچنان gate/restart-needed است.
+سیاست `updates.auto_install` پس‌زمینه و تصمیم status (`confirmation_required`/
+`reason`) برای Xray هر انتشار پایین‌تر از `26.12.22` را با کف `MinimumVersion`
+رد می‌کنند و هرگز آن را نصب نمی‌کنند، حتی اگر از نسخهٔ در حال اجرا جدیدتر باشد
+(D90).
 
 **`mac status|apply|revert|reset` (D75).** این سطح فقط پروفایل فعال Wi-Fi/Ethernet
 که default route را حمل می‌کند هدف می‌گیرد و فقط `cloned-mac-address` همان

@@ -113,61 +113,39 @@ type grpcSettings struct {
 	ServiceName string `json:"serviceName,omitempty"`
 }
 
+// Xray 26.12.22 removed the nested vnext/servers outbound shapes and requires
+// flat protocol settings. RouteLatch emits only these typed flat fields; the
+// host/port/credential fields remain validated before construction.
 type vlessSettings struct {
-	Vnext []vlessTarget `json:"vnext"`
-}
-
-type vlessTarget struct {
-	Address string      `json:"address"`
-	Port    uint16      `json:"port"`
-	Users   []vlessUser `json:"users"`
-}
-
-type vlessUser struct {
+	Address    string `json:"address"`
+	Port       uint16 `json:"port"`
 	ID         string `json:"id"`
 	Encryption string `json:"encryption"`
 	Flow       string `json:"flow,omitempty"`
 }
 
 type trojanSettings struct {
-	Servers []trojanServer `json:"servers"`
-}
-
-type trojanServer struct {
 	Address  string `json:"address"`
 	Port     uint16 `json:"port"`
 	Password string `json:"password"`
-	Flow     string `json:"flow,omitempty"`
 }
 
-// shadowsocksSettings is the pinned core's client shape: one server entry
-// carrying both the method and the password. There is no streamSettings for SS
-// and no plugin runtime (D58).
+// shadowsocksSettings is the client shape for the flat Xray schema: one cipher
+// and password on the outbound itself. There is no streamSettings for SS and
+// no plugin runtime (D58).
 type shadowsocksSettings struct {
-	Servers []shadowsocksServer `json:"servers"`
-}
-
-type shadowsocksServer struct {
 	Address  string `json:"address"`
 	Port     uint16 `json:"port"`
 	Method   string `json:"method"`
 	Password string `json:"password"`
 }
 
-// vmessSettings mirrors the pinned VMess outbound. VMessAccount has no
-// alterId field in this revision, so it is deliberately absent: a non-zero aid
-// is rejected at import and never silently dropped here (D58).
+// vmessSettings mirrors the flat VMess outbound. VMessAccount has no alterId
+// field, so it is deliberately absent: a non-zero aid is rejected at import and
+// never silently dropped here (D58).
 type vmessSettings struct {
-	Vnext []vmessTarget `json:"vnext"`
-}
-
-type vmessTarget struct {
-	Address string      `json:"address"`
-	Port    uint16      `json:"port"`
-	Users   []vmessUser `json:"users"`
-}
-
-type vmessUser struct {
+	Address  string `json:"address"`
+	Port     uint16 `json:"port"`
 	ID       string `json:"id"`
 	Security string `json:"security"`
 }
@@ -640,49 +618,44 @@ func buildOutboundWith(rec contract.Record, opts outboundOptions) (*coreOutbound
 	switch rec.Protocol {
 	case contract.ProtocolVLESS:
 		ob.Protocol = "vless"
-		ob.Settings = vlessSettings{Vnext: []vlessTarget{{
-			Address: rec.Server,
-			Port:    rec.Port,
-			Users: []vlessUser{{
-				ID:         rec.Credentials.UserID,
-				Encryption: "none",
-				Flow:       rec.Flow,
-			}},
-		}}}
+		ob.Settings = vlessSettings{
+			Address:    rec.Server,
+			Port:       rec.Port,
+			ID:         rec.Credentials.UserID,
+			Encryption: "none",
+			Flow:       rec.Flow,
+		}
 	case contract.ProtocolTrojan:
 		ob.Protocol = "trojan"
-		ob.Settings = trojanSettings{Servers: []trojanServer{{
+		ob.Settings = trojanSettings{
 			Address:  rec.Server,
 			Port:     rec.Port,
 			Password: rec.Credentials.Password,
-			Flow:     rec.Flow,
-		}}}
+		}
 	case contract.ProtocolVMess:
 		security, ok := contract.CanonicalVMessSecurity(rec.VMessSecurity)
 		if !ok {
 			return nil, unsupportedRecord("VMess cipher is not accepted by the pinned core")
 		}
 		ob.Protocol = "vmess"
-		ob.Settings = vmessSettings{Vnext: []vmessTarget{{
-			Address: rec.Server,
-			Port:    rec.Port,
-			Users: []vmessUser{{
-				ID:       rec.Credentials.UserID,
-				Security: security,
-			}},
-		}}}
+		ob.Settings = vmessSettings{
+			Address:  rec.Server,
+			Port:     rec.Port,
+			ID:       rec.Credentials.UserID,
+			Security: security,
+		}
 	case contract.ProtocolShadowsocks:
 		method, ok := contract.CanonicalShadowsocksMethod(rec.ShadowsocksMethod)
 		if !ok {
 			return nil, unsupportedRecord("Shadowsocks method is not accepted by the pinned core")
 		}
 		ob.Protocol = "shadowsocks"
-		ob.Settings = shadowsocksSettings{Servers: []shadowsocksServer{{
+		ob.Settings = shadowsocksSettings{
 			Address:  rec.Server,
 			Port:     rec.Port,
 			Method:   method,
 			Password: rec.Credentials.Password,
-		}}}
+		}
 	default:
 		return nil, &contract.Failure{
 			Kind:    contract.Unsupported,

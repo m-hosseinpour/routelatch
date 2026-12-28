@@ -26,8 +26,15 @@ build links the official Xray core, so the module cache is large.
 export GOTOOLCHAIN=local
 go build ./...
 go vet ./...
+(cd internal/xrayfixture && GOFLAGS= go mod download)
 go test -count=1 ./...
 ```
+
+The nested `internal/xrayfixture` module pins the upstream Xray 26.12.22
+source used as the real external-process test fixture; download it once before
+running `internal/engine` or `internal/acceptance` offline. When the root
+Xray overlay is active in `GOFLAGS`, the fixture command must clear `GOFLAGS`
+so the root overlay is not applied to that module.
 
 The unit and contract tests are the fast loop. The acceptance suite drives the
 built binary as a real process and takes about two minutes:

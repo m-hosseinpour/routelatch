@@ -128,6 +128,9 @@ var (
 	forbiddenOutboundKeys = map[string]bool{
 		"mux": true, "sendThrough": true, "proxySettings": true, "dialerProxy": true,
 		"freedom": true, "dns": true, "blackhole": true, "loopback": true,
+		// Xray 26.12.22 removed these nested outbound shapes; RouteLatch emits
+		// only the flat protocol settings (D90).
+		"vnext": true, "servers": true,
 	}
 )
 

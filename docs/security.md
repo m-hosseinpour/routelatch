@@ -268,8 +268,9 @@ the next service startup after an abrupt kill; the child receives a Linux
 parent-death SIGKILL) and can observe the traffic it carries, just as any
 proxy engine can. It runs with your account's access and is not sandboxed beyond
 that; treat the binary you install as trusted code. Its version must be a
-calendar `YY.MM.BUILD` at least `26.11.9`; that is an age check, not a signature
-or publisher check. A local SOCKS handoff proves only that the process accepted
+calendar `YY.MM.BUILD` at least `26.12.22` (required by Xray's flat outbound
+settings schema; older releases are refused by the gate); that is an age check,
+not a signature or publisher check. A local SOCKS handoff proves only that the process accepted
 the connection and authenticated its loopback inbound, not that the exit or
 destination worked.
 
@@ -591,8 +592,9 @@ above.
   atomic switch; an injected fake runtime for external-engine lifecycle plus real
   upstream Xray binary loopback acceptance cells for TCP/UDP/TUN feeds; a fake
   `nmcli` for MAC; and generated-config tests for fragment eligibility. The
-  acceptance suite builds the shipped binary and a separate upstream Xray binary
-  offline and drives TCP/UDP loopback exits through the external process.
+  acceptance suite builds the shipped binary and a separate upstream Xray
+  26.12.22 binary from the pinned `internal/xrayfixture` module offline and
+  drives TCP/UDP loopback exits through the external process.
 - **Not runtime-tested:** no live public GitHub install or update was recorded in
   this source revision, no live public-exit run was recorded for external Xray,
   no live MAC apply against a real NetworkManager profile, and the effect of

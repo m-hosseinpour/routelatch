@@ -60,20 +60,24 @@ func TestVLESSFlowAllowListAndOutbound(t *testing.T) {
 			t.Fatalf("flow %q: the pinned core rejected the outbound: %v", flow, err)
 		}
 		settings, ok := ob.Settings.(vlessSettings)
-		if !ok || len(settings.Vnext) != 1 || len(settings.Vnext[0].Users) != 1 {
+		if !ok || settings.Address != "127.0.0.1" || settings.Port != 443 ||
+			settings.ID != flowTestUUID || settings.Encryption != "none" {
 			t.Fatalf("flow %q: settings = %#v", flow, ob.Settings)
 		}
-		if got := settings.Vnext[0].Users[0].Flow; got != flow {
+		if got := settings.Flow; got != flow {
 			t.Fatalf("flow %q: outbound carries %q", flow, got)
 		}
-		if flow != "" {
-			raw, err := generatedConfig("warning", []coreOutbound{*ob})
-			if err != nil {
-				t.Fatalf("flow %q: generatedConfig: %v", flow, err)
+		raw, err := generatedConfig("warning", []coreOutbound{*ob})
+		if err != nil {
+			t.Fatalf("flow %q: generatedConfig: %v", flow, err)
+		}
+		for _, forbidden := range []string{`"vnext"`, `"users"`} {
+			if strings.Contains(string(raw), forbidden) {
+				t.Fatalf("flow %q emitted removed nested settings %s: %s", flow, forbidden, raw)
 			}
-			if !strings.Contains(string(raw), `"flow": "`+flow+`"`) {
-				t.Fatalf("flow %q missing from the generated config: %s", flow, raw)
-			}
+		}
+		if flow != "" && !strings.Contains(string(raw), `"flow": "`+flow+`"`) {
+			t.Fatalf("flow %q missing from the generated config: %s", flow, raw)
 		}
 	}
 
@@ -150,6 +154,11 @@ func TestRealityOutboundConfig(t *testing.T) {
 		}
 		if strings.Contains(string(raw), `"tlsSettings"`) {
 			t.Fatalf("%s emitted a TLS block for REALITY: %s", proto, raw)
+		}
+		for _, forbidden := range []string{`"servers"`, `"vnext"`, `"users"`} {
+			if strings.Contains(string(raw), forbidden) {
+				t.Fatalf("%s emitted removed nested settings %s: %s", proto, forbidden, raw)
+			}
 		}
 	}
 
@@ -390,8 +399,8 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 		t.Fatalf("ss outbound: %+v", ssOB)
 	}
 	settings, ok := ssOB.Settings.(shadowsocksSettings)
-	if !ok || len(settings.Servers) != 1 || settings.Servers[0].Method != "aes-128-gcm" ||
-		settings.Servers[0].Password != "ss-secret" {
+	if !ok || settings.Address != "127.0.0.1" || settings.Port != 8388 ||
+		settings.Method != "aes-128-gcm" || settings.Password != "ss-secret" {
 		t.Fatalf("ss settings: %#v", ssOB.Settings)
 	}
 	if _, err := singleOutboundConfig(*ssOB); err != nil {
@@ -406,8 +415,9 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 			t.Fatalf("ss missing %s: %s", want, raw)
 		}
 	}
-	if strings.Contains(string(raw), `"streamSettings"`) || strings.Contains(string(raw), `"alterId"`) {
-		t.Fatalf("ss emitted an unexpected stream/mux field: %s", raw)
+	if strings.Contains(string(raw), `"streamSettings"`) || strings.Contains(string(raw), `"alterId"`) ||
+		strings.Contains(string(raw), `"servers"`) {
+		t.Fatalf("ss emitted an unexpected legacy/stream/mux field: %s", raw)
 	}
 
 	// SS2022 has a key-shape gate in the pinned handler constructor, which runs
@@ -459,8 +469,8 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 		t.Fatalf("vmess protocol=%q", vmOB.Protocol)
 	}
 	users, ok := vmOB.Settings.(vmessSettings)
-	if !ok || len(users.Vnext) != 1 || len(users.Vnext[0].Users) != 1 ||
-		users.Vnext[0].Users[0].ID != flowTestUUID || users.Vnext[0].Users[0].Security != "auto" {
+	if !ok || users.Address != "127.0.0.1" || users.Port != 443 ||
+		users.ID != flowTestUUID || users.Security != "auto" {
 		t.Fatalf("vmess settings: %#v", vmOB.Settings)
 	}
 	if _, err := singleOutboundConfig(*vmOB); err != nil {
@@ -473,8 +483,9 @@ func TestShadowsocksVMessOutboundConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("combined generatedConfig: %v", err)
 	}
-	if strings.Contains(string(raw), `"alterId"`) {
-		t.Fatalf("vmess emitted alterId: %s", raw)
+	if strings.Contains(string(raw), `"alterId"`) || strings.Contains(string(raw), `"vnext"`) ||
+		strings.Contains(string(raw), `"users"`) {
+		t.Fatalf("vmess emitted legacy/alterId field: %s", raw)
 	}
 	for _, want := range []string{`"protocol": "vmess"`, `"id": "` + flowTestUUID + `"`, `"security": "auto"`} {
 		if !strings.Contains(string(raw), want) {

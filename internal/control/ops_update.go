@@ -160,7 +160,7 @@ func (s *Service) updateStatusData(ctx context.Context) UpdateStatusData {
 			if status.Release.Engine.Valid() && current != "" {
 				if decision, err := update.DecideAutoInstall(update.AutoInstallInput{
 					Engine: eng, Current: current, Release: status.Release,
-					Platform: update.HostPlatform(),
+					Platform: update.HostPlatform(), MinimumVersion: autoInstallMinimumVersion(eng),
 				}); err == nil {
 					row.ConfirmationRequired = decision.NeedsConfirmation
 					if decision.Reason != "" {
@@ -535,6 +535,16 @@ func (s *Service) clearUpdateChecking() {
 	s.updates.mu.Unlock()
 }
 
+// autoInstallMinimumVersion is the supported floor for background automatic
+// installs. Xray must never auto-install a release below the external-engine
+// gate minimum; other engines have no floor beyond the running version.
+func autoInstallMinimumVersion(eng update.Engine) string {
+	if eng == update.EngineXray {
+		return minimumExternalXrayVersion
+	}
+	return ""
+}
+
 // autoInstallUpdates applies the fail-closed automatic policy only when the
 // user enabled it and the install root is writable. It never restarts the
 // engine; the new files take effect on the next start. ctx is the service
@@ -560,7 +570,7 @@ func (s *Service) autoInstallUpdates(ctx context.Context, statuses []update.Stat
 		}
 		decision, err := update.DecideAutoInstall(update.AutoInstallInput{
 			Engine: status.Engine, Current: status.Current, Release: status.Release,
-			Platform: update.HostPlatform(),
+			Platform: update.HostPlatform(), MinimumVersion: autoInstallMinimumVersion(status.Engine),
 		})
 		if err != nil {
 			s.setUpdateActionError(status.Engine, "automatic update decision failed")

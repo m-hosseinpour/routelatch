@@ -30,7 +30,9 @@ jobs:
           echo "GOFLAGS=-modfile=$PWD/.build/xray-core/overlay.mod -overlay=$PWD/.build/xray-core/overlay.json" >> "$GITHUB_ENV"
 
       - name: Download pinned modules
-        run: go mod download
+        run: |
+          go mod download
+          (cd internal/xrayfixture && GOFLAGS= go mod download)
 
       - name: Build
         run: go build ./...
