@@ -20,8 +20,7 @@ CLI / منوی huh / tray control surface / GUI آینده
     │       └── registry: مقصد، مسیر، PolicyVersion، cancel/close
     │
     ├── مقصد مستقیم ── dialer مستقیم و DNS سیستم ── شبکه
-    └── مقصد pool ── adapter هستهٔ Xray pin‌شده ── tag صریح ── خروجی ── مقصد
-        (در `engine.external` همین hop یک handoff به process جداگانهٔ Xray است؛ D73، §۱۱)
+    └── مقصد pool ── handoff به process جداگانهٔ Xray (D89، §۱۱) ── tag صریح ── خروجی ── مقصد
 ```
 
 کد اختصاصی ما: سیاست، وضعیت، انتخاب خروجی، ثبت/قطع اتصال، sanitization و CLI.
@@ -64,16 +63,18 @@ dial، سپس `200`، سپس replay بایت‌های buffer. برای CONNECT �
 (§contracts ۱۱) همان listener یک relay کنترل‌شده و loopback-only دارد.
 پیش‌فرض `on-block` است، نه «UDP کاملاً رد».
 
-**چرخهٔ عمر موتور.** در حالت پیش‌فرض یک `core.Instance` در هر process (probe هم از همان با tag صریح)؛
-restart درون‌process ممنوع است، چون `core.Stop` وضعیت dialer سراسری gRPC/XHTTP را پاک
-نمی‌کند (۲→۵ goroutine و transportهای warm باقی می‌مانند). tag هر exit پایدار است
-(`rl-<recordID>`) و با تغییر mode/rule عوض نمی‌شود؛ تصمیم مقصد در registry است و
-`PolicyVersion` فقط dialهای کهنه/exit حذف‌شده را fence می‌کند. حالت «متوقف» engine را می‌بندد؛ خروج از
-آن process جدید می‌خواهد. سوکت‌های idle باقی‌مانده در `status` شمرده می‌شوند و نقض
-D13 نیستند، چون هیچ درخواست جدیدی از آن‌ها استفاده نمی‌کند. انتخاب عادی exit، موتور را
-restart نمی‌کند. در حالت opt-in `engine.external` (D73، §۱۱) همین نقش را یک process
-جداگانهٔ Xray با یک inbound SOCKS احرازشده به‌ازای هر exit دارد؛ پیش‌فرض همچنان هستهٔ
-embedded است و این حالت جای آن را فقط وقتی می‌گیرد که کاربر صریحاً روشن کرده باشد.
+**چرخهٔ عمر موتور.** موتور مسیریابی Xray داخل process وجود ندارد (D89). یک process
+جداگانهٔ Xray با یک inbound SOCKS احرازشدهٔ loopback به‌ازای هر exit تمام
+outboundهای Xray-native را در هر دو مسیر عادی و probe سرو می‌کند؛ SOCKS5 با adapter
+خودمان و hysteria2 با sidecar سرو می‌شود. tag هر exit پایدار است (`rl-<recordID>`)
+و با تغییر mode/rule عوض نمی‌شود؛ تصمیم مقصد در registry است و `PolicyVersion` فقط
+dialهای کهنه/exit حذف‌شده را fence می‌کند. هر Sync/تغییر exit مستلزم بازسازی کامل
+config و restart همان process جداست؛ هیچ restart درون‌processی روی هسته‌ای که
+بسته شده انجام نمی‌شود و warm transportهای process خارجی هرگز در registry یا
+policy حساب نمی‌شوند. انتخاب عادی exit موتور را restart نمی‌کند. حالت «متوقف»
+listenerها و process را می‌بندد؛ خروج از آن process جدید می‌خواهد. با `tun on/off`
+process خارجی برای اعمال/حذف `sockopt.interface` جایگزین می‌شود، ولی process جدید
+پیش از توقف قبلی آماده می‌شود و شکست آن پوشش را fail-closed نگه می‌دارد.
 
 ## ۳. سیاست مسیر و DNS
 
@@ -148,7 +149,7 @@ skip-verify با دلیل `insecure_tls_removed` در `unsupported` می‌ما�
   allow-list است و فقط `pbk`/`sid`/`spx` و `fp`/`sni` را می‌آورد؛ ECH، mux،
   routing/DNS و تنظیمات سیستم همچنان پذیرفته نمی‌شوند و `allowInsecure`/pin با
   REALITY رد می‌شود. Shadowsocks و VMess (D58، همان تاریخ) هم از همین مسیر
-  core-backed می‌آیند: SS فقط methodهای AEAD/SS2022 هستهٔ pin‌شده و بدون plugin،
+  outbound Xray می‌آیند: SS فقط methodهای AEAD/SS2022 هستهٔ pin‌شده و بدون plugin،
   VMess فقط `alterId = 0` و cipherهای `auto`/`aes-128-gcm`/`chacha20-poly1305`؛
   `none`، method/cipher ناشناخته، plugin و `alterId` غیرصفر با reason مستقل رد
   می‌شوند و هیچ fallback یا تبدیل بی‌صدا وجود ندارد.
@@ -309,7 +310,7 @@ evidence فقط مقصد/پورت/نوع/زمان/نتیجه را نگه می‌
 | فرایند/فایل نامرتبط | singleton با flock، تصادم پورت خطای روشن، بدون kill/delete گسترده | — |
 | loop به listener/مدیریت | ClassSelf، refuse قبل از dial، بدون تنظیم proxy دسکتاپ در خطا | — |
 
-TLS ناامن (D18): هستهٔ pin‌شده `allowInsecure` را حذف کرده و رضایت نمی‌تواند رکورد را
+TLS ناامن (D18): Xray `allowInsecure` را حذف کرده و رضایت نمی‌تواند رکورد را
 قابل dial کند؛ پس در v1 هیچ واحد/فرمان/فیلد رضایتی وجود ندارد. رکورد skip-verify با
 دلیل پایدار `insecure_tls_removed` و hint در `pool list`/`status`/`doctor` دیده
 می‌شود و هرگز dial نمی‌شود. `pinnedPeerCertSha256`/`verifyPeerCertByName` با verification
@@ -664,8 +665,8 @@ pool selector فعلی را به کار می‌برد، health/انتخاب را
 import)، در State/backup نیست و در status/tray/log/lease ظاهر نمی‌شود.
 پوشش فقط بسته‌های واردشده به TUN است؛ D15/D29 برای این milestone بدون تغییرند
 و محدودیت systemd-resolved per-link صادقانه مستند می‌شود (بدون integration).
-TUN با `engine.external` اجرا نمی‌شود و DNS-through-pool این exclusion را به
-ارث می‌برد. relay سرویس TUN، swap زندهٔ `tun.configure`، lease-adopt و سیاست
+موتور همیشه‌خارجی Xray با TUN و DNS-through-pool سازگار است (D89؛ exclusion قدیمی
+D73 حذف شد)؛ relay سرویس TUN، swap زندهٔ `tun.configure`، lease-adopt و سیاست
 fail-closed با helper قدیمی پیاده شده‌اند و R16-I-1F آن‌ها را فقط با fixture
 محلی/کانتینر `--internal` و `resolv.conf` لوپ‌بک runtime-اثبات کرد (۳۴۰ PASS/۰
 FAIL/۰ BLOCKED، `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)؛ systemd-resolved،
@@ -1054,23 +1055,34 @@ unchecked) و هر toggle مستقل checkbox است و کلیک همان action
 
 ## ۱۱. موتور خارجی، به‌روزرسانی، MAC، TLS و حریم پیشنهاد (D73–D79؛ ۲۰۲۶-۱۲-۱۴/۱۵/۱۸)
 
-**مرز process موتور خارجی (D73).** `engine.external` یک حالت opt-in است و هستهٔ
-embedded پیش‌فرض می‌ماند. در این حالت RouteLatch سیاست مسیر، انتخاب exit، probe،
-listener و registry را نگه می‌دارد و فقط outboundهای Xray-native را به **یک**
-process جداگانهٔ Xray می‌سپارد؛ برای هر exit یک inbound SOCKS loopback با
-username/password تولید می‌شود و یک rule صریح همان inbound را به tag همان outbound
-می‌رساند، با outbound مسدودکننده به‌عنوان fallback نهایی. app هیچ‌وقت مقصد را
-مستقیم یا از طریق هستهٔ embedded در این حالت dial نمی‌کند. گیت فعال‌سازی در
-`config set` و start یکی است: TUN خاموش، `udp_mode=off`، باینری مطلق از
-`ROUTELATCH_XRAY_EXEC` یا `<state>/engines/xray/current/xray` (بدون `PATH`)، و
-نسخه‌ای که از هستهٔ embedded قدیمی‌تر نباشد. proof همان کلاس `accepted` است:
-پاسخ SOCKS محلی فقط پذیرش hop app→process را نشان می‌دهد، نه تأیید مقصد یا
-سالم‌بودن exit. شکست start/Sync/نبود handoff، exitهای متأثر را با
-`external_unavailable` کنار می‌گذارد، آن‌ها را dial نمی‌کند و هیچ fallback به
-هستهٔ embedded ندارد؛ UDP هم typed refuse می‌شود و direct نمی‌شود. تا وقتی این
-حالت پیکربندی یا فعال است، TUN و هر `udp_mode` غیر `off` رد می‌شوند. تغییر کلید
-در start بعدی اثر می‌کند، پس از رفع گیت import دوباره لازم نیست، و پیش از
-downgrade به باینری قدیمی باید `engine_external` خاموش شود.
+**مرز process موتور خارجی (D73؛ بازنگری D89).** موتور مسیریابی Xray داخل process
+حذف شده است؛ RouteLatch سیاست مسیر، انتخاب exit، probe، listener و registry را
+نگه می‌دارد و فقط outboundهای Xray-native را همیشه به **یک** process جداگانهٔ Xray
+در هر دو مسیر TCP/UDP و همراه TUN و DNS-through-pool می‌سپارد. برای هر exit یک
+inbound SOCKS loopback با username/password تولید می‌شود و یک rule صریح همان
+inbound را به tag همان outbound می‌رساند، با outbound مسدودکننده به‌عنوان fallback
+نهایی. app هیچ‌وقت مقصد را مستقیم یا از طریق هستهٔ داخلی به‌جای شکست external dial
+نمی‌کند. باینری از `ROUTELATCH_XRAY_EXEC` مطلق (اولویت) یا
+`<state>/engines/xray/current/xray` (بدون `PATH`) و با کد تقویمی `YY.MM.BUILD`
+دست‌کم `26.11.9` خوانده می‌شود. باینری لازم غایب در شروع/ارتقا با کانال تأییدشدهٔ
+GitHub (digest/اندازه/smoke) در یک تلاش ۴۵ثانیه‌ای نصب می‌شود؛ شکست/offline مسیر
+Xray-native را fail-closed (exitها unavailable، بدون fallback) نگه می‌دارد و retry
+پس‌زمینهٔ bounded (حداکثر پنج شکست شامل شروع، تأخیرهای ۱/۲/۴/۸ دقیقه) را بدون هیچ
+restart خودکار engine مسلح می‌کند. proof همان کلاس `accepted` است: پاسخ SOCKS محلی
+فقط پذیرش hop app→process را نشان می‌دهد، نه تأیید مقصد یا سالم‌بودن exit. شکست
+start/Sync/نبود handoff، exitهای متأثر را با `external_unavailable` کنار می‌گذارد،
+آن‌ها را dial نمی‌کند و هیچ fallback به هستهٔ داخلی یا direct ندارد. با `tun on/off`
+config با/بدون `streamSettings.sockopt.interface` روی outboundها بازتولید و process
+جایگزین می‌شود؛ process جدید پیش از توقف قبلی شروع می‌شود، config جایگزینی را در
+فایل staging خصوصی می‌نویسد و فقط پس از آماده‌شدن آن را به `external/xray.json`
+promote می‌کند، و پاک‌کردن هر runtime فقط فایلی را حذف می‌کند که هنوز محتوای خودش
+را دارد؛ پس شکست bind/restart پوشش را با `external_loop_risk` fail-closed نگه
+می‌دارد و runtime/config سالم قبلی را خراب نمی‌کند. خروج غیرمنتظرهٔ process فایل
+credential را حذف می‌کند؛ child با parent-death signal لینوکس همراه parent کشته
+می‌شود و فایل جامانده از kill ناگهانی در شروع سرویس بعدی پاک می‌شود. `status.engine` همیشه
+`mode=external` است و `engine.external` دیگر کلید config نیست؛ config قدیمی schema
+2 با `engine_external` boolean در حافظه پذیرفته و در نوشتن بعدی حذف می‌شود و schema به ۳
+می‌رسد.
 
 **زنجیرهٔ اعتماد به‌روزرسانی (D74).** بررسی پیش‌فرض روشن و نصب خودکار پیش‌فرض
 خاموش است. منبع فقط GitHub `/releases/latest` است؛ asset دقیق engine/پلتفرم از
@@ -1079,10 +1091,11 @@ downgrade به باینری قدیمی باید `engine_external` خاموش ش�
 TOFU و شفاف است: کاربر به حساب GitHub و TLS آن تکیه می‌کند، نه به یک کلید
 مستقل. نصب فقط در پوشهٔ engines زیر state قابل‌نوشتن کاربر انجام می‌شود؛ هر نسخه
 دایرکتوری خودش را دارد و pointer `current`/`previous` با switch اتمیک و rollback
-عوض می‌شود، بنابراین شکست هیچ باینری سالمی را خراب نمی‌کند. هستهٔ Xray embedded
-فقط همراه ریلیز RouteLatch به‌روز می‌شود؛ auto-install برای sing-box فقط در همان
-minor و برای Xray فقط با تأیید جهش سال/نسخهٔ اصلی است. هیچ restart خودکار engine
-انجام نمی‌شود: نتیجه به‌صورت notice و action صریح restart اعلام می‌شود. بررسی‌ها
+عوض می‌شود، بنابراین شکست هیچ باینری سالمی را خراب نمی‌کند. هستهٔ اصلی Xray دیگر
+embedded نیست و باینری خارجی آن مستقل قابل به‌روزرسانی است؛ با این حال auto-install
+نسخه‌های جدیدتر برای sing-box فقط در همان minor و برای Xray فقط با تأیید جهش
+سال/نسخهٔ اصلی است. نصب خودکار باینری غایب (D89) جدا از سیاست opt-in نسخه‌های
+جدیدتر است و در §۲.۸/قراردادها آمده. هیچ restart خودکار engine انجام نمی‌شود: نتیجه به‌صورت notice و action صریح restart اعلام می‌شود. بررسی‌ها
 ETag را نگه می‌دارند و به rate-limit (حداکثر روزی یک‌بار) احترام می‌گذارند؛
 دانلود از transport مستقیم و سازگار با TUN استفاده می‌کند و هرگز proxy محیطی را
 به ارث نمی‌برد. هر خطای شبکه، digest/اندازه، استخراج یا smoke test fail-closed

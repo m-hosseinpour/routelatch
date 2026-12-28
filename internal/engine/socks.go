@@ -533,6 +533,12 @@ func (c *adapterConn) classify(err error, read bool) error {
 	c.mu.Lock()
 	closed, gotDown := c.closed, c.gotDown
 	c.mu.Unlock()
+	// A session context deadline/cancel is the cause even if the armed watcher
+	// already closed the socket; explicit Close without context end stays
+	// Canceled below.
+	if c.ctx.Err() != nil {
+		return ctxFailure(c.ctx, c.exit, c.dest)
+	}
 	if closed {
 		return &contract.Failure{
 			Kind:        contract.Canceled,
@@ -543,9 +549,6 @@ func (c *adapterConn) classify(err error, read bool) error {
 			Message:     "the connection was closed",
 			Err:         err,
 		}
-	}
-	if c.ctx.Err() != nil {
-		return ctxFailure(c.ctx, c.exit, c.dest)
 	}
 	if read && gotDown && errors.Is(err, io.EOF) {
 		return io.EOF

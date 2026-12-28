@@ -1287,7 +1287,7 @@ func (c *cli) printStatus(d map[string]any) {
 		fmt.Fprintln(c.stdout, line)
 	}
 	// The engine object is additive; an older service does not send it, so an
-	// absent key prints nothing instead of inventing embedded mode.
+	// absent key prints nothing instead of inventing a mode.
 	if eng, ok := d["engine"].(map[string]any); ok {
 		line := fmt.Sprintf("engine: %v (available %v",
 			control.SanitizeTerminal(fmt.Sprint(eng["mode"])), yesNo(eng["available"]))

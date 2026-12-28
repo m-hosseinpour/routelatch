@@ -14,9 +14,10 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
 
-	// The distribution registration is what makes the pinned core able to build
-	// the handlers named in our generated config (spike/xray/FINDINGS.md §0).
-	// It registers the core's own code; it does not read any imported config.
+	// The distribution registration lets the pinned config parser validate the
+	// outbound documents we generate (spike/xray/FINDINGS.md §0). No core
+	// instance is started here; Xray-native outbounds run in the separate
+	// external process.
 	_ "github.com/xtls/xray-core/main/distro/all"
 
 	"routelatch/internal/contract"
@@ -52,14 +53,11 @@ type Options struct {
 	// exits are excluded and a dial naming one fails closed. It never affects
 	// the pinned Xray path.
 	Sidecar contract.SidecarRuntime
-	// External moves every Xray-native outbound (everything except SOCKS5 and
-	// hysteria2) into a separate Xray process. The application keeps policy,
-	// selection, probes, listeners and the fail-closed behavior; the embedded
-	// core still runs as this engine's dispatcher, but an external exit has no
-	// embedded handler, so there is nothing to fall back to. A nil value keeps
-	// the embedded mode. It is an explicit mode, not an optimization: with a
-	// non-nil value every such record is either served by the separate process
-	// or excluded, never dialed by the embedded core.
+	// External is the separate Xray process that serves every Xray-native
+	// outbound (everything except SOCKS5 and hysteria2). There is no embedded
+	// routing engine: a nil or unavailable runtime excludes those exits and
+	// every dial through them fails closed. The application keeps policy,
+	// selection, probes, listeners and fail-closed behavior.
 	External ExternalRuntime
 	// Bypass keeps the engine's own sockets outside an active TUN. The pinned
 	// core uses its registered dialer controller; the SOCKS5 UDP adapter owns
@@ -127,27 +125,20 @@ type Engine struct {
 	// e.mu is released across the potentially slow Sync so neither is blocked.
 	// A registration racing a Stop cleans up the runtime it started itself.
 	syncMu    sync.Mutex
-	inst      *core.Instance
 	exits     map[contract.ExitID]*exitSpec
 	version   contract.PolicyVersion
 	stopped   bool
 	rawConfig []byte
-	// outboundOpts is the stream shaping applied to every core outbound this
-	// engine builds, including exits added after Start.
+	// outboundOpts is the stream shaping applied to every generated outbound,
+	// including exits added after Start.
 	outboundOpts outboundOptions
 	// sidecar manages hysteria2 exits. It is nil when no runtime was supplied.
 	sidecar contract.SidecarRuntime
 	// external is the separate Xray process that owns every Xray-native
-	// outbound while external mode is active. A nil value means the embedded
-	// core dials those exits itself.
+	// outbound. There is no embedded fallback when it is nil.
 	external ExternalRuntime
 	// excluded records could not be built and are reported, not fatal.
 	excluded []ExcludedExit
-	// handlers is the set of tags that already have a core outbound handler.
-	// It outlives RemoveExit because the pinned core's RemoveHandler does not
-	// close the handler and re-adding a tag is rejected; the stable tag must be
-	// reusable when a removed record is restored.
-	handlers map[string]struct{}
 	// retired remembers the identity of a removed exit so its reserved tag is
 	// never reused for a record with different settings.
 	retired map[contract.ExitID]string
@@ -156,8 +147,8 @@ type Engine struct {
 	conns    map[io.Closer]struct{}
 	stopping atomic.Bool
 
-	warmMu sync.Mutex
-	warm   map[contract.ExitID]WarmTransport
+	// WarmTransport is retained for status compatibility; the external Xray
+	// process owns any warm transports and reports none to this engine.
 
 	// udpMu guards the lazily created UDP capability cache and counter set.
 	// Both are process-local, in-memory state: they carry no destination, are
@@ -167,9 +158,7 @@ type Engine struct {
 	udpCaps     *udpCapabilityCache
 	udpFails    *udpRecentFailureCache
 	udpCounters *UDPCounters
-	// udpOpen substitutes the core UDP opener in tests so a specific stream
-	// failure can be injected without a real exit; nil uses the pinned core.
-	udpOpen udpSessionOpener
+	// udpOpen was the old embedded-core test seam; it is no longer used.
 	// bypass is the TUN bypass control applied to sockets the engine opens
 	// itself. It is nil when no controller was supplied (tests, no TUN).
 	bypass egressControl
@@ -179,11 +168,11 @@ type exitSpec struct {
 	record   contract.Record
 	exit     Exit
 	outbound *coreOutbound
-	// sidecar marks an exit dialed through the separate sing-box process, not
-	// the pinned core. Such an exit has no core outbound/handler.
+	// sidecar marks an exit dialed through the separate sing-box process. Such
+	// an exit has no Xray outbound.
 	sidecar bool
-	// external marks an exit dialed through the separate Xray process. Such an
-	// exit also has no core handler: the embedded core can never serve it.
+	// external marks an exit dialed through the separate Xray process. No
+	// in-process routing engine can serve it.
 	external bool
 }
 
@@ -211,8 +200,9 @@ type ExcludedExit struct {
 }
 
 // CheckRecord reports whether one record can become a dialable exit without
-// starting a core. It is the same validation and config build Start performs,
-// exposed so the import path can reject unbuildable records before committing.
+// running the external process. It is the same validation and config build
+// Start performs, exposed so the import path can reject unbuildable records
+// before committing.
 func CheckRecord(rec contract.Record) error {
 	return CheckRecordWithOptions(rec, Options{})
 }
@@ -232,19 +222,18 @@ func CheckRecordWithOptions(rec contract.Record, opts Options) error {
 	return nil
 }
 
-// Start validates the records, generates the configuration and starts the
-// pinned core once. It never reads a configuration from an imported source and
-// never starts a second instance while one is running.
+// Start validates the records, builds their typed outbound documents and syncs
+// them to the external runtime supplied in opts. It never reads a configuration
+// from an imported source.
 //
 // One unbuildable record never aborts the service: it is excluded and reported
-// in Excluded(), while the remaining records serve. Only a genuinely global
-// configuration or core failure aborts Start.
+// in Excluded(), while the remaining records serve. A missing or failing
+// external runtime excludes its Xray-native records transiently and never
+// aborts or falls back to direct/internal routing.
 func Start(opts Options) (_ *Engine, err error) {
 	e := &Engine{
 		exits:    make(map[contract.ExitID]*exitSpec),
 		conns:    make(map[io.Closer]struct{}),
-		warm:     make(map[contract.ExitID]WarmTransport),
-		handlers: make(map[string]struct{}),
 		retired:  make(map[contract.ExitID]string),
 		version:  opts.PolicyVersion,
 		sidecar:  opts.Sidecar,
@@ -283,9 +272,9 @@ func Start(opts Options) (_ *Engine, err error) {
 				continue
 			}
 		}
-		if e.external != nil && ob != nil {
-			// The separate process owns this outbound; the embedded core never
-			// gets a handler for it, so no dial can fall back to it.
+		// Every Xray-native outbound is owned by the separate Xray process;
+		// this engine never keeps an embedded handler for it.
+		if ob != nil {
 			spec.external = true
 		}
 		e.exits[spec.exit.ID] = spec
@@ -294,8 +283,8 @@ func Start(opts Options) (_ *Engine, err error) {
 
 	// Hysteria2 exits live only in the separate executable. There is no
 	// add/remove-outbound RPC, so they are configured by a full regeneration.
-	// A missing or failing sidecar excludes every such record; the pinned core
-	// still serves the remaining exits and no traffic falls back to direct.
+	// A missing or failing sidecar excludes every such record; the remaining
+	// exits keep their normal runtimes and no traffic falls back to direct.
 	accepted, sidecarStarted := e.prepareSidecar(accepted)
 	if sidecarStarted {
 		// prepareSidecar started a process before the core was configured. Every
@@ -312,77 +301,22 @@ func Start(opts Options) (_ *Engine, err error) {
 		}()
 	}
 
-	var (
-		raw []byte
-		cfg *core.Config
-	)
-	for {
-		outbounds := make([]coreOutbound, 0, len(accepted))
-		for _, spec := range accepted {
-			if spec.outbound == nil || spec.external {
-				continue
-			}
-			outbounds = append(outbounds, *spec.outbound)
-		}
-		var err error
-		raw, err = generatedConfig(logLevelOrDefault(opts.LogLevel), outbounds)
-		if err != nil {
-			return nil, err
-		}
-		cfg, err = serial.LoadJSONConfig(bytes.NewReader(raw))
-		if err == nil {
-			break
-		}
-		// The pinned core rejects the whole document. Re-parse each remaining
-		// record alone so one bad record is excluded by id instead of taking
-		// the service down; only a failure with no attributable record is a
-		// genuinely global config error.
-		idx := -1
-		for i, spec := range accepted {
-			if spec.outbound == nil {
-				continue
-			}
-			if _, err := singleOutboundConfig(*spec.outbound); err != nil {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			return nil, describeConfigError(err)
-		}
-		spec := accepted[idx]
-		excluded, ok := exclusionFor(spec.record, describeRecordError(err))
-		if !ok {
-			return nil, describeConfigError(err)
-		}
-		e.excluded = append(e.excluded, excluded)
-		delete(e.exits, spec.exit.ID)
-		accepted = append(accepted[:idx], accepted[idx+1:]...)
-	}
-
+	// Keep the generated per-exit documents for diagnosis/tests. They are never
+	// loaded into an embedded core: Xray-native outbounds run only in the
+	// separate process (and in the TUN helper's own fixed configuration).
+	outbounds := make([]coreOutbound, 0, len(accepted))
 	for _, spec := range accepted {
-		if spec.outbound != nil && !spec.external {
-			e.handlers[spec.outbound.Tag] = struct{}{}
+		if spec.outbound == nil {
+			continue
 		}
+		outbounds = append(outbounds, *spec.outbound)
 	}
-
-	inst, err := core.New(cfg)
-	if err != nil {
-		return nil, describeConfigError(err)
+	if raw, err := generatedConfig(logLevelOrDefault(opts.LogLevel), outbounds); err == nil {
+		e.rawConfig = raw
 	}
-	if err := inst.Start(); err != nil {
-		_ = inst.Close()
-		return nil, describeConfigError(err)
-	}
-
-	e.inst = inst
-	e.rawConfig = raw
-	// The external process starts last: a core failure above must not leave a
-	// second process running, and a refused exit is excluded rather than
-	// taking the service down (like the hysteria2 sidecar).
-	if e.external != nil {
-		e.syncExternalExits(accepted)
-	}
+	// The external process is the only owner of Xray-native exits. A missing
+	// runtime excludes them with the transient reason; there is no fallback.
+	e.syncExternalExits(accepted)
 	return e, nil
 }
 
@@ -391,9 +325,9 @@ func Start(opts Options) (_ *Engine, err error) {
 const sidecarSyncTimeout = 15 * time.Second
 
 // prepareSidecar starts (or refuses) the second executable for the hysteria2
-// exits in accepted. It returns the list the pinned core must still serve and
-// whether this call actually started the runtime, so Start can guarantee a
-// Stop on every later failure path.
+// exits in accepted. It returns the remaining accepted list and whether this
+// call actually started the runtime, so Start can guarantee a Stop on every
+// later failure path.
 //
 // A stored gecko record without an obfs password predates the import gate. The
 // pool view derives it as unsupported/missing_obfs_password, and this loop
@@ -560,10 +494,9 @@ func (e *Engine) Excluded() []ExcludedExit {
 	return out
 }
 
-// Stop closes every pooled connection the engine returned, then the core. It is
-// idempotent. Warm gRPC/XHTTP transports are not closed (the pinned core offers
-// no hook) and are reported by WarmTransports; only a process restart clears
-// them.
+// Stop closes every pooled connection the engine returned, then the separate
+// runtimes. It is idempotent. The external Xray process owns any warm
+// transports; stopping it drops them.
 func (e *Engine) Stop(ctx context.Context) error {
 	e.mu.Lock()
 	if e.stopped {
@@ -571,8 +504,6 @@ func (e *Engine) Stop(ctx context.Context) error {
 		return nil
 	}
 	e.stopped = true
-	inst := e.inst
-	e.inst = nil
 	sidecar := e.sidecar
 	e.sidecar = nil
 	external := e.external
@@ -613,9 +544,6 @@ func (e *Engine) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		// The closes are already in flight and will finish; report the caller's
 		// deadline instead of pretending the stop completed in time.
-		if inst != nil {
-			_ = inst.Close()
-		}
 		return &contract.Failure{
 			Kind:    contract.Canceled,
 			Path:    contract.PathLocal,
@@ -630,17 +558,6 @@ func (e *Engine) Stop(ctx context.Context) error {
 	// the caller sees all of them. In particular the external process and its
 	// 0600 credential config are withdrawn regardless of the sidecar result.
 	var stopErr error
-	if inst != nil {
-		if err := inst.Close(); err != nil {
-			stopErr = errors.Join(stopErr, &contract.Failure{
-				Kind:    contract.Internal,
-				Path:    contract.PathLocal,
-				Op:      "engine.stop",
-				Message: "engine core did not close cleanly",
-				Err:     err,
-			})
-		}
-	}
 	// The second executable is stopped through the same narrow interface; no
 	// handoff survives a stopped engine.
 	if sidecar != nil {
@@ -667,10 +584,9 @@ func (e *Engine) Stop(ctx context.Context) error {
 	return stopErr
 }
 
-// CoreVersion reports the pinned embedded core's version for the status
-// surface. In external mode it names nothing about the separate process; the
-// caller reports that process's own probed version there.
-func CoreVersion() string { return core.Version() }
+// CoreVersion is removed from the product path: the only engine version is the
+// external Xray binary's own probed version. The TUN helper still embeds the
+// pinned core library; see internal/tun.
 
 // PolicyVersion reports the version the engine fences dials against.
 func (e *Engine) PolicyVersion() contract.PolicyVersion {
@@ -796,7 +712,7 @@ func (e *Engine) rollbackStoppedAdd(spec *exitSpec) (Exit, error) {
 func (e *Engine) prepareAddExit(rec contract.Record) (*addExitPlan, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.stopped || e.inst == nil {
+	if e.stopped {
 		return nil, &contract.Failure{
 			Kind:    contract.Stopped,
 			Path:    contract.PathLocal,
@@ -845,41 +761,17 @@ func (e *Engine) prepareAddExit(rec contract.Record) (*addExitPlan, error) {
 		return nil, err
 	}
 	if ob != nil {
-		if e.external != nil {
-			// The separate process owns this outbound; registering an embedded
-			// handler would be a fallback path that must not exist.
-			spec.external = true
-		} else if _, registered := e.handlers[ob.Tag]; !registered {
-			cfg, err := singleOutboundConfig(*ob)
-			if err != nil {
-				var f *contract.Failure
-				if errors.As(err, &f) && f.Kind == contract.Internal {
-					return nil, err
-				}
-				failure := describeRecordError(err).(*contract.Failure)
-				failure.Exit = spec.exit.ID
-				return nil, failure
+		if _, err := singleOutboundConfig(*ob); err != nil {
+			var f *contract.Failure
+			if errors.As(err, &f) && f.Kind == contract.Internal {
+				return nil, err
 			}
-			if len(cfg.Outbound) != 2 {
-				return nil, &contract.Failure{
-					Kind:    contract.Internal,
-					Path:    contract.PathLocal,
-					Op:      "engine.add_exit",
-					Message: "generated outbound configuration is incomplete",
-				}
-			}
-			if err := core.AddOutboundHandler(e.inst, cfg.Outbound[1]); err != nil {
-				return nil, &contract.Failure{
-					Kind:    contract.Internal,
-					Path:    contract.PathLocal,
-					Exit:    spec.exit.ID,
-					Op:      "engine.add_exit",
-					Message: "pinned core rejected the exit handler",
-					Err:     err,
-				}
-			}
-			e.handlers[ob.Tag] = struct{}{}
+			failure := describeRecordError(err).(*contract.Failure)
+			failure.Exit = spec.exit.ID
+			return nil, failure
 		}
+		// Every Xray-native outbound is owned by the separate Xray process.
+		spec.external = true
 	}
 	delete(e.retired, spec.exit.ID)
 	e.exits[spec.exit.ID] = spec
@@ -1007,16 +899,11 @@ func (e *Engine) TagFor(id contract.ExitID) (string, bool) {
 	return spec.exit.Tag, true
 }
 
-// WarmTransports returns the exits that may still hold core transports. It is
-// empty for raw/TLS/WS exits, whose transport is the user connection itself.
+// WarmTransports returns the exits that may still hold warm transports. The
+// external Xray process owns those transports and reports neither their
+// identity nor survival through this engine; the list is always empty.
 func (e *Engine) WarmTransports() []WarmTransport {
-	e.warmMu.Lock()
-	defer e.warmMu.Unlock()
-	out := make([]WarmTransport, 0, len(e.warm))
-	for _, w := range e.warm {
-		out = append(out, w)
-	}
-	return out
+	return nil
 }
 
 // Dial dials one destination through one named exit. It never selects another
@@ -1050,14 +937,13 @@ func (e *Engine) Dial(ctx context.Context, req DialRequest) (DialResult, error) 
 
 	e.mu.RLock()
 	stopped := e.stopped
-	inst := e.inst
 	version := e.version
 	sidecar := e.sidecar
 	external := e.external
 	spec, ok := e.exits[req.Exit]
 	e.mu.RUnlock()
 
-	if stopped || inst == nil {
+	if stopped {
 		return DialResult{}, &contract.Failure{
 			Kind:        contract.Stopped,
 			Path:        contract.PathLocal,
@@ -1109,7 +995,7 @@ func (e *Engine) Dial(ctx context.Context, req DialRequest) (DialResult, error) 
 	if spec.exit.Protocol == contract.ProtocolSOCKS5 {
 		return e.dialSOCKS5(ctx, spec, req.Destination)
 	}
-	return e.dialCore(ctx, inst, spec, req.Destination)
+	return DialResult{}, poolUnavailable("the exit is not served by any runtime", req.Exit, req.Destination)
 }
 
 // prepareExit validates one record and builds its engine handle.
@@ -1182,21 +1068,4 @@ func (e *Engine) untrack(c io.Closer) {
 func (e *Engine) trackAdapter(c io.Closer) bool { return e.track(c) }
 func (e *Engine) untrackAdapter(c io.Closer)    { e.untrack(c) }
 
-func (e *Engine) noteWarm(spec *exitSpec) {
-	if spec.exit.Tag == "" {
-		return
-	}
-	if spec.record.Transport != contract.TransportGRPC && spec.record.Transport != contract.TransportXHTTP {
-		return
-	}
-	e.warmMu.Lock()
-	if _, ok := e.warm[spec.exit.ID]; !ok {
-		e.warm[spec.exit.ID] = WarmTransport{
-			Exit:      spec.exit.ID,
-			Tag:       spec.exit.Tag,
-			Transport: spec.record.Transport,
-			Since:     time.Now(),
-		}
-	}
-	e.warmMu.Unlock()
-}
+func (e *Engine) noteWarm(*exitSpec) {}

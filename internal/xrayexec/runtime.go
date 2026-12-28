@@ -2,6 +2,7 @@ package xrayexec
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,10 @@ const (
 	dialProbeTimeout      = 150 * time.Millisecond
 	readyPollInterval     = 25 * time.Millisecond
 	configFileName        = "xray.json"
+	// stagingConfigFileName is used only while a replacement process is being
+	// prepared before TUN bypass switching; it is atomically promoted to the
+	// canonical config after readiness and never remains during steady state.
+	stagingConfigFileName = ".xray-next.json"
 	socksVersion          = 0x05
 	socksUserPassMethod   = 0x02
 )
@@ -52,6 +57,18 @@ type Status struct {
 // Runtime is one managed Xray process. It owns no process-global state and
 // publishes a handoff only after the process accepts a TCP connection on every
 // generated loopback inbound.
+// configDirLocks serializes every config file mutation and cleanup for one
+// ConfigDir across all Runtime instances in this process. Replacement starts a
+// second Runtime while the old one can still supervise a crashed child, so
+// hash-checked unlink and promotion must be atomic with respect to each other.
+var configDirLocks sync.Map // map[string]*sync.Mutex
+
+func configDirLock(dir string) *sync.Mutex {
+	key := filepath.Clean(dir)
+	saved, _ := configDirLocks.LoadOrStore(key, &sync.Mutex{})
+	return saved.(*sync.Mutex)
+}
+
 type Runtime struct {
 	mu       sync.Mutex
 	opts     Options
@@ -63,6 +80,15 @@ type Runtime struct {
 	started  time.Time
 	exits    int
 	startSeq uint64
+	// configPath/configHash identify the credential file this runtime owns.
+	// Cleanup only removes a file whose bytes still match configHash, so stopping
+	// an old runtime can never delete the config of its replacement.
+	configPath string
+	configHash [sha256.Size]byte
+
+	// Test-only hooks; production leaves them nil.
+	testBeforePromote    func()
+	testAfterConfigMatch func()
 
 	startTimeout time.Duration
 	stopTimeout  time.Duration
@@ -116,6 +142,20 @@ func New(opts Options) (*Runtime, error) {
 // add/remove-outbound RPC, so even one changed exit rebuilds everything. Any
 // failure leaves no published handoff and Healthy false.
 func (r *Runtime) Sync(ctx context.Context, exits []Exit) error {
+	return r.sync(ctx, exits, false)
+}
+
+// SyncReplacing starts a new process for a replacement while preserving the
+// previous runtime's canonical config until the new process is ready. The new
+// config is staged privately, then atomically promoted to xray.json before
+// publishing; a failure removes only the staging file. This keeps an old
+// runtime's required config intact while TUN bypass switching starts the new
+// process before stopping the old one.
+func (r *Runtime) SyncReplacing(ctx context.Context, exits []Exit) error {
+	return r.sync(ctx, exits, true)
+}
+
+func (r *Runtime) sync(ctx context.Context, exits []Exit, replacing bool) error {
 	r.mu.Lock()
 	// A newer Sync or a Stop closes the previous stop channel, which makes the
 	// earlier start fail closed instead of publishing over newer state.
@@ -132,9 +172,7 @@ func (r *Runtime) Sync(ctx context.Context, exits []Exit) error {
 	r.mu.Unlock()
 
 	if len(exits) == 0 {
-		if r.abandonStart(startSeq) {
-			removeConfig(r.opts.ConfigDir)
-		}
+		r.abandonStart(startSeq)
 		return nil
 	}
 	gen, err := Generate(exits, GenerateOptions{
@@ -145,11 +183,30 @@ func (r *Runtime) Sync(ctx context.Context, exits []Exit) error {
 		r.abandonStart(startSeq)
 		return err
 	}
-	path, err := writeConfig(r.opts.ConfigDir, gen.Raw)
+	fileName := configFileName
+	if replacing {
+		fileName = stagingConfigFileName
+	}
+	path, err := writeConfigNamed(r.opts.ConfigDir, fileName, gen.Raw)
 	if err != nil {
 		r.abandonStart(startSeq)
 		return runtimeFailure("the Xray config could not be written", err)
 	}
+	hash := sha256.Sum256(gen.Raw)
+	r.mu.Lock()
+	if r.startSeq != startSeq || r.stopCh != stopCh {
+		r.mu.Unlock()
+		removeConfigFile(path, hash, nil)
+		return &contract.Failure{
+			Kind:    contract.Canceled,
+			Path:    contract.PathLocal,
+			Op:      "xrayexec.sync",
+			Message: "the Xray start was stopped before it was published",
+		}
+	}
+	r.configPath = path
+	r.configHash = hash
+	r.mu.Unlock()
 	executable := strings.TrimSpace(r.opts.Executable)
 	if executable == "" {
 		r.abandonStart(startSeq)
@@ -180,12 +237,35 @@ func (r *Runtime) Sync(ctx context.Context, exits []Exit) error {
 	if r.stopCh != stopCh {
 		r.mu.Unlock()
 		stopProcess(proc, r.stopTimeout)
+		r.abandonStart(startSeq)
 		return &contract.Failure{
 			Kind:    contract.Canceled,
 			Path:    contract.PathLocal,
 			Op:      "xrayexec.sync",
 			Message: "the Xray start was stopped before it was published",
 		}
+	}
+	if replacing {
+		if r.testBeforePromote != nil {
+			r.testBeforePromote()
+		}
+		canonical := filepath.Join(r.opts.ConfigDir, configFileName)
+		lock := configDirLock(r.opts.ConfigDir)
+		lock.Lock()
+		renameErr := os.Rename(path, canonical)
+		if renameErr == nil {
+			// The rename is already visible and belongs to the process about to be
+			// published; a directory sync failure must not strand that active config.
+			_ = syncDir(r.opts.ConfigDir)
+		}
+		lock.Unlock()
+		if renameErr != nil {
+			r.mu.Unlock()
+			stopProcess(proc, r.stopTimeout)
+			r.abandonStart(startSeq)
+			return runtimeFailure("the Xray replacement config could not be installed", renameErr)
+		}
+		r.configPath = canonical
 	}
 	r.stopCh = nil
 	r.proc = proc
@@ -208,11 +288,9 @@ func (r *Runtime) abandonStart(startSeq uint64) bool {
 	owned := r.startSeq == startSeq
 	if owned {
 		r.stopCh = nil
+		r.clearOwnedConfigLocked()
 	}
 	r.mu.Unlock()
-	if owned {
-		removeConfig(r.opts.ConfigDir)
-	}
 	return owned
 }
 
@@ -289,7 +367,7 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		defer cancel()
 	}
 	r.stopLocked(waitCtx)
-	removeConfig(r.opts.ConfigDir)
+	r.clearOwnedConfigLocked()
 	if err := waitCtx.Err(); err != nil {
 		return &contract.Failure{
 			Kind:    contract.Canceled,
@@ -332,6 +410,10 @@ func (r *Runtime) supervise(proc *process) {
 		r.healthy = false
 		r.started = time.Time{}
 		r.exits = 0
+		// The process is gone, so its credential config must not remain on disk.
+		// Ownership matching prevents an old runtime from removing a replacement's
+		// canonical config.
+		r.clearOwnedConfigLocked()
 	}
 	r.mu.Unlock()
 }
@@ -339,8 +421,9 @@ func (r *Runtime) supervise(proc *process) {
 func startProcess(executable string, args ...string) (*process, error) {
 	cmd := exec.Command(executable, args...)
 	// The child leads its own process group so Stop can signal every helper it
-	// spawns, not only the direct child.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// spawns, not only the direct child. Pdeathsig kills the child if RouteLatch
+	// dies abruptly, so an external process cannot outlive a crashed parent.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	// Discard both sinks: Xray log lines can name destinations or credentials,
 	// which D21 forbids recording anywhere.
 	cmd.Stdout = io.Discard
@@ -476,9 +559,16 @@ func probeSOCKS(handoff contract.SidecarHandoff) error {
 	return nil
 }
 
-// writeConfig replaces the config atomically and keeps the credentials in it
-// readable only by the owner. A partial document is never handed to exec.
+// writeConfig writes the canonical config atomically and keeps the credentials
+// in it readable only by the owner. A partial document is never handed to exec.
 func writeConfig(dir string, raw []byte) (string, error) {
+	return writeConfigNamed(dir, configFileName, raw)
+}
+
+func writeConfigNamed(dir, fileName string, raw []byte) (string, error) {
+	lock := configDirLock(dir)
+	lock.Lock()
+	defer lock.Unlock()
 	if err := prepareDir(dir); err != nil {
 		return "", err
 	}
@@ -486,11 +576,11 @@ func writeConfig(dir string, raw []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	name := tmp.Name()
+	tmpName := tmp.Name()
 	ok := false
 	defer func() {
 		if !ok {
-			_ = os.Remove(name)
+			_ = os.Remove(tmpName)
 		}
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
@@ -508,11 +598,12 @@ func writeConfig(dir string, raw []byte) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	final := filepath.Join(dir, configFileName)
-	if err := os.Rename(name, final); err != nil {
+	final := filepath.Join(dir, fileName)
+	if err := os.Rename(tmpName, final); err != nil {
 		return "", err
 	}
 	if err := syncDir(dir); err != nil {
+		_ = os.Remove(final)
 		return "", err
 	}
 	ok = true
@@ -554,11 +645,65 @@ func syncDir(dir string) error {
 	return handle.Sync()
 }
 
-func removeConfig(dir string) {
+// removeConfigFile removes path only while it still contains the exact bytes
+// this runtime wrote. That ownership check keeps overwriting replacement configs
+// safe when the old runtime later stops or fails.
+func removeConfigFile(path string, hash [sha256.Size]byte, afterMatch func()) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	lock := configDirLock(filepath.Dir(path))
+	lock.Lock()
+	defer lock.Unlock()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if sha256.Sum256(raw) != hash {
+		return
+	}
+	if afterMatch != nil {
+		afterMatch()
+	}
+	_ = os.Remove(path)
+}
+
+func (r *Runtime) clearOwnedConfigLocked() {
+	path, hash := r.configPath, r.configHash
+	r.configPath = ""
+	r.configHash = [sha256.Size]byte{}
+	removeConfigFile(path, hash, r.testAfterConfigMatch)
+}
+
+// ClearStaleConfig removes credential-bearing config files left behind by an
+// abrupt process death. It only acts on a real (non-symlink) config directory
+// and names this package owns; a live service calls it at startup before
+// constructing a fresh runtime.
+func ClearStaleConfig(dir string) {
 	if strings.TrimSpace(dir) == "" {
 		return
 	}
-	_ = os.Remove(filepath.Join(dir, configFileName))
+	lock := configDirLock(dir)
+	lock.Lock()
+	defer lock.Unlock()
+	info, err := os.Lstat(dir)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == configFileName || name == stagingConfigFileName ||
+			(strings.HasPrefix(name, ".xray-") && strings.HasSuffix(name, ".json")) {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 func runtimeFailure(message string, cause error) error {

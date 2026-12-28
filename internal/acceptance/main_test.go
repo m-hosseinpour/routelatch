@@ -18,9 +18,11 @@ import (
 	"testing"
 )
 
-// productBin is the RouteLatch binary under test. Built once in TestMain so
-// every test exercises the same artifact through a real exec boundary.
+// productBin is the RouteLatch binary under test and externalXrayBin is the
+// separate upstream Xray process it drives. Both are built once in TestMain so
+// every test exercises the same artifacts through real exec boundaries.
 var productBin string
+var externalXrayBin string
 
 func TestMain(m *testing.M) {
 	// The VLESS/Trojan exit helpers are this same test binary re-executed; they
@@ -62,6 +64,21 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	productBin = bin
+	// The main routing engine is the separate external Xray process. Build the
+	// upstream binary once and hand every child its absolute path so the
+	// offline suite never reaches the release channel.
+	xray := filepath.Join(dir, "xray")
+	buildXray := exec.Command("go", "build", "-o", xray, "github.com/xtls/xray-core/main")
+	buildXray.Dir = root
+	buildXray.Env = os.Environ()
+	buildXray.Stdout = os.Stdout
+	buildXray.Stderr = os.Stderr
+	if err := buildXray.Run(); err != nil {
+		fmt.Printf("FAIL A13 cannot build the external Xray binary: %v\n", err)
+		_ = os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	externalXrayBin = xray
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

@@ -137,15 +137,13 @@ func TestDeadExitAndSilentExitAreTyped(t *testing.T) {
 		}
 	})
 
-	t.Run("refused exit is exit_unreachable", func(t *testing.T) {
+	t.Run("refused exit stays unconfirmed through the external hop", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		res, err := e.Dial(ctx, dialRequest("x-refused", ipDestination(dst.port()), 1))
 		if err != nil {
-			// An implementation that surfaces the transport error at dial
-			// time is acceptable only if it is typed the same way.
-			if kind := failureKind(t, err); kind != contract.ExitUnreachable {
-				t.Fatalf("dial error kind = %q, want exit_unreachable", kind)
+			if kind := failureKind(t, err); kind != contract.DestinationUnconfirmed && kind != contract.ExitUnreachable {
+				t.Fatalf("dial error kind = %q, want unconfirmed or exit_unreachable", kind)
 			}
 			return
 		}
@@ -155,12 +153,14 @@ func TestDeadExitAndSilentExitAreTyped(t *testing.T) {
 		if got.err == errReadTimedOut {
 			t.Fatalf("read never returned for a refused exit")
 		}
-		if kind := failureKind(t, got.err); kind != contract.ExitUnreachable {
-			t.Fatalf("read kind = %q, want exit_unreachable (got %v)", kind, got.err)
+		// The local SOCKS hop is accepted (ProofAccepted); the external process
+		// does not expose the exit's remote transport error, so a refused exit
+		// ends without attributable destination evidence rather than claiming
+		// exit_unreachable.
+		if kind := failureKind(t, got.err); kind != contract.DestinationUnconfirmed {
+			t.Fatalf("read kind = %q, want destination_unconfirmed (got %v)", kind, got.err)
 		}
-		// T1 measured the core's retry at ~2.0s; the assertion is only that the
-		// error is attributable, not that it is instant.
-		t.Logf("refused exit surfaced as exit_unreachable after %v", time.Since(start))
+		t.Logf("refused exit surfaced as destination_unconfirmed after %v", time.Since(start))
 		if n := dst.accepts(); n != 0 {
 			t.Fatalf("destination had %d contacts through a refused exit", n)
 		}
@@ -368,7 +368,7 @@ func TestOneBadRecordDoesNotAbortStart(t *testing.T) {
 	bad := vlessRecord("x-bad", "127.0.0.1", 443, randomUUID(t), func(r *contract.Record) {
 		r.InsecureTLS = true
 	})
-	e, err := engine.Start(engine.Options{Exits: []contract.Record{bad, good}, LogLevel: "none"})
+	e, err := engine.Start(engine.Options{External: newTestExternal(t), Exits: []contract.Record{bad, good}, LogLevel: "none"})
 	if err != nil {
 		t.Fatalf("start with one bad record: %v", err)
 	}
@@ -401,7 +401,7 @@ func TestBadSS2022RecordDoesNotAbortStart(t *testing.T) {
 		Transport:         contract.TransportRaw, Security: contract.SecurityNone,
 		Status: contract.RecordUnknown,
 	}
-	e, err := engine.Start(engine.Options{Exits: []contract.Record{bad, good}, LogLevel: "none"})
+	e, err := engine.Start(engine.Options{External: newTestExternal(t), Exits: []contract.Record{bad, good}, LogLevel: "none"})
 	if err != nil {
 		t.Fatalf("start with a bad SS2022 record: %v", err)
 	}
@@ -511,10 +511,9 @@ func TestDestinationFailuresCollapse(t *testing.T) {
 	})
 }
 
-// TestWarmTransportsAreVisible documents what survives a close and a stop for
-// transports the pinned core keeps warm (T1 §5, R-4). It asserts only the
-// bookkeeping: gRPC/XHTTP warm transports are not exercised end to end.
-func TestWarmTransportsAreVisible(t *testing.T) {
+// TestWarmTransportsAreOwnedByExternalProcess documents that the separate
+// Xray process owns any warm gRPC/XHTTP transports; the engine reports none.
+func TestWarmTransportsAreOwnedByExternalProcess(t *testing.T) {
 	uuid := randomUUID(t)
 	raw := newPeer(t, "accept-silent")
 	grpc := newPeer(t, "accept-silent")
@@ -537,9 +536,8 @@ func TestWarmTransportsAreVisible(t *testing.T) {
 		t.Fatalf("grpc dial: %v", err)
 	}
 	_ = res.Conn.Close()
-	warm := e.WarmTransports()
-	if len(warm) != 1 || warm[0].Exit != "x-grpc" || warm[0].Transport != contract.TransportGRPC {
-		t.Fatalf("warm transports = %+v", warm)
+	if warm := e.WarmTransports(); len(warm) != 0 {
+		t.Fatalf("warm transports = %+v, want none reported by the application", warm)
 	}
 
 	res, err = e.Dial(context.Background(), dialRequest("x-raw", ipDestination(dst.port()), 1))
@@ -547,7 +545,7 @@ func TestWarmTransportsAreVisible(t *testing.T) {
 		t.Fatalf("raw dial: %v", err)
 	}
 	_ = res.Conn.Close()
-	if got := e.WarmTransports(); len(got) != 1 {
+	if got := e.WarmTransports(); len(got) != 0 {
 		t.Fatalf("raw transport was reported as warm: %+v", got)
 	}
 }
@@ -639,7 +637,7 @@ func TestTLSPinnedExitAndRuntimeAdd(t *testing.T) {
 	defer cancel()
 	badRes, err := e.Dial(ctx, dialRequest("x-bad-pin", ipDestination(echo.port()), 1))
 	if err != nil {
-		if kind := failureKind(t, err); kind != contract.ExitUnreachable {
+		if kind := failureKind(t, err); kind != contract.DestinationUnconfirmed && kind != contract.ExitUnreachable {
 			t.Fatalf("pin failure at dial: kind = %q", kind)
 		}
 		return
@@ -649,8 +647,8 @@ func TestTLSPinnedExitAndRuntimeAdd(t *testing.T) {
 	if got.err == errReadTimedOut {
 		t.Fatalf("pin failure never surfaced")
 	}
-	if kind := failureKind(t, got.err); kind != contract.ExitUnreachable {
-		t.Fatalf("pin failure kind = %q, want exit_unreachable", kind)
+	if kind := failureKind(t, got.err); kind != contract.DestinationUnconfirmed {
+		t.Fatalf("pin failure kind = %q, want destination_unconfirmed through the external hop", kind)
 	}
 }
 
@@ -681,7 +679,7 @@ func TestSocksRecordWithTransportIsRefused(t *testing.T) {
 		expectExcluded(t, rec, contract.Unsupported)
 	}
 	// The plain shape still starts.
-	plain, err := engine.Start(engine.Options{Exits: []contract.Record{base()}, LogLevel: "none"})
+	plain, err := engine.Start(engine.Options{External: newTestExternal(t), Exits: []contract.Record{base()}, LogLevel: "none"})
 	if err != nil {
 		t.Fatalf("plain socks record: %v", err)
 	}
@@ -766,7 +764,7 @@ func TestInvalidRecordFieldsAreRejected(t *testing.T) {
 	}
 	// A private domain with the same shape is still a valid loopback-style
 	// fixture and must start.
-	privateExit, err := engine.Start(engine.Options{
+	privateExit, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits:         []contract.Record{vlessRecord("x-private", "exit.test", 443, uuid, nil)},
 		PolicyVersion: 1,
 		LogLevel:      "none",
@@ -783,7 +781,7 @@ func TestInvalidRecordFieldsAreRejected(t *testing.T) {
 	// The pinned core also accepts a 32-hex id and a short legacy id; rejecting
 	// them here would block a whole subscription over one valid record.
 	for _, id := range []string{strings.Repeat("a", 32), "legacy-id"} {
-		e, err := engine.Start(engine.Options{
+		e, err := engine.Start(engine.Options{External: newTestExternal(t),
 			Exits:         []contract.Record{vlessRecord("x-uuid", "127.0.0.1", 443, id, nil)},
 			PolicyVersion: 1,
 			LogLevel:      "none",
@@ -832,13 +830,13 @@ func TestRetiredTagKeepsItsIdentity(t *testing.T) {
 	}
 }
 
-// TestWarmTransportsSurviveStop documents that a warm transport is not part of
-// the engine's close path; a mode change must show it rather than claim it is
-// gone.
-func TestWarmTransportsSurviveStop(t *testing.T) {
+// TestWarmTransportsStayEmptyAfterStop documents that the external process
+// owns warm transports; the engine never reports a surviving in-process
+// transport, including after Stop.
+func TestWarmTransportsStayEmptyAfterStop(t *testing.T) {
 	uuid := randomUUID(t)
 	spy := newPeer(t, "accept-silent")
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits: []contract.Record{vlessRecord("x-grpc", "127.0.0.1", spy.port(), uuid, func(r *contract.Record) {
 			r.Transport = contract.TransportGRPC
 			r.Security = contract.SecurityTLS
@@ -859,8 +857,7 @@ func TestWarmTransportsSurviveStop(t *testing.T) {
 	if err := e.Stop(context.Background()); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	warm := e.WarmTransports()
-	if len(warm) != 1 || warm[0].Exit != "x-grpc" {
-		t.Fatalf("warm transports after stop = %+v, want the surviving gRPC exit", warm)
+	if warm := e.WarmTransports(); len(warm) != 0 {
+		t.Fatalf("warm transports after stop = %+v, want none reported by the application", warm)
 	}
 }

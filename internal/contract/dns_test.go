@@ -13,7 +13,7 @@ import (
 
 func TestDNSConfigAdditiveJSON(t *testing.T) {
 	var old contract.Config
-	if err := json.Unmarshal([]byte(`{"schema_version":2,"http_listen":"127.0.0.1:8317","socks_listen":"127.0.0.1:8318","log_level":"info"}`), &old); err != nil {
+	if err := json.Unmarshal([]byte(`{"schema_version":3,"http_listen":"127.0.0.1:8317","socks_listen":"127.0.0.1:8318","log_level":"info"}`), &old); err != nil {
 		t.Fatalf("old config without DNS fields: %v", err)
 	}
 	if old.DNSViaPool || old.DNSResolver != "" || old.DNSResolverServerName != "" {
@@ -22,8 +22,8 @@ func TestDNSConfigAdditiveJSON(t *testing.T) {
 	if old.SchemaVersion != contract.SchemaVersionCurrent {
 		t.Fatalf("schema_version = %d, want %d", old.SchemaVersion, contract.SchemaVersionCurrent)
 	}
-	if contract.SchemaVersionCurrent != 2 {
-		t.Fatalf("schema version = %d; DNS config fields are additive", contract.SchemaVersionCurrent)
+	if contract.SchemaVersionCurrent != 3 {
+		t.Fatalf("schema version = %d; version 3 removes the obsolete engine_external preference as additive-compatible", contract.SchemaVersionCurrent)
 	}
 
 	for _, want := range []bool{false, true} {

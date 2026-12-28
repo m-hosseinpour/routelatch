@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"routelatch/internal/contract"
@@ -14,12 +15,11 @@ import (
 	"routelatch/internal/xrayexec"
 )
 
-// This file owns the optional external Xray engine (`engine.external`). The
-// application keeps routing policy, selection, probes, listeners and the
-// fail-closed behavior; only the Xray-native outbounds move to a separate
-// `xray` process. The first version is gated: TCP only, so TUN must be off and
-// udp_mode must be off. A refusal is always explicit and never a silent
-// fallback to the embedded core (see engine.external).
+// This file owns the external Xray engine: the only engine for Xray-native
+// exits. There is no embedded routing engine. The application keeps routing
+// policy, selection, probes, listeners and fail-closed behavior; every
+// Xray-native outbound lives in one separate `xray` process. A refusal or
+// failure is always explicit and never a silent fallback.
 
 const (
 	// externalExecEnv names an absolute Xray executable. It is the only
@@ -31,8 +31,14 @@ const (
 	externalBinaryName     = "xray"
 	externalConfigDirName  = "external"
 
-	engineModeEmbedded = "embedded"
 	engineModeExternal = "external"
+
+	// minimumExternalXrayVersion is the oldest calendar-coded Xray release this
+	// build supports. It is the former pinned embedded version and still
+	// includes the outbound features RouteLatch emits (TLS finalmask,
+	// pinnedPeerCertSha256/verifyPeerCertByName, XHTTP fields). The external
+	// binary can be updated independently; newer releases are accepted.
+	minimumExternalXrayVersion = "26.11.9"
 
 	// externalUnhealthyReason is the status reason when the process that owns
 	// the exits is not running. It never names a destination.
@@ -45,9 +51,10 @@ const (
 	externalFailureRuntime = "runtime"
 )
 
-// externalGateResult reports whether the gated mode may be used. Reason names
-// the first unmet requirement and Fix is the actionable command or action; both
-// are empty when the gate is satisfied. It never carries a credential.
+// externalGateResult reports whether the current external engine may be used.
+// Reason names the first unmet requirement and Fix is the actionable command or
+// action; both are empty when the gate is satisfied. It never carries a
+// credential.
 type externalGateResult struct {
 	Executable string
 	Version    string
@@ -81,10 +88,10 @@ func externalExecutable(stateDir string) externalGateResult {
 		stateDir, externalEnginesDirName, externalEngineName, "current", externalBinaryName)}
 }
 
-// externalGate checks the executable and the documented environment gates. It
-// runs `xray version` only after the binary passed the existence/executable
-// checks, and it never starts the engine process.
-func externalGate(cfg contract.Config, stateDir string) externalGateResult {
+// externalGate checks the executable and version. It runs `xray version` only
+// after the binary passed the existence/executable checks, and it never starts
+// the engine process.
+func externalGate(stateDir string) externalGateResult {
 	gate := externalExecutable(stateDir)
 	if gate.Reason != "" {
 		return gate
@@ -94,24 +101,12 @@ func externalGate(cfg contract.Config, stateDir string) externalGateResult {
 	case err != nil:
 		return externalGateResult{
 			Reason: "the Xray executable is not present at " + gate.Executable,
-			Fix:    "install the Xray engine under the state directory or set " + externalExecEnv + " to its absolute path",
+			Fix:    "install the Xray engine with 'routelatch update install xray' or set " + externalExecEnv + " to its absolute path",
 		}
 	case info.IsDir() || info.Mode().Perm()&0o111 == 0:
 		return externalGateResult{
 			Reason: "the Xray executable at " + gate.Executable + " is not executable",
 			Fix:    "make the configured Xray binary runnable (chmod +x)",
-		}
-	}
-	if cfg.TunEnabled {
-		return externalGateResult{
-			Reason: "engine.external requires TUN off",
-			Fix:    "run 'routelatch tun off'",
-		}
-	}
-	if effectiveUDPMode(cfg.UDPMode) != contract.UDPModeOff {
-		return externalGateResult{
-			Reason: "engine.external requires udp_mode=off",
-			Fix:    "run 'routelatch config set udp_mode off'",
 		}
 	}
 	version, err := xrayexec.Version(gate.Executable)
@@ -121,43 +116,23 @@ func externalGate(cfg contract.Config, stateDir string) externalGateResult {
 			Fix:    "check that the configured executable is a working Xray binary",
 		}
 	}
-	embedded := engine.CoreVersion()
-	cmp, err := update.CompareVersions(update.EngineXray, version, embedded)
+	cmp, err := update.CompareVersions(update.EngineXray, version, minimumExternalXrayVersion)
 	switch {
 	case err != nil:
-		// Anything outside the calendar-coded YY.MM.BUILD form cannot be
-		// ordered against the pinned core; an old semantic "1.x" release lands
-		// here too, so it is refused rather than silently accepted.
 		return externalGateResult{
 			Reason: "the Xray executable reported version " + SanitizeTerminal(version) +
-				", which cannot be compared with the embedded core " + embedded,
+				", which is not a calendar-coded YY.MM.BUILD release",
 			Fix: "install a current Xray release (calendar-coded YY.MM.BUILD)",
 		}
 	case cmp < 0:
 		return externalGateResult{
-			Reason: "the external Xray version " + SanitizeTerminal(version) +
-				" is older than the embedded core " + embedded,
-			Fix: "install a current Xray release; the external binary must not be older than the embedded core",
+			Reason: "the Xray version " + SanitizeTerminal(version) +
+				" is older than the minimum supported version " + minimumExternalXrayVersion,
+			Fix: "install a current Xray release with 'routelatch update install xray'",
 		}
 	}
 	gate.Version = SanitizeTerminal(version)
 	return gate
-}
-
-// parseEngineExternal accepts the documented on/off pair only.
-//
-// Downgrade note: a binary that predates this key ignores engine_external=true
-// and runs the embedded core. Turn engine.external off before downgrading; the
-// installed configuration is not silently rewritten for the older binary.
-func parseEngineExternal(raw string) (bool, bool) {
-	switch raw {
-	case "on":
-		return true, true
-	case "off":
-		return false, true
-	default:
-		return false, false
-	}
 }
 
 // stateDir is the directory the external engine's install pointer and config
@@ -183,39 +158,171 @@ func needsExternalEngine(records []contract.Record) bool {
 }
 
 // needsExternalExit reports whether one record is served by the separate Xray
-// process rather than the embedded core, the SOCKS5 adapter or the sidecar.
+// process rather than the SOCKS5 adapter or the sidecar.
 func needsExternalExit(rec contract.Record) bool {
 	return rec.Protocol != contract.ProtocolSOCKS5 && !rec.Protocol.RequiresSidecar()
 }
 
 // externalRuntime adapts the process-backed runtime to the narrow engine
-// interface, so internal/engine does not import internal/xrayexec.
-type externalRuntime struct{ rt *xrayexec.Runtime }
+// interface and owns live TUN bypass switching. Replacing the bypass starts a
+// fresh process with regenerated config before stopping the old one, so a
+// failed switch leaves the previous safe runtime installed.
+type externalRuntime struct {
+	// changeMu serializes Sync, SetBypassInterface and Stop with each other.
+	changeMu sync.Mutex
+	mu       sync.RWMutex
+	opts     xrayexec.Options
+	rt       externalProcess
+	exits    []xrayexec.Exit
+	bypass   string
+	start    func(xrayexec.Options) (externalProcess, error)
+}
 
-var _ engine.ExternalRuntime = externalRuntime{}
+// externalProcess is the narrow process-backed surface that externalRuntime
+// needs. *xrayexec.Runtime is the production implementation; the interface
+// lets offline tests prove replacement and rollback without spawning a process.
+type externalProcess interface {
+	Sync(context.Context, []xrayexec.Exit) error
+	SyncReplacing(context.Context, []xrayexec.Exit) error
+	HandoffByID(string) (contract.SidecarHandoff, bool)
+	Healthy() bool
+	Stop(context.Context) error
+}
 
-func (r externalRuntime) Sync(ctx context.Context, exits []engine.ExternalExit) error {
+var _ engine.ExternalRuntime = (*externalRuntime)(nil)
+
+func newExternalRuntime(opts xrayexec.Options, bypass string) (*externalRuntime, error) {
+	return newExternalRuntimeWith(opts, bypass, func(opts xrayexec.Options) (externalProcess, error) {
+		return xrayexec.New(opts)
+	})
+}
+
+func newExternalRuntimeWith(opts xrayexec.Options, bypass string, start func(xrayexec.Options) (externalProcess, error)) (*externalRuntime, error) {
+	opts.BypassInterface = bypass
+	rt, err := start(opts)
+	if err != nil {
+		return nil, err
+	}
+	return &externalRuntime{opts: opts, rt: rt, bypass: bypass, start: start}, nil
+}
+
+func convertExternalExits(exits []engine.ExternalExit) []xrayexec.Exit {
 	converted := make([]xrayexec.Exit, 0, len(exits))
 	for _, exit := range exits {
 		converted = append(converted, xrayexec.Exit{
 			ID: exit.ID, Tag: exit.Tag, Outbound: exit.Outbound,
 		})
 	}
-	return r.rt.Sync(ctx, converted)
+	return converted
 }
 
-func (r externalRuntime) HandoffByID(id string) (contract.SidecarHandoff, bool) {
-	return r.rt.HandoffByID(id)
+func (r *externalRuntime) Sync(ctx context.Context, exits []engine.ExternalExit) error {
+	converted := convertExternalExits(exits)
+	r.changeMu.Lock()
+	defer r.changeMu.Unlock()
+	r.mu.Lock()
+	if r.rt == nil {
+		r.mu.Unlock()
+		return &contract.Failure{
+			Kind:    contract.Unsupported,
+			Path:    contract.PathLocal,
+			Op:      "control.external",
+			Message: "the external Xray engine is unavailable",
+		}
+	}
+	r.exits = append([]xrayexec.Exit(nil), converted...)
+	rt := r.rt
+	r.mu.Unlock()
+	return rt.Sync(ctx, converted)
 }
 
-func (r externalRuntime) Healthy() bool { return r.rt.Healthy() }
+// SetBypassInterface regenerates the external config with or without the TUN
+// physical-interface binding. A new process is started before the old one is
+// stopped, so a failed bind/restart leaves the previous runtime untouched and
+// the caller fails closed.
+func (r *externalRuntime) SetBypassInterface(ctx context.Context, name string) error {
+	r.changeMu.Lock()
+	defer r.changeMu.Unlock()
+	r.mu.RLock()
+	current := r.bypass
+	opts := r.opts
+	rt := r.rt
+	exits := append([]xrayexec.Exit(nil), r.exits...)
+	start := r.start
+	r.mu.RUnlock()
+	if name == current {
+		return nil
+	}
+	opts.BypassInterface = name
+	next, err := start(opts)
+	if err != nil {
+		return err
+	}
+	if len(exits) > 0 {
+		syncCtx := ctx
+		if _, ok := ctx.Deadline(); !ok {
+			var cancel context.CancelFunc
+			syncCtx, cancel = context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+		}
+		if err := next.SyncReplacing(syncCtx, exits); err != nil {
+			// The previous runtime was never stopped and still owns its
+			// handoffs; SyncReplacing cleaned only its staging config. Fail
+			// closed for the requested switch without breaking the old safe
+			// runtime or its canonical config.
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = next.Stop(stopCtx)
+			stopCancel()
+			return err
+		}
+	}
+	r.mu.Lock()
+	r.rt = next
+	r.opts = opts
+	r.bypass = name
+	r.mu.Unlock()
+	if rt != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = rt.Stop(stopCtx)
+		cancel()
+	}
+	return nil
+}
 
-func (r externalRuntime) Stop(ctx context.Context) error { return r.rt.Stop(ctx) }
+func (r *externalRuntime) HandoffByID(id string) (contract.SidecarHandoff, bool) {
+	r.mu.RLock()
+	rt := r.rt
+	r.mu.RUnlock()
+	if rt == nil {
+		return contract.SidecarHandoff{}, false
+	}
+	return rt.HandoffByID(id)
+}
 
-// unavailableExternal is the fail-closed stand-in used when engine.external is
-// configured but its gate failed at start. It publishes no handoff, so the
-// engine excludes every Xray-native exit; nothing falls back to the embedded
-// core, whose document does not contain those outbounds in this mode.
+func (r *externalRuntime) Healthy() bool {
+	r.mu.RLock()
+	rt := r.rt
+	r.mu.RUnlock()
+	return rt != nil && rt.Healthy()
+}
+
+func (r *externalRuntime) Stop(ctx context.Context) error {
+	r.changeMu.Lock()
+	defer r.changeMu.Unlock()
+	r.mu.Lock()
+	rt := r.rt
+	r.rt = nil
+	r.exits = nil
+	r.mu.Unlock()
+	if rt == nil {
+		return nil
+	}
+	return rt.Stop(ctx)
+}
+
+// unavailableExternal is the fail-closed stand-in used when the external gate
+// failed at start. It publishes no handoff, so the engine excludes every
+// Xray-native exit; nothing falls back to any internal engine.
 type unavailableExternal struct{}
 
 var _ engine.ExternalRuntime = unavailableExternal{}
@@ -236,6 +343,8 @@ func (unavailableExternal) HandoffByID(string) (contract.SidecarHandoff, bool) {
 func (unavailableExternal) Healthy() bool { return false }
 
 func (unavailableExternal) Stop(context.Context) error { return nil }
+
+func (unavailableExternal) SetBypassInterface(context.Context, string) error { return nil }
 
 // persistentExclusions filters the engine exclusions that describe the record
 // from those that describe this process. An exclusion caused by the external
@@ -277,7 +386,7 @@ func externalRuntimeFailureReason() string {
 // before the engine starts, and after a live process dies. It is a view-only
 // condition: the records stay loaded and no persisted verdict is rewritten.
 func (s *Service) externalExitsUnavailable() bool {
-	if s.engineMode != engineModeExternal {
+	if !s.externalStarted {
 		return false
 	}
 	return s.external == nil || s.externalReason != "" || !s.external.Healthy()
@@ -320,13 +429,13 @@ func (s *Service) knownExternalVersion() string {
 	return s.externalVersion
 }
 
-// initExternal selects the engine mode for this process. It runs before
+// initExternal selects the external engine for this process. It runs before
 // engine.Start: the gate is re-checked here, and a broken gate or a failed
-// runtime setup is reported through status (never by silently using the
-// embedded core for these records).
-func (s *Service) initExternal(cfg contract.Config, records []contract.Record) {
+// runtime setup is reported through status (never by silently using an
+// internal engine for these records).
+func (s *Service) initExternal(records []contract.Record) {
 	s.versions.clear()
-	s.engineMode = engineModeEmbedded
+	s.engineMode = engineModeExternal
 	s.external = nil
 	s.setExternalVersion("")
 	s.externalReason = ""
@@ -334,18 +443,14 @@ func (s *Service) initExternal(cfg contract.Config, records []contract.Record) {
 	s.externalStarted = false
 	s.externalRequired = needsExternalEngine(records)
 	s.externalTransient = false
-	if !cfg.EngineExternal {
-		return
-	}
-	s.engineMode = engineModeExternal
 	s.externalStarted = true
-	gate := externalGate(cfg, s.stateDir())
+	gate := externalGate(s.stateDir())
 	if !gate.OK() {
 		s.externalReason = externalRecoveryReason(gate.Reason, gate.Fix)
 		s.externalFailure = externalFailureGate
 		s.externalTransient = true
 		s.external = unavailableExternal{}
-		s.logger.Logf(levelWarning, "external.gate", "engine.external cannot start: %s", gate.Reason)
+		s.logger.Logf(levelWarning, "external.gate", "external Xray engine cannot start: %s", gate.Reason)
 		return
 	}
 	s.setExternalVersion(gate.Version)
@@ -354,10 +459,14 @@ func (s *Service) initExternal(cfg contract.Config, records []contract.Record) {
 		s.logger.Logf(levelInfo, "external.init", "external Xray engine configured, version %s", gate.Version)
 		return
 	}
-	rt, err := xrayexec.New(xrayexec.Options{
+	bypass := ""
+	if s.bypass != nil && s.bypass.Active() {
+		bypass = s.tunBypassInterface
+	}
+	rt, err := newExternalRuntime(xrayexec.Options{
 		Executable: gate.Executable,
 		ConfigDir:  filepath.Join(s.stateDir(), externalConfigDirName),
-	})
+	}, bypass)
 	if err != nil {
 		s.externalReason = externalRecoveryReason(
 			"the external Xray runtime could not be configured",
@@ -365,15 +474,15 @@ func (s *Service) initExternal(cfg contract.Config, records []contract.Record) {
 		s.externalFailure = externalFailureRuntime
 		s.externalTransient = true
 		s.external = unavailableExternal{}
-		s.logger.Logf(levelWarning, "external.init", "engine.external cannot start: %s", s.externalReason)
+		s.logger.Logf(levelWarning, "external.init", "external Xray engine cannot start: %s", s.externalReason)
 		return
 	}
-	s.external = externalRuntime{rt: rt}
+	s.external = rt
 	s.logger.Logf(levelInfo, "external.init", "external Xray engine configured, version %s", gate.Version)
 }
 
 // engineStatusData is the additive `status.engine` object. It reports the mode
-// this process actually runs, never the stored wish alone.
+// this process actually runs, never a stored wish.
 type engineStatusData struct {
 	Mode      string `json:"mode"`
 	Available bool   `json:"available"`
@@ -385,16 +494,9 @@ type engineStatusData struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// engineStatus builds the object from the mode selected at start. A nil
-// external runtime in external mode means the gate refused it; the reason is
-// the same one doctor reports.
+// engineStatus builds the object from the runtime selected at start. There is
+// only external mode; a nil runtime or missing gate means fail-closed.
 func (s *Service) engineStatus() engineStatusData {
-	if s.engineMode != engineModeExternal {
-		return engineStatusData{
-			Mode: engineModeEmbedded, Available: true, Healthy: true,
-			Version: engine.CoreVersion(),
-		}
-	}
 	out := engineStatusData{Mode: engineModeExternal, Version: s.knownExternalVersion()}
 	out.Available = s.external != nil && s.externalReason == ""
 	out.Healthy = out.Available && (!s.externalRequired || s.external.Healthy())
@@ -412,43 +514,33 @@ func (s *Service) engineStatus() engineStatusData {
 	return out
 }
 
-// setEngineExternal validates and persists the gated mode switch. Enabling is
-// refused unless every documented requirement is met; disabling is always
-// allowed. The switch takes effect at the next engine start.
-func (s *Service) setEngineExternal(ctx context.Context, value string) (ConfigData, error) {
-	enabled, ok := parseEngineExternal(value)
-	if !ok {
-		return ConfigData{}, usage("engine.external must be on or off")
+// clearStaleExternalConfig removes a credential-bearing config left by an
+// abrupt service death. It runs at start before any new runtime is constructed
+// and never follows a symlink or removes files outside the private directory.
+func (s *Service) clearStaleExternalConfig() {
+	xrayexec.ClearStaleConfig(filepath.Join(s.stateDir(), externalConfigDirName))
+}
+
+// setExternalBypass applies or clears the physical-interface binding on the
+// running external engine. It is used by the TUN lifecycle before coverage can
+// capture the external process's own outbound sockets.
+func (s *Service) setExternalBypass(ctx context.Context, iface string) error {
+	if s.external == nil {
+		return nil
 	}
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-	s.pubMu.Lock()
-	defer s.pubMu.Unlock()
-	if enabled {
-		gate := externalGate(s.Snapshot().Config, s.stateDir())
-		if !gate.OK() {
-			message := "engine.external cannot be enabled: " + gate.Reason
-			if gate.Fix != "" {
-				message += "; " + gate.Fix
-			}
-			return ConfigData{}, &contract.Failure{
-				Kind: contract.Unsupported, Path: contract.PathLocal,
-				Op: "config.set", Message: message,
-			}
+	setter, ok := s.external.(interface {
+		SetBypassInterface(context.Context, string) error
+	})
+	if !ok {
+		if iface == "" {
+			return nil
+		}
+		return &contract.Failure{
+			Kind:    contract.Unsupported,
+			Path:    contract.PathLocal,
+			Op:      "control.tun",
+			Message: "the external Xray engine cannot bind to the physical interface; exits would loop through TUN",
 		}
 	}
-	snap, err := s.store.MutateConfig(ctx, func(cfg *contract.Config) error {
-		cfg.EngineExternal = enabled
-		cfg.SchemaVersion = contract.SchemaVersionCurrent
-		return nil
-	})
-	if err != nil {
-		return ConfigData{}, err
-	}
-	s.snap.Store(&snap)
-	s.versions.clear()
-	return ConfigData{
-		Path: SanitizeTerminal(s.paths.Config), Values: snap.Config,
-		Notice: "engine.external applies at the next engine start; the running engine keeps its current mode",
-	}, nil
+	return setter.SetBypassInterface(ctx, iface)
 }

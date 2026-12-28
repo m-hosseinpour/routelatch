@@ -981,14 +981,13 @@ func (c *Controller) envModeBlockedReasonLocked() string {
 }
 
 // configSetBlockedReasonLocked is the one rule behind both a disabled
-// Settings checkbox and a rejected click. The external engine mode has two
-// documented gates the tray can inspect: TUN and UDP must both be off.
+// Settings checkbox and a rejected click.
 func (c *Controller) configSetBlockedReasonLocked(t Target) string {
 	if c.jobBlocksLocked(ActionConfigSet) {
 		return "another job is running"
 	}
 	switch t.ConfigKey {
-	case "updates.check", "updates.auto_install", "privacy.tls_fragment", "udp_failover", "engine.external":
+	case "updates.check", "updates.auto_install", "privacy.tls_fragment", "udp_failover":
 	default:
 		return "unknown setting"
 	}
@@ -997,30 +996,6 @@ func (c *Controller) configSetBlockedReasonLocked(t Target) string {
 	}
 	if !c.snap.Config.Known {
 		return "configuration is unavailable"
-	}
-	if t.ConfigKey == "engine.external" && t.ConfigValue == "on" {
-		if reason := c.engineExternalGateReasonLocked(); reason != "" {
-			return reason
-		}
-	}
-	return ""
-}
-
-// engineExternalGateReasonLocked reports the gates the tray can prove before a
-// config set: the external engine is TCP-only, so TUN and UDP must be off.
-func (c *Controller) engineExternalGateReasonLocked() string {
-	t := c.snap.Status.Tun
-	if t.Known && t.Desired {
-		return "TUN must be off"
-	}
-	if t.Known {
-		switch t.State {
-		case contract.TunOn, contract.TunStarting, contract.TunStopping:
-			return "TUN must be off"
-		}
-	}
-	if c.snap.Status.UDPMode.Valid() && c.snap.Status.UDPMode != contract.UDPModeOff {
-		return "UDP mode must be off"
 	}
 	return ""
 }
@@ -1863,7 +1838,6 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 const (
 	installRestartAction  = "restart the engine to use it"
 	installOverrideAction = "an environment override is still in use"
-	installEmbeddedAction = "unused until engine.external is on"
 )
 
 // installCompletionLabel renders the short tray completion for a verified
@@ -1873,10 +1847,7 @@ const (
 // without a mid-word ellipsis.
 func installCompletionLabel(engine, version, notice string) string {
 	suffix := installRestartAction
-	switch {
-	case strings.Contains(notice, "engine.external"):
-		suffix = installEmbeddedAction
-	case strings.Contains(notice, "takes precedence"):
+	if strings.Contains(notice, "takes precedence") {
 		suffix = installOverrideAction
 	}
 	name := SanitizeLabel(engine)

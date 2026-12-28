@@ -4,14 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/xtls/xray-core/common/session"
-	"github.com/xtls/xray-core/core"
 
 	"routelatch/internal/contract"
 )
@@ -163,20 +157,6 @@ func (e *Engine) UDPCounters() *UDPCounters {
 	return e.udpCounters
 }
 
-// udpSessionOpener is the seam around the core dial. Production uses
-// dialCoreUDP; a test substitutes it to inject a specific stream failure
-// without a real exit.
-type udpSessionOpener func(ctx context.Context, spec *exitSpec, target contract.Destination) (*udpSession, error)
-
-// udpSession is one opened UDP stream through the pinned core. tracker reports
-// the core's transport errors, including explicit protocol/feature refusals;
-// cancel ends the session context.
-type udpSession struct {
-	conn    net.Conn
-	tracker *errorTracker
-	cancel  context.CancelFunc
-}
-
 // OpenUDPFlow opens one UDP flow to req.Target through req.Exit.
 //
 // VLESS, Trojan, VMess and Shadowsocks go through the pinned core over
@@ -203,14 +183,13 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 
 	e.mu.RLock()
 	stopped := e.stopped
-	inst := e.inst
 	version := e.version
 	spec, ok := e.exits[req.Exit]
-	open := e.udpOpen
 	sidecar := e.sidecar
+	external := e.external
 	e.mu.RUnlock()
 
-	if stopped || inst == nil {
+	if stopped {
 		return nil, &contract.Failure{
 			Kind:        contract.Stopped,
 			Path:        contract.PathLocal,
@@ -233,14 +212,10 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 			Message:     "policy version is stale; route the destination again",
 		}
 	}
-	// The external Xray engine carries TCP only in this version. Refusing the
-	// flow here is a typed capability answer: it is never a direct datagram and
-	// it never pretends the flow succeeded. It is checked before the protocol
-	// gaps so the reason names the actual owner of the exit.
-	if spec.external {
-		return nil, e.udpCapabilityBlocked(spec.exit.ID, target,
-			"the external Xray engine does not carry UDP in this version")
-	}
+	// The external Xray engine is the only owner of Xray-native outbounds.
+	// Refusing the flow when the runtime is absent is a transient local
+	// capability answer: it is never a direct datagram, never marks the exit
+	// incapable, and never pretends the flow succeeded.
 	if reason := udpStaticGap(spec, target.Port); reason != "" {
 		return nil, e.udpCapabilityBlocked(spec.exit.ID, target, reason)
 	}
@@ -268,52 +243,28 @@ func (e *Engine) OpenUDPFlow(ctx context.Context, req UDPFlowRequest) (UDPFlow, 
 		}
 		return e.openSidecarUDPFlow(ctx, spec, target, handoff, req.UDPFailover)
 	}
-
-	// A SOCKS5 exit is dialed and framed by this package, not the pinned core.
-	// The test seam (udpOpen) still takes precedence so unit tests can supply a
-	// core-shaped session without a real exit.
-	if open == nil && spec.record.Protocol == contract.ProtocolSOCKS5 {
+	if spec.external {
+		// The separate Xray process carries UDP through the same per-exit
+		// SOCKS5 inbound. The local association only proves the app→process
+		// hop; a missing process or handoff is transient and never falls back.
+		if external == nil {
+			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+				"the external Xray engine is unavailable")
+		}
+		handoff, ok := external.HandoffByID(string(spec.exit.ID))
+		if !ok {
+			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+				"the external Xray engine has no handoff for this exit")
+		}
+		return e.openExternalUDPFlow(ctx, spec, target, handoff, req.UDPFailover)
+	}
+	// A SOCKS5 exit is dialed and framed by this package, not by any engine
+	// process.
+	if spec.record.Protocol == contract.ProtocolSOCKS5 {
 		return e.openSOCKS5UDPFlow(ctx, spec, target, req.UDPFailover)
 	}
-	if open == nil {
-		open = func(ctx context.Context, spec *exitSpec, target contract.Destination) (*udpSession, error) {
-			return e.dialCoreUDP(ctx, inst, spec, target)
-		}
-	}
-	sess, err := open(ctx, spec, target)
-	if err != nil {
-		return nil, err
-	}
-
-	flow := &coreUDPFlow{
-		sess:     sess,
-		engine:   e,
-		ctx:      ctx,
-		exit:     spec.exit.ID,
-		target:   target,
-		cap:      udpPooledPayloadCap(target),
-		failover: req.UDPFailover,
-	}
-	flow.stopWatch = context.AfterFunc(ctx, func() { _ = flow.Close() })
-	if !e.track(flow) {
-		_ = flow.Close()
-		return nil, &contract.Failure{
-			Kind:        contract.Canceled,
-			Path:        contract.PathLocal,
-			Op:          "engine.udp",
-			Exit:        spec.exit.ID,
-			Destination: target,
-			Message:     "the engine is stopping",
-		}
-	}
-	// The watcher may have closed the flow between the context check above and
-	// the track call; its Close could not untrack an unregistered flow.
-	if flow.closed.Load() {
-		e.untrack(flow)
-		return nil, flow.canceled(nil)
-	}
-	e.noteWarm(spec)
-	return flow, nil
+	return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
+		"the exit is not served by any runtime")
 }
 
 // udpStaticGap reports a documented capability gap: a combination the pinned
@@ -415,29 +366,8 @@ func (e *Engine) udpCapabilityUnavailable(exit contract.ExitID, target contract.
 	}
 }
 
-// dialCoreUDP opens the UDP-carrying conn the pinned core returns for a UDP
-// destination. VLESS (XUDP) and Trojan packetize one Write as one datagram on
-// that conn; ProofAccepted is the only honest class because the core has no
-// destination acknowledgement (R-32, docs/contracts.md §2.1–2.3).
-func (e *Engine) dialCoreUDP(ctx context.Context, inst *core.Instance, spec *exitSpec, target contract.Destination) (*udpSession, error) {
-	dst, err := xrayUDPDestination(target)
-	if err != nil {
-		return nil, err
-	}
-	tracker := &errorTracker{}
-	sessionCtx, cancel := context.WithCancel(ctx)
-	sessionCtx = session.SetForcedOutboundTagToContext(sessionCtx, spec.exit.Tag)
-	sessionCtx = session.TrackedConnectionError(sessionCtx, tracker)
-
-	conn, dialErr := core.Dial(sessionCtx, inst, dst)
-	if dialErr != nil {
-		cancel()
-		if ctx.Err() != nil {
-			return nil, ctxFailure(ctx, spec.exit.ID, target)
-		}
-		return nil, exitUnreachable("the engine could not dispatch a UDP flow to the exit", spec.exit.ID, target, dialErr)
-	}
-	return &udpSession{conn: conn, tracker: tracker, cancel: cancel}, nil
+func wrapUDPFailure(failure *contract.Failure) error {
+	return &UDPFlowError{Failure: failure}
 }
 
 // udpPooledPayloadCap is the pool-path payload limit for one dial target. A
@@ -448,30 +378,6 @@ func udpPooledPayloadCap(target contract.Destination) int {
 		return contract.UDPPayloadIPv4
 	}
 	return contract.UDPPayloadIPv6
-}
-
-// udpCapabilityRejection reports whether a tracked core error is an explicit
-// protocol/feature refusal to carry UDP, as opposed to a timeout or an
-// ambiguous transport failure. The list is deliberately narrow: a false
-// capability entry would take a working exit out of the UDP path for the whole
-// capability TTL. The text comes from the core and is never echoed.
-func udpCapabilityRejection(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	for _, marker := range []string{
-		"rejected udp/443",
-		"doesn't support udp",
-		"does not support udp",
-		"udp is not supported",
-		"udp not supported",
-	} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 // ---- capability cache ----
@@ -811,259 +717,4 @@ func (e *Engine) udpRecentFailure(exit contract.ExitID, target contract.Destinat
 		},
 		Avoid: true,
 	}
-}
-
-// ---- core-backed flow ----
-
-// coreUDPFlow wraps the pinned core's UDP-carrying conn. It owns the session
-// context and the tracked-error channel, classifies failures with the same
-// vocabulary as the TCP path and never lets a raw core error escape unredacted.
-type coreUDPFlow struct {
-	sess   *udpSession
-	engine *Engine
-	ctx    context.Context
-	exit   contract.ExitID
-	target contract.Destination
-	cap    int
-	// failover records whether this flow opted into the short avoid list, so
-	// its own failures are recorded only on that path.
-	failover bool
-
-	closeOnce sync.Once
-	closed    atomic.Bool
-	gotDown   atomic.Bool
-	stopWatch func() bool
-}
-
-type udpRead struct {
-	n   int
-	err error
-}
-
-// Send writes one datagram. A datagram larger than the pool-path payload cap is
-// dropped with blocked_payload; a direct retry is the caller's on-fallback
-// decision, not this unit's.
-func (f *coreUDPFlow) Send(datagram []byte, deadline time.Time) error {
-	if f.closed.Load() {
-		return f.canceled(nil)
-	}
-	if len(datagram) == 0 {
-		return &UDPFlowError{Failure: &contract.Failure{
-			Kind:        contract.Unsupported,
-			Path:        contract.PathPool,
-			Op:          "engine.udp",
-			Exit:        f.exit,
-			Destination: f.target,
-			Message:     "an empty datagram cannot be carried by the UDP stream",
-		}}
-	}
-	if len(datagram) > f.cap {
-		f.engine.UDPCounters().Add(contract.UDPCounterBlockedPayload, 1)
-		return &UDPFlowError{
-			Failure: &contract.Failure{
-				Kind:        contract.Unsupported,
-				Path:        contract.PathPool,
-				Op:          "engine.udp",
-				Exit:        f.exit,
-				Destination: f.target,
-				Message:     "the datagram exceeds the pooled UDP payload limit",
-			},
-			Counter: contract.UDPCounterBlockedPayload,
-		}
-	}
-	_, err := f.run(func() (int, error) { return f.sess.conn.Write(datagram) }, deadline, false)
-	f.engine.noteUDPFlowFailure(f.exit, f.target.Port, err, true, f.failover)
-	return err
-}
-
-// Recv reads one datagram.
-func (f *coreUDPFlow) Recv(buf []byte, deadline time.Time) (int, error) {
-	if f.closed.Load() {
-		return 0, f.canceled(nil)
-	}
-	if len(buf) < contract.UDPPayloadIPv4 {
-		return 0, &UDPFlowError{Failure: &contract.Failure{
-			Kind:        contract.Internal,
-			Path:        contract.PathLocal,
-			Op:          "engine.udp",
-			Exit:        f.exit,
-			Destination: f.target,
-			Message:     "the receive buffer is smaller than the UDP payload limit",
-		}}
-	}
-	n, err := f.run(func() (int, error) { return f.sess.conn.Read(buf) }, deadline, true)
-	return n, err
-}
-
-func (f *coreUDPFlow) Close() error {
-	var err error
-	f.closeOnce.Do(func() {
-		f.closed.Store(true)
-		if f.stopWatch != nil {
-			f.stopWatch()
-		}
-		f.sess.cancel()
-		closeErr := f.sess.conn.Close()
-		f.engine.untrack(f)
-		if closeErr != nil {
-			err = &contract.Failure{
-				Kind:    contract.Internal,
-				Path:    contract.PathLocal,
-				Op:      "engine.udp",
-				Message: "the UDP flow did not close cleanly",
-				Err:     closeErr,
-			}
-		}
-	})
-	return err
-}
-
-// run performs one read or write under an optional deadline. The deadline is
-// enforced here because the pinned core's conn ignores SetDeadline; on expiry
-// the flow is closed (see UDPFlow) and the wait is bounded by the documented
-// local close bound instead of hanging on a stuck core.
-func (f *coreUDPFlow) run(op func() (int, error), deadline time.Time, read bool) (int, error) {
-	if deadline.IsZero() {
-		n, err := op()
-		if n > 0 {
-			if read {
-				f.noteDown()
-			}
-			return n, nil
-		}
-		if err == nil {
-			return 0, nil
-		}
-		return 0, f.failed(err, read)
-	}
-	if !time.Now().Before(deadline) {
-		return 0, f.deadlineFailure()
-	}
-
-	done := make(chan udpRead, 1)
-	go func() {
-		n, err := op()
-		done <- udpRead{n: n, err: err}
-	}()
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-	select {
-	case result := <-done:
-		if result.n > 0 {
-			if read {
-				f.noteDown()
-			}
-			return result.n, nil
-		}
-		if result.err == nil {
-			return 0, nil
-		}
-		return 0, f.failed(result.err, read)
-	case <-timer.C:
-		_ = f.Close()
-		select {
-		case <-done:
-		case <-time.After(contract.LocalCloseDeadline):
-		}
-		return 0, f.deadlineFailure()
-	}
-}
-
-// noteDown records the first observed reply for this flow. A reply is passive
-// positive evidence that the exit carried UDP for this port; it never changes a
-// TCP health, ranking, cooldown or selection decision (D21, D69).
-func (f *coreUDPFlow) noteDown() {
-	if f.gotDown.CompareAndSwap(false, true) {
-		f.engine.udpCapabilityCache().markCapable(f.exit, f.target.Port)
-		f.engine.udpRecentFailureCache().clear(f.exit, f.target.Port)
-	}
-}
-
-// failed classifies a terminal stream error and releases the flow. A failed
-// read or write cannot be resumed on the same length-prefixed UDP stream, so a
-// dead flow must not stay in the engine's tracked set or invite another write.
-func (f *coreUDPFlow) failed(cause error, read bool) error {
-	classified := f.classify(cause, read)
-	_ = f.Close()
-	return classified
-}
-
-// classify maps a stream error to the contract vocabulary. The order matches
-// the TCP path: our own close wins, then the caller's context, then an
-// attributable tracked error, then the ambiguous end that is never a
-// destination conclusion.
-func (f *coreUDPFlow) classify(cause error, read bool) error {
-	if f.closed.Load() {
-		return f.canceled(cause)
-	}
-	if ctxErr := f.ctx.Err(); ctxErr != nil {
-		return wrapUDPFailure(ctxFailure(f.ctx, f.exit, f.target))
-	}
-	if f.sess.tracker != nil {
-		if tracked := f.sess.tracker.first(); tracked != nil {
-			return f.trackedFailure(tracked)
-		}
-		if !f.gotDown.Load() {
-			// A protocol refusal can be submitted a moment after the stream
-			// write fails; wait once, on an already failing flow, so a
-			// definitive capability rejection is not mistaken for an ambiguous
-			// failure.
-			if tracked := f.sess.tracker.wait(trackedErrorGrace); tracked != nil {
-				return f.trackedFailure(tracked)
-			}
-		}
-	}
-	if read && errors.Is(cause, io.EOF) {
-		return io.EOF
-	}
-	return wrapUDPFailure(destinationUnconfirmed(f.exit, f.target, cause))
-}
-
-func (f *coreUDPFlow) trackedFailure(tracked error) error {
-	if udpCapabilityRejection(tracked) {
-		f.engine.udpCapabilityCache().markIncapable(f.exit, f.target.Port)
-		f.engine.UDPCounters().Add(contract.UDPCounterBlockedCapability, 1)
-		return &UDPFlowError{
-			Failure: &contract.Failure{
-				Kind:        contract.Unsupported,
-				Path:        contract.PathPool,
-				Op:          "engine.udp",
-				Exit:        f.exit,
-				Destination: f.target,
-				Message:     "the exit refused to carry UDP for this port",
-				Err:         tracked,
-			},
-			Counter:    contract.UDPCounterBlockedCapability,
-			Capability: true,
-		}
-	}
-	return wrapUDPFailure(exitUnreachable("the exit transport failed", f.exit, f.target, tracked))
-}
-
-func (f *coreUDPFlow) deadlineFailure() error {
-	return &UDPFlowError{Failure: &contract.Failure{
-		Kind:        contract.Timeout,
-		Path:        contract.PathPool,
-		Op:          "engine.udp",
-		Exit:        f.exit,
-		Destination: f.target,
-		Retryable:   true,
-		Message:     "the UDP flow deadline expired",
-	}}
-}
-
-func (f *coreUDPFlow) canceled(cause error) error {
-	return &UDPFlowError{Failure: &contract.Failure{
-		Kind:        contract.Canceled,
-		Path:        contract.PathLocal,
-		Op:          "engine.udp",
-		Exit:        f.exit,
-		Destination: f.target,
-		Message:     "the UDP flow was closed",
-		Err:         cause,
-	}}
-}
-
-func wrapUDPFailure(failure *contract.Failure) error {
-	return &UDPFlowError{Failure: failure}
 }

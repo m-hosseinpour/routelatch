@@ -436,7 +436,9 @@ func TestStartNetworkWithEmptyPoolServesDirectOnly(t *testing.T) {
 // record, pool list/status must agree, and a real service start must register
 // the exit instead of aborting on the insecure flag.
 func TestPinnedLinkWithAllowInsecureRunsEndToEnd(t *testing.T) {
+	clearExternalEnv(t)
 	st, paths := newServiceStore(t)
+	writeStubXray(t, paths)
 	httpAddr := freeLoopbackAddr(t)
 	socksAddr := freeLoopbackAddr(t)
 	if _, err := st.MutateConfig(context.Background(), func(cfg *contract.Config) error {
@@ -446,7 +448,7 @@ func TestPinnedLinkWithAllowInsecureRunsEndToEnd(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(context.Background(), Options{Store: st, Paths: paths, LogOutput: io.Discard})
+	svc, err := NewService(context.Background(), Options{Store: st, Paths: paths, LogOutput: io.Discard, External: &stubExternal{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +525,9 @@ func TestImportRollbackLeavesNoRecord(t *testing.T) {
 // holding one unbuildable record and one good record, registers only the good
 // exit, and makes pool/status report the excluded record as unsupported.
 func TestStartNetworkIsolatesOneBadRecord(t *testing.T) {
+	clearExternalEnv(t)
 	st, paths := newServiceStore(t)
+	writeStubXray(t, paths)
 	httpAddr := freeLoopbackAddr(t)
 	socksAddr := freeLoopbackAddr(t)
 	if _, err := st.MutateConfig(context.Background(), func(cfg *contract.Config) error {
@@ -549,7 +553,7 @@ func TestStartNetworkIsolatesOneBadRecord(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(context.Background(), Options{Store: st, Paths: paths, LogOutput: io.Discard})
+	svc, err := NewService(context.Background(), Options{Store: st, Paths: paths, LogOutput: io.Discard, External: &stubExternal{}})
 	if err != nil {
 		t.Fatal(err)
 	}

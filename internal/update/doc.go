@@ -1,9 +1,9 @@
 // Package update checks for and installs stable Xray-core and sing-box
-// releases without importing either engine.
+// releases without importing either engine runtime.
 //
-// Xray-core is embedded in RouteLatch, so its current version is supplied by
-// the caller from xray-core's version API. sing-box is a separate executable,
-// so its current version is supplied by the caller as well. The package only
+// Both engines are separate managed executables whose current versions are
+// supplied by the caller; Xray is the always-external routing engine and
+// sing-box is the optional hysteria2 sidecar. The package only
 // knows how to query the public GitHub release metadata, select the exact
 // asset for a platform, verify it against the release's SHA-256 digest, extract
 // the one expected executable, smoke-test it, and switch a private current

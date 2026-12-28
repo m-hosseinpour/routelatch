@@ -36,7 +36,7 @@ func (s *staticSidecar) Stop(context.Context) error { return nil }
 
 func startEngineWithSidecar(t *testing.T, sidecar contract.SidecarRuntime, rec contract.Record) *engine.Engine {
 	t.Helper()
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits:         []contract.Record{rec},
 		PolicyVersion: 1,
 		LogLevel:      "none",

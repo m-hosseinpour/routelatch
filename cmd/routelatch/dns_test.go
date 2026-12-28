@@ -474,47 +474,45 @@ func TestCLIDNSStoppedUnsupportedAndUsage(t *testing.T) {
 	}
 }
 
-func TestCLIDNSOnExternalEngineIsUnsupported(t *testing.T) {
+func TestCLIDNSOnAllowedWithAlwaysExternalEngineAndRemovedConfigKey(t *testing.T) {
 	const resolver = "https://203.0.113.10/doh-external-canary"
 	rt := newCLIDNSRuntime(contract.TunOff)
-	dir := startInProcessWithTunConfig(t, rt, func(cfg *contract.Config) error {
-		cfg.EngineExternal = true
-		return nil
-	})
+	dir := startInProcessWithTun(t, rt)
+	if got := runCLI(t, dir, "config", "set", "engine.external", "on"); got.code != int(contract.ExitUsage) || got.env.Error == nil ||
+		!strings.Contains(got.env.Error.Message, "unknown config key") {
+		t.Fatalf("removed engine.external config set = %+v (code %d)", got.env, got.code)
+	}
 	if got := runCLI(t, dir, "config", "set", "dns.resolver", resolver); got.code != 0 {
 		t.Fatalf("config set resolver = %+v", got.env)
 	}
 
-	refused := runCLI(t, dir, "dns", "on")
-	if refused.code != int(contract.ExitUnsupported) || refused.env.OK || refused.env.Error == nil ||
-		refused.env.Error.Kind != contract.Unsupported {
-		t.Fatalf("external dns on = %+v (code %d)", refused.env, refused.code)
+	allowed := runCLI(t, dir, "dns", "on")
+	if allowed.code != 0 || !allowed.env.OK || allowed.env.Error != nil {
+		t.Fatalf("external dns on = %+v (code %d)", allowed.env, allowed.code)
 	}
-	if reason, _ := refused.env.Error.Detail["reason"].(string); reason != string(contract.DNSWarningPoolUnsupported) {
-		t.Fatalf("external dns on reason = %q", reason)
+	data := tunData(t, allowed)
+	dnsObj, _ := data["dns"].(map[string]any)
+	if dnsObj["desired"] != "pool" || dnsObj["actual"] != "direct" ||
+		dnsObj["state"] != "off" || dnsObj["resolver"] != "configured" {
+		t.Fatalf("external dns on status = %v", dnsObj)
 	}
-	if strings.Contains(refused.stdout+refused.stderr, resolver) {
-		t.Fatalf("external dns on leaked the resolver URL: %s %s", refused.stdout, refused.stderr)
+	warnings, _ := data["warnings"].([]any)
+	if len(warnings) != 1 || warnings[0] != string(contract.DNSWarningPoolRequiresTun) {
+		t.Fatalf("external dns on warnings = %v, want dns_pool_requires_tun", warnings)
 	}
-
-	after := runCLI(t, dir, "status")
-	if after.code != 0 {
-		t.Fatalf("status after refused dns on = %+v", after.env)
-	}
-	afterData := tunData(t, after)
-	if got := afterData["dns"].(map[string]any)["desired"]; got != "direct" {
-		t.Fatalf("refused external dns on persisted a wish: %v", afterData["dns"])
+	if strings.Contains(allowed.stdout+allowed.stderr, resolver) {
+		t.Fatalf("external dns on leaked the resolver URL: %s %s", allowed.stdout, allowed.stderr)
 	}
 
 	human := runCLIHumanDNS(t, dir, "dns", "on")
-	if human.code != int(contract.ExitUnsupported) || !strings.Contains(human.stderr, "reason: dns_pool_unsupported") {
+	if human.code != 0 || !strings.Contains(human.stdout, "dns: direct (desired: pool, state: off, resolver: configured)") ||
+		!strings.Contains(human.stderr, "warning: dns_pool_requires_tun") {
 		t.Fatalf("human external dns on = %+v", human)
 	}
 	if strings.Contains(human.stdout+human.stderr, resolver) {
 		t.Fatalf("human external dns on leaked the resolver URL: %+v", human)
 	}
 }
-
 func TestCLIDNSHumanOnOffAndD21(t *testing.T) {
 	const resolver = "https://203.0.113.10/doh-human-canary"
 	rt := newCLIDNSRuntime(contract.TunOff)

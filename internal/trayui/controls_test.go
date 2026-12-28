@@ -2,6 +2,7 @@ package trayui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ func fixtureEngineUpdate() (map[string]any, map[string]any) {
 	engine := map[string]any{
 		"mode": "external", "available": false, "healthy": false,
 		"version": "26.1.1", "failure": "gate",
-		"reason": "engine.external requires TUN off; run 'routelatch tun off'",
+		"reason": "the Xray executable is not present; install it with 'routelatch update install xray'",
 	}
 	update := map[string]any{
 		"enabled": true, "auto_install": false, "checking": false,
@@ -40,14 +41,13 @@ func TestStatusParsesEngineUpdateAndSettings(t *testing.T) {
 	fx.config.Updates = contract.UpdatesConfig{Check: &checked, AutoInstall: true}
 	fx.config.TLSFragment = true
 	fx.config.UDPFailover = true
-	fx.config.EngineExternal = true
 	s := newSetup(t, fx, nil)
 	snap := s.ctl.Snapshot()
 
 	if !snap.Status.Known || !snap.Status.Engine.Known || snap.Status.Engine.Mode != "external" {
 		t.Fatalf("engine view = %+v", snap.Status.Engine)
 	}
-	if snap.Status.Engine.Version != "26.1.1" || !strings.Contains(snap.Status.Engine.Reason, "requires TUN off") {
+	if snap.Status.Engine.Version != "26.1.1" || !strings.Contains(snap.Status.Engine.Reason, "Xray executable is not present") {
 		t.Fatalf("engine detail = %+v", snap.Status.Engine)
 	}
 	if !snap.Status.Update.Known || len(snap.Status.Update.Engines) != 2 {
@@ -57,7 +57,7 @@ func TestStatusParsesEngineUpdateAndSettings(t *testing.T) {
 		t.Fatalf("xray row = %+v", row)
 	}
 	if !snap.Config.Known || snap.Config.UpdatesCheck || !snap.Config.UpdatesAutoInstall ||
-		!snap.Config.TLSFragment || !snap.Config.UDPFailover || !snap.Config.EngineExternal {
+		!snap.Config.TLSFragment || !snap.Config.UDPFailover {
 		t.Fatalf("config view = %+v", snap.Config)
 	}
 }
@@ -67,7 +67,6 @@ func TestSettingsCheckboxStatesAndConfigSet(t *testing.T) {
 	fx := newFixture()
 	fx.config.Updates = contract.UpdatesConfig{Check: &checked}
 	fx.config.TLSFragment = true
-	fx.config.EngineExternal = true
 	s := newSetup(t, fx, nil)
 	view := s.ctl.View()
 
@@ -82,7 +81,6 @@ func TestSettingsCheckboxStatesAndConfigSet(t *testing.T) {
 		{"settings.updates.auto_install", "Install updates automatically", false, "updates.auto_install", "on"},
 		{"settings.privacy.tls_fragment", "TLS fragmentation (stealth)", true, "privacy.tls_fragment", "off"},
 		{"settings.udp.failover", "UDP failover", false, "udp_failover", "on"},
-		{"settings.engine.external", "External Xray engine", true, "engine.external", "off"},
 	}
 	for _, tc := range rows {
 		n, ok := findNode(view.Root, tc.key)
@@ -97,6 +95,12 @@ func TestSettingsCheckboxStatesAndConfigSet(t *testing.T) {
 		}
 	}
 
+	if _, ok := findNode(view.Root, "settings.engine.external"); ok {
+		t.Fatal("removed external engine toggle is still rendered")
+	}
+	if _, ok := findNode(view.Root, "settings.engine.external.reason"); ok {
+		t.Fatal("removed external engine gate reason is still rendered")
+	}
 	res, err := s.ctl.Trigger(context.Background(), ActionConfigSet, Target{ConfigKey: "updates.check", ConfigValue: "off"})
 	if err != nil || res.Status != ResultCompleted {
 		t.Fatalf("config set = %+v, %v", res, err)
@@ -134,21 +138,25 @@ func TestSettingsCheckboxStatesAndConfigSet(t *testing.T) {
 	}
 }
 
-func TestExternalToggleDisabledWithGateReason(t *testing.T) {
+func TestExternalToggleRemovedFromSettings(t *testing.T) {
 	fx := newFixture()
+	fx.engine, fx.update = fixtureEngineUpdate()
 	fx.tun = contract.TunStatus{Desired: true, State: contract.TunOn, Helper: contract.TunHelperInstalled}
 	s := newSetup(t, fx, nil)
 	view := s.ctl.View()
-	ext, _ := findNode(view.Root, "settings.engine.external")
-	if ext.Enabled || ext.Checked || ext.Check != CheckCheckbox {
-		t.Fatalf("external toggle = %+v, want disabled while TUN is on", ext)
+	for _, key := range []string{"settings.engine.external", "settings.engine.external.reason"} {
+		if n, ok := findNode(view.Root, key); ok {
+			t.Fatalf("removed external engine row %q is still rendered: %+v", key, n)
+		}
 	}
-	reason, ok := findNode(view.Root, "settings.engine.external.reason")
-	if !ok || !strings.Contains(reason.Label, "TUN must be off") {
-		t.Fatalf("external reason = %+v", reason)
+	if _, ok := findNode(view.Root, "settings.engine.info"); !ok {
+		t.Fatal("engine info row is missing")
 	}
-	if _, err := s.ctl.Trigger(context.Background(), ActionConfigSet, Target{ConfigKey: "engine.external", ConfigValue: "on"}); err == nil {
-		t.Fatal("enabling the external engine while TUN is on was accepted")
+	if _, err := s.ctl.Trigger(context.Background(), ActionConfigSet, Target{ConfigKey: "engine.external", ConfigValue: "on"}); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("removed engine.external setting trigger = %v, want ErrBlocked", err)
+	}
+	if s.caller.countOp(control.OpConfigSet) != 0 {
+		t.Fatal("removed engine.external setting reached the socket")
 	}
 }
 
@@ -223,7 +231,7 @@ func TestSettingsShowsEngineModeAvailabilityVersionAndReason(t *testing.T) {
 		}
 	}
 	reason, ok := findNode(view.Root, "settings.engine.info.reason")
-	if !ok || !strings.Contains(reason.Label, "requires TUN off") {
+	if !ok || !strings.Contains(reason.Label, "Xray executable is not present") {
 		t.Fatalf("engine reason row = %+v (found %t)", reason, ok)
 	}
 }
@@ -473,11 +481,6 @@ func TestUpdateInstallCompletionUsesShortActionSpecificLine(t *testing.T) {
 			name:   "override",
 			notice: "installed under the data directory; ROUTELATCH_XRAY_EXEC still takes precedence, so a restart keeps using /data/engines/xray/27.2.1/xray and the managed binary is not used until that override is removed",
 			want:   "Installed xray 27.2.1; an environment override is still in use",
-		},
-		{
-			name:   "embedded",
-			notice: "installed under the data directory; the embedded Xray engine remains active until engine.external is on, so the managed binary is unused",
-			want:   "Installed xray 27.2.1; unused until engine.external is on",
 		},
 	}
 	for _, tc := range cases {

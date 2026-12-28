@@ -711,7 +711,7 @@ func TestSocks5TunnelReturnsTypedErrors(t *testing.T) {
 // leaving it to the caller's deadline.
 func TestStopClosesPendingSocksHandshake(t *testing.T) {
 	p := newSocksPeer(t, socksPeerConfig{silent: true})
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits:         []contract.Record{socksRecord("x-silent", "127.0.0.1", p.port(), "", "")},
 		PolicyVersion: 1,
 		LogLevel:      "none",

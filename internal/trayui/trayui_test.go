@@ -493,8 +493,6 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 			cfg.TLSFragment = req.Value == "on"
 		case "udp_failover":
 			cfg.UDPFailover = req.Value == "on"
-		case "engine.external":
-			cfg.EngineExternal = req.Value == "on"
 		default:
 			f.mu.Unlock()
 			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,

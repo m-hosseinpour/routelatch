@@ -564,40 +564,65 @@ exit اولیه) را می‌بندد، چون `SetExit` با هر تلاش به
   عوض شده، هر dial معلق با نسخهٔ قدیمی (مگر `keep` همان مسیر را تأیید کند)، و همهٔ
   اتصال‌های exit حذف/unsupportedشده.
 
-### ۲.۸ موتور خارجی Xray (D73؛ opt-in)
+### ۲.۸ موتور خارجی Xray (D89؛ همیشه خارجی، بدون هستهٔ مسیریابی embedded)
 
-`engine.external` یک حالت opt-in است و هستهٔ embedded پیش‌فرض می‌ماند. در این حالت
-RouteLatch سیاست مسیر، انتخاب exit، probe، listener و registry را نگه می‌دارد و
-فقط outboundهای Xray-native را به **یک** process جداگانهٔ Xray می‌سپارد: برای هر
-exit یک inbound SOCKS loopback با username/password و یک rule صریح
-inbound→outbound tag ساخته می‌شود و خروجی نهایی blackhole است. app در این حالت هیچ
-مقصدی را با هستهٔ embedded یا direct dial نمی‌کند.
+موتور مسیریابی Xray داخل process حذف شده است. RouteLatch سیاست مسیر، انتخاب exit،
+probe، listener، registry، proof و fail-closed را نگه می‌دارد و همهٔ
+outboundهای Xray-native (VLESS، Trojan، Shadowsocks و VMess) را همیشه به **یک**
+process جداگانهٔ `xray` می‌سپارد؛ SOCKS5 همچنان با adapter خود برنامه و hysteria2
+با sing-box sidecar سرو می‌شود. برای هر exit یک inbound SOCKS loopback با
+username/password تازه و یک rule صریح `inbound→outbound tag` ساخته می‌شود و
+خروجی پیش‌فرض/نهایی blackhole است. app هیچ مقصدی را با هستهٔ embedded یا به‌جای
+شکست external با direct dial نمی‌کند.
 
-فعال‌سازی در `config set engine.external on` و در start با همان گیت بررسی می‌شود:
-TUN خاموش، `udp_mode=off`، و باینری مطلق از `ROUTELATCH_XRAY_EXEC` (اولویت) یا
-`<state>/engines/xray/current/xray`؛ هیچ جست‌وجویی در `PATH` نیست. نسخهٔ خارجی
-باید با شکل تقویمی `YY.MM.BUILD` گزارش شود و از هستهٔ embedded قدیمی‌تر نباشد؛
-نسخهٔ semantic یا نامقایسه رد می‌شود، نه حدس. تا وقتی این حالت پیکربندی یا فعال
-است `tun.enable` و هر `udp_mode` غیر `off` رد می‌شوند (پیام روشن، بدون تغییر
-state/route). هر درخواست UDP در این حالت typed refuse است، نه direct و نه
-downgrade.
+**باینری و نسخه.** مسیر `xray` از `ROUTELATCH_XRAY_EXEC` مطلق (اولویت) یا
+`<state>/engines/xray/current/xray` می‌آید؛ هیچ جست‌وجویی در `PATH` نیست و مسیر
+نسبی رد می‌شود. باینری باید `YY.MM.BUILD` را گزارش کند و دست‌کم `26.11.9` باشد؛
+نسخهٔ semantic یا نامقایسه و نسخهٔ قدیمی‌تر رد می‌شوند. نسخه‌های جدیدتر با همان
+سیاست opt-in `updates.auto_install` (D74) نصب می‌شوند.
 
-proof dial همان `ProofAccepted` است: موفقیت hop محلی app→process فقط پذیرش
-handoff را نشان می‌دهد، نه برقراری مقصد یا سلامت exit. خطای start/Sync، نبود
-handoff یا مرگ process، exitهای Xray-native را با دلیل گذرای
-`external_unavailable` کنار می‌گذارد؛ همان رکوردها بارگذاری‌شده می‌مانند، در
-`pool list`/`status`/`doctor` موقتاً unavailable دیده می‌شوند و پس از restart
-بدون import دوباره سرو می‌شوند. این verdict فقط view است و state را بازنویسی
-نمی‌کند؛ `pool add/refresh/restore` هم فقط add/remove همان exitهای متأثر را رد
-می‌کند و بقیهٔ تغییر را commit می‌کند. هیچ fallback به هستهٔ embedded یا direct
-وجود ندارد. `status.engine` (شکل در §۷.۱) mode واقعی، available/healthy، نسخه و
-failure=`gate|runtime` و reason را نشان می‌دهد.
+**نصب خودکار و retry کران‌دار.** اگر override تنظیم نشده و باینری مدیریت‌شده
+غایب باشد، شروع شبکه در mode غیر `stopped` یک تلاش نصب خودکار با همان کانال
+تأییدشدهٔ GitHub (`/releases/latest`، asset دقیق platform/engine، digest/اندازه،
+استخراج و smoke test) و سقف ۴۵ ثانیه انجام می‌دهد (حتی اگر هنوز رکورد
+Xray-native وجود نداشته باشد، چون موتور همیشه خارجی است). فقط وقتی پوشش TUN ممکن
+است فعال باشد، پیش از هر دانلود bypass فیزیکی آماده می‌شود؛ اگر این bypass ممکن
+نباشد نصب شبکه‌ای انجام نمی‌شود و retry هم مسلح نمی‌شود تا TUN/دسترسی اصلاح و
+سرویس restart شود. موفقیت، باینری `current` را برای همین شروع آماده می‌کند. شکست تلاش نصب
+(offline/بررسی/دانلود/digest/استخراج/smoke) مسیر Xray-native را در شروع fail-closed
+نگه می‌دارد (exitها unavailable/ثبت‌نشده‌اند و `status.engine` علت gate را نشان
+می‌دهد) و retry پس‌زمینه را مسلح می‌کند. retry در حافظه و bounded است: حداکثر ۵
+شکست شامل تلاش شروع، با تأخیرهای ۱، ۲، ۴ و ۸ دقیقه (پایهٔ ۱ دقیقه، دو برابر تا
+سقف ۱۶ دقیقه)؛ پس از پنجمین شکست چیزی زمان‌بندی نمی‌شود. نبودن installer یا ریشهٔ
+غیرنوشتنی نیز همان fail-closed را نگه می‌دارد ولی چون خودکار قابل‌رفع نیست چیزی
+زمان‌بندی نمی‌کند. خطا در ردیف update action
+نمایش داده می‌شود. نصب موفق پس‌زمینه فقط فایل را نصب و نیاز به restart را اعلام
+می‌کند؛ هیچ engine خودکار restart نمی‌شود و تا restart همان وضعیت fail-closed
+می‌ماند.
 
-تغییر کلید در start بعدی اثر می‌کند (restart خودکار engine انجام نمی‌شود)؛ پس از
-رفع گیت، همان رکوردها بدون import دوباره منتشر می‌شوند. کانفیگی که
-`engine_external=true` دارد پیش از downgrade به باینری قدیمی باید خاموش شود؛
-build قدیمی کلید را نادیده می‌گیرد و embedded اجرا می‌کند، ولی این رفتار را نباید
-به‌عنوان rollback امن حساب کرد.
+**handoff و شکست.** proof dial همان `ProofAccepted` است: موفقیت handoff محلی
+app→process فقط پذیرش hop و احراز SOCKS محلی را نشان می‌دهد، نه برقراری مقصد یا
+سلامت exit. خطای start/Sync، نبود handoff یا مرگ process، exitهای Xray-native را
+با دلیل گذرای `external_unavailable` کنار می‌گذارد؛ همان رکوردها بارگذاری‌شده
+می‌مانند، در `pool list`/`status`/`doctor` موقتاً unavailable دیده می‌شوند و پس از
+restart بدون import دوباره سرو می‌شوند. این verdict فقط view است و state را
+بازنویسی نمی‌کند؛ `pool add/refresh/restore` فقط add/remove همان exitهای متأثر را
+رد می‌کند و بقیهٔ تغییر را commit می‌کند. هیچ fallback به هستهٔ داخلی یا direct
+وجود ندارد. `status.engine` همیشه `mode=external` است (شکل در §۷.۱) و
+available/healthy، نسخه، `failure=gate|runtime` و reason را نشان می‌دهد.
+
+**TCP، UDP، TUN و DNS.** موتور خارجی هر سه مسیر TCP، UDP (همان مدل سه‌حالتی
+`udp_mode`) و DNS-through-pool را پشتیبانی می‌کند؛ handlerهای UDP از همان
+handoff SOCKS کنترل‌شده استفاده می‌کنند و هیچ مسیر UDP ویژه یا fallback داخلی
+وجود ندارد. با پوشش TUN، `tun on` پیش از enable پوشش runtime خارجی را با config
+بازتولیدشده و `streamSettings.sockopt.interface` فیزیکی جایگزین می‌کند؛ process
+جدید پیش از توقف قبلی start/Sync می‌شود تا شکست bind/restart runtime سالم قبلی را
+نزدند و پوشش fail-closed با دلیل `external_loop_risk` بماند. `tun off` پس از
+اثبات خاموش‌شدن پوشش، همان bind را حذف و process را دوباره جایگزین می‌کند؛ شکست
+پاک‌کردن bind فقط warning است چون پوشش قبلاً خاموش است و bind باقی‌مانده به interface
+فیزیکی امن است. در حالت external، `tun.enable` پیش از هر تغییر route/relay با
+`external_loop_risk` رد می‌شود اگر runtime نتواند bind فیزیکی را اعمال کند. DNS
+مستقل از mode عمل می‌کند و با TUN روشن از pool پشتیبانی می‌شود (§۱۲).
 
 ## ۳. تاکسونومی خطا
 
@@ -923,6 +948,7 @@ record را نگه می‌دارد. تشخیص دستی `diagnose` هم با ه�
 | restore point محیط | `<StateDir>/proxy-env-restore.json` (در اولین apply نوشته می‌شود، حتی بدون مقدار قبلی، چون نشانهٔ «ما تنظیم کردیم» هم هست) | `0600`؛ هرگز در state/log/status بازنشر نمی‌شود |
 | موتورهای نصب‌شده و pointerها | `<StateDir>/engines/<xray\|sing-box>/<version>/` با `current`/`previous` (همان ریشه‌ای که موتور خارجی از آن می‌خواند) | فقط زیر state کاربر؛ پوشه `0755`، باینری `0755`، بدون مسیر سیستم |
 | journal تصادفی‌سازی MAC | `<StateDir>/mac/macrand/journal.json` | پوشه `0700`، فایل `0600`، مالک همان uid |
+| config موتور خارجی Xray | `<StateDir>/external/xray.json` | پوشه `0700`، فایل `0600`؛ هم‌زمان با process خارجی فعال وجود دارد و credentialهای خود nodeها را حمل می‌کند (اجازهٔ مستند D21 برای یک فایل خصوصی لازم برای اجرای موتور؛ در stop/شکست start/Sync/خروج غیرمنتظرهٔ process حذف می‌شود؛ child با سیگنال parent-death لینوکس همراه parent کشته می‌شود و فایل جامانده از kill ناگهانی در شروع سرویس بعدی پاک می‌شود؛ جایگزینی TUN فقط staging خصوصی می‌نویسد و پس از readiness آن را به `xray.json` promote می‌کند؛ هرگز log/status/backup نمی‌شود) |
 
 > **وضعیت:** R12 فعلی بسته به محیط سه چیدمان دارد: با `XDG_RUNTIME_DIR`، lock در
 > `$XDG_RUNTIME_DIR/routelatch/state.lock` و socket در همان پوشه؛ بدون آن، lock در
@@ -954,14 +980,13 @@ record را نگه می‌دارد. تشخیص دستی `diagnose` هم با ه�
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "http_listen": "127.0.0.1:8317",
   "socks_listen": "127.0.0.1:8318",
   "log_level": "info",
   "tun_enabled": false,
   "udp_mode": "on-block",
   "udp_failover": false,
-  "engine_external": false,
   "updates": { "check": true, "auto_install": false },
   "privacy_tls_fragment": false,
   "diagnostics": { "enabled": true, "queue_limit": 32, "max_concurrent": 1, "retention_days": 30 },
@@ -978,11 +1003,13 @@ record را نگه می‌دارد. تشخیص دستی `diagnose` هم با ه�
 `udp_mode` یک فیلد additive با پیش‌فرض `on-block` است (`off|on-block|on-fallback`)
 و مسیر UDP را تعیین می‌کند، نه سیاست مقصد؛ جزئیات در §۱۱.۲.
 
-`engine_external` (D73) یک فیلد additive با پیش‌فرض `false` است و فقط حالت
-opt-in موتور خارجی را نگه می‌دارد؛ گیت کامل، proof و رفتار fail-closed در §۲.۸
-است. `config set engine.external on` فقط وقتی می‌پذیرد که همان گیت (TUN off،
-`udp_mode=off`، باینری مطلق و نسخهٔ قابل‌مقایسه/غیرقدیمی) برقرار باشد؛ `off`
-همیشه مجاز است. مقدار `on` در start بعدی اثر می‌کند، نه درجا.
+`engine_external` (D73) حذف شده است (D89): موتور خارجی Xray همیشه برای exitهای
+Xray-native استفاده می‌شود و `engine.external` دیگر کلید config یا مقداری برای
+`config set` نیست (`unknown config key`/usage). یک config قدیمی schema 2 با کلید
+`engine_external` (boolean، و چون کلید ناشناخته decode می‌شود مقدارهای قدیمی
+`on`/`off` نیز تحمل می‌شوند؛ CLI قدیمی on/off را به boolean می‌نگاشت) در حافظه
+پذیرفته می‌شود، مقدارش نادیده گرفته می‌شود و نوشتن بعدی config بدون آن و با
+`schema_version=3` انجام می‌شود؛ فایل فقط با خواندن بازنویسی نمی‌شود. گیت، proof و رفتار fail-closed در §۲.۸ است.
 
 `updates` (D74) یک شیء additive است: `check` یک `*bool` است که `nil`/غایب یعنی
 پیش‌فرض **روشن** (حداکثر یک بررسی خودکار در ۲۴ ساعت، با ETag) و `auto_install`
@@ -998,15 +1025,17 @@ opt-in موتور خارجی را نگه می‌دارد؛ گیت کامل، pro
 شرایط، split `tlshello` را اضافه می‌کند (جزئیات در §۵.۴)؛ در start بعدی اثر
 می‌کند و flow زنده را تغییر نمی‌دهد.
 
-هیچ‌کدام از این کلیدها `schema_version` را بالا نمی‌برند (همچنان ۲)؛ config
-قدیمی بدون کلید به پیش‌فرض‌های بالا decode می‌شود و نوشتن بعدی آن‌ها را ظاهر
-می‌کند. `engine.external` و `privacy_tls_fragment` فقط با `on|off` و
-`updates.check`/`updates.auto_install` هم فقط با `on|off` پذیرفته می‌شوند؛ مقدار
-دیگر `usage`/`2` است و چیزی را تغییر نمی‌دهد.
+این کلیدهای additive در زمان افزوده‌شدن `schema_version` را بالا نمی‌بردند؛
+`schema_version` فعلی **۳** است و فقط با D89 برای حذف `engine_external` بالا رفت.
+config قدیمی بدون کلید به پیش‌فرض‌های بالا decode می‌شود و نوشتن بعدی آن‌ها را ظاهر
+می‌کند. `privacy_tls_fragment` فقط با `on|off` و `updates.check`/`updates.auto_install`
+هم فقط با `on|off` پذیرفته می‌شوند؛ مقدار دیگر `usage`/`2` است و چیزی را تغییر
+نمی‌دهد. `engine.external` دیگر شناخته نمی‌شود (`usage`/`2`، بدون تغییر config).
 
 `schema_version` config همان شمارهٔ schema state است، ولی config مهاجرت ساختاری
-جدا ندارد: فایل قدیمی با نسخهٔ `1` پذیرفته می‌شود و فقط در نخستین نوشتن config
-نسخهٔ فعلی را می‌گیرد. `probes.targets` پیش‌فرض دو target فعال دارد (§۶.۱)؛ کلید
+جدا ندارد: فایل قدیمی با نسخهٔ `1`/`2` پذیرفته می‌شود و فقط در نخستین نوشتن config
+نسخهٔ فعلی (`3`) را می‌گیرد؛ schema جدیدتر (`>3`) مثل state با `state_corrupt` رد
+می‌شود. `probes.targets` پیش‌فرض دو target فعال دارد (§۶.۱)؛ کلید
 غایب یعنی همان پیش‌فرض‌ها، فهرست صریحاً خالی (`[]`) خالی می‌ماند و
 `config set probes.targets ''` آن را پاک می‌کند و همان `[]` (نه `null`) را در config
 ذخیره می‌کند. این شماره را با `schema_version`
@@ -1024,7 +1053,7 @@ listenerهای ترافیک احراز هویت ندارند و هیچ‌گاه 
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "policy_version": 7,
   "mode": "targeted",
   "selected_exit": "",
@@ -1046,9 +1075,11 @@ listenerهای ترافیک احراز هویت ندارند و هیچ‌گاه 
 نمی‌شود و از listenerهای loopback پیکربندی‌شده بازساخته می‌شود. **اعمال‌شده‌بودن از
 فایل‌ها مشتق می‌شود، نه از این بلوک:** حذف/ویرایش دستی فایل‌ها `applied=false` یا
 drift نشان می‌دهد ولی `applied_at` را پاک نمی‌کند (تا apply/revert بعدی).
-`schema_version` state همچنان ۲ است و `schema_version` پروتکل management همچنان
-`1` می‌ماند؛ این فیلد additive و `omitzero` است تا backup/state قدیمی بدون کلید
-همان checksum خود را نگه دارد.
+`schema_version` state اکنون ۳ است (D89) و `schema_version` پروتکل management
+همچنان `1` می‌ماند؛ فیلد `proxy_env` additive و `omitzero` است تا backup/state
+قدیمی بدون کلید همان checksum خود را در payload نسخهٔ قدیمی نگه دارد. برای
+سازگاری، فیلدهای additive مثل `bypass`/`proxy_env` همچنان `omitempty`/`omitzero`
+نوشته می‌شوند و `policy_version` را بی‌دلیل بالا نمی‌برند.
 
 `rules` جدیدترین‌اول است: قانون تازه‌اضافه‌شده اندیس ۰ می‌گیرد و حذف ترتیب نسبی
 بقیه را حفظ می‌کند. این ترتیب بخشی از قرارداد ذخیره است، ولی `Match` مستقل از آن
@@ -1110,11 +1141,17 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
 
 ### ۴.۵ schema، مهاجرت، backup و restore
 
-- `schema_version` عدد صحیح است؛ نسخهٔ فعلی **۲**.
+- `schema_version` عدد صحیح است؛ نسخهٔ فعلی **۳**.
 - نسخهٔ ۲ فقط ترتیب ذخیره‌شدهٔ rules را تغییر می‌دهد (جدیدترین‌اول). نسخه‌های ۱ و ۰
   فهرست را قدیمی‌ترین‌اول ذخیره می‌کردند؛ مهاجرت آن را **یک‌بار** برمی‌گرداند و
   version guard باعث idempotent بودن می‌شود (فایل v2 هرگز دوباره معکوس نمی‌شود).
   `policy_version` عمداً بالا نمی‌رود، چون ترتیب ورودی مسیریابی نیست.
+- نسخهٔ ۳ (D89) فقط حذف تنظیم منسوخ `engine_external` از config را علامت می‌زند:
+  state فقط version stamp را به ۳ می‌برد (ruleها دست‌نخورده‌اند، `policy_version`
+  بالا نمی‌رود) و config قدیمی schema 2/1 در حافظه با stamp 3 و بدون کلید حذف‌شده
+  خوانده می‌شود و اولین نوشتن `MutateConfig` فایل را schema 3 می‌نویسد. مهاجرت state
+  قبلاً مثل همیشه backup اجباری و نوشتن اتمیک دارد؛ خواندن config فایل را بازنویسی
+  نمی‌کند.
 - نسخهٔ قدیمی‌تر: پیش از مهاجرت backup اجباری (کپی `state.json`)، مهاجرت‌ها تابع
   خالص و تست‌پذیر، سپس نوشتن اتمیک. مهاجرت نیمه‌کاره هرگز commit نمی‌شود. اگر
   backup ممکن نباشد، مهاجرت انجام نمی‌شود.
@@ -2113,7 +2150,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
   "connections": { "open": 3, "dialing": 1, "proofs": { "confirmed": 0, "accepted": 2 } },
   "diagnostics": { "enabled": true, "queued": 0, "pending_proposals": 0 },
   "udp_mode": "on-block",
-  "engine": { "mode": "embedded", "available": true, "healthy": true, "version": "26.11.9" },
+  "engine": { "mode": "external", "available": true, "healthy": true, "version": "26.11.9" },
   "update": { "enabled": true, "auto_install": false, "checking": false, "checked_at": "",
               "engines": [{ "engine": "xray", "current": "26.11.9", "latest": "",
                             "update_available": false, "kind": "none", "installed": false,
@@ -2162,7 +2199,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `udp mode <on-block\|on-fallback\|off>` (prefix یکتا مجاز) | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
 | `update status` | `enabled, auto_install, checking, checked_at, engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]`؛ بدون شبکه، فقط cache حافظه | 0، 3 | «Updates» |
 | `update check` | همان شیء `update.status` پس از یک بررسی صریح دو موتور؛ single-flight | 0، 1، 3، 6، 7، 8 | «Updates» |
-| `update install <xray\|sing-box>` | `engine, current?, version?, path?, previous_version?, installed, notice?`؛ نصب تأییدشده و بدون restart خودکار؛ برای engine نصب‌نشده هم انجام می‌شود (برای xray نسخهٔ قدیمی‌تر از هستهٔ embedded رد می‌شود) | 0، 1، 2، 3، 6، 7، 8، 9 | «Updates» |
+| `update install <xray\|sing-box>` | `engine, current?, version?, path?, previous_version?, installed, notice?`؛ نصب تأییدشده و بدون restart خودکار؛ برای engine نصب‌نشده هم انجام می‌شود (برای xray نسخهٔ کمتر از 26.11.9 رد می‌شود) | 0، 1، 2، 3، 6، 7، 8، 9 | «Updates» |
 | `mac status` | `target{uuid,name,type,device,kind}, profile_cloned_mac, profile_randomizes, system_randomizes, live_mac, permanent_mac, modify_permission, own_modify_permission, can_modify`؛ فقط‌خواندنی | 0، 3، 7 | — |
 | `mac apply <stable\|random> [--yes]` | `status?, changed, already_applied?, rolled_back?, recovered?, live_verified?`؛ روی ترمینال تعاملی تأیید می‌خواهد و در غیرتعاملی `--yes` لازم است | 0، 1، 2، 3، 7، 8، 10 | — |
 | `mac revert [--yes]` | همان شکل `mac apply` | 0، 1، 2، 3، 7، 8، 10 | — |
@@ -2200,13 +2237,14 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `backup` / `restore <ref>` | `ref{path,schema_version,created_at}` / `mode,policy_version,closed,notice?`؛ restore آنلاین NO_PROXY/desktop را از state بازیابی‌شده تازه می‌کند و restore آفلاین notice می‌دهد | 0، 3، 6، 8، 10 | «پشتیبان» |
 | `menu` | — | 0، 2، 3 | خودش |
 
-**`status.engine` و `status.update` (D73/D74؛ additive).** `status.engine` همیشه
-یک شیء است و mode **واقعی همین process** را می‌گوید، نه خواست ذخیره‌شده را:
-`mode=embedded|external`، `available`، `healthy`، و در صورت وجود `version`،
-`failure=gate|runtime` و `reason`. در embedded، available/healthy همیشه true و
-version نسخهٔ هستهٔ همراه است. در external، available فقط وقتی است که runtime
-خارجی ساخته شده و gate رد نشده؛ healthy علاوه بر آن، اگر exit Xray-native لازم
-باشد healthy بودن runtime را هم می‌خواهد. reason هرگز مقصد/آدرس credential ندارد. `status.update` هیچ I/O شبکه
+**`status.engine` و `status.update` (D73/D74/D89؛ additive).** `status.engine` همیشه
+یک شیء است و mode **واقعی همین process** را می‌گوید: `mode=external` (همیشه؛
+حالت `embedded` حذف شده)، `available`، `healthy`، و در صورت وجود `version`،
+`failure=gate|runtime` و `reason`. available فقط وقتی است که runtime خارجی ساخته
+شده و gate رد نشده؛ healthy علاوه بر آن، اگر exit Xray-native لازم باشد healthy
+بودن runtime را هم می‌خواهد. reason هرگز مقصد/آدرس credential ندارد. اگر باینری
+غایب/قدیمی باشد یا نصب خودکار شکست بخورد، `failure=gate`؛ اگر runtime بعد از gate
+شکست بخورد یا بمیرد، `failure=runtime` است. `status.update` هیچ I/O شبکه
 انجام نمی‌دهد و فقط نسخه‌های محلی و آخرین بررسی حافظه را می‌دهد: `enabled`
 (همان `updates.check`)، `auto_install`، `checking`، `checked_at` (RFC3339 یا
 خالی) و `engines[]` با `current`، `latest`، `update_available`،
@@ -2217,16 +2255,16 @@ version نسخهٔ هستهٔ همراه است. در external، available فق�
 واقعاً اجرا می‌کند؛ وقتی `ROUTELATCH_XRAY_EXEC` یا env معادل sidecar فعال است،
 override برنده می‌ماند و `installed_*` نصب مدیریت‌شده‌ای را نشان می‌دهد که ممکن
 است تا حذف override یا restart سرویس استفاده نشود. نسخهٔ فعلی از همان مسیری می‌آید که engine
-اجرا می‌کند: Xray embedded از `engine.CoreVersion()`، Xray خارجی از
-`ROUTELATCH_XRAY_EXEC` مطلق یا `<state>/engines/xray/current/xray`، و sing-box
-از باینری sidecar؛ هیچ جست‌وجوی `PATH` وجود ندارد. engine اختیاری غایب (مثلاً
-sing-box بدون رکورد hysteria2) خطا نیست و `reason=optional engine not installed`
-می‌گیرد؛ اگر همان engine لازم باشد (hysteria2 یا `engine.external`) `error`
-می‌شود. پس از یک نصب تأییدشده، `installed_version`/`installed_path` نصب
+اجرا می‌کند: Xray همیشه از `ROUTELATCH_XRAY_EXEC` مطلق یا
+`<state>/engines/xray/current/xray`، و sing-box از باینری sidecar؛ هیچ جست‌وجوی
+`PATH` وجود ندارد. باینری Xray برای هر exit Xray-native لازم است؛ نبودش gate
+failure و `error` است (و نصب خودکار/`update install xray` را پیشنهاد می‌دهد).
+sing-box فقط وقتی لازم است که رکورد hysteria2 وجود داشته باشد؛ در غیر این صورت
+`reason=optional engine not installed` است. پس از یک نصب تأییدشده، `installed_version`/`installed_path` نصب
 مدیریت‌شده را نشان می‌دهند و `reason` می‌گوید restart لازم است؛ engine خودکار
 restart نمی‌شود و تا restart (یا حذف override) باینری در حال اجرا عوض نمی‌شود.
 
-**`update status|check|install` (D74).** `update status` فقط cache حافظه را
+**`update status|check|install` (D74؛ D89 خودکار برای باینری غایب).** `update status` فقط cache حافظه را
 می‌خواند و هیچ درخواستی نمی‌فرستد. `update check` یک بررسی صریح برای هر دو
 engine است، با single-flight (بررسی هم‌زمان `state_locked`/`6`) و همان ETag؛
 بررسی خودکار حداکثر یک‌بار در ۲۴ ساعت شروع می‌شود، ولی بررسی صریح این فاصله را
@@ -2236,17 +2274,19 @@ engine است، با single-flight (بررسی هم‌زمان `state_locked`/`6
 ۹۰s برای check و ۱۵m برای install است؛ کلاینت به‌ترتیب ۹۵s و ۱۵m+۳۰s صبر
 می‌کند تا یک commit موفق به timeout کاذب تبدیل نشود. `update install
 <xray|sing-box>` سرویس زنده، ریشهٔ نصب نوشتنی و check موفق می‌خواهد. نصب وقتی
-باینری بیرونی هنوز نصب نشده هم کار می‌کند: برای xray مبنا نسخهٔ embedded است و
-آخرین stable باید دست‌کم هم‌سن یا جدیدتر از آن باشد (نسخهٔ قدیمی‌تر با
-`policy_denied` رد می‌شود چون گیت موتور خارجی آن را نمی‌پذیرد)؛ برای sing-box
-مبنا نسخهٔ فعلی/`0.0.0` است. سپس
+باینری بیرونی هنوز نصب نشده هم کار می‌کند: برای xray مبنا حداقل پشتیبانی‌شدهٔ
+`26.11.9` است و آخرین stable باید دست‌کم آن باشد (نسخهٔ قدیمی‌تر با
+`policy_denied` رد می‌شود)؛ برای sing-box مبنا نسخهٔ فعلی/`0.0.0` است. سپس
 archive را زیر `<state>/engines/<engine>/<version>/` باز می‌کند، member
 موردانتظار و smoke `version` را تطبیق می‌دهد و با pointerهای `current`/`previous`
 به‌صورت اتمیک commit می‌کند. هر خطای شبکه/digest/اندازه/استخراج/smoke
 fail-closed است و باینری قبلی دست‌نخورده می‌ماند. پاسخ `installed=true` با
-`notice` صریح restart می‌دهد و هیچ auto-restartی رخ نمی‌دهد. نصب خودکار فقط با
-`updates.auto_install=on`، ریشهٔ نوشتنی و سیاست D74 (sing-box فقط patch همان
-minor؛ Xray با پرش سال/major نیازمند تأیید) اجرا می‌شود.
+`notice` صریح restart می‌دهد و هیچ auto-restartی رخ نمی‌دهد. نصب خودکار نسخه‌های
+جدیدتر فقط با `updates.auto_install=on`، ریشهٔ نوشتنی و سیاست D74 (sing-box فقط
+patch همان minor؛ Xray با پرش سال/major نیازمند تأیید) اجرا می‌شود. جدا از آن،
+نبود باینری لازم Xray در شروع طبق §۲.۸ با یک تلاش ۴۵ثانیه‌ای و retry پس‌زمینهٔ
+bounded نصب می‌شود؛ خطای آن در `update.engines[].error` و `status.engine.reason`
+می‌آید و پس از نصب پس‌زمینه تا restart engine همچنان gate/restart-needed است.
 
 **`mac status|apply|revert|reset` (D75).** این سطح فقط پروفایل فعال Wi-Fi/Ethernet
 که default route را حمل می‌کند هدف می‌گیرد و فقط `cloned-mac-address` همان
@@ -2777,14 +2817,14 @@ udp_failover` را می‌فرستد (D33). `udp status` فیلد additive `udp_
 `dns.resolver_server_name` دارد (ورودی خالی = clear)؛ tray/منوی `DNS` بدون ردیف
 یا مقدار جدید باقی می‌ماند و URL/hostname/server-name/redirect target هرگز در
 label/result/notification نمی‌آید. جزئیات و قواعد اعتبارسنجی/apply در §۱۲.۹ است.
-Enabling تنها وقتی فعال است که resolver `configured` باشد، engine external نباشد،
-helper `installed` باشد و engine در حالت‌های starting/unavailable/restarting نباشد؛
-برای Enabling، نبود/نامعلوم‌بودن `status.dns` یا `status.tun`، `dns_pool_unsupported`
-در `status.warnings`، resolver غایب/نامعتبر/نامعلوم، external بودن engine یا
-helper غایب/ناسازگار/نامعلوم با ردیف `dns.reason` (`Unavailable: <fixed reason>`)
-disabled می‌شود. در TUN خاموش یا mode `stopped` enabling مسدود نمی‌شود؛ wish ذخیره و
+Enabling تنها وقتی فعال است که resolver `configured` باشد، helper `installed` باشد
+و engine در حالت‌های starting/unavailable/restarting نباشد؛ برای Enabling،
+نبود/نامعلوم‌بودن `status.dns` یا `status.tun`، `dns_pool_unsupported` در
+`status.warnings`، resolver غایب/نامعتبر/نامعلوم یا helper
+غایب/ناسازگار/نامعلوم با ردیف `dns.reason` (`Unavailable: <fixed reason>`)
+disabled می‌شود. موتور همیشه خارجی Xray مانع DNS نیست (D89). در TUN خاموش یا mode `stopped` enabling مسدود نمی‌شود؛ wish ذخیره و
 `dns_pool_requires_tun` گزارش می‌شود. Disable پس از معلوم‌بودن status از شرط‌های
-resolver/helper/unsupported/external آزاد است چون `dns off` همیشه موفق است، ولی
+resolver/helper/unsupported آزاد است چون `dns off` همیشه موفق است، ولی
 engine در starting/unavailable/restarting و job انحصاری (restart، quit+restore،
 TUN/coverage transition، MAC؛ D56) آن را هم blocked می‌کنند. در طول jobهای بی‌ارتباط
 فعال می‌ماند و در loading زیرمنو ساخته نمی‌شود. نتیجه در
@@ -3706,7 +3746,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-41 | DNS-through-pool (D80) فقط کوئری‌هایی را می‌گیرد که وارد TUN شده‌اند؛ systemd-resolved per-link (شبیه‌سازی source-faithful: IPv4 UDP bypass مستقیم، IPv6 UDP recapture، TCP failure)، resolver روی subnet متصل، DoH/DoT برنامه/مرورگر، captive portal و split-horizon بیرون از پوشش‌اند. D15/D29 برای این milestone تغییر نمی‌کنند و integration با systemd-resolved مجاز نیست | §۱۲.۴؛ limitation در docs/status؛ هر integration تصمیم جدا D15/D29 می‌خواهد |
 | R-42 | DNS-through-pool (D80) در R16-I-1A..F پیاده شد؛ relay لوپ‌بک سرویس TUN، swap زندهٔ `tun.configure` و lease-adopt در کد محصول هستند و R16-I-1F آن‌ها را فقط با fixture محلی/کانتینر loopback `--internal` و `resolv.conf` لوپ‌بک runtime-اثبات کرد (۳۴۰ PASS/۰ FAIL/۰ BLOCKED؛ `spike/tun/evidence/r16i3-2026-12-21/RESULTS.md`)؛ سازگاری lease/helper قدیمی با fixture/seam اثبات شد و helper قدیمی lease pool را adopt نمی‌کند. هیچ resolver عمومی یا real-exit probe اجرا نشد و آن پلهٔ گیت‌شدهٔ جدا با مجوز صریح است؛ محدودیت‌های systemd-resolved/LAN/app-DoH (فقط شبیه‌سازی source-faithful)، پنجرهٔ ~۱٫۲s سرویس‌پایین D29/R-25 (limit نه fail-closed) و tray (فقط offline-unit) مستندند | §۱۲.۳/§۱۲.۷؛ شاهد R16-I-1F؛ پلهٔ real-exit گیت‌شده و جدا |
 | R-43 | backup فعلی فقط `State` را می‌گیرد (`internal/store/backup.go`)، نه `Config`؛ پس `dns_via_pool`/`dns_resolver` (و در follow-up D82 `dns_resolver_server_name`) در backup نیستند و restore، config زنده را دست نمی‌زند. هیچ قابلیت config-backup تازه‌ای در این milestone ساخته نمی‌شود | §۱۲.۲/§۱۲.۸/§۱۲.۹؛ مستندسازی limitation؛ حفاظت resolver/switch/server-name با config خود کاربر است |
-| R-44 | TUN با `engine.external` اجرا نمی‌شود؛ DNS-through-pool که به TUN وابسته است این exclusion را به ارث می‌برد و با external فعال در دسترس نیست | exclusion موجود engine/TUN؛ §۱۲.۴؛ `dns on` رد؛ desired=pool ذخیره‌شده `actual=unavailable`/`state=error` با `dns_pool_unsupported`؛ docs |
+| R-44 | **رفع‌شده با D89:** در حالت قدیمی `engine.external`، TUN و DNS-through-pool مستثنا بودند؛ حالا موتور خارجی همیشه فعال است و TUN+UDP+DNS-through-pool را پشتیبانی می‌کند. تنها skew helper/engine قدیمی همچنان `dns_pool_unsupported` می‌دهد | §۲.۸، §۱۲.۴–۱۲.۵؛ تست‌های external/TUN/DNS؛ مستندات |
 
 **تصمیم‌های باز برای کاربر:** فقط مجوز انتشار (remote/push/tag/release) و بستن
 باقی‌مانده‌های A14؛ `D20` با Apache-2.0 بسته شده و ممیزی باینری انجام شده است
@@ -3778,7 +3818,7 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 ### ۱۰.۲ config، state و status
 
 - `Config` یک فیلد additive و پیش‌فرض `false` به نام `tun_enabled` می‌گیرد؛
-  schema version فعلی (۲) تغییر نمی‌کند چون فایل قدیمی با مقدار صفر معتبر است.
+  افزودن آن schema version را بالا نبرد (فعلی اکنون ۳ است، D89) چون فایل قدیمی با مقدار صفر معتبر است.
   این فیلد «خواست کاربر» است، نه اثبات فعال‌بودن TUN. در JSON کانفیگ همیشه
   نوشته می‌شود (مثل بقیهٔ فیلدهای scalar، بدون `omitempty`)، و فایل قدیمی بدون
   کلید با `false` decode می‌شود.
@@ -3814,8 +3854,10 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   می‌شود تا نشانی resolver یا متن آزاد از این فیلد بیرون بماند.
 - `last_error` فقط از دلیل‌های خطای TUN (`tun_helper_unavailable`،
   `tun_platform_unsupported`، `tun_conflict`، `tun_service_unavailable`،
-  `sidecar_loop_risk`) است؛ `sidecar_loop_risk` فقط وقتی گزارش می‌شود که
-  sidecar نتواند interface فیزیکی را bind کند و پوشش عمداً روشن نشده است.
+  `sidecar_loop_risk`، `external_loop_risk`) است؛ `sidecar_loop_risk` وقتی
+  گزارش می‌شود که sidecar نتواند interface فیزیکی را bind کند و
+  `external_loop_risk` وقتی runtime خارجی Xray نتواند config با
+  `sockopt.interface` را start/Sync کند؛ در هر دو پوشش عمداً روشن نمی‌شود.
   شناسه‌های warning واژگان جدا دارند. هر مقدار دیگر runtime حذف می‌شود.
   `last_error`/`detail` وقتی خالی‌اند حذف می‌شوند و `detail` متن ثابت امن است؛
   `interface`/`detail` از control-character پاک می‌شوند.
@@ -3867,11 +3909,12 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   `tun.enable` همچنین DNS مطلوب (`dns_mode`/`dns_target`) را در اولین build و
   lease حمل می‌کند تا `dns on` با TUN خاموش و سپس `tun on` پنجرهٔ direct اولیه
   نداشته باشد؛ relay سرویس پیش از build/bind core روی port موقت UDP+TCP bind
-  می‌شود و شکست bind کل enable را fail می‌کند (بدون fallback direct). اگر
-  `engine.external` پیکربندی یا همین process در mode خارجی فعال باشد،
-  `tun.enable` با `unsupported`/`7` و پیام روشن رد می‌شود (بدون تغییر state یا
-  route): موتور خارجی TCP-only است و TUN+direct UDP میتوانست UDP تأییدشده را
-  دور pool بفرستد. تغییر زندهٔ
+  می‌شود و شکست bind کل enable را fail می‌کند (بدون fallback direct). موتور
+  خارجی Xray در mode همیشه‌خارجی با TUN پشتیبانی می‌شود، ولی `tun.enable` پیش از
+  هر تغییر route/relay باید bind فیزیکی را روی runtime خارجی اعمال کند؛ اگر
+  جایگزینی process با `sockopt.interface` شکست بخورد، `tun.enable` با
+  `unsupported`/`7` و `detail.reason=external_loop_risk` رد می‌شود و پوشش/state
+  تغییر نمی‌کند (runtime سالم قبلی حفظ می‌شود). تغییر زندهٔ
   `udp_mode` با `tun.configure` انجام می‌شود؛ ضمانت آن همان §۱۱.۲ است: swap
   rule زیر mutex اتمیک است، flush flow table کراندار/بهترین‌تلاش است و در
   بازهٔ آن `udp_state=applying` و `tun.udp` همان مسیر شناخته‌شدهٔ فعلی است (نه
@@ -4139,11 +4182,13 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 - در حالت TUN، همهٔ dialهای غیرلوپ‌بک engine (direct، probe، fetch اشتراک،
   resolver سفارشی) به interface فیزیکی پیش‌فرض bind می‌شوند؛
   `SO_BINDTODEVICE` از Linux 5.7 برای کاربر غیرroot مجاز است. loopback مستثناست.
-- dialهای pool داخل core با یک controller ثبت‌شده در start که فقط در حالت TUN
-  bind می‌کند bypass می‌شوند؛ این registration یک‌بار در هر process است و نباید
-  بعد از disable روی dialهای عادی اثر بگذارد (R16-D: یک controller مشترک با
-  flag فعال/غیرفعال؛ interface فیزیکی از default route به‌جز `rl-tun0` و loopback
-  کشف می‌شود و kernel < 5.7 پیش از enable `unsupported` می‌دهد).
+- dialهای pool از process جداگانهٔ Xray انجام می‌شوند و با
+  `streamSettings.sockopt.interface` روی هر outbound به interface فیزیکی bind
+  می‌شوند؛ `tun on` config را بازتولید و process را پیش از توقف قبلی جایگزین
+  می‌کند و `tun off` پس از اثبات خاموش‌شدن پوشش bind را برمی‌دارد. شکست
+  start/Sync/bind کل enable را با `external_loop_risk` fail-closed می‌کند، نه
+  loop یا fallback (D89). interface فیزیکی از default route به‌جز `rl-tun0` و
+  loopback کشف می‌شود و kernel < 5.7 پیش از enable `unsupported` می‌دهد.
 - sidecar sing-box در حالت TUN `route.default_interface` (یا
   `auto_detect_interface`) به interface فیزیکی می‌گیرد؛ این مقدار از کانفیگ
   تولیدی ما می‌آید و از import پذیرفته نمی‌شود. interface در همان enable
@@ -4392,10 +4437,11 @@ pending است (A18 خود بر شاهد اجراشده استوار است، ن
   برای شکست قابل‌انتساب به exit (D77، بند ۱۱.۴). هیچ probe فعال، ترجیح اولیهٔ exit
   یا تغییر policy/TUN را مجاز نمی‌کند. toggle زنده است، flow باز را نمی‌بندد و D13
   sweep نمی‌خواهد. مقدار فقط `on|off` است؛ CLI prefix یکتا (`on`/`of`) را می‌پذیرد.
-- در حالت `engine.external` هر `udp_mode` غیر از `off` رد می‌شود: هم
-  `config set udp_mode`/`udp mode` و هم `tun.enable` پیش از هر تغییر route/relay
-  با `unsupported`/`7` و پیام روشن برمی‌گردند. هر درخواست UDP در این حالت typed
-  refuse است (نه direct، نه on-fallback) و هیچ fallback به هستهٔ embedded ندارد.
+- موتور خارجی Xray همیشه برای exitهای Xray-native استفاده می‌شود و هر سه حالت
+  `udp_mode` (`off|on-block|on-fallback`) را پشتیبانی می‌کند؛ handlerهای UDP از
+  همان handoff SOCKS احرازشدهٔ loopback می‌گذرند و هیچ مسیر UDP به هستهٔ داخلی یا
+  fallback داخلی وجود ندارد (D89). `udp_mode=off` همان typed refuse/direct رفتار
+  صریح قبلی را دارد.
 - `state.json` هیچ flow، destination، capability یا تاریخچهٔ UDP نمی‌گیرد
   (D21). کش capability فقط در حافظه است (بند ۱۱.۴). شمارنده‌های بدون مقصد در
   status نگه داشته می‌شوند، نه state.
@@ -5175,8 +5221,10 @@ verdict `Ready with findings` داد (non-blocking minors در commit نهایی
 
 - فیلدهای additive `contract.Config`: `"dns_via_pool": false` (بدون `omitempty` مثل
   `tun_enabled`) و `"dns_resolver": "https://<ip>[:port]/<path>"` (`omitempty`).
-  `schema_version` روی `2` می‌ماند؛ فایل قدیمی صفر/خالی decode می‌کند و build
-  قدیمی schema-2 فیلد ناشناخته را نادیده می‌گیرد. store همیشه config ذخیره‌شده را
+  در زمان افزوده‌شدن این فیلدها `schema_version` روی `2` ماند (D89 اکنون schema
+  فعلی را ۳ کرده است)؛ فایل قدیمی صفر/خالی decode می‌کند. build جدید schema 1/2
+  را می‌خواند و schema 3 می‌نویسد؛ build قدیمی v2، schema 3 را fail-closed رد
+  می‌کند. store همیشه config ذخیره‌شده را
   decode/load می‌کند و به‌خاطر resolver غایب/نامعتبر فایل را رد نمی‌کند؛
   `config set dns.resolver` و `dns on` ورودی نامعتبر را با خطای روشن رد می‌کنند و
   resolver غایب/نامعتبر persistشده با `desired=pool` طبق §۱۲.۶ fail-closed است.
@@ -5340,11 +5388,11 @@ verdict `Ready with findings` داد (non-blocking minors در commit نهایی
   (R-41).
 - هیچ node واردشده نمی‌تواند `dns_via_pool`، `dns_resolver` یا فیلد DNS server
   تنظیم کند؛ sanitizer import همان رد کردن routing/DNS را حفظ می‌کند.
-- TUN با `engine.external` اجرا نمی‌شود (exclusion موجود)؛ DNS-through-pool این
-  محدودیت را به ارث می‌برد و با external فعال قابل استفاده نیست: `dns on` رد
-  می‌شود و desired=pool ذخیره‌شده/دستی `actual=unavailable`/`state=error` با
-  warning `dns_pool_unsupported` نشان می‌دهد؛ هیچ TUN/capture/listener ساخته
-  نمی‌شود و DNS سیستم دست نمی‌خورد (R-44).
+- موتور خارجی Xray با TUN و DNS-through-pool سازگار است (D89): `dns on` با
+  موتور همیشه‌خارجی مجاز است و forwarder از همان pool selector/resolver استفاده
+  می‌کند؛ پوشش TUN فقط به bind فیزیکی runtime و capability سرویس TUN وابسته است.
+  exclusion قدیمی D73 حذف شد؛ skew helper قدیمی همچنان `dns_pool_unsupported`
+  می‌دهد و DNS سیستم هرگز تغییر نمی‌کند (R-44).
 
 ### ۱۲.۵ CLI، tray، status و warningها
 
@@ -5356,8 +5404,9 @@ routelatch config get
 ```
 
 - `dns on` resolver و capability سرویس TUN را پیش از commit اعتبارسنجی می‌کند؛
-  resolver غایب/نامعتبر `invalid`/usage error است، نه نتیجهٔ direct بی‌صدا؛ external
-  فعال `unsupported`/`dns_pool_unsupported` می‌دهد. `dns off` همیشه موفق است و DNS
+  resolver غایب/نامعتبر `invalid`/usage error است، نه نتیجهٔ direct بی‌صدا؛
+  ناسازگاری helper/engine `unsupported`/`dns_pool_unsupported` می‌دهد؛ موتور
+  همیشه‌خارجی Xray مانع نیست (D89). `dns off` همیشه موفق است و DNS
   مستقیم فاز اول را برمی‌گرداند. `config get` می‌تواند resolver را نشان دهد (config
   صریح کاربر)؛ status/tray هرگز URL را نشان نمی‌دهند. tray فقط خط وضعیت
   (`DNS: Direct`، `DNS: Pool (DoH)`، `DNS: Pool unavailable`) و checkbox تک‌کلیکی
@@ -5372,10 +5421,10 @@ routelatch config get
   ثابت است، نه URL؛ `since` زمان شروع runtime است و زمان صفر ساختگی serialize
   نمی‌شود. نگاشت pin‌شدهٔ `state`: `desired=direct` → `actual=direct, state=off`؛
   `desired=pool` با TUN off یا mode `stopped` → `actual=direct, state=off` (warning
-  `dns_pool_requires_tun`)؛ `desired=pool` با `engine.external` فعال →
-  `actual=unavailable, state=error` (warning `dns_pool_unsupported`)؛ `desired=pool`
-  روی TUN فعال: swap → `applying`، مسیر سالم pool → `applied`، عدم تطابق →
-  `mismatch`، شکست/مسیر نامعتبر → `error`. resolver غایب/نامعتبر persistشده با
+  `dns_pool_requires_tun`)؛ `desired=pool` روی TUN فعال: swap → `applying`، مسیر
+  سالم pool → `applied`، عدم تطابق → `mismatch`، شکست/مسیر نامعتبر → `error`.
+  موتور خارجی Xray مانع نیست (D89)؛ skew helper/engine ممکن است
+  `dns_pool_unsupported`/`error` بدهد. resolver غایب/نامعتبر persistشده با
   desired=pool و TUN فعال `actual=unavailable, state=error` است.
 - **بازنگری `status.tun.dns` (D80 تصمیم ۱۰):** enum pin‌شدهٔ `direct` در §۱۰.۲ با
   پیاده‌سازی این بخش به `direct|pool|unavailable` گسترش می‌یابد؛
@@ -5436,8 +5485,11 @@ routelatch config get
 
 ### ۱۲.۸ مهاجرت، rollback، سازگاری و downgrade
 
-- **مهاجرت:** فقط config additive؛ schema روی `2` (بدون bump)؛ فایل config قدیمی
-  کلیدهای جدید را نادیده می‌گیرد و `false`/خالی decode می‌کند. state migration ندارد.
+- **مهاجرت (این batch در زمان D80):** فقط config additive بود و schema روی `2`
+  (بدون bump) ماند؛ فایل config قدیمی کلیدهای جدید را نادیده می‌گیرد و
+  `false`/خالی decode می‌کند. از D89 schema فعلی ۳ است و `engine_external` حذف
+  می‌شود؛ فایل schema 1/2 با stamp 3 در حافظه خوانده و در نوشتن بعدی schema 3
+  می‌شود. state migration D89 فقط version stamp است.
   lease سرویس TUN فیلدهای DNS mode معتبر، target loopback سرویس relay، target
   loopback forwarder engine و توکن `desired` سازگار fail-closed را با
   capability/version check می‌گیرد: وقتی DNS pool مطلوب است `desired` خارج از
@@ -5452,11 +5504,13 @@ routelatch config get
   `dns_via_pool`/`dns_resolver` در backup نیستند و restore، config زنده را دست
   نمی‌زند. هیچ cache/query history در backup نیست. این محدودیت صادقانه مستند
   می‌شود و قابلیت config-backup تازه‌ای اضافه نمی‌شود (R-43).
-- **Downgrade/version skew:** build قدیمی schema-2 بدون این قابلیت کلیدهای جدید را
-  نادیده می‌گیرد و DNS مستقیم اجرا می‌کند، پس downgrade با `dns_via_pool=true`
-  **fail-closed نیست**؛ کاربر باید پیش از تعویض باینری `dns off` کند یا مطمئن شود
-  wish pool ندارد. build قدیمی‌تر از schema 2 کل config جدید را رد می‌کند (`§۴.۵`)
-  و fail-closed می‌ماند. کنترل جدید برای DNS خاموش فیلدهای DNS را از
+- **Downgrade/version skew:** build قدیمی v2 (schema 2) schema 3 نوشته‌شده توسط
+  D89 را fail-closed رد می‌کند (`§۴.۵`)؛ پس downgrade پس از نوشتن config/state جدید
+  بدون بازگرداندن فایل‌های schema 2 ممکن نیست. اگر فایل‌ها هنوز schema 2 باشند،
+  build قدیمی کلیدهای DNS جدید را نادیده می‌گیرد و DNS مستقیم اجرا می‌کند، پس
+  downgrade با `dns_via_pool=true` **fail-closed نیست**؛ کاربر باید پیش از تعویض
+  باینری `dns off` کند یا مطمئن شود wish pool ندارد. build قدیمی‌تر از schema 2
+  هم fail-closed است. کنترل جدید برای DNS خاموش فیلدهای DNS را از
   `tun.enable`/`tun.configure` حذف می‌کند تا helper قدیمی (که برای فیلد جدید با
   `DisallowUnknownFields` پاسخ `bad_request` می‌دهد) TUN فاز اول را ادامه دهد؛
   engine پاسخ `bad_request` helper قدیمی به فیلد DNS جدید را
@@ -5561,7 +5615,8 @@ spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1
 
 - **شکل config:** فیلد additive `contract.Config` با JSON
   `"dns_resolver_server_name"` (`omitempty`؛ پیش‌فرض خالی/غایب) و کلید CLI
-  `dns.resolver_server_name`؛ `schema_version` روی `2` می‌ماند. نام فیلد
+  `dns.resolver_server_name`؛ در زمان افزوده‌شدن `schema_version` روی `2` ماند
+  (D89 اکنون schema فعلی را ۳ کرده است). نام فیلد
   داخلی Go اختیار پیاده‌سازی است ولی این دو نام بیرونی normativeاند.
 - **اعتبارسنجی:** غیرخالی باید DNS hostname با همان grammar دقیق §۱۲.۹.۱ و
   lowercase canonical و حداکثر ۲۵۳ بایت باشد؛ IP literal (v4 یا v6 با/بدون
@@ -5698,14 +5753,16 @@ spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1
   IP-literal-only override، پاک‌کردن با رشتهٔ خالی، سقف redirect و دلیل ثابت
   جدید را توضیح دهد. Terminal menu پرامپت resolver و پرامپت set/clear معادل
   server-name دارد؛ tray بدون تغییر است و این مقادیر را نمایش/ویرایش نمی‌کند.
-- **Persistence/compat:** config schema روی `2` می‌ماند و فیلد جدید additive است.
+- **Persistence/compat:** در زمان افزوده‌شدن این follow-up، config schema روی `2`
+  ماند و فیلد جدید additive بود (D89 اکنون schema فعلی را ۳ کرده است).
   backup/restore فقط State است. state/lease/helper/wire contract تغییر نمی‌کند:
   سرویس TUN همان loopback target و `dns_mode=direct|pool` را می‌گیرد، lease
   token (`desired=on`/`on-pool`)، capability helper و فیلدهای `tun.enable`/
-  `tun.configure` بدون تغییرند. downgrade مثل §۱۲.۵/§۱۲.۸ نیازمند `dns off`
-  صریح پیش از تعویض باینری است چون build قدیمی schema-2 فیلد ناشناخته را نادیده
-  می‌گیرد و DNS مستقیم اجرا می‌کند؛ hostname URL/override فقط برای build
-  حاوی این قابلیت معنا دارد. هیچ مهاجرت/state schema change لازم نیست.
+  `tun.configure` بدون تغییرند. downgrade به build قبل از D89 پس از فایل schema 3
+  fail-closed است؛ روی فایل schema 2، downgrade مثل §۱۲.۵/§۱۲.۸ نیازمند `dns off`
+  صریح پیش از تعویض باینری است چون build قدیمی فیلد ناشناخته را نادیده می‌گیرد و
+  DNS مستقیم اجرا می‌کند؛ hostname URL/override فقط برای build حاوی این قابلیت
+  معنا دارد. برای خود این follow-up هیچ مهاجرت/state schema change لازم نبود.
   **D60 (تصمیم ۲۰۲۶-۱۲-۲۶):** این follow-up هیچ تغییر helper/wire/lease
   ندارد (diff پس از `v1.29.0`/`e2720f5` تأیید کرد) و بنابراین یادداشت انتشار
   `v1.30.0` بخش `Post-install / migration commands` ندارد؛ نبود تغییر پیش از

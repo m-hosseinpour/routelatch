@@ -27,7 +27,6 @@ func TestMenuControlCommandMappings(t *testing.T) {
 		{"settings.updates.auto_install", "on", "config set updates.auto_install on"},
 		{"settings.privacy.tls_fragment", "on", "config set privacy.tls_fragment on"},
 		{"settings.udp.failover", "off", "config set udp_failover off"},
-		{"settings.engine.external", "on", "config set engine.external on"},
 	}
 	for _, tc := range cases {
 		args, ok := menuCommand(tc.key, tc.operand, "", "")
@@ -59,7 +58,6 @@ func TestMenuControlRowsAreGrouped(t *testing.T) {
 		"settings.updates.auto_install": menuGroupSettings,
 		"settings.privacy.tls_fragment": menuGroupSettings,
 		"settings.udp.failover":         menuGroupSettings,
-		"settings.engine.external":      menuGroupSettings,
 	}
 	for key, group := range want {
 		choice, ok := menuChoiceByKey(key)

@@ -210,7 +210,7 @@ func TestHysteria2SidecarHandoff(t *testing.T) {
 	}
 	fake := newFakeSidecar(t)
 	rec := hysteria2Record("x-hy1")
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits: []contract.Record{rec}, PolicyVersion: 1, Sidecar: fake,
 	})
 	if err != nil {
@@ -278,7 +278,7 @@ func TestStoredGeckoWithoutObfsPasswordDoesNotBreakTheGroup(t *testing.T) {
 	good.Hysteria2ObfsPassword = "obfs-secret"
 	plain := hysteria2Record("x-hy-plain")
 
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits: []contract.Record{bad, good, plain}, PolicyVersion: 1, Sidecar: fake,
 	})
 	if err != nil {
@@ -311,7 +311,7 @@ func TestAddExitRejectsStoredGeckoWithoutObfsPassword(t *testing.T) {
 	good := hysteria2Record("x-hy-good")
 	good.Hysteria2Obfs = "gecko"
 	good.Hysteria2ObfsPassword = "obfs-secret"
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits: []contract.Record{good}, PolicyVersion: 1, Sidecar: fake,
 	})
 	if err != nil {
@@ -335,7 +335,7 @@ func TestAddExitRejectsStoredGeckoWithoutObfsPassword(t *testing.T) {
 }
 
 func TestHysteria2WithoutSidecarFailsClosed(t *testing.T) {
-	e, err := engine.Start(engine.Options{Exits: []contract.Record{hysteria2Record("x-hy2")}})
+	e, err := engine.Start(engine.Options{External: newTestExternal(t), Exits: []contract.Record{hysteria2Record("x-hy2")}})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -353,7 +353,7 @@ func TestHysteria2WithoutSidecarFailsClosed(t *testing.T) {
 
 func TestHysteria2PolicyFenceAndUnhealthyFailClosed(t *testing.T) {
 	fake := newFakeSidecar(t)
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits: []contract.Record{hysteria2Record("x-hy3")}, PolicyVersion: 2, Sidecar: fake,
 	})
 	if err != nil {
@@ -376,7 +376,7 @@ func TestHysteria2PolicyFenceAndUnhealthyFailClosed(t *testing.T) {
 func TestHysteria2AddRemoveResyncsSidecar(t *testing.T) {
 	fake := newFakeSidecar(t)
 	rec := hysteria2Record("x-hy4")
-	e, err := engine.Start(engine.Options{Sidecar: fake})
+	e, err := engine.Start(engine.Options{External: newTestExternal(t), Sidecar: fake})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestHysteria2PinAndInsecureRejectedByEngine(t *testing.T) {
 // failed engine start (or an in-flight add) can still be stopped promptly.
 func TestSidecarSyncDoesNotBlockDialsOrStop(t *testing.T) {
 	fake := newFakeSidecar(t)
-	e, err := engine.Start(engine.Options{Sidecar: fake})
+	e, err := engine.Start(engine.Options{External: newTestExternal(t), Sidecar: fake})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +475,7 @@ func TestHysteria2IPLiteralServerNameRecordsDecision(t *testing.T) {
 	fake := newFakeSidecar(t)
 	rec := hysteria2Record("x-hy-ip")
 	rec.Server = "127.0.0.1"
-	e, err := engine.Start(engine.Options{Sidecar: fake, Exits: []contract.Record{rec}})
+	e, err := engine.Start(engine.Options{External: newTestExternal(t), Sidecar: fake, Exits: []contract.Record{rec}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestHysteria2IPLiteralServerNameRecordsDecision(t *testing.T) {
 	named := hysteria2Record("x-hy-ip-named")
 	named.Server = "127.0.0.1"
 	named.SNI = "hy.example.com"
-	e2, err := engine.Start(engine.Options{Sidecar: fake2, Exits: []contract.Record{named}})
+	e2, err := engine.Start(engine.Options{External: newTestExternal(t), Sidecar: fake2, Exits: []contract.Record{named}})
 	if err != nil {
 		t.Fatal(err)
 	}

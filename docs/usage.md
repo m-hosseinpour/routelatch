@@ -2,7 +2,7 @@
 
 This guide covers installation, the runtime model, the tray and terminal
 surfaces, TUN mode, the UDP pilot, the managed proxy environment, engine updates,
-the optional external Xray engine, privacy options and MAC randomization. For the
+the managed external Xray engine, privacy options and MAC randomization. For the
 security model and evidence limits, see [security.md](security.md); for a short
 overview, see the [README](../README.md).
 
@@ -21,7 +21,7 @@ overview, see the [README](../README.md).
 - [Optional TUN coverage](#optional-tun-coverage-post-v1-source-revision)
 - [DNS through the pool](#dns-through-the-pool)
 - [UDP pilot controls](#udp-pilot-controls)
-- [External Xray engine](#external-xray-engine)
+- [Xray engine](#xray-engine)
 - [Proxy environment for apps](#proxy-environment-for-apps)
 - [Privacy: TLS fingerprint and fragmentation](#privacy-tls-fingerprint-and-fragmentation)
 - [MAC randomization](#mac-randomization)
@@ -30,9 +30,11 @@ overview, see the [README](../README.md).
 ## Release history
 
 RouteLatch is a local proxy client for Linux that sends only the destinations
-you approve through a pool of proxy exits. It builds the official Xray core
-into one static Go binary, so there is no separate Xray install. The normal
-proxy modes need no TUN device and no root. An opt-in **TUN coverage layer**
+you approve through a pool of proxy exits. Xray-native exits run in a separate
+managed Xray process, which RouteLatch installs automatically from the verified
+release channel when it is missing; the optional TUN helper keeps its own
+pinned and patched Xray core. The normal proxy modes need no TUN device and no
+root. An opt-in **TUN coverage layer**
 (decision D29 / plan R16) shipped in the published v1.2.0 release; `v1.2.1`
 added a fail-closed status warning, `v1.3.0` added single-click tray controls
 and supervisor stability fixes, `v1.4.0` added whole-pool checks, measured
@@ -105,13 +107,18 @@ because the root-owned helper is not replaced by the package upgrade (D60).
 `dns_resolver_server_name` override and bounded redirects (D82/A27); see
 [DNS through the pool](#dns-through-the-pool). `v1.31.0` added resumable cursor
 pages for large-pool `pool test` runs and the terminal-menu/CLI `Check all
-exits` (`pool check`) (D83/A28). `v2.0.0` is the current release: it renames
-the public pool commands to `pool tcping` and `pool real-delay` (the old
-`pool test`/`pool check` commands are removed without aliases), adds the
-terminal-only `pool real-delay --target HOST:PORT` check, removes the
-first-20 menu option, and updates the tray/terminal labels (D84/A29). None of
-these releases changes the TUN helper or lease contract, and none needs a new
-helper setup step.
+exits` (`pool check`) (D83/A28). `v2.0.0` renamed the public pool commands to
+`pool tcping` and `pool real-delay` (the old `pool test`/`pool check` commands
+were removed without aliases), added the terminal-only `pool real-delay
+--target HOST:PORT` check, removed the first-20 menu option, and updated the
+tray/terminal labels (D84/A29).
+`v3.0.0` is the current release and the major release that removes the embedded main routing engine:
+Xray-native exits (TCP, UDP, TUN and DNS-through-pool) always use the managed
+external Xray process, a missing mandatory binary is installed automatically at
+startup with bounded background retry, TUN toggling regenerates that process
+with `sockopt.interface`, and the obsolete `engine.external` setting is removed
+with a state/config schema 3 migration. None of these releases changes the TUN
+helper or lease contract, and none needs a new helper setup step.
 `v1.25.1` is the patch that fixed a manual restart request race: a request
 observed after `ready` was published was dropped, so the engine was never
 replaced. `v1.25.0` added the passive per-exit `udp_capability` display
@@ -286,10 +293,14 @@ RouteLatch never silently falls back to direct for approved traffic.
   exit codes.
 - Engine update checks, on by default, with verified installs under the user
   data directory; automatic installation is off by default.
-- An opt-in external Xray engine for Xray-native exits (TCP only) and opt-in
-  layer-2 MAC randomization for the active Wi-Fi/Ethernet profile.
-- TLS fingerprint validation from the embedded core, plus opt-in ClientHello
-  fragmentation for eligible TCP exits.
+- All Xray-native exits run through a managed external Xray process (TCP and
+  UDP, including under TUN and DNS-through-pool). A missing mandatory Xray
+  binary is installed automatically at startup from the verified release
+  channel with bounded background retry; there is no embedded routing-engine
+  fallback.
+- Opt-in layer-2 MAC randomization for the active Wi-Fi/Ethernet profile.
+- TLS fingerprint validation aligned with the supported Xray core, plus opt-in
+  ClientHello fragmentation for eligible TCP exits.
 
 Changing mode closes connections that no longer match the new policy,
 including in-flight dials; the change is reported successful only after that
@@ -317,16 +328,16 @@ sweep finishes.
 
 ## Install
 
-The current published release, `v2.0.0`, has 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v2.0.0):
+The current published release, `v3.0.0`, has 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.0):
 four Linux tarballs (`amd64`, `arm64`, `riscv64`, `ppc64le`), four `.deb`
 packages (Debian names `amd64`, `arm64`, `riscv64`, `ppc64el`), four RPM
-`.spec` files, four binary RPMs (`routelatch-2.0.0-1.<arch>.rpm`) and a
-`SHA256SUMS` file. `v0.1.1`–`v2.0.0` have the same 17-asset layout; the first
+`.spec` files, four binary RPMs (`routelatch-3.0.0-1.<arch>.rpm`) and a
+`SHA256SUMS` file. `v0.1.1`–`v3.0.0` have the same 17-asset layout; the first
 release, `v0.1.0`, published only the `amd64` and `arm64` tarballs plus
 `SHA256SUMS`.
 
-`v2.0.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
+`v3.0.0` keeps the `v1.0.0` runtime model: plain `routelatch run` is the
 detached app/tray, `run --headless` is the foreground engine, and packages
 install no systemd unit, autostart entry or maintainer script (they do install
 a desktop menu launcher, which only starts `routelatch run` when clicked). `v1.1.0` added
@@ -357,7 +368,7 @@ From D27 (2026-11-24), releases are built and published by the
 tag is pushed; no asset is built or uploaded from a maintainer's machine. It
 verifies the pinned sing-box archives, runs the package checkers and publishes
 only after every uploaded asset's name, size and SHA-256 digest matches the
-build. `v1.0.1` is the first release produced this way; `v2.0.0` is the latest.
+build. `v1.0.1` is the first release produced this way; `v3.0.0` is the latest.
 
 Verify a download before unpacking it. From the directory holding the downloaded
 file and the release's `SHA256SUMS`:
@@ -373,14 +384,14 @@ file whose check fails.
 From a tarball:
 
 ```sh
-tar xzf routelatch-v2.0.0-linux-amd64.tar.gz
-cd routelatch-v2.0.0-linux-amd64
+tar xzf routelatch-v3.0.0-linux-amd64.tar.gz
+cd routelatch-v3.0.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
 
 The last command creates `rlch`, a short alias for `routelatch`. The
-`v1.0.0`–`v2.0.0` tarballs and packages ship that link; older published assets
+`v1.0.0`–`v3.0.0` tarballs and packages ship that link; older published assets
 predate it, and the manual `ln -s` works with an older binary too.
 
 A tarball built from this revision also ships
@@ -412,8 +423,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_2.0.0_amd64.deb
-sudo rpm -i routelatch-2.0.0-1.x86_64.rpm
+sudo apt install ./routelatch_3.0.0_amd64.deb
+sudo rpm -i routelatch-3.0.0-1.x86_64.rpm
 ```
 
 Packages install `/usr/bin/routelatch` and its documents under
@@ -587,7 +598,7 @@ reaches the service.
    `unsupported` and are never dialed. A link that only disables TLS
    verification is quarantined as `insecure_tls_removed`; certificate pinning is
    the supported alternative. Shadowsocks and VMess are accepted only within the
-   pinned core's surface: Shadowsocks plugins are rejected (no plugin runtime),
+   supported Xray surface: Shadowsocks plugins are rejected (no plugin runtime),
    unknown SS methods and SS2022 keys of the wrong length are rejected, and
    VMess requires `alterId = 0` with a
    cipher in `auto`, `aes-128-gcm` or `chacha20-poly1305` (VMess `security:
@@ -772,14 +783,23 @@ service also checks automatically at most once per 24 hours while checks are
 enabled. Only stable releases are considered, and the asset name must match the
 engine and platform exactly.
 
-The embedded Xray core is part of the RouteLatch binary, so a new Xray core arrives
-only with a new RouteLatch release. `update install xray` installs a separate Xray
-binary for external engine mode, which uses that binary unless
-`ROUTELATCH_XRAY_EXEC` overrides it. The sing-box sidecar is the other separately
-installed engine. With `updates.auto_install on`, the
-automatic policy installs a newer stable release it can verify without
-confirmation (typically a sing-box patch or an Xray update in the same calendar
-year); a larger jump needs an explicit `update install`.
+Xray-native exits always use a separate managed Xray binary at
+`<state-dir>/engines/xray/current/xray`, unless the absolute
+`ROUTELATCH_XRAY_EXEC` override takes precedence. `update install xray` installs
+that binary explicitly, and a missing managed binary is installed automatically
+during startup using the same verified release channel: one attempt bounded to
+45 seconds, then a fail-closed startup for Xray-native exits and up to five
+failed attempts in total (including startup) with bounded background retries at
+1, 2, 4 and 8 minutes. The installer reports in `status` and the Updates row;
+after an offline or failed install attempt the retry keeps trying without
+restarting a running engine, and a successful background install tells you to
+restart RouteLatch. A missing installer or an unwritable install root fails
+closed too but schedules no retry because it needs manual correction.
+The sing-box sidecar is the other separately installed engine. With
+`updates.auto_install on`, the automatic policy for *newer* releases installs a
+stable release it can verify without confirmation (typically a sing-box patch
+or an Xray update in the same calendar year); a larger jump needs an explicit
+`update install`.
 
 Verification and limits:
 
@@ -791,9 +811,14 @@ Verification and limits:
   and becomes `current` through an atomic pointer switch that keeps the previous
   binary for rollback. A failed check, digest/size mismatch, extraction or smoke
   test leaves the installed binary untouched.
-- No engine is restarted automatically. An install is reported as a notice and
-  activates at the next engine start; use the restart action (tray **Advanced →
-  Restart engine**, or stop and start the process) when you want it now.
+- No engine is restarted automatically. An install (including the automatic
+  missing-binary retry) is reported as a notice and activates at the next engine
+  start; use the restart action (tray **Advanced → Restart engine**, or stop and
+  start the process) when you want it now.
+- If the external Xray executable is absent, offline, wrong-version or fails its
+  check, Xray-native destinations stay fail-closed with no direct or embedded
+  fallback. Direct/SOCKS5 traffic still uses its normal path; `status.engine`
+  shows `mode=external` with the gate/runtime reason and `doctor` shows the fix.
 - Checks go directly to GitHub and never through the pool, TUN or an environment
   proxy. `updates.check off` stops the automatic checks; an explicit
   `routelatch update check` still works. What GitHub sees is listed in
@@ -855,7 +880,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | Data | Back up state now (the backup is written under the data directory). Restore and arbitrary paths stay in the CLI. |
 | Updates | A root `Update available · <engines>` indication after a completed check, a status row per engine (`xray · 26.3.27 → 26.3.28`, `sing-box · up to date`, `sing-box · optional, not installed`, checking or error), `Check for updates now`, one-click `Install xray update` / `Install sing-box update` when a completed check offers one, and `Restart engine to apply`. The install action also works for an engine that is not installed yet; the terminal menu keeps fixed install rows for both engines. |
 | Privacy | `Show MAC status`, `Randomize MAC (stable per network)`, `Randomize MAC (random each connect)`, `Restore previous MAC` and `Forget MAC change record` sit directly under Privacy, followed by a preview row and, when blocked, a fixed reason. Apply/revert are disabled while TUN is on (or the engine is transitional); `Forget MAC change record` is not gated because it does not touch NetworkManager. |
-| Settings | `Start at login: On/Off` plus the checkboxes `Check for updates`, `Install updates automatically`, `TLS fragmentation (stealth)`, `UDP failover` and `External Xray engine`; a read-only engine mode/availability/version row, an external-engine gate reason, and the read-only config/path summary. When a change takes effect at the next start, an `Applies at the next engine start` row and `Restart engine to apply` appear. |
+| Settings | `Start at login: On/Off` plus the checkboxes `Check for updates`, `Install updates automatically`, `TLS fragmentation (stealth)` and `UDP failover`; a read-only engine mode/availability/version row (always `external`), the engine gate/runtime reason, and the read-only config/path summary. When a change takes effect at the next start, an `Applies at the next engine start` row and `Restart engine to apply` appear. |
 | Advanced | Restart engine, and Terminal menu. |
 | Last action | Short, sanitized result of the most recent action or job. |
 | Quit | Plain quit when the desktop proxy is not applied (or is cleared). If it is applied, quit becomes the explicit restore-and-quit or keep-and-quit choice. Quit never restores the desktop proxy silently. |
@@ -1061,6 +1086,12 @@ Prerequisites and scope:
 - One helper per machine. TUN captures **all host users'** traffic, including
   other logged-in users, so enabling it is a deliberate system-wide change.
   A per-user/per-app model is not part of this phase.
+- The managed external Xray process must keep its own outbound connections
+  outside TUN. `tun on` regenerates its config with `streamSettings.sockopt.interface`
+  set to the physical default interface and replaces the process only after the
+  new one is ready; `tun off` removes that binding after coverage is confirmed
+  off. If the new process cannot bind or start, TUN stays off fail-closed with
+  reason `external_loop_risk` and the previous safe runtime is preserved.
 - Plain DNS (port 53) is sent **directly** by default, not through the pool.
   The independent opt-in `dns` switch can route captured plain DNS through the
   pool instead; see [DNS through the pool](#dns-through-the-pool). While that
@@ -1074,7 +1105,7 @@ Prerequisites and scope:
   upstream bypasses TUN produce no hints.
   Non-DNS
   UDP/QUIC captured by TUN follows `udp_mode`: `on-block` (the default) sends it
-  through the loopback engine and drops it when the pool/exit/payload path
+  through the managed external Xray engine and drops it when the pool/exit/payload path
   cannot carry it; `on-fallback` does the same but falls back to direct with a
   warning; `off` sends it direct from the start and refuses SOCKS `UDP
   ASSOCIATE` with `0x07`. If the engine dies, `on-block` drops and counts the
@@ -1093,7 +1124,7 @@ Prerequisites and scope:
   destination and cannot promise the exit's own full-cone mapping. System DNS
   is not changed.
 - With the engine gone, TUN and its routes stay and TCP connections fail closed
-  instead of falling back to direct. UDP follows `udp_mode` as above. A crash or
+  instead of falling back to direct or an embedded engine. UDP follows `udp_mode` as above. A crash or
   restart of the TUN service itself opens a short fail-open window; a permanent
   kill-switch is not part of this phase. A status/tray warning shows the state.
 
@@ -1299,9 +1330,11 @@ Requirements and state:
   upgrading an existing TUN install) and TUN on. `dns on` with TUN off or
   `stopped` stores the wish, reports `actual=direct`/`state=off` with
   `dns_pool_requires_tun`, and creates no listener until `tun on` succeeds.
-- An active external engine (`engine.external`) is unsupported: `dns on` is
-  refused with `unsupported`/`dns_pool_unsupported`, and a persisted pool wish
-  reports `actual=unavailable`/`state=error` with `dns_pool_unsupported`.
+- The always-external Xray engine is supported with DNS-through-pool; there is
+  no `engine.external` switch to disable it. A helper/engine version skew that
+  cannot carry the DNS fields still fails closed with
+  `unsupported`/`dns_pool_unsupported` (or `actual=unavailable`/`state=error`
+  for a persisted pool wish).
 - `dns status` (and `status.dns`) reports `desired` (`direct|pool`), `actual`
   (`direct|pool|unavailable`), `state` (`off|applied|applying|mismatch|error`),
   `resolver` (`configured|missing|invalid`), `since` and a fixed `last_error`.
@@ -1560,46 +1593,73 @@ mode` entries with the same three choices. Results appear as `UDP mode:
 <mode>` in `Last action` and the notification, with `· 1 flow closed` / `· N
 flows closed` and/or `· N pending closed` only when non-zero.
 
-## External Xray engine
+## Xray engine
 
-`engine.external` is an opt-in mode that runs Xray-native outbounds in a separate
-Xray process instead of the embedded core. The embedded core stays the default.
-Only the Xray outbound hop moves; RouteLatch keeps the listeners, approved rules,
-bypass list, mode, exit selection, health probes and fail-closed policy.
+The main routing engine is external and always used for Xray-native exits
+(VLESS, Trojan, Shadowsocks and VMess). RouteLatch keeps the listeners,
+approved rules, bypass list, mode, exit selection, health probes, UDP and
+DNS-through-pool handling and fail-closed policy; only the Xray outbound hop
+runs in one separate managed `xray` process. SOCKS5 exits use the built-in
+adapter and hysteria2 uses the sing-box sidecar. There is no embedded routing
+engine and no `engine.external` setting: `routelatch config set engine.external`
+is rejected as an unknown config key.
 
-```sh
-routelatch config set engine.external on
-routelatch config set engine.external off
-```
+The executable is resolved only from:
 
-Turning it on requires all of:
+- an absolute `ROUTELATCH_XRAY_EXEC` override (highest priority), or
+- `<state-dir>/engines/xray/current/xray`, installed by
+  `routelatch update install xray` or automatically at startup when missing.
 
-- TUN off.
-- `udp_mode=off`.
-- An Xray executable at `<state-dir>/engines/xray/current/xray`, installed by
-  `routelatch update install xray`, or an absolute path in
-  `ROUTELATCH_XRAY_EXEC`. Relative paths and `PATH` lookup are refused.
-- A version that is not older than the embedded core (calendar `YY.MM.BUILD`
-  comparison; an incomparable version is refused).
+Relative paths and `PATH` lookup are refused. The binary must report a calendar
+`YY.MM.BUILD` version at least `26.11.9`; an incomparable or older version is
+refused. If the managed binary is missing, a non-stopped startup attempts one verified
+install from the existing GitHub release channel (digest, size, extraction and smoke
+test) with a 45-second bound. Success is used for that start; an offline or
+failed install attempt keeps Xray-native exits fail-closed and arms a bounded
+background retry (up to five failed attempts including startup, at 1, 2, 4 and
+8 minutes). A missing installer or unwritable install root is also fail-closed
+but schedules no retry until you fix it; if TUN is configured but its physical
+bypass cannot be established, the startup install is skipped without scheduling
+a retry until the TUN condition is fixed and RouteLatch restarts. A background install never restarts the
+running engine; restart RouteLatch to use it.
 
-In this mode:
+In this model, all of the following work through the external process:
 
-- Only TCP is carried. UDP is refused with a typed error; it is never downgraded
-  or sent direct.
-- `routelatch status` shows the engine mode, version and reason; `routelatch
-  doctor` adds the external executable path or the unmet requirement and its fix.
-- A failed process start, sync or handoff excludes the affected exits with
-  `external_unavailable` and never falls back to the embedded core for them. The
-  exits stay loaded and are retried after the next engine start; no re-import is
-  needed.
-- Enabling TUN, or setting any UDP mode other than `off`, is refused while
-  external mode is configured.
-- The change takes effect at the next engine start; nothing restarts
-  automatically. Turn external mode off before downgrading to a binary that does
-  not know this key.
+- TCP and the three `udp_mode` modes (`off`, `on-block`, `on-fallback`) use the
+  same authenticated loopback SOCKS handoff per exit; UDP is never silently sent
+  direct or downgraded.
+- TUN coverage works with the external process. Toggling TUN regenerates the
+  config and briefly replaces the process with `sockopt.interface` set/cleared;
+  the replacement stages its private config and promotes it only after the new
+  process is ready, so a failed bind/restart is fail-closed
+  (`external_loop_risk`) and leaves the previous safe runtime and its canonical
+  config intact.
+- DNS-through-pool works under TUN as an independent switch; the external
+  process does not add DNS, routing or policy fields to its generated config.
+
+`routelatch status` shows `status.engine.mode=external`, availability, health,
+version and a gate/runtime reason; `doctor` shows the executable path or the
+unmet requirement and its fix. A failed process start, sync or handoff excludes
+the affected exits with `external_unavailable` and never falls back to direct or
+an embedded core. The exits stay loaded and are retried after the next engine
+start; no re-import is needed. Background-install errors also appear in the
+Updates status row and point at `routelatch update install xray`.
+
+The generated config lives in the private `0700` directory
+`<state-dir>/external/` as `xray.json` mode `0600`; it contains node credentials
+and is removed when the process stops, a start/Sync fails, or the process exits
+unexpectedly. An abrupt service kill cannot run cleanup, so the external child
+dies with its parent via the Linux parent-death signal and the next service
+start removes any stale config before constructing a fresh runtime. It is never
+logged, included in backup/status, or treated as an ordinary state file. Old schema-2
+configs with `engine_external` (the legacy boolean, or an old `on`/`off` value)
+are accepted in memory and the key is dropped on the next config write under
+schema 3; no manual migration step is required. Do not downgrade a schema-3 data directory to an older RouteLatch
+build: older builds refuse the newer schema fail-closed.
 
 A successful local handoff proves only that RouteLatch reached the external
-process; it does not prove that the destination or the exit works. See
+process and authenticated to its loopback SOCKS inbound; it does not prove that
+the destination or the exit works. See
 [External engine trust boundary](security.md#external-engine-trust-boundary).
 
 ## Proxy environment for apps
@@ -1742,7 +1802,7 @@ It never claims coverage for a process that was already running.
 ## Privacy: TLS fingerprint and fragmentation
 
 - **TLS fingerprint.** An imported `fp` on a TLS or REALITY record is checked
-  against the pinned core's uTLS table. An empty value keeps the core's Chrome
+  against the supported Xray core's uTLS table. An empty value keeps the core's Chrome
   default. `unsafe` and `hellogolang` are the two presets that turn uTLS off, so
   the record is quarantined with a stable reason and never dialed. There is no
   fallback to plain Go TLS for a rejected profile.

@@ -52,7 +52,7 @@ func TestParseUDPMode(t *testing.T) {
 // TestUDPConfigRoundTrip pins §11.2: udp_mode is additive, always emitted and
 // does not move schema_version.
 func TestUDPConfigRoundTrip(t *testing.T) {
-	raw := []byte(`{"schema_version":2,"http_listen":"127.0.0.1:8317","socks_listen":"127.0.0.1:8318","log_level":"info","udp_mode":"on-fallback"}`)
+	raw := []byte(`{"schema_version":3,"http_listen":"127.0.0.1:8317","socks_listen":"127.0.0.1:8318","log_level":"info","udp_mode":"on-fallback"}`)
 	var cfg contract.Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal(err)

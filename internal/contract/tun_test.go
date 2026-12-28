@@ -13,8 +13,8 @@ import (
 // version 1, false when an older file omits it, and always emitted (the config
 // file lists scalar preferences explicitly; omitempty would hide false).
 func TestTunConfigAdditiveJSON(t *testing.T) {
-	if contract.SchemaVersionCurrent != 2 {
-		t.Fatalf("schema version = %d; version 2 adds the newest-first rule order", contract.SchemaVersionCurrent)
+	if contract.SchemaVersionCurrent != 3 {
+		t.Fatalf("schema version = %d; version 3 removes the obsolete engine_external preference as additive-compatible", contract.SchemaVersionCurrent)
 	}
 	var old contract.Config
 	oldJSON := []byte(`{"schema_version":1,"http_listen":"127.0.0.1:8317","socks_listen":"127.0.0.1:8318","log_level":"info"}`)

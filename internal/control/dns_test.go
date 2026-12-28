@@ -167,7 +167,7 @@ func TestDNSOnOffStatusFixtureAndPolicyVersion(t *testing.T) {
 	}
 }
 
-func TestDNSOnValidationTUNOffAndExternal(t *testing.T) {
+func TestDNSOnValidationAndTUNOff(t *testing.T) {
 	ctx := context.Background()
 	// Missing and invalid resolver are usage errors, not silent direct.
 	tun := newDNSTun(contract.TunOn)
@@ -220,31 +220,6 @@ func TestDNSOnValidationTUNOffAndExternal(t *testing.T) {
 		t.Fatalf("TUN off got configure calls: %d", tunOff.configureCount())
 	}
 
-	// engine.external refuses dns on with unsupported/dns_pool_unsupported.
-	tunExt := newDNSTun(contract.TunOff)
-	svcExt, stExt, _, ctx := newDNSServiceWith(t, tunExt, nil, nil)
-	seedDNSState(t, stExt, nil, false, false, "https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
-	if _, err := stExt.MutateConfig(ctx, func(cfg *contract.Config) error {
-		cfg.EngineExternal = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	svcExt2, err := NewService(ctx, Options{Store: stExt, Paths: svcExt.paths, LogOutput: io.Discard, Tun: tunExt,
-		Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
-		TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false }, TunLinkPresent: func() bool { return false }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svcExt2.Close(ctx); svcExt2.stopDNSRuntimeLocked() })
-	_, err = svcExt2.dnsOnOp(ctx)
-	if err == nil {
-		t.Fatal("dns on succeeded with engine.external")
-	}
-	env := EnvelopeFor("dns on", nil, err)
-	if env.Error == nil || env.Error.Kind != contract.Unsupported || env.Error.Detail["reason"] != string(contract.DNSWarningPoolUnsupported) {
-		t.Fatalf("external refusal = %+v", env.Error)
-	}
 }
 
 func TestDNSResolverChangeSwapAndConfigGet(t *testing.T) {
@@ -597,7 +572,7 @@ func TestDNSProtocolOnOffSwitchShape(t *testing.T) {
 	}
 }
 
-func TestDNSStatusMappingModesExternalAndNormalizer(t *testing.T) {
+func TestDNSStatusMappingModesAndNormalizer(t *testing.T) {
 	ctx := context.Background()
 	// desired=direct -> direct/off whatever TUN is on.
 	tunDirect := newDNSTun(contract.TunOn)
@@ -669,33 +644,6 @@ func TestDNSStatusMappingModesExternalAndNormalizer(t *testing.T) {
 	if stopped.DNS.Actual != contract.DNSActualDirect || stopped.DNS.State != contract.DNSStateOff ||
 		!slicesContains(stopped.Warnings, string(contract.DNSWarningPoolRequiresTun)) {
 		t.Fatalf("stopped status = %+v warnings=%v", stopped.DNS, stopped.Warnings)
-	}
-
-	// engine.external persisted with desired=pool -> unavailable/error + unsupported.
-	tunExt := newDNSTun(contract.TunOff)
-	_, stExt, pathsExt, _ := newDNSServiceWith(t, tunExt, nil, nil)
-	seedDNSState(t, stExt, nil, false, true, "https://"+controlTestResolverIP+"/dns-query", contract.ModeProxyAll)
-	if _, err := stExt.MutateConfig(ctx, func(cfg *contract.Config) error {
-		cfg.EngineExternal = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	svcExt2, _ := NewService(ctx, Options{Store: stExt, Paths: pathsExt, LogOutput: io.Discard, Tun: tunExt,
-		Bypass: egress.NewController(), PhysicalInterface: func() (string, error) { return "eth0", nil },
-		TunBindingCheck: func() error { return nil }, TunTargetLive: func(string) bool { return false }, TunLinkPresent: func() bool { return false }})
-	t.Cleanup(func() { _ = svcExt2.Close(ctx); svcExt2.stopDNSRuntimeLocked() })
-	stExtStatus, err := svcExt2.status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stExtStatus.DNS.Actual != contract.DNSActualUnavailable || stExtStatus.DNS.State != contract.DNSStateError ||
-		stExtStatus.DNS.LastError != contract.DNSReason(contract.DNSWarningPoolUnsupported) {
-		t.Fatalf("external status.dns = %+v", stExtStatus.DNS)
-	}
-	if !slicesContains(stExtStatus.Warnings, string(contract.DNSWarningPoolUnsupported)) ||
-		stExtStatus.Tun.DNS != contract.TunDNSUnavailable {
-		t.Fatalf("external status = tun %+v warnings %v", stExtStatus.Tun, stExtStatus.Warnings)
 	}
 
 	// targeted active path -> dns_pool_unapproved_visible; all-direct -> dns_pool_all_direct.

@@ -11,9 +11,9 @@ import (
 
 // ExternalExit is one Xray-native outbound the separate Xray process must
 // serve. ID is the stable application identity of the exit, Tag is the engine
-// tag the generated routing rule names, and Outbound is the same document the
-// embedded core would have built for it. It is re-marshalled from the typed
-// record, never copied from an imported link.
+// tag the generated routing rule names, and Outbound is the typed document the
+// external process receives. It is re-marshalled from the typed record, never
+// copied from an imported link.
 type ExternalExit struct {
 	ID       string          `json:"id"`
 	Tag      string          `json:"tag"`
@@ -29,7 +29,7 @@ type ExternalExit struct {
 //   - Sync regenerates the whole document and restarts the process. Empty exits
 //     stops it. On any failure no handoff is published and Healthy is false; a
 //     caller must treat every external exit as undialable, never as a cue to
-//     use the embedded core.
+//     use direct or any internal engine.
 //   - HandoffByID returns the loopback endpoint of one explicit exit. A missing
 //     id is never permission to dial another exit or the destination directly.
 //   - Stop is idempotent and withdraws every handoff.
@@ -44,12 +44,12 @@ const (
 	// ReasonExternalUnavailable is the stable StatusReason for an Xray-native
 	// record the engine refused because the separate process is absent, failed
 	// to start, or published no handoff. Such an exit is reported and never
-	// dialed, and it is never routed through the embedded core instead.
+	// dialed, and it is never routed through direct or an internal engine.
 	//
-	// It describes the current process, not the record: a gate failure (TUN
-	// left on, udp_mode not off, missing or old binary) must stay transient so
-	// the next engine start retries the exit without a pool refresh or a
-	// re-import. A caller must not persist it as a record verdict.
+	// It describes the current process, not the record: a missing, old or
+	// failed binary, runtime start/Sync failure or missing handoff must stay
+	// transient so the next engine start retries the exit without a pool
+	// refresh or a re-import. A caller must not persist it as a record verdict.
 	ReasonExternalUnavailable = contract.ReasonExternalUnavailable
 
 	// externalSyncTimeout bounds one process start so a stuck executable cannot
@@ -76,7 +76,7 @@ func externalUnavailable(err error) error {
 	return errors.Join(ErrExternalUnavailable, err)
 }
 
-// externalExitFor projects one core-backed spec into the external document.
+// externalExitFor projects one Xray-native spec into the external document.
 func externalExitFor(spec *exitSpec) (ExternalExit, error) {
 	raw, err := json.Marshal(spec.outbound)
 	if err != nil {
@@ -99,6 +99,9 @@ func externalExitsFrom(specs []*exitSpec) ([]ExternalExit, []ExcludedExit) {
 	exits := make([]ExternalExit, 0, len(specs))
 	var excluded []ExcludedExit
 	for _, spec := range specs {
+		if !spec.external {
+			continue
+		}
 		exit, err := externalExitFor(spec)
 		if err != nil {
 			excluded = append(excluded, ExcludedExit{
@@ -148,12 +151,17 @@ func (e *Engine) syncExternal(ctx context.Context, exits []ExternalExit) (Extern
 // syncExternalExits is the Start-time publication of handoffs. Every accepted
 // Xray-native exit is handed to the separate process; an exit the process does
 // not publish, and every exit after a failed Sync, is excluded with a stable
-// reason. In this mode those exits have no embedded handler, so excluding them
-// is the only outcome: there is no fallback to the embedded core.
+// reason. Xray-native exits have no in-process handler, so excluding them is
+// the only outcome: there is no fallback to direct or an embedded engine.
 func (e *Engine) syncExternalExits(accepted []*exitSpec) {
 	exits, excluded := externalExitsFrom(accepted)
 	e.excludeExternalExits(excluded)
 	if len(exits) == 0 {
+		return
+	}
+	if e.external == nil {
+		e.excludeExternalExits(externalExclusions(exits,
+			"the external Xray engine is unavailable"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), externalSyncTimeout)

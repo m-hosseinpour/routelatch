@@ -16,9 +16,10 @@ import (
 func checkPermissions(t *testing.T, r report, dir string) {
 	t.Helper()
 	wantDir := map[string]os.FileMode{
-		dir:                          0o700,
-		filepath.Join(dir, "run"):    0o700,
-		filepath.Join(dir, "backup"): 0o700,
+		dir:                            0o700,
+		filepath.Join(dir, "run"):      0o700,
+		filepath.Join(dir, "backup"):   0o700,
+		filepath.Join(dir, "external"): 0o700,
 	}
 	okDirs := true
 	for path, want := range wantDir {
@@ -41,11 +42,12 @@ func checkPermissions(t *testing.T, r report, dir string) {
 	}
 
 	wantFiles := map[string]os.FileMode{
-		filepath.Join(dir, "state.json"):        0o600,
-		filepath.Join(dir, "config.json"):       0o600,
-		filepath.Join(dir, "run", "state.lock"): 0o600,
-		filepath.Join(dir, "state.lock"):        0o600,
-		filepath.Join(dir, "state.json.bak"):    0o600,
+		filepath.Join(dir, "state.json"):            0o600,
+		filepath.Join(dir, "config.json"):           0o600,
+		filepath.Join(dir, "run", "state.lock"):     0o600,
+		filepath.Join(dir, "state.lock"):            0o600,
+		filepath.Join(dir, "state.json.bak"):        0o600,
+		filepath.Join(dir, "external", "xray.json"): 0o600,
 	}
 	okFiles := true
 	for path, want := range wantFiles {
@@ -64,7 +66,7 @@ func checkPermissions(t *testing.T, r report, dir string) {
 		}
 	}
 	if okFiles {
-		r.pass("A09", "state.json, state.json.bak, config.json and state.lock are 0600")
+		r.pass("A09", "state.json, state.json.bak, config.json, state.lock and external/xray.json are 0600")
 	}
 
 	logPath := filepath.Join(dir, "log", "routelatch.log")
@@ -159,7 +161,10 @@ func scanSecrets(t *testing.T, r report, svc *service, dir string, fx *fixtureSe
 	r.pass("A09", "state files carry secrets only in records[].credentials / sources[].origin (all other bytes scanned)")
 
 	// Anything else under the data dir is a log or an auxiliary file: no secret
-	// may be there at all.
+	// may be there at all. The separate external Xray process needs the one
+	// credential-bearing config while it runs; it must be 0600 under the 0700
+	// external directory and its outbound settings are masked before scanning
+	// the rest of the document for any leaked fixture secret.
 	_ = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return nil
@@ -172,6 +177,15 @@ func scanSecrets(t *testing.T, r report, svc *service, dir string, fx *fixtureSe
 		if err != nil {
 			return nil
 		}
+		rel, _ := filepath.Rel(dir, path)
+		if filepath.ToSlash(rel) == "external/xray.json" {
+			info, statErr := os.Stat(path)
+			if statErr != nil || info.Mode().Perm() != 0o600 {
+				r.fail("A09", "external/xray.json is not 0600")
+				return nil
+			}
+			raw = []byte(maskXrayConfigSecrets(raw))
+		}
 		for _, secret := range secrets {
 			if strings.Contains(string(raw), secret.value) {
 				r.fail("A09", "auxiliary file %s contains the %s", base, secret.name)
@@ -180,6 +194,28 @@ func scanSecrets(t *testing.T, r report, svc *service, dir string, fx *fixtureSe
 		}
 		return nil
 	})
+}
+
+// maskXrayConfigSecrets removes the outbound settings block, the one place the
+// generated external Xray document carries node credentials, so the rest of the
+// document is still scanned for leaked fixture secrets.
+func maskXrayConfigSecrets(raw []byte) string {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return string(raw)
+	}
+	if outbounds, ok := doc["outbounds"].([]any); ok {
+		for _, item := range outbounds {
+			if outbound, ok := item.(map[string]any); ok {
+				delete(outbound, "settings")
+			}
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return string(raw)
+	}
+	return string(out)
 }
 
 // maskStateSecrets blanks the two documented secret-bearing fields so the rest

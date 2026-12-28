@@ -57,6 +57,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		"TMPDIR=" + e.tmp,
 		"PATH=" + os.Getenv("PATH"),
 		"LANG=C",
+		"ROUTELATCH_XRAY_EXEC=" + externalXrayBin,
 	}
 	return e
 }

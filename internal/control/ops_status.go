@@ -113,8 +113,8 @@ type StatusData struct {
 	// the applied TUN route. It is additive and older payloads lack the key
 	// (docs/contracts.md §11.2).
 	UDPMode contract.UDPMode `json:"udp_mode"`
-	// Engine is the additive engine-mode view (`engine.external`). Older
-	// payloads lack the key; this process always emits the object.
+	// Engine is the additive engine status view. Older payloads lack the key;
+	// this process always emits the object with mode=external.
 	Engine engineStatusData `json:"engine"`
 	// Update is the additive release-check view. Older payloads lack the key;
 	// this process always emits the object and never performs network I/O here.
@@ -401,29 +401,25 @@ func (s *Service) doctor(ctx context.Context) (DoctorData, error) {
 	// The external engine condition is reported from the same gate and the same
 	// executable resolution the service uses, so doctor never promises a mode
 	// the next start would refuse.
-	if !snap.Config.EngineExternal {
-		add("engine", "ok", "embedded Xray core; engine.external is off", "")
-	} else {
-		gate := externalGate(snap.Config, s.stateDir())
-		switch {
-		case !gate.OK():
-			add("engine", "warn",
-				"engine.external is on but cannot start: "+gate.Reason+
-					"; Xray-native exits stay loaded and are retried after the next engine start (no re-import needed)",
-				gate.Fix)
-		case s.externalStarted && s.externalFailure == externalFailureGate:
-			add("engine", "warn", "engine.external is unavailable until restart after the earlier unmet requirement: "+s.externalReason,
-				"restart RouteLatch after fixing the requirement")
-		case s.externalStarted && s.externalFailure == externalFailureRuntime:
-			add("engine", "warn", "engine.external runtime failed: "+s.externalReason,
-				"check the configured Xray executable and its log, then restart RouteLatch")
-		case s.externalStarted && s.externalRequired && s.external != nil && !s.external.Healthy():
-			add("engine", "warn", externalUnhealthyReason+
-				"; Xray-native exits stay loaded and are retried after restart (no re-import needed)",
-				"check the external Xray process, then restart RouteLatch")
-		default:
-			add("engine", "ok", fmt.Sprintf("engine.external is on: external Xray %s at %s (TCP only; TUN off and udp_mode=off are required)", gate.Version, gate.Executable), "")
-		}
+	gate := externalGate(s.stateDir())
+	switch {
+	case !gate.OK():
+		add("engine", "warn",
+			"the external Xray engine cannot start: "+gate.Reason+
+				"; Xray-native exits stay loaded and are retried after the next engine start (no re-import needed)",
+			gate.Fix)
+	case s.externalStarted && s.externalFailure == externalFailureGate:
+		add("engine", "warn", "the external Xray engine is unavailable until restart after the earlier unmet requirement: "+s.externalReason,
+			"restart RouteLatch after fixing the requirement")
+	case s.externalStarted && s.externalFailure == externalFailureRuntime:
+		add("engine", "warn", "the external Xray engine runtime failed: "+s.externalReason,
+			"check the configured Xray executable and its log, then restart RouteLatch")
+	case s.externalStarted && s.externalRequired && s.external != nil && !s.external.Healthy():
+		add("engine", "warn", externalUnhealthyReason+
+			"; Xray-native exits stay loaded and are retried after restart (no re-import needed)",
+			"check the external Xray process, then restart RouteLatch")
+	default:
+		add("engine", "ok", fmt.Sprintf("external Xray %s at %s (TCP and UDP; TUN uses the physical-interface bypass)", gate.Version, gate.Executable), "")
 	}
 	updateCheck := s.updateDoctorCheck(ctx)
 	add(updateCheck.Name, updateCheck.Status, updateCheck.Detail, updateCheck.Fix)
@@ -669,9 +665,6 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 	if key == "udp_mode" {
 		return s.setUDPMode(ctx, value)
 	}
-	if key == "engine.external" {
-		return s.setEngineExternal(ctx, value)
-	}
 	if key == "dns.resolver" {
 		return s.setDNSResolver(ctx, value)
 	}
@@ -839,7 +832,7 @@ func applyConfigValue(cfg *contract.Config, key, value string) error {
 	case "dns.resolver_server_name":
 		return usage("dns.resolver_server_name must be changed with its validated apply path")
 	default:
-		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, engine.external, dns.resolver, dns.resolver_server_name, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
+		return usage("unknown config key; use http_listen, socks_listen, log_level, udp_mode, udp_failover, dns.resolver, dns.resolver_server_name, privacy.tls_fragment, updates.check, updates.auto_install, diagnostics.* or probes.*")
 	}
 	cfg.SchemaVersion = contract.SchemaVersionCurrent
 	return nil

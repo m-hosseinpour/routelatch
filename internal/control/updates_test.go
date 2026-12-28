@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"routelatch/internal/contract"
-	"routelatch/internal/engine"
 	"routelatch/internal/update"
 )
 
@@ -167,7 +166,9 @@ func TestUpdateAutoCheckRunsOncePerInterval(t *testing.T) {
 	}))
 	defer server.Close()
 
+	clearExternalEnv(t)
 	st, paths := newServiceStore(t)
+	writeStubXrayVersion(t, paths, "26.3.27")
 	// The resolved sidecar makes the sing-box check reach HTTP as well.
 	sidecarDir := filepath.Join(paths.StateDir, "engines", "sing-box", "current")
 	if err := os.MkdirAll(sidecarDir, 0o700); err != nil {
@@ -399,20 +400,12 @@ func updateEngineRow(t *testing.T, data UpdateStatusData, eng update.Engine) Upd
 	return UpdateEngineStatus{}
 }
 
-// newInstallTestService builds a service with injected update seams and an
-// optional external-engine preference, without any network access.
-func newInstallTestService(t *testing.T, checker UpdateChecker, installer UpdateInstaller, external bool) *Service {
+// newInstallTestService builds a service with injected update seams, without
+// any network access.
+func newInstallTestService(t *testing.T, checker UpdateChecker, installer UpdateInstaller) *Service {
 	t.Helper()
 	ctx := context.Background()
 	st, paths := newServiceStore(t)
-	if external {
-		if _, err := st.MutateConfig(ctx, func(cfg *contract.Config) error {
-			cfg.EngineExternal = true
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	svc, err := NewService(ctx, Options{
 		Store: st, Paths: paths, LogOutput: io.Discard,
 		UpdateChecker: checker, UpdateInstaller: installer,
@@ -423,20 +416,19 @@ func newInstallTestService(t *testing.T, checker UpdateChecker, installer Update
 	return svc
 }
 
-// TestUpdateInstallXrayInstallsWhenEmbeddedMatchesLatest pins the defect: an
-// absent external binary must be installed even when the pinned core already
-// equals the latest stable release, because embedded mode reports the core.
-func TestUpdateInstallXrayInstallsWhenEmbeddedMatchesLatest(t *testing.T) {
+// TestUpdateInstallXrayInstallsWhenAbsent proves an absent external binary is
+// installed even when the latest stable release equals the minimum supported
+// version.
+func TestUpdateInstallXrayInstallsWhenAbsent(t *testing.T) {
 	clearSidecarEnv(t)
 	t.Setenv(externalExecEnv, "")
 	ctx := context.Background()
-	core := engine.CoreVersion()
-	release := updateTestRelease(t, update.EngineXray, "v"+core)
+	release := updateTestRelease(t, update.EngineXray, "v"+minimumExternalXrayVersion)
 	installer := newFakeInstaller(t.TempDir())
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineXray: {Latest: release.Version, UpdateAvailable: false, Release: release},
 	}}
-	svc := newInstallTestService(t, checker, installer, true)
+	svc := newInstallTestService(t, checker, installer)
 
 	before := updateEngineRow(t, svc.updateStatusData(ctx), update.EngineXray)
 	if before.Installed {
@@ -463,14 +455,15 @@ func TestUpdateInstallXrayInstallsWhenEmbeddedMatchesLatest(t *testing.T) {
 
 func TestUpdateInstallXrayAlreadyInstalledAtLatestIsNoOp(t *testing.T) {
 	clearSidecarEnv(t)
+	t.Setenv(externalExecEnv, "")
 	ctx := context.Background()
-	release := updateTestRelease(t, update.EngineXray, "v"+engine.CoreVersion())
+	release := updateTestRelease(t, update.EngineXray, "v"+minimumExternalXrayVersion)
 	installer := newFakeInstaller(t.TempDir())
 	installer.current[update.EngineXray] = release.Version
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineXray: {Latest: release.Version, UpdateAvailable: false, Release: release},
 	}}
-	svc := newInstallTestService(t, checker, installer, false)
+	svc := newInstallTestService(t, checker, installer)
 
 	data, err := svc.updateInstallOp(ctx, "xray")
 	if err != nil {
@@ -482,35 +475,34 @@ func TestUpdateInstallXrayAlreadyInstalledAtLatestIsNoOp(t *testing.T) {
 	if installer.installCount() != 0 {
 		t.Fatalf("installs = %d, want 0 for an already-installed release", installer.installCount())
 	}
-	if !strings.Contains(data.Notice, "engine.external") {
-		t.Fatalf("notice = %q, want the embedded-engine reason", data.Notice)
+	if !strings.Contains(data.Notice, "restart required") || !strings.Contains(data.Notice, "already installed") {
+		t.Fatalf("notice = %q, want the already-installed restart notice", data.Notice)
 	}
 }
 
-func TestUpdateInstallXrayRefusesLatestOlderThanEmbedded(t *testing.T) {
+func TestUpdateInstallXrayRefusesLatestOlderThanMinimum(t *testing.T) {
 	clearSidecarEnv(t)
 	ctx := context.Background()
-	embedded := engine.CoreVersion()
 	older := "v20.1.1"
-	if cmp, err := update.CompareVersions(update.EngineXray, strings.TrimPrefix(older, "v"), embedded); err != nil || cmp >= 0 {
-		t.Fatalf("test release %s is not older than embedded %s (cmp=%d err=%v)", older, embedded, cmp, err)
+	if cmp, err := update.CompareVersions(update.EngineXray, strings.TrimPrefix(older, "v"), minimumExternalXrayVersion); err != nil || cmp >= 0 {
+		t.Fatalf("test release %s is not older than minimum %s (cmp=%d err=%v)", older, minimumExternalXrayVersion, cmp, err)
 	}
 	release := updateTestRelease(t, update.EngineXray, older)
 	installer := newFakeInstaller(t.TempDir())
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineXray: {Latest: release.Version, UpdateAvailable: false, Release: release},
 	}}
-	svc := newInstallTestService(t, checker, installer, true)
+	svc := newInstallTestService(t, checker, installer)
 
 	_, err := svc.updateInstallOp(ctx, "xray")
 	if err == nil {
-		t.Fatal("install of a release older than the embedded core was attempted")
+		t.Fatal("install of a release older than the minimum supported version was attempted")
 	}
 	if kind := failureKindOfControl(t, err); kind != contract.PolicyDenied {
 		t.Fatalf("refusal kind = %q, want policy_denied", kind)
 	}
-	if !strings.Contains(err.Error(), "at least as new as the embedded core") {
-		t.Fatalf("refusal = %v, want the embedded-core requirement", err)
+	if !strings.Contains(err.Error(), "older than the minimum supported version") {
+		t.Fatalf("refusal = %v, want the minimum-version requirement", err)
 	}
 	if installer.installCount() != 0 {
 		t.Fatalf("installs = %d, want 0", installer.installCount())
@@ -525,7 +517,7 @@ func TestUpdateInstallSingBoxInstallsWhenAbsent(t *testing.T) {
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineSingBox: {Latest: release.Version, UpdateAvailable: true, Release: release},
 	}}
-	svc := newInstallTestService(t, checker, installer, false)
+	svc := newInstallTestService(t, checker, installer)
 
 	before := updateEngineRow(t, svc.updateStatusData(ctx), update.EngineSingBox)
 	if before.Installed || before.Current != "" {
@@ -554,7 +546,7 @@ func TestUpdateInstallXrayEnvOverrideKeepsStatusOnEnvBinary(t *testing.T) {
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineXray: {Latest: release.Version, UpdateAvailable: true, Release: release},
 	}}
-	svc := newInstallTestService(t, checker, installer, true)
+	svc := newInstallTestService(t, checker, installer)
 
 	data, err := svc.updateInstallOp(ctx, "xray")
 	if err != nil {
@@ -591,7 +583,7 @@ func TestUpdateInstallSingBoxEnvOverrideKeepsStatusOnEnvBinary(t *testing.T) {
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineSingBox: {Latest: release.Version, UpdateAvailable: true, Release: release},
 	}}
-	svc := newInstallTestService(t, checker, installer, false)
+	svc := newInstallTestService(t, checker, installer)
 
 	data, err := svc.updateInstallOp(ctx, "sing-box")
 	if err != nil {
@@ -612,38 +604,48 @@ func TestUpdateInstallSingBoxEnvOverrideKeepsStatusOnEnvBinary(t *testing.T) {
 	}
 }
 
-// TestUpdateStatusEmbeddedManagedXrayStaysUnusedAfterRestart pins the embedded
-// mode rule: a managed install under the data directory is reported separately
-// and never becomes current, before or after a restart.
-func TestUpdateStatusEmbeddedManagedXrayStaysUnusedAfterRestart(t *testing.T) {
+// TestUpdateStatusManagedXrayIsCurrentAfterRestart proves the managed
+// install under the data directory is the running external engine after a
+// restart; there is no embedded core to keep current instead.
+func TestUpdateStatusManagedXrayIsCurrentAfterRestart(t *testing.T) {
 	clearSidecarEnv(t)
 	t.Setenv(externalExecEnv, "")
 	ctx := context.Background()
-	installer := newFakeInstaller(t.TempDir())
+	st, paths := newServiceStore(t)
+	installer := newFakeInstaller(filepath.Join(paths.StateDir, externalEnginesDirName))
 	installer.current[update.EngineXray] = "27.2.1"
-	managedPath := filepath.Join(installer.dir, "xray", "27.2.1", "xray")
+	versionDir := filepath.Join(installer.dir, "xray", "27.2.1")
+	writeXrayVersionScript(t, versionDir, "27.2.1")
+	engineDir := filepath.Join(installer.dir, "xray")
+	if err := os.Symlink("27.2.1", filepath.Join(engineDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	managedPath := filepath.Join(versionDir, "xray")
 	release := updateTestRelease(t, update.EngineXray, "v27.2.1")
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
-		update.EngineXray: {Latest: release.Version, UpdateAvailable: true, Release: release},
+		update.EngineXray: {Latest: release.Version, UpdateAvailable: false, Release: release},
 	}}
 
-	// A fresh service models a restart: only the installer pointer remains.
+	// Fresh services model restarts: only the installer files remain.
 	for attempt := 0; attempt < 2; attempt++ {
-		svc := newInstallTestService(t, checker, installer, false)
+		svc, err := NewService(ctx, Options{
+			Store: st, Paths: paths, LogOutput: io.Discard,
+			UpdateChecker: checker, UpdateInstaller: installer,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		check := func(when string) {
 			t.Helper()
 			row := updateEngineRow(t, svc.updateStatusData(ctx), update.EngineXray)
-			if row.Current != engine.CoreVersion() || row.Path != "" {
-				t.Fatalf("attempt %d %s row = %+v, want the embedded core current with no external path", attempt, when, row)
+			if row.Current != release.Version || row.Path != managedPath {
+				t.Fatalf("attempt %d %s row = %+v, want the managed external binary current", attempt, when, row)
 			}
 			if row.InstalledVersion != release.Version || row.InstalledPath != managedPath {
 				t.Fatalf("attempt %d %s row = %+v, want installed_version/path from the managed pointer", attempt, when, row)
 			}
-			if !strings.Contains(row.Reason, "engine.external") || !strings.Contains(row.Reason, "unused") {
-				t.Fatalf("attempt %d %s reason = %q, want the managed install marked unused", attempt, when, row.Reason)
-			}
-			if strings.Contains(row.Reason, "restart the service to use it") {
-				t.Fatalf("attempt %d %s reason = %q, want no restart-to-use claim in embedded mode", attempt, when, row.Reason)
+			if strings.Contains(row.Reason, "unused") || row.Error != "" {
+				t.Fatalf("attempt %d %s row = %+v, want no unused/error claim for the managed binary", attempt, when, row)
 			}
 		}
 		check("before a check")
@@ -670,7 +672,7 @@ func TestUpdateStatusEnvOverrideReportsManagedInstallAfterRestart(t *testing.T) 
 	// A fresh service models a restart: the in-memory install record is gone,
 	// but the installer pointer and the environment override remain.
 	for attempt := 0; attempt < 2; attempt++ {
-		svc := newInstallTestService(t, checker, installer, true)
+		svc := newInstallTestService(t, checker, installer)
 		if _, err := svc.runUpdateCheck(ctx); err != nil {
 			t.Fatalf("attempt %d runUpdateCheck: %v", attempt, err)
 		}
@@ -758,7 +760,7 @@ func TestEngineStartInvalidatesEngineVersionCache(t *testing.T) {
 	if !svc.versions.put(update.EngineXray, "cached", "/cached/xray", false, nil, gen, svc.now()) {
 		t.Fatal("seed cache entry was rejected")
 	}
-	svc.initExternal(svc.Snapshot().Config, nil)
+	svc.initExternal(nil)
 	if _, _, _, _, ok := svc.versions.get(update.EngineXray, svc.now()); ok {
 		t.Fatal("engine start kept the cached engine version")
 	}
@@ -802,14 +804,6 @@ func TestUpdateInstallStatusIsConsistent(t *testing.T) {
 	installer := newFakeInstaller(t.TempDir())
 	checker := &fakeUpdateChecker{}
 	st, paths := newServiceStore(t)
-	if _, err := st.MutateConfig(ctx, func(cfg *contract.Config) error {
-		// External mode is the case where the managed install becomes the
-		// running engine after a restart; embedded mode keeps the core.
-		cfg.EngineExternal = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
 	svc, err := NewService(ctx, Options{
 		Store: st, Paths: paths, LogOutput: io.Discard,
 		UpdateChecker: checker, UpdateInstaller: installer,
@@ -847,12 +841,6 @@ func TestUpdateInstallStatusIsConsistent(t *testing.T) {
 func TestCurrentEngineVersionMirrorsExternalGate(t *testing.T) {
 	ctx := context.Background()
 	st, paths := newServiceStore(t)
-	if _, err := st.MutateConfig(ctx, func(cfg *contract.Config) error {
-		cfg.EngineExternal = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
 	installer := newFakeInstaller(filepath.Join(paths.StateDir, externalEnginesDirName))
 	installer.current[update.EngineXray] = "26.3.27"
 	writeXrayVersionScript(t, filepath.Join(installer.dir, "xray", "26.3.27"), "26.3.27")
@@ -912,12 +900,6 @@ func writeXrayVersionScript(t *testing.T, dir, version string) string {
 func TestEngineVersionCacheAvoidsRepeatedExec(t *testing.T) {
 	ctx := context.Background()
 	st, paths := newServiceStore(t)
-	if _, err := st.MutateConfig(ctx, func(cfg *contract.Config) error {
-		cfg.EngineExternal = true
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
 	calls := filepath.Join(t.TempDir(), "calls")
 	script := "#!/bin/sh\nprintf 'call\\n' >> '" + calls + "'\necho 'Xray 26.3.28'\n"
 	exe := filepath.Join(t.TempDir(), "xray")
@@ -1044,7 +1026,10 @@ func (b *blockingUpdateInstaller) Install(ctx context.Context, _ update.Release,
 // still joins the background worker.
 func TestUpdateAutoInstallIsCanceledAndJoinedOnClose(t *testing.T) {
 	ctx := context.Background()
+	clearSidecarEnv(t)
+	clearExternalEnv(t)
 	st, paths := newServiceStore(t)
+	writeStubXrayVersion(t, paths, minimumExternalXrayVersion)
 	if _, err := st.MutateConfig(ctx, func(cfg *contract.Config) error {
 		cfg.Updates.AutoInstall = true
 		return nil
@@ -1052,8 +1037,8 @@ func TestUpdateAutoInstallIsCanceledAndJoinedOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := updateTestRelease(t, update.EngineXray, "v26.11.10")
-	if cmp, err := update.CompareVersions(update.EngineXray, release.Version, engine.CoreVersion()); err != nil || cmp <= 0 {
-		t.Skipf("test release %s is not newer than embedded %s", release.Version, engine.CoreVersion())
+	if cmp, err := update.CompareVersions(update.EngineXray, release.Version, minimumExternalXrayVersion); err != nil || cmp <= 0 {
+		t.Skipf("test release %s is not newer than minimum %s", release.Version, minimumExternalXrayVersion)
 	}
 	checker := &fakeUpdateChecker{statuses: map[update.Engine]update.Status{
 		update.EngineXray: {Latest: release.Version, UpdateAvailable: true, Release: release},

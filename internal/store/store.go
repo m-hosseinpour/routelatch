@@ -520,6 +520,12 @@ func migrateState(from contract.SchemaVersion, st contract.State) (contract.Stat
 		reverseRules(st.Rules)
 		st.SchemaVersion = contract.SchemaVersionCurrent
 		return st, nil
+	case 2:
+		// Version 2 only changed stored rule order (already handled above).
+		// Version 3 removes the obsolete engine_external config preference;
+		// state itself only carries the version stamp.
+		st.SchemaVersion = contract.SchemaVersionCurrent
+		return st, nil
 	case contract.SchemaVersionCurrent:
 		return st, nil
 	default:

@@ -11,8 +11,11 @@ type SchemaVersion int
 
 // SchemaVersionCurrent is the only version this build writes. Version 2 stores
 // approved rules newest first; the store reverses a version-1 list once at load
-// (docs/contracts.md §4.5).
-const SchemaVersionCurrent SchemaVersion = 2
+// (docs/contracts.md §4.5). Version 3 removes the obsolete engine_external
+// preference: Xray-native exits always use the external Xray process, and an
+// older config.key with engine_external true/false is accepted and dropped on
+// the next write (docs/contracts.md §4.2).
+const SchemaVersionCurrent SchemaVersion = 3
 
 // Config is the read-mostly configuration file (config.json). Changing a
 // listener address requires a service restart; the service never rebinds a
@@ -42,13 +45,6 @@ type Config struct {
 	// schema_version does not change. It never changes TCP selection, health,
 	// ranking or a manual pin (docs/contracts.md §11.2).
 	UDPFailover bool `json:"udp_failover,omitempty"`
-	// EngineExternal runs Xray-native exits in a separate Xray process instead
-	// of the pinned embedded core. It is additive: an older config without the
-	// key decodes to false and schema_version does not change. The first
-	// version is deliberately gated: TCP only, so it requires TUN off and
-	// udp_mode=off. It is a mode, not a fallback: a record is served by the
-	// separate process or refused, never dialed by the embedded core.
-	EngineExternal bool `json:"engine_external"`
 	// DNSViaPool is the persisted DNS-through-pool wish (D80). It is additive:
 	// an older config without the key decodes to false and schema_version does
 	// not change. The field is always emitted, like tun_enabled; it is a wish,

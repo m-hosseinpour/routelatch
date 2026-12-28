@@ -72,7 +72,7 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 	rec := spec.record
 	return e.dialSocksUDPFlow(ctx, spec, target,
 		net.JoinHostPort(rec.Server, strconv.Itoa(int(rec.Port))),
-		rec.Credentials.UserID, rec.Credentials.Password, false, failover)
+		rec.Credentials.UserID, rec.Credentials.Password, udpHandoffNone, failover)
 }
 
 // openSidecarUDPFlow reuses the same UDP ASSOCIATE client for the loopback
@@ -82,10 +82,37 @@ func (e *Engine) openSOCKS5UDPFlow(ctx context.Context, spec *exitSpec, target c
 // both map to blocked_capability without a capability-cache entry, and a
 // restarted sidecar is usable again immediately.
 func (e *Engine) openSidecarUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, handoff contract.SidecarHandoff, failover bool) (UDPFlow, error) {
-	return e.dialSocksUDPFlow(ctx, spec, target, handoff.Address, handoff.Username, handoff.Password, true, failover)
+	return e.dialSocksUDPFlow(ctx, spec, target, handoff.Address, handoff.Username, handoff.Password, udpHandoffSidecar, failover)
 }
 
-func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, address, user, password string, sidecar, failover bool) (UDPFlow, error) {
+// openExternalUDPFlow uses the same UDP ASSOCIATE client against one explicit
+// exit's loopback SOCKS inbound inside the external Xray process. That process
+// is RouteLatch-owned: its absence/refusal is transient and never a capability
+// claim about the remote exit.
+func (e *Engine) openExternalUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, handoff contract.SidecarHandoff, failover bool) (UDPFlow, error) {
+	return e.dialSocksUDPFlow(ctx, spec, target, handoff.Address, handoff.Username, handoff.Password, udpHandoffExternal, failover)
+}
+
+type udpHandoffKind string
+
+const (
+	udpHandoffNone     udpHandoffKind = ""
+	udpHandoffSidecar  udpHandoffKind = "sidecar"
+	udpHandoffExternal udpHandoffKind = "external"
+)
+
+func (k udpHandoffKind) label() string {
+	switch k {
+	case udpHandoffSidecar:
+		return "the sing-box sidecar"
+	case udpHandoffExternal:
+		return "the external Xray engine"
+	default:
+		return "the exit"
+	}
+}
+
+func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target contract.Destination, address, user, password string, handoff udpHandoffKind, failover bool) (UDPFlow, error) {
 	dialCtx := ctx
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -103,13 +130,13 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 		if ctx.Err() != nil {
 			return nil, ctxFailure(ctx, spec.exit.ID, target)
 		}
-		if sidecar {
+		if handoff != udpHandoffNone {
 			if dialCtx.Err() != nil {
 				return nil, adapterFailure(dialCtx, spec.exit.ID, target,
-					"the sing-box sidecar UDP control connection could not be established", err)
+					handoff.label()+" UDP control connection could not be established", err)
 			}
 			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
-				"the sing-box sidecar is unavailable")
+				handoff.label()+" is unavailable")
 		}
 		return nil, adapterFailure(dialCtx, spec.exit.ID, target, "the exit address could not be reached", err)
 	}
@@ -165,9 +192,9 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 		}
 		var refusal *socksUDPAssociateRefusal
 		if errors.As(err, &refusal) {
-			if sidecar {
+			if handoff != udpHandoffNone {
 				return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
-					"the sing-box sidecar refused to carry UDP")
+					handoff.label()+" refused to carry UDP")
 			}
 			if refusal.capability() {
 				e.udpCapabilityCache().markIncapable(spec.exit.ID, target.Port)
@@ -181,9 +208,9 @@ func (e *Engine) dialSocksUDPFlow(ctx context.Context, spec *exitSpec, target co
 		if errors.As(err, &failure) {
 			return nil, failure
 		}
-		if sidecar {
+		if handoff != udpHandoffNone {
 			return nil, e.udpCapabilityUnavailable(spec.exit.ID, target,
-				"the sing-box sidecar UDP association failed")
+				handoff.label()+" UDP association failed")
 		}
 		return nil, adapterFailure(dialCtx, spec.exit.ID, target, "the exit SOCKS5 UDP association failed", err)
 	}

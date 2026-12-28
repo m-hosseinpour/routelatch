@@ -524,7 +524,7 @@ func dnsKnownActual(s Status) (contract.DNSActual, bool) {
 // dnsActionBlockedReasonLocked is the one rule behind the disabled checkbox
 // and a rejected click. Disabling is always allowed while the service answers
 // and the status is known (dns off always succeeds); enabling additionally
-// requires a configured resolver, the embedded engine and an installed helper.
+// requires a configured resolver and a DNS-capable installed TUN helper.
 func (c *Controller) dnsActionBlockedReasonLocked(action Action) string {
 	if c.jobBlocksLocked(action) {
 		return "another job is running"
@@ -550,7 +550,7 @@ func (c *Controller) dnsActionBlockedReasonLocked(action Action) string {
 	}
 	for _, w := range c.snap.Status.Warnings {
 		if w == string(contract.DNSWarningPoolUnsupported) {
-			return "DNS through the pool is unsupported by this TUN helper or engine"
+			return "DNS through the pool is unsupported by this TUN helper configuration"
 		}
 	}
 	switch d.Resolver {
@@ -561,9 +561,6 @@ func (c *Controller) dnsActionBlockedReasonLocked(action Action) string {
 		return "the DNS resolver is invalid; set dns.resolver in the Terminal menu or CLI"
 	default:
 		return "the DNS resolver state is unknown"
-	}
-	if c.snap.Status.Engine.Known && c.snap.Status.Engine.Mode == "external" {
-		return "DNS through the pool is unsupported with the external engine"
 	}
 	t := c.snap.Status.Tun
 	if !t.Known {
@@ -1179,8 +1176,6 @@ func (c *Controller) settingsMenuLocked() Node {
 		c.settingsToggle("settings.privacy.tls_fragment", "TLS fragmentation (stealth)", "privacy.tls_fragment", c.snap.Config.TLSFragment),
 		c.settingsToggle("settings.udp.failover", "UDP failover", "udp_failover", c.snap.Config.UDPFailover),
 	)
-	external := c.settingsToggle("settings.engine.external", "External Xray engine", "engine.external", c.snap.Config.EngineExternal)
-	children = append(children, external)
 	if e := c.snap.Status.Engine; e.Known {
 		children = append(children, disabledItem("settings.engine.info", engineInfoLabel(e)))
 		if e.Reason != "" {
@@ -1189,10 +1184,6 @@ func (c *Controller) settingsMenuLocked() Node {
 	}
 	if !c.snap.Config.Known {
 		children = append(children, disabledItem("settings.config.unavailable", "Settings unavailable: configuration was not read"))
-	} else if !c.snap.Config.EngineExternal {
-		if reason := c.engineExternalGateReasonLocked(); reason != "" {
-			children = append(children, disabledItem("settings.engine.external.reason", "External Xray engine unavailable: "+reason))
-		}
 	}
 	if c.restartPending {
 		children = append(children,
@@ -1236,8 +1227,8 @@ func engineInfoLabel(e EngineView) string {
 }
 
 // settingsToggle is one independent Settings checkbox. The target carries the
-// exact config pair, so a click never parses its label. An unchecked external
-// engine row still shows its gate reason as a separate fixed row.
+// exact config pair, so a click never parses its label. The engine row and its
+// gate reason are separate fixed read-only rows.
 func (c *Controller) settingsToggle(key, label, configKey string, checked bool) Node {
 	value := "on"
 	if checked {

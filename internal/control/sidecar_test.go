@@ -339,11 +339,13 @@ func TestOnlyStoredGeckoWithoutObfsPasswordFailsClosed(t *testing.T) {
 // start a sidecar and does not disturb the Xray path.
 func TestNoSidecarFailsClosedForHysteria2Only(t *testing.T) {
 	clearSidecarEnv(t)
+	clearExternalEnv(t)
 	st, paths := newServiceStore(t)
 	freePortConfig(t, st)
 	storeTestRecords(t, st, hysteria2TestRecord("x-hy-absent"), vlessTestRecord("x-vless-ok"))
+	writeStubXray(t, paths)
 
-	svc, err := NewService(context.Background(), Options{Store: st, Paths: paths, LogOutput: io.Discard})
+	svc, err := NewService(context.Background(), Options{Store: st, Paths: paths, LogOutput: io.Discard, External: &stubExternal{}})
 	if err != nil {
 		t.Fatal(err)
 	}

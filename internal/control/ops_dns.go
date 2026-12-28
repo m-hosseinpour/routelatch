@@ -128,12 +128,6 @@ func (s *Service) evaluateDNSStatusLocked(snap contract.Snapshot, tun contract.T
 		addWarn(contract.DNSWarningPoolRequiresTun)
 		return done()
 	}
-	if s.externalEngineActive(snap) {
-		st.Actual = contract.DNSActualUnavailable
-		st.State = contract.DNSStateError
-		addReason(contract.DNSWarningPoolUnsupported)
-		return done()
-	}
 	if tun.State == contract.TunOff {
 		// TUN is positively off: the wish is stored but no listener is active
 		// and phase-one direct DNS remains in place.
@@ -250,10 +244,6 @@ func (s *Service) tunSupportsDNS(tun contract.TunStatus) bool {
 	return ok
 }
 
-func (s *Service) externalEngineActive(snap contract.Snapshot) bool {
-	return snap.Config.EngineExternal || s.engineMode == engineModeExternal
-}
-
 // dnsStatusData returns the DNS view without acquiring opMu; it is used by
 // tests and callbacks that already own the runtime lock.
 func (s *Service) dnsStatusSnapshot() (contract.DNSStatus, bool, string) {
@@ -309,9 +299,6 @@ func dnsUsageError(message string) error {
 
 func (s *Service) dnsOnLocked(ctx context.Context) error {
 	snap := s.Snapshot()
-	if s.externalEngineActive(snap) {
-		return dnsUnsupportedError()
-	}
 	if _, _, err := contract.ValidateDNSResolverPair(snap.Config.DNSResolver, snap.Config.DNSResolverServerName); err != nil {
 		return dnsUsageError("dns on needs a valid dns.resolver (https IP-literal or hostname DoH URL) and dns.resolver_server_name pair first")
 	}
@@ -510,8 +497,7 @@ func (s *Service) applyDNSConfigPairLocked(ctx context.Context, snap contract.Sn
 	oldResolver := snap.Config.DNSResolver
 	oldServerName := snap.Config.DNSResolverServerName
 	liveApplied := false
-	if snap.Config.DNSViaPool && !s.stopped && snap.State.Mode != contract.ModeStopped &&
-		!s.externalEngineActive(snap) {
+	if snap.Config.DNSViaPool && !s.stopped && snap.State.Mode != contract.ModeStopped {
 		if s.tun == nil {
 			return ConfigData{}, dnsUnsupportedError()
 		}
@@ -1008,8 +994,8 @@ func dnsDoctorFinding(snap contract.Snapshot, st contract.DNSStatus, warnings []
 		return Check{Name: "dns", Status: "ok", Detail: "DNS uses the direct phase-one path"}
 	case has(contract.DNSWarningPoolUnsupported):
 		return Check{Name: "dns", Status: "warn",
-			Detail: "DNS through the pool is not supported by this TUN/engine configuration (" + string(contract.DNSWarningPoolUnsupported) + ")",
-			Fix:    "turn off engine.external or reinstall the DNS-aware TUN helper with 'routelatch tun setup', then run 'routelatch dns on'"}
+			Detail: "DNS through the pool is not supported by this TUN helper configuration (" + string(contract.DNSWarningPoolUnsupported) + ")",
+			Fix:    "reinstall the DNS-aware TUN helper with 'sudo routelatch tun setup', then run 'routelatch dns on'"}
 	case has(contract.DNSWarningResolverMissing):
 		return Check{Name: "dns", Status: "warn", Detail: "dns_resolver is missing; captured pool DNS fails closed with SERVFAIL", Fix: resolverFix}
 	case has(contract.DNSWarningResolverInvalid):

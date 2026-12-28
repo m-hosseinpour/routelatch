@@ -56,12 +56,9 @@ func sanitizeLimit(s string, limit int) string {
 func updateInstallCompletion(message, notice string) string {
 	message = SanitizeHeader(message)
 	suffix := ""
-	switch {
-	case strings.Contains(notice, "engine.external"):
-		suffix = "managed install unused until engine.external is enabled"
-	case strings.Contains(notice, "takes precedence"):
+	if strings.Contains(notice, "takes precedence") {
 		suffix = "managed install unused until the override is removed"
-	default:
+	} else {
 		suffix = notice
 	}
 	full := message + "; " + suffix

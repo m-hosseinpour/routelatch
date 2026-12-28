@@ -127,7 +127,6 @@ func menuChoices() []menuChoice {
 		{menuGroupSettings, "settings.updates.auto_install", "Install updates automatically"},
 		{menuGroupSettings, "settings.privacy.tls_fragment", "TLS fragmentation (stealth)"},
 		{menuGroupSettings, "settings.udp.failover", "UDP failover"},
-		{menuGroupSettings, "settings.engine.external", "External Xray engine"},
 		{menuGroupData, "config.get", "Show configuration"},
 		{menuGroupData, "config.set", "Change a configuration value"},
 		{menuGroupData, "config.path", "Show data paths"},
@@ -213,8 +212,6 @@ func menuCommand(key, operand, kind, extra string) ([]string, bool) {
 		return []string{"config", "set", "privacy.tls_fragment", operand}, true
 	case "settings.udp.failover":
 		return []string{"config", "set", "udp_failover", operand}, true
-	case "settings.engine.external":
-		return []string{"config", "set", "engine.external", operand}, true
 	case "rules.list":
 		return []string{"rules", "list"}, true
 	case "rules.add":
@@ -972,12 +969,6 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return c.toggleConfig(ctx, "udp_failover", "UDP failover", data.Values.UDPFailover)
-	case "settings.engine.external":
-		data, ok := c.menuConfig(ctx)
-		if !ok {
-			return nil, false
-		}
-		return c.toggleConfig(ctx, "engine.external", "the external Xray engine", data.Values.EngineExternal)
 	case "service.install":
 		if !c.confirm(ctx, "Install and start the systemd user service for this user?") {
 			return nil, false

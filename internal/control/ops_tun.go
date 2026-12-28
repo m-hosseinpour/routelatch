@@ -199,6 +199,8 @@ func (s *Service) applyTunBypassTruth(st contract.TunStatus, snap contract.Snaps
 			st.Detail = "TUN could not be retargeted to this listener; disable and re-enable TUN"
 		case contract.TunReasonSidecarLoopRisk:
 			st.Detail = "the sidecar cannot bind to the physical interface; TUN stays off"
+		case contract.TunReasonExternalLoopRisk:
+			st.Detail = "the external Xray engine cannot bind to the physical interface; TUN stays off"
 		case contract.TunReasonHelperUnavailable:
 			st.Detail = "the TUN helper is not installed or not usable"
 		default:
@@ -441,18 +443,6 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 			Message: "service is stopped; choose a mode before enabling TUN",
 		}
 	}
-	// engine.external requires TUN off: the external Xray process dials its
-	// outbounds itself, and an overlay would capture those sockets and loop
-	// them back into it. The guard covers both the persisted mode and a running
-	// external engine (a live switch to embedded only happens at the next
-	// start), and it runs before the wish is persisted so a refusal changes
-	// nothing and never switches engines silently.
-	if snap.Config.EngineExternal || s.engineMode == engineModeExternal {
-		return s.tunStatusMirroredLocked(ctx, snap), &OpError{
-			Kind:    contract.Unsupported,
-			Message: "engine.external requires TUN off; turn engine.external off and restart before enabling TUN",
-		}
-	}
 	// Persist the explicit wish before attempting the runtime. Only `tun off`
 	// clears it, so a missing helper stays visible after a restart instead of
 	// silently forgetting that the user asked for coverage (§10.1–10.2).
@@ -529,7 +519,7 @@ func (s *Service) tunEnable(ctx context.Context) (contract.TunStatus, error) {
 		}
 	}
 	s.syncTunUDPModeLocked(ctx)
-	if snap.Config.DNSViaPool && s.externalEngineActive(snap) == false {
+	if snap.Config.DNSViaPool {
 		if err := s.forceConfigureTunDNSLocked(ctx); err != nil {
 			s.logger.Logf(levelWarning, "dns.tun_configure_failed", "the TUN DNS rule could not be reconciled after tun enable")
 			return s.tunStatusMirroredLocked(ctx, snap), err
@@ -691,6 +681,23 @@ func (s *Service) stopTunForModeStopped(ctx context.Context) error {
 	return nil
 }
 
+// tunCoverageMayExist reports whether the helper might still hold an overlay.
+// It is used before automatic startup network work so a crash-left TUN can be
+// covered by the egress bypass before any direct download.
+func (s *Service) tunCoverageMayExist(ctx context.Context) bool {
+	if s.tun == nil {
+		return false
+	}
+	if st, err := s.tun.Status(ctx); err == nil {
+		if st.State != contract.TunOff {
+			return true
+		}
+	} else if !s.tunRuntimeMissing(err) {
+		return true
+	}
+	return s.tunLinkWitnessed()
+}
+
 // prepareTunBypass validates the kernel/interface, registers the one dial
 // controller and activates it before TUN starts. The controller is registered
 // once per process and only binds while active, so disabling coverage leaves
@@ -698,6 +705,28 @@ func (s *Service) stopTunForModeStopped(ctx context.Context) error {
 func (s *Service) prepareTunBypass(ctx context.Context) error {
 	if s.bypass == nil {
 		s.bypass = egress.NewController()
+	}
+	prevActive := s.bypass.Active()
+	prevIface := s.tunBypassInterface
+	if prevActive && prevIface == "" {
+		prevIface = s.bypass.Interface()
+	}
+	restorePrevious := func() {
+		if prevActive && prevIface != "" {
+			_ = s.bypass.Activate(prevIface)
+			s.tunBypassInterface = prevIface
+			if err := s.setSidecarDefaultInterface(prevIface); err != nil {
+				s.logger.Logf(levelWarning, "tun.bypass_restore",
+					"the previous TUN bypass could not be fully restored after a failed replacement: %s", err.Error())
+			}
+			return
+		}
+		s.bypass.Deactivate()
+		s.tunBypassInterface = ""
+		if err := s.setSidecarDefaultInterface(""); err != nil {
+			s.logger.Logf(levelWarning, "tun.bypass_restore",
+				"the sidecar interface could not be cleared after a failed bypass setup: %s", err.Error())
+		}
 	}
 	s.tunBypassReason = ""
 	if err := s.bindingCheck(); err != nil {
@@ -709,16 +738,12 @@ func (s *Service) prepareTunBypass(ctx context.Context) error {
 		s.tunBypassReason = contract.TunReasonPlatformUnsupported
 		return tunUnsupported(contract.TunReasonPlatformUnsupported)
 	}
-	if err := egress.RegisterXray(s.bypass); err != nil {
-		s.tunBypassReason = contract.TunReasonPlatformUnsupported
-		return tunUnsupported(contract.TunReasonPlatformUnsupported)
-	}
 	if err := s.bypass.Activate(iface); err != nil {
 		s.tunBypassReason = contract.TunReasonPlatformUnsupported
 		return tunUnsupported(contract.TunReasonPlatformUnsupported)
 	}
 	if err := s.setSidecarDefaultInterface(iface); err != nil {
-		s.bypass.Deactivate()
+		restorePrevious()
 		// The stable published reason for a sidecar that cannot honor the
 		// physical interface is sidecar_loop_risk (§10.6): enabling coverage
 		// would loop hysteria2 exits through TUN.
@@ -728,6 +753,22 @@ func (s *Service) prepareTunBypass(ctx context.Context) error {
 			Kind:    contract.Unsupported,
 			Message: "the sidecar cannot bind to the physical interface; hysteria2 exits would loop through TUN",
 			Detail:  map[string]any{"reason": string(contract.TunReasonSidecarLoopRisk)},
+		}
+	}
+	s.tunBypassInterface = iface
+	if err := s.setExternalBypass(ctx, iface); err != nil {
+		// The external engine failed to regenerate with sockopt.interface; its
+		// previous safe runtime remains installed. Restore an already-active
+		// bypass binding (for example a re-enable while coverage is live) so
+		// the live TUN cannot capture unbound app dials; an inactive bypass
+		// stays off and coverage cannot start.
+		restorePrevious()
+		s.tunBypassReason = contract.TunReasonExternalLoopRisk
+		s.logger.Logf(levelWarning, "tun.external_loop_risk", "the external Xray engine cannot bind to the physical interface")
+		return &OpError{
+			Kind:    contract.Unsupported,
+			Message: "the external Xray engine cannot bind to the physical interface; exits would loop through TUN",
+			Detail:  map[string]any{"reason": string(contract.TunReasonExternalLoopRisk)},
 		}
 	}
 	s.logger.Logf(levelInfo, "tun.bypass", "interface=%s", iface)
@@ -754,8 +795,19 @@ func (s *Service) clearTunBypassIfOff(ctx context.Context) bool {
 }
 
 // clearTunBypass stops binding new dials. It is safe when no coverage was ever
-// active; the sidecar is re-synced only when it has sidecar exits.
+// active; the sidecar and external engine are re-synced only when needed.
+// Coverage is already proven off (or absent) at every call site, so an external
+// unbind failure is reported as a warning and the process either stays on its
+// previously safe binding or fails closed as unhealthy.
 func (s *Service) clearTunBypass() {
+	if s.external != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if err := s.setExternalBypass(ctx, ""); err != nil {
+			s.logger.Logf(levelWarning, "tun.bypass_clear", "the external engine interface could not be cleared: %s", err.Error())
+		}
+		cancel()
+	}
+	s.tunBypassInterface = ""
 	if s.bypass != nil {
 		s.bypass.Deactivate()
 	}

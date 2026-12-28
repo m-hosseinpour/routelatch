@@ -168,8 +168,8 @@ func TestExternalStartPublishesHandoffsWithoutEmbeddedFallback(t *testing.T) {
 		if !ok || tag == "" {
 			t.Fatalf("tag for %s = %q, %v", rec.ID, tag, ok)
 		}
-		if bytes.Contains(raw, []byte(tag)) {
-			t.Fatalf("embedded document contains external tag %q: %s", tag, raw)
+		if !bytes.Contains(raw, []byte(tag)) {
+			t.Fatalf("diagnostic document is missing external tag %q", tag)
 		}
 	}
 
@@ -219,20 +219,23 @@ func TestExternalDialDoesNotTrackWarmTransports(t *testing.T) {
 	}
 }
 
-// TestExternalUDPRefusedAsCapability proves the external exit never carries a
-// datagram, never claims success, and never creates an ambiguous capability
-// entry.
-func TestExternalUDPRefusedAsCapability(t *testing.T) {
+// TestExternalUDPMissingHandoffIsTransientCapability proves a missing external
+// handoff is a transient capability answer: it never dials direct, never
+// claims success and never creates an ambiguous capability entry.
+func TestExternalUDPMissingHandoffIsTransientCapability(t *testing.T) {
 	external := newFakeExternal(t)
 	rec := externalTrojanRecord("x-udp")
 	e := startExternalEngine(t, external, rec)
+	external.mu.Lock()
+	external.noHandoff[string(rec.ID)] = true
+	external.mu.Unlock()
 
 	target := contract.DialTarget{Destination: ipDestination(5353)}
 	_, err := e.OpenUDPFlow(context.Background(), engine.UDPFlowRequest{
 		Exit: contract.ExitID(rec.ID), Target: target, PolicyVersion: 1,
 	})
 	if err == nil {
-		t.Fatal("external UDP flow succeeded")
+		t.Fatal("external UDP flow succeeded without a handoff")
 	}
 	var flowErr *engine.UDPFlowError
 	if !errors.As(err, &flowErr) {
@@ -241,14 +244,14 @@ func TestExternalUDPRefusedAsCapability(t *testing.T) {
 	if flowErr.Failure.Kind != contract.Unsupported {
 		t.Fatalf("kind = %q, want unsupported", flowErr.Failure.Kind)
 	}
-	if flowErr.Counter != contract.UDPCounterBlockedCapability {
-		t.Fatalf("counter = %q, want blocked_capability", flowErr.Counter)
+	if flowErr.Counter != contract.UDPCounterBlockedCapability || flowErr.Capability {
+		t.Fatalf("counter/capability = %q/%v, want transient blocked_capability", flowErr.Counter, flowErr.Capability)
 	}
 	if strings.Contains(flowErr.Error(), "5353") {
 		t.Fatalf("refusal names the destination: %q", flowErr.Error())
 	}
 	if e.UDPIncapableForTest(contract.ExitID(rec.ID), 5353) {
-		t.Fatal("an external refusal created a capability entry")
+		t.Fatal("a missing external handoff created a capability entry")
 	}
 }
 

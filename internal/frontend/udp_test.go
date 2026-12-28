@@ -1404,6 +1404,18 @@ type splitFailoverEngine struct {
 	echo *net.UDPAddr
 }
 
+// failoverExternalHandoff keeps the Xray-native exit registered in the real
+// engine. The UDP/443 Vision static capability refusal happens before this
+// loopback handoff is ever dialed, so no Xray process is needed here.
+type failoverExternalHandoff struct{}
+
+func (failoverExternalHandoff) Sync(context.Context, []engine.ExternalExit) error { return nil }
+func (failoverExternalHandoff) HandoffByID(string) (contract.SidecarHandoff, bool) {
+	return contract.SidecarHandoff{Address: "127.0.0.1:1", Username: "u", Password: "p"}, true
+}
+func (failoverExternalHandoff) Healthy() bool              { return true }
+func (failoverExternalHandoff) Stop(context.Context) error { return nil }
+
 func (s splitFailoverEngine) OpenUDPFlow(ctx context.Context, req engineUDPFlowRequest) (engineUDPFlow, error) {
 	if req.Exit == "x-first" {
 		return s.real.OpenUDPFlow(ctx, req)
@@ -1604,6 +1616,7 @@ func TestUDPFailoverUsesRealPoolPreviewAndEngineRefusal(t *testing.T) {
 	}
 	eng, err := engine.Start(engine.Options{
 		Exits: []contract.Record{engineRecord}, PolicyVersion: 1, LogLevel: "none",
+		External: failoverExternalHandoff{},
 	})
 	if err != nil {
 		t.Fatalf("start engine: %v", err)

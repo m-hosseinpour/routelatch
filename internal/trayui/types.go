@@ -111,7 +111,7 @@ type Status struct {
 	// says unknown instead of claiming direct. It never carries the resolver URL.
 	DNS DNSView
 	// Engine is the additive status.engine object: the mode this process
-	// actually runs and, for an unavailable external mode, the fixed reason.
+	// actually runs (external) and the fixed reason when unavailable.
 	Engine EngineView
 	// Update is the additive status.update object. It is local-only except for
 	// the last explicit/automatic check result. Known=false means the running
@@ -407,7 +407,6 @@ type ConfigView struct {
 	UpdatesAutoInstall bool
 	TLSFragment        bool
 	UDPFailover        bool
-	EngineExternal     bool
 }
 
 // Paths are the config/data locations shown in Settings and used for the log
@@ -840,7 +839,6 @@ func configFromData(d control.ConfigData) ConfigView {
 		UpdatesAutoInstall: d.Values.Updates.AutoInstall,
 		TLSFragment:        d.Values.TLSFragment,
 		UDPFailover:        d.Values.UDPFailover,
-		EngineExternal:     d.Values.EngineExternal,
 	}
 }
 

@@ -127,6 +127,13 @@ type updateState struct {
 	// picked up yet. Status uses it so the just-installed version is not
 	// reported as a newer release than itself.
 	installed map[update.Engine]installedEngine
+	// engineInstall* is the bounded retry ledger for a missing mandatory Xray
+	// binary. It is in-memory only; a restart tries once again at startup.
+	engineInstallPending  bool
+	engineInstallRunning  bool
+	engineInstallAttempts int
+	engineInstallNext     time.Time
+	engineInstallLastErr  string
 }
 
 type installedEngine struct {

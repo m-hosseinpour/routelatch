@@ -48,8 +48,15 @@ connection, and no hidden fallback listener exists.
   to `diagnose`/`doctor` output and helper diagnostics output: they expose fixed
   identifiers, not destinations, resolver URLs or query data. What is stored is the
   approved list, pool records (including credentials), health summaries and
-  configuration, in private `0600` files. Proposals live only in the running
-  process's memory and disappear on restart.
+  configuration, in private `0600` files. The running external Xray process also
+  needs its generated config at `<state-dir>/external/xray.json` (mode `0600`
+  in a `0700` directory); it carries node credentials and loopback handoff
+  secrets, exists while that process runs, and is removed on stop, failed
+  start/Sync, unexpected process exit and at the next service startup after an
+  abrupt parent death (the external child also dies with its parent through the
+  Linux parent-death signal). It is never logged, included in status or stored
+  in backup.
+  Proposals live only in the running process's memory and disappear on restart.
 - **Suffix rules widen to the registrable domain by default (D88).** A
   `domain_suffix` rule or bypass entry added for `developers.googleapis.com`
   stores `googleapis.com` so its sibling subdomains are covered too. The
@@ -225,34 +232,56 @@ GitHub.
 
 Automatic checking is on by default and can be disabled with
 `routelatch config set updates.check off`; an explicit `routelatch update check`
-still makes one request. Automatic installation is off by default
-(`updates.auto_install`). Installs write only below the user data directory. The
-asset must match the SHA-256 digest and size recorded on the
+still makes one request. Automatic installation of newer releases is off by
+default (`updates.auto_install`). Installs write only below the user data
+directory. The asset must match the SHA-256 digest and size recorded on the
 GitHub release, and the installed binary must report the expected version. There
 is no upstream signature or publisher key, so the trust anchor is the GitHub
 account and the TLS connection to it (TOFU), not an independent signature. A
 successful install proves that the bytes match what GitHub served, not that the
 release is trustworthy.
 
+Because the Xray engine is the always-external engine for Xray-native exits, a
+missing managed binary triggers one automatic startup release check and download
+even when
+`updates.check` is off; an absolute `ROUTELATCH_XRAY_EXEC` override or an
+already-installed binary avoids that request. Failed offline/invalid install attempts
+retry at most four more times in the background (1, 2, 4 and 8 minutes) and
+reveal the same release-check/download metadata to GitHub; a missing installer
+or unwritable install root fails closed without scheduling a retry. The retry
+never restarts the engine and never disables the fail-closed block for
+Xray-native exits.
+
 ## External engine trust boundary
 
-`engine.external` moves only the Xray-native outbound hop into a separate `xray`
-process that runs as your user. RouteLatch keeps the HTTP/SOCKS listeners,
-routing policy, approved and bypass lists, mode, exit selection, probes and
-fail-closed behavior; it gives the process one authenticated loopback SOCKS
-inbound per exit and an explicit inbound-to-outbound rule. The external process
-receives the exit configuration, including credentials, and can observe the
-traffic it carries, just as the embedded core can. It runs with your account's
-access and is not sandboxed beyond that; treat the binary you install as trusted
-code. Its version must not be older than the embedded core, but that is an age
-check, not a signature or publisher check. A local SOCKS handoff proves only that
-the process accepted the connection, not that the exit or destination worked.
+The main routing engine is external and always used (D89): RouteLatch moves
+every Xray-native outbound hop (TCP, UDP, TUN and DNS-through-pool) into one
+separate `xray` process that runs as your user. RouteLatch keeps the HTTP/SOCKS
+listeners, routing policy, approved and bypass lists, mode, exit selection,
+probes, UDP/DNS handling and fail-closed behavior; it gives the process one
+authenticated loopback SOCKS inbound per exit and an explicit
+inbound-to-outbound rule, with a blackhole default outbound. The process receives
+the exit configuration, including credentials, in
+`<state-dir>/external/xray.json` (private `0700` directory, `0600` file; removed
+on stop, failed start/Sync or unexpected exit, and stale files are removed at
+the next service startup after an abrupt kill; the child receives a Linux
+parent-death SIGKILL) and can observe the traffic it carries, just as any
+proxy engine can. It runs with your account's access and is not sandboxed beyond
+that; treat the binary you install as trusted code. Its version must be a
+calendar `YY.MM.BUILD` at least `26.11.9`; that is an age check, not a signature
+or publisher check. A local SOCKS handoff proves only that the process accepted
+the connection and authenticated its loopback inbound, not that the exit or
+destination worked.
 
 Any start, sync or handoff failure excludes the affected exits as
-`external_unavailable` and does not fall back to the embedded core or to direct.
-UDP is refused in this mode, and TUN or a non-`off` `udp_mode` cannot be enabled
-while it is configured. The executable path comes from `ROUTELATCH_XRAY_EXEC`
-(absolute) or the user data directory; `PATH` is never searched.
+`external_unavailable` and does not fall back to an embedded routing engine or to
+direct. Missing/failed/offline auto-install keeps those exits fail-closed and
+retries in bounded background; it never starts a second engine automatically.
+The executable path comes from `ROUTELATCH_XRAY_EXEC` (absolute) or the user
+data directory; `PATH` is never searched. While TUN is active the external
+config adds `sockopt.interface` on every outbound; replacing that process with a
+new physical binding must succeed before TUN coverage is enabled, otherwise TUN
+stays off with `external_loop_risk`.
 
 ## MAC randomization is layer-2 only
 
@@ -549,20 +578,26 @@ revision are documented and source-checked; they are not part of the live eviden
 above.
 
 - **Config/source-verified:** the defaults `updates.check=on`,
-  `updates.auto_install=off`, `engine.external=off` and
-  `privacy.tls_fragment=off`; `config set` validation and refusal messages;
-  external mode's TUN, `udp_mode`, absolute-path and version gates; the generated
-  config adding the ClientHello split only to eligible TCP outbounds; rejection of
-  `unsafe`/`hellogolang` fingerprints; MAC profile selection, journal, revert and
-  failure rollback.
-- **Fixture/unit-test coverage, not a live flow:** the tree has fixture release
-  servers for asset selection, digest/size rejection and the atomic switch; an
-  injected fake runtime for external-engine lifecycle; a fake `nmcli` for MAC; and
-  generated-config tests for fragment eligibility.
-- **Not runtime-tested:** no live external Xray process, no live MAC apply against
-  a real NetworkManager profile, no live public GitHub install was recorded, and
-  the effect of ClientHello fragmentation was not measured on a real path. The
-  update check and install paths are therefore described from source, not
-  demonstrated end to end against a public release in this revision.
+  `updates.auto_install=off` and `privacy.tls_fragment=off`; `config set`
+  validation and refusal messages; the removed `engine.external` key and schema-3
+  config migration; the always-external gate, minimum version, TUN
+  `sockopt.interface` replacement/rollback and `external_loop_risk` fail-closed
+  path; startup auto-install with 45-second cutoff and bounded retry ledger; the
+  generated config adding the ClientHello split only to eligible TCP outbounds;
+  rejection of `unsafe`/`hellogolang` fingerprints; MAC profile selection,
+  journal, revert and failure rollback.
+- **Fixture/unit-test and acceptance coverage, not a public exit flow:** the tree
+  has fixture release servers for asset selection, digest/size rejection and the
+  atomic switch; an injected fake runtime for external-engine lifecycle plus real
+  upstream Xray binary loopback acceptance cells for TCP/UDP/TUN feeds; a fake
+  `nmcli` for MAC; and generated-config tests for fragment eligibility. The
+  acceptance suite builds the shipped binary and a separate upstream Xray binary
+  offline and drives TCP/UDP loopback exits through the external process.
+- **Not runtime-tested:** no live public GitHub install or update was recorded in
+  this source revision, no live public-exit run was recorded for external Xray,
+  no live MAC apply against a real NetworkManager profile, and the effect of
+  ClientHello fragmentation was not measured on a real path. Install/check paths
+  are covered with local fixtures, not a public release; public-network behavior
+  remains described from source and contract tests.
 
 The project is a working Linux v1, not a finished multi-platform product.

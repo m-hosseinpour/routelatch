@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"routelatch/internal/contract"
-	"routelatch/internal/engine"
 	"routelatch/internal/update"
 	"routelatch/internal/xrayexec"
 )
@@ -28,10 +27,6 @@ const engineVersionCacheTTL = 5 * time.Minute
 // errEngineNotInstalled distinguishes an absent optional engine (which status
 // reports as such, not as an error) from a configured binary that is broken.
 var errEngineNotInstalled = errors.New("engine not installed")
-
-// engineUnusedEmbeddedReason explains a managed Xray install that the running
-// embedded core does not use until the external engine is enabled.
-const engineUnusedEmbeddedReason = "managed install under the data directory is unused until engine.external is enabled"
 
 // UpdateEngineStatus is one engine row in the additive status/update view.
 type UpdateEngineStatus struct {
@@ -111,14 +106,8 @@ func (s *Service) updateStatusData(ctx context.Context) UpdateStatusData {
 			managedVersion, managedPath = inst.version, inst.path
 		}
 		overrideName, overrideActive := s.engineExecOverride(snap, eng)
-		embeddedXray := eng == update.EngineXray && !snap.Config.EngineExternal
 		overlayApplied := managedVersion != "" && !overrideActive
-		switch eng {
-		case update.EngineXray:
-			// Embedded mode runs the pinned core, so a managed install is not
-			// the engine even when no environment override is set.
-			overlayApplied = overlayApplied && !embeddedXray
-		case update.EngineSingBox:
+		if eng == update.EngineSingBox {
 			// An explicit sidecar executable keeps its own version; overlay
 			// only when the resolved binary is the managed pointer.
 			overlayApplied = overlayApplied && sameExecutable(path, managedPath)
@@ -182,8 +171,6 @@ func (s *Service) updateStatusData(ctx context.Context) UpdateStatusData {
 		case managedVersion != "":
 			if overrideActive {
 				row.Reason = "installed under the data directory; " + overrideName + " takes precedence and remains the running executable; the managed install is unused until that override is removed"
-			} else if embeddedXray {
-				row.Reason = engineUnusedEmbeddedReason
 			} else {
 				row.Reason = "installed; restart the service to use it (the running engine is unchanged); no release check has run since"
 			}
@@ -203,13 +190,6 @@ func (s *Service) updateStatusData(ctx context.Context) UpdateStatusData {
 				row.Reason = "installed under the data directory; " + reason
 			} else {
 				row.Reason += "; " + reason
-			}
-		}
-		if embeddedXray && managedVersion != "" && !strings.Contains(row.Reason, "engine.external") {
-			if row.Reason == "" {
-				row.Reason = engineUnusedEmbeddedReason
-			} else {
-				row.Reason += "; " + engineUnusedEmbeddedReason
 			}
 		}
 		if versionErr != nil && row.Error == "" {
@@ -233,8 +213,8 @@ func (s *Service) updateStatusData(ctx context.Context) UpdateStatusData {
 }
 
 // engineRequired reports whether an engine's absence would break a feature the
-// user actually uses: hysteria2 records need sing-box, and engine.external
-// explicitly asks for the external Xray binary.
+// user actually uses: hysteria2 records need sing-box, and the external Xray
+// engine is required for every Xray-native exit.
 func (s *Service) engineRequired(snap contract.Snapshot, eng update.Engine) bool {
 	switch eng {
 	case update.EngineSingBox:
@@ -245,21 +225,18 @@ func (s *Service) engineRequired(snap contract.Snapshot, eng update.Engine) bool
 		}
 		return false
 	case update.EngineXray:
-		return snap.Config.EngineExternal
+		return true
 	default:
 		return false
 	}
 }
 
 // engineExecOverride names the environment variable that takes executable
-// precedence over the managed install. The Xray override applies only in
-// external mode; sing-box accepts its documented aliases.
+// precedence over the managed install. The Xray override applies always;
+// sing-box accepts its documented aliases.
 func (s *Service) engineExecOverride(snap contract.Snapshot, eng update.Engine) (string, bool) {
 	switch eng {
 	case update.EngineXray:
-		if !snap.Config.EngineExternal {
-			return "", false
-		}
 		if strings.TrimSpace(os.Getenv(externalExecEnv)) != "" {
 			return externalExecEnv, true
 		}
@@ -331,14 +308,8 @@ func (s *Service) currentEngineVersion(ctx context.Context, eng update.Engine) (
 }
 
 func (s *Service) probeEngineVersion(ctx context.Context, eng update.Engine) (string, string, bool, error) {
-	snap := s.Snapshot()
 	switch eng {
 	case update.EngineXray:
-		if !snap.Config.EngineExternal {
-			// Embedded mode runs the pinned core and has no external path; the
-			// managed install is reported separately by installed_version/path.
-			return engine.CoreVersion(), "", false, nil
-		}
 		gate := externalExecutable(s.stateDir())
 		if gate.Reason != "" {
 			return "", "", false, fmt.Errorf("%w: %s", errEngineNotInstalled, SanitizeTerminal(gate.Reason))
@@ -358,7 +329,7 @@ func (s *Service) probeEngineVersion(ctx context.Context, eng update.Engine) (st
 		}
 		// The engine status already holds the version of the binary this
 		// process started; reuse it instead of probing the same executable.
-		if snap.Config.EngineExternal && s.knownExternalVersion() != "" {
+		if s.knownExternalVersion() != "" {
 			return s.knownExternalVersion(), gate.Executable, installed, nil
 		}
 		info, statErr := os.Stat(gate.Executable)
@@ -618,6 +589,9 @@ func (s *Service) autoInstallUpdates(ctx context.Context, statuses []update.Stat
 		}
 		s.recordInstalledEngine(result.Engine, result.Version, result.BinaryPath)
 		s.setUpdateActionError(status.Engine, "")
+		if result.Engine == update.EngineXray {
+			s.clearEngineInstallRetry()
+		}
 		s.logger.Logf(levelInfo, "update.auto_install", "engine=%s version=%s installed; restart required", result.Engine, result.Version)
 	}
 }
@@ -678,9 +652,8 @@ func (s *Service) updateInstallOp(ctx context.Context, rawID string) (UpdateInst
 			Message: "the engine install root is not writable; no update was installed",
 		}
 	}
-	// The installer's current pointer, not the embedded core, answers whether
-	// an external binary is actually installed. Embedded mode reports the core
-	// version even when no install exists, so it cannot decide this alone.
+	// The installer's current pointer answers whether an external binary is
+	// actually installed, independently of an environment override.
 	installedVersion, installedErr := s.updateInstaller.Current(eng)
 	installedPath := ""
 	switch {
@@ -710,10 +683,10 @@ func (s *Service) updateInstallOp(ctx context.Context, rawID string) (UpdateInst
 		currentForCheck = installedVersion
 	}
 	if currentForCheck == "" {
-		// An absent engine has no probed version. Xray still has a pinned core
-		// to compare against; sing-box uses a zero baseline.
+		// An absent engine has no probed version. Xray compares against the
+		// minimum supported release; sing-box uses a zero baseline.
 		if eng == update.EngineXray {
-			currentForCheck = engine.CoreVersion()
+			currentForCheck = minimumExternalXrayVersion
 		} else {
 			currentForCheck = "0.0.0"
 		}
@@ -739,7 +712,6 @@ func (s *Service) updateInstallOp(ctx context.Context, rawID string) (UpdateInst
 	}
 	snap := s.Snapshot()
 	overrideName, overrideActive := s.engineExecOverride(snap, eng)
-	embeddedXray := eng == update.EngineXray && !snap.Config.EngineExternal
 	if latest == "" {
 		return UpdateInstallData{
 			Engine: eng, Current: current,
@@ -749,13 +721,14 @@ func (s *Service) updateInstallOp(ctx context.Context, rawID string) (UpdateInst
 	if isInstalled {
 		if cmp, err := update.CompareVersions(eng, installedVersion, latest); err == nil && cmp >= 0 {
 			s.recordInstalledEngine(eng, installedVersion, installedPath)
+			if eng == update.EngineXray {
+				s.clearExternalInstallPendingForManualInstall(eng)
+				s.markExternalInstalled(installedVersion)
+			}
 			notice := "already installed; restart required to use it (the running engine is unchanged)"
-			switch {
-			case overrideActive:
+			if overrideActive {
 				notice = "already installed under the data directory; " + overrideName +
 					" takes precedence and remains the running executable; the managed install is unused until that override is removed"
-			case embeddedXray:
-				notice = "already installed under the data directory; the embedded Xray engine remains active until engine.external is on; the managed install is unused"
 			}
 			return UpdateInstallData{
 				Engine: eng, Current: current, Version: installedVersion,
@@ -764,17 +737,17 @@ func (s *Service) updateInstallOp(ctx context.Context, rawID string) (UpdateInst
 			}, nil
 		}
 	}
-	// An external binary must be at least as new as the core it replaces;
-	// otherwise the running engine would refuse it at the version gate.
+	// Xray must stay at or above the minimum supported release; sing-box must
+	// not move backwards from the version it replaces.
 	floor := currentForCheck
 	if eng == update.EngineXray {
-		floor = engine.CoreVersion()
+		floor = minimumExternalXrayVersion
 	}
 	if cmp, err := update.CompareVersions(eng, latest, floor); err == nil && cmp < 0 {
 		var reason string
 		if eng == update.EngineXray {
-			reason = "the latest stable Xray release " + latest + " is older than the embedded core " +
-				floor + "; external mode requires a binary at least as new as the embedded core"
+			reason = "the latest stable Xray release " + latest + " is older than the minimum supported version " +
+				floor + "; no install was attempted"
 		} else {
 			reason = "the latest stable " + string(eng) + " release " + latest +
 				" is older than the current version " + floor +
@@ -792,14 +765,15 @@ func (s *Service) updateInstallOp(ctx context.Context, rawID string) (UpdateInst
 	}
 	s.recordInstalledEngine(result.Engine, result.Version, result.BinaryPath)
 	s.setUpdateActionError(eng, "")
+	if eng == update.EngineXray {
+		s.clearExternalInstallPendingForManualInstall(eng)
+		s.markExternalInstalled(result.Version)
+	}
 	notice := "restart required: the new engine is installed; restart the service to use it (the running engine is unchanged)"
-	switch {
-	case overrideActive:
+	if overrideActive {
 		notice = "installed under the data directory; " + overrideName +
 			" still takes precedence, so a restart keeps using " + currentPath +
 			" and the managed binary is not used until that override is removed"
-	case embeddedXray:
-		notice = "installed under the data directory; the embedded Xray engine remains active until engine.external is on, so the managed binary is unused"
 	}
 	return UpdateInstallData{
 		Engine: result.Engine, Current: current, Version: result.Version,

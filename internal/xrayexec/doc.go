@@ -8,7 +8,12 @@
 // routing table that fails closed to a blackhole. Logging is disabled so no
 // destination or credential reaches a log (D21).
 //
-// One process serves every exit. A crash withdraws every handoff instead of
-// leaving some exits silently unavailable; the caller must Sync again to
-// recover, which is the documented fail-closed tradeoff.
+// One process serves every exit. A crash withdraws every handoff and removes
+// its credential config instead of leaving some exits silently unavailable or a
+// secret on disk; the caller must Sync again to recover, which is the documented
+// fail-closed tradeoff. TUN bypass replacement stages a fresh config and
+// promotes it only after readiness, while ownership-matched cleanup keeps an old
+// runtime from deleting the replacement's canonical file. The child carries a
+// parent-death signal so an abruptly killed RouteLatch does not leave it behind;
+// the next service startup removes any config the killed parent could not clean.
 package xrayexec

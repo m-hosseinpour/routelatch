@@ -23,7 +23,7 @@ func TestStopClosesLiveConnectionsAndLeavesNoResidue(t *testing.T) {
 	baselineGoroutines := runtime.NumGoroutine()
 	baselineSockets := socketFDs(t)
 
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits:         []contract.Record{vlessRecord("x-vless", "127.0.0.1", uint16(exit.port), uuid, nil)},
 		PolicyVersion: 1,
 		LogLevel:      "none",
@@ -100,7 +100,7 @@ func TestStopClosesLiveConnectionsAndLeavesNoResidue(t *testing.T) {
 func TestStopUnblocksBlockedReads(t *testing.T) {
 	silent := newPeer(t, "accept-silent")
 	uuid := randomUUID(t)
-	e, err := engine.Start(engine.Options{
+	e, err := engine.Start(engine.Options{External: newTestExternal(t),
 		Exits:         []contract.Record{vlessRecord("x-silent", "127.0.0.1", silent.port(), uuid, nil)},
 		PolicyVersion: 1,
 		LogLevel:      "none",

@@ -467,12 +467,12 @@ func TestPrintStatusReportsEngineMode(t *testing.T) {
 		"engine": map[string]any{
 			"mode": "external", "available": false, "healthy": false,
 			"version": "25.9.1",
-			"reason":  "engine.external requires TUN off; run 'routelatch tun off'\x1b[31m",
+			"reason":  "the Xray executable is not present; run 'routelatch update install xray'\x1b[31m",
 		},
 	})
 	text := out.String()
 	for _, want := range []string{"engine: external (available no, version 25.9.1)",
-		"engine reason: engine.external requires TUN off"} {
+		"engine reason: the Xray executable is not present"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("status = %q, want %q", text, want)
 		}

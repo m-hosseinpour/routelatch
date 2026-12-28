@@ -1,12 +1,14 @@
 package xrayexec
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -686,4 +688,421 @@ func TestParseVersion(t *testing.T) {
 			t.Fatalf("parseVersion(%q)=(%q,%v), want (%q,%v)", tc.out, got, ok, tc.want, tc.ok)
 		}
 	}
+}
+
+// TestSyncReplacingPreservesSharedConfigOnRollback exercises two real runtimes
+// sharing one private config directory. A successful replacement promotes its
+// staging config to xray.json, and stopping the old runtime must not delete it.
+// A failed replacement leaves the old process's canonical config untouched.
+func TestSyncReplacingPreservesSharedConfigOnRollback(t *testing.T) {
+	ctx := context.Background()
+	cfgDir := filepath.Join(t.TempDir(), "external")
+	exeDir := t.TempDir()
+	exits := []Exit{testExit("x1", "rl-x1", vlessOutbound)}
+	canonical := filepath.Join(cfgDir, configFileName)
+	staging := filepath.Join(cfgDir, stagingConfigFileName)
+
+	old, err := New(Options{Executable: fakeExecutable(t, exeDir), ConfigDir: cfgDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Sync(ctx, exits); err != nil {
+		t.Fatalf("old sync: %v", err)
+	}
+	oldRaw, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("old canonical config: %v", err)
+	}
+	t.Cleanup(func() { _ = old.Stop(context.Background()) })
+
+	next, err := New(Options{Executable: fakeExecutable(t, exeDir), ConfigDir: cfgDir, BypassInterface: "eth0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.SyncReplacing(ctx, exits); err != nil {
+		t.Fatalf("replacement sync: %v", err)
+	}
+	t.Cleanup(func() { _ = next.Stop(context.Background()) })
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging config survived successful promotion: %v", err)
+	}
+	newRaw, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("new canonical config: %v", err)
+	}
+	if bytes.Equal(oldRaw, newRaw) {
+		t.Fatal("replacement did not install a fresh canonical config")
+	}
+	if info, err := os.Stat(canonical); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("new canonical mode = %v, err=%v; want 0600", info, err)
+	}
+	if !old.Healthy() || !next.Healthy() {
+		t.Fatalf("overlap health = old:%v next:%v, want both healthy before old stop", old.Healthy(), next.Healthy())
+	}
+	if err := old.Stop(ctx); err != nil {
+		t.Fatalf("stop old: %v", err)
+	}
+	afterOldStop, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("old Stop removed the replacement config: %v", err)
+	}
+	if !bytes.Equal(afterOldStop, newRaw) {
+		t.Fatal("old Stop changed the replacement config")
+	}
+	if err := next.Stop(ctx); err != nil {
+		t.Fatalf("stop next: %v", err)
+	}
+	if _, err := os.Stat(canonical); !os.IsNotExist(err) {
+		t.Fatalf("active Stop did not remove its canonical config: %v", err)
+	}
+
+	// A failed replacement must clean only its staging file and keep the old
+	// runtime's canonical file and health intact.
+	old2, err := New(Options{Executable: fakeExecutable(t, exeDir), ConfigDir: cfgDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old2.Sync(ctx, exits); err != nil {
+		t.Fatalf("old2 sync: %v", err)
+	}
+	t.Cleanup(func() { _ = old2.Stop(context.Background()) })
+	old2Raw, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("old2 canonical: %v", err)
+	}
+	bad, err := New(Options{Executable: scriptExecutable(t, exeDir, "xray-fail", "exit 7"), ConfigDir: cfgDir, BypassInterface: "eth1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.SyncReplacing(ctx, exits); err == nil {
+		t.Fatal("a failing replacement succeeded")
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("failed replacement left staging config: %v", err)
+	}
+	remain, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("failed replacement removed the old canonical config: %v", err)
+	}
+	if !bytes.Equal(remain, old2Raw) || !old2.Healthy() {
+		t.Fatalf("failed replacement disturbed old runtime: same=%v healthy=%v", bytes.Equal(remain, old2Raw), old2.Healthy())
+	}
+	if err := bad.Stop(ctx); err != nil {
+		t.Fatalf("stop failed replacement: %v", err)
+	}
+	if _, err := os.Stat(canonical); err != nil {
+		t.Fatalf("stopping the failed replacement removed old canonical config: %v", err)
+	}
+	if err := old2.Stop(ctx); err != nil {
+		t.Fatalf("stop old2: %v", err)
+	}
+	if _, err := os.Stat(canonical); !os.IsNotExist(err) {
+		t.Fatalf("old2 Stop did not remove its own config: %v", err)
+	}
+}
+
+// TestOldCrashCleanupCannotDeleteReplacementConfig coordinates the exact
+// overlap where the old runtime has matched its owned hash and is about to
+// unlink xray.json while SyncReplacing promotes a new canonical config. The
+// shared per-directory lock must serialize those operations.
+func TestOldCrashCleanupCannotDeleteReplacementConfig(t *testing.T) {
+	ctx := context.Background()
+	cfgDir := filepath.Join(t.TempDir(), "external")
+	exeDir := t.TempDir()
+	exits := []Exit{testExit("x1", "rl-x1", vlessOutbound)}
+	canonical := filepath.Join(cfgDir, configFileName)
+	staging := filepath.Join(cfgDir, stagingConfigFileName)
+
+	old, err := New(Options{Executable: fakeExecutable(t, exeDir), ConfigDir: cfgDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Stop(context.Background()) })
+	if err := old.Sync(ctx, exits); err != nil {
+		t.Fatalf("old sync: %v", err)
+	}
+	oldRaw, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("old config: %v", err)
+	}
+	oldPID := old.Status().PID
+	if oldPID <= 0 {
+		t.Fatalf("old runtime has no child PID: %+v", old.Status())
+	}
+
+	cleanupEntered := make(chan struct{})
+	releaseCleanup := make(chan struct{})
+	cleanupReleased := false
+	releaseCleanupNow := func() {
+		if !cleanupReleased {
+			cleanupReleased = true
+			close(releaseCleanup)
+		}
+	}
+	defer releaseCleanupNow()
+	old.mu.Lock()
+	old.testAfterConfigMatch = func() {
+		close(cleanupEntered)
+		<-releaseCleanup
+	}
+	old.mu.Unlock()
+
+	next, err := New(Options{Executable: fakeExecutable(t, exeDir), ConfigDir: cfgDir, BypassInterface: "eth0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Stop(context.Background()) })
+	promoteEntered := make(chan struct{})
+	continuePromote := make(chan struct{})
+	promoteReleased := false
+	releasePromoteNow := func() {
+		if !promoteReleased {
+			promoteReleased = true
+			close(continuePromote)
+		}
+	}
+	defer releasePromoteNow()
+	next.mu.Lock()
+	next.testBeforePromote = func() {
+		close(promoteEntered)
+		<-continuePromote
+	}
+	next.mu.Unlock()
+	nextDone := make(chan error, 1)
+	go func() { nextDone <- next.SyncReplacing(ctx, exits) }()
+	waitSignal(t, promoteEntered, "replacement did not reach promotion")
+
+	// The replacement is ready with a staged config but not promoted yet. Kill
+	// the old child so its supervise cleanup matches the old canonical bytes
+	// and pauses immediately before unlinking them.
+	if err := syscall.Kill(oldPID, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill old child: %v", err)
+	}
+	waitSignal(t, cleanupEntered, "old crash cleanup did not reach its matched-hash gate")
+
+	// Let the replacement enter promotion while the old cleanup is paused. With
+	// a shared config lock, promotion blocks until the old unlink completes;
+	// without it the replacement rename lands first and the old unlink removes
+	// the new active config.
+	releasePromoteNow()
+	var nextErr error
+	var nextCompleted bool
+	select {
+	case nextErr = <-nextDone:
+		nextCompleted = true
+	case <-time.After(150 * time.Millisecond):
+	}
+	releaseCleanupNow()
+	if !nextCompleted {
+		select {
+		case nextErr = <-nextDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("replacement did not complete after old cleanup released the config lock")
+		}
+	}
+	if nextErr != nil {
+		t.Fatalf("replacement failed: %v", nextErr)
+	}
+	_ = old.Stop(ctx)
+	remain, err := os.ReadFile(canonical)
+	if err != nil {
+		t.Fatalf("old crash cleanup deleted the replacement canonical config: %v", err)
+	}
+	if bytes.Equal(remain, oldRaw) {
+		t.Fatal("canonical config is still the old runtime's document")
+	}
+	if info, err := os.Stat(canonical); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("replacement canonical mode = %v err=%v, want 0600", info, err)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging config remains after promotion: %v", err)
+	}
+	if !next.Healthy() || old.Healthy() {
+		t.Fatalf("runtime health old=%v next=%v, want false/true", old.Healthy(), next.Healthy())
+	}
+}
+
+func waitSignal(t *testing.T, ch <-chan struct{}, message string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal(message)
+	}
+}
+
+func TestUnexpectedExitRemovesConfig(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "external")
+	rt, err := New(Options{Executable: fakeExecutable(t, t.TempDir()), ConfigDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Sync(context.Background(), []Exit{testExit("x1", "rl-x1", vlessOutbound)}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	pid := rt.Status().PID
+	if pid <= 0 {
+		t.Fatalf("no running child pid: %+v", rt.Status())
+	}
+	path := filepath.Join(dir, configFileName)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("config before child crash: %v", err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill child: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_, statErr := os.Stat(path)
+		if !rt.Healthy() && os.IsNotExist(statErr) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child crash left healthy=%v configErr=%v", rt.Healthy(), statErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestHelperRuntimeParent runs a real Runtime in a child test process so the
+// outer test can SIGKILL the parent and prove the Pdeathsig child cleanup.
+func TestHelperRuntimeParent(t *testing.T) {
+	dir := os.Getenv("RL_XRAY_PD_DIR")
+	if dir == "" {
+		t.Skip("parent-death helper")
+	}
+	rt, err := New(Options{Executable: fakeExecutable(t, dir), ConfigDir: filepath.Join(dir, "external")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Sync(context.Background(), []Exit{testExit("x1", "rl-x1", vlessOutbound)}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if err := os.WriteFile(os.Getenv("RL_XRAY_PD_PID"), []byte(strconv.Itoa(rt.Status().PID)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("RL_XRAY_PD_READY"), []byte("ready"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		time.Sleep(time.Hour)
+	}
+}
+
+func TestChildDiesWithKilledParent(t *testing.T) {
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	pidFile := filepath.Join(dir, "child.pid")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("executable: %v", err)
+	}
+	exe, err = filepath.Abs(exe)
+	if err != nil {
+		t.Fatalf("absolute executable: %v", err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestHelperRuntimeParent$")
+	cmd.Env = append(os.Environ(),
+		"RL_XRAY_PD_DIR="+dir,
+		"RL_XRAY_PD_READY="+ready,
+		"RL_XRAY_PD_PID="+pidFile,
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start parent helper: %v", err)
+	}
+	parentDone := make(chan error, 1)
+	go func() { parentDone <- cmd.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			<-parentDone
+			t.Fatalf("parent helper never became ready: %s", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		<-parentDone
+		t.Fatalf("child pid file: %v", err)
+	}
+	childPID, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		_ = cmd.Process.Kill()
+		<-parentDone
+		t.Fatalf("child pid %q: %v", raw, err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("SIGKILL parent: %v", err)
+	}
+	<-parentDone
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		err := syscall.Kill(childPID, 0)
+		if err == syscall.ESRCH {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(-childPID, syscall.SIGKILL)
+			t.Fatalf("child %d survived SIGKILL of its parent (kill probe: %v): %s", childPID, err, out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// The killed parent cannot remove its config; the next service start must.
+	cfgDir := filepath.Join(dir, "external")
+	canonical := filepath.Join(cfgDir, configFileName)
+	if _, err := os.Stat(canonical); err != nil {
+		t.Fatalf("abrupt kill should leave config for startup cleanup: %v", err)
+	}
+	ClearStaleConfig(cfgDir)
+	if _, err := os.Stat(canonical); !os.IsNotExist(err) {
+		t.Fatalf("startup cleanup did not remove stale config: %v", err)
+	}
+}
+
+func TestClearStaleConfig(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		configFileName:        "{}",
+		stagingConfigFileName: "{}",
+		".xray-dead.json":     "{}",
+		"keep.txt":            "keep",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ClearStaleConfig(dir)
+	for _, gone := range []string{configFileName, stagingConfigFileName, ".xray-dead.json"} {
+		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
+			t.Fatalf("%s survived stale cleanup: %v", gone, err)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "keep.txt")); err != nil || string(raw) != "keep" {
+		t.Fatalf("unrelated file changed: %q err=%v", raw, err)
+	}
+	realDir := t.TempDir()
+	for _, name := range []string{configFileName, stagingConfigFileName} {
+		if err := os.WriteFile(filepath.Join(realDir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "external-link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Fatal(err)
+	}
+	ClearStaleConfig(link)
+	for _, name := range []string{configFileName, stagingConfigFileName} {
+		if _, err := os.Stat(filepath.Join(realDir, name)); err != nil {
+			t.Fatalf("symlinked config dir cleanup touched %s: %v", name, err)
+		}
+	}
+	ClearStaleConfig(filepath.Join(t.TempDir(), "missing"))
 }

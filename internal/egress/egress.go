@@ -1,13 +1,13 @@
 // Package egress keeps RouteLatch's own outbound connections outside the
 // system-wide TUN. When coverage is active every non-loopback dial made by the
-// engine (direct, probe, subscription fetch, resolver and the embedded Xray
-// pool dials) is bound to the physical default interface with
-// SO_BINDTODEVICE. Loopback is deliberately excluded so the engine can still
-// reach its own listeners and the TUN service (docs/contracts.md §10.6).
+// app (direct, probe, subscription fetch, resolver and the SOCKS5 adapter) is
+// bound to the physical default interface with SO_BINDTODEVICE. Loopback is
+// deliberately excluded so the app can still reach its own listeners and the
+// TUN service (docs/contracts.md §10.6). The external Xray process receives
+// sockopt.interface through its generated config instead of this controller.
 //
-// The controller is registered with the pinned core once per process and only
-// acts while coverage is active, so disabling TUN restores ordinary dials
-// without restarting a core (R-4).
+// The controller is reversible: only the active flag changes, so disabling TUN
+// restores ordinary dials.
 package egress
 
 import (
@@ -25,7 +25,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/xtls/xray-core/transport/internet"
 	"golang.org/x/sys/unix"
 )
 
@@ -61,9 +60,7 @@ func (c *Controller) Activate(iface string) error {
 }
 
 // Deactivate stops affecting dials. A dial that has already received a
-// descriptor is unaffected; new dials do not bind. This is the "no effect
-// after disable" property: the controller is never unregistered because the
-// pinned core exposes no unregister API.
+// descriptor is unaffected; new dials do not bind.
 func (c *Controller) Deactivate() {
 	c.active.Store(false)
 }
@@ -138,30 +135,9 @@ func (c *Controller) Dialer(timeout time.Duration) *net.Dialer {
 	return &net.Dialer{Timeout: timeout, Control: c.Control}
 }
 
-// Default is the process-wide controller. The pinned core can register only
-// one controller and cannot unregister it, so one shared, reversible controller
-// is the only shape that keeps "register once" and "no effect after disable"
-// true at the same time.
+// Default is the process-wide controller shared by callers without an
+// explicit instance.
 var Default = NewController()
-
-var (
-	registerOnce sync.Once
-	registerErr  error
-)
-
-// RegisterXray registers one controller with the pinned core's system dialer
-// exactly once per process. A core that uses a custom system dialer refuses
-// registration; the caller must treat that as unsupported rather than letting
-// pool dials loop through TUN.
-func RegisterXray(c *Controller) error {
-	if c == nil {
-		c = Default
-	}
-	registerOnce.Do(func() {
-		registerErr = internet.RegisterDialerController(c.Control)
-	})
-	return registerErr
-}
 
 // KernelSupported reports whether this kernel permits an unprivileged
 // SO_BINDTODEVICE. Older kernels are an unsupported platform, never a silent

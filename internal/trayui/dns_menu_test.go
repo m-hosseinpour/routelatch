@@ -223,11 +223,11 @@ func TestDNSMenuDisableEveryEngineState(t *testing.T) {
 	}
 }
 
-func TestDNSMenuUnsupportedExternalAndBlockedReasons(t *testing.T) {
+func TestDNSMenuUnsupportedHelperAndBlockedReasons(t *testing.T) {
 	ctx := context.Background()
-	t.Run("external engine", func(t *testing.T) {
+	t.Run("external engine allowed", func(t *testing.T) {
 		fx := newFixture()
-		fx.engine = map[string]any{"mode": "external", "available": false, "healthy": false}
+		fx.engine = map[string]any{"mode": "external", "available": true, "healthy": true}
 		s := newSetup(t, fx, nil)
 		setDNSFixture(t, s,
 			contract.DNSStatus{
@@ -236,18 +236,14 @@ func TestDNSMenuUnsupportedExternalAndBlockedReasons(t *testing.T) {
 			},
 			dnsTunState(contract.TunOff, contract.TunDNSDirect, contract.TunHelperInstalled))
 		toggle := dnsNode(t, s.ctl.View().Root, "dns.toggle")
-		if toggle.Enabled || toggle.Checked {
-			t.Fatalf("dns enable offered with an external engine: %+v", toggle)
+		if !toggle.Enabled || toggle.Checked || toggle.Action != ActionDNSEnable {
+			t.Fatalf("dns enable with an external engine = %+v, want enabled", toggle)
 		}
-		reason := dnsNode(t, s.ctl.View().Root, "dns.reason")
-		if !strings.Contains(reason.Label, "unsupported with the external engine") {
-			t.Fatalf("external reason = %q", reason.Label)
+		if _, err := s.ctl.Trigger(ctx, ActionDNSEnable, Target{}); err != nil {
+			t.Fatalf("dns enable with external engine = %v", err)
 		}
-		if _, err := s.ctl.Trigger(ctx, ActionDNSEnable, Target{}); !errors.Is(err, ErrBlocked) {
-			t.Fatalf("dns enable with external = %v, want ErrBlocked", err)
-		}
-		if s.caller.countOp(control.OpDNSOn) != 0 {
-			t.Fatal("blocked dns enable reached the socket")
+		if s.caller.countOp(control.OpDNSOn) != 1 {
+			t.Fatal("dns enable with external engine did not reach the socket")
 		}
 	})
 	t.Run("missing resolver", func(t *testing.T) {

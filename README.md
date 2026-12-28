@@ -1,8 +1,10 @@
 # RouteLatch
 
 RouteLatch is a local proxy client for Linux that sends only the destinations
-you approve through a pool of proxy exits. It builds the official Xray core
-into one static Go binary, so there is no separate Xray install. You import
+you approve through a pool of proxy exits. Xray-native exits run in a separate
+managed Xray process that RouteLatch installs automatically from the verified
+release channel when it is missing; the optional TUN helper keeps its own
+pinned and patched Xray core. You import
 share links (VLESS, Trojan, Shadowsocks, VMess, SOCKS5 or hysteria2), approve
 destinations by domain, domain suffix, IP or CIDR, and pick a mode. The normal
 proxy modes need no TUN device, no root and no system-wide proxy change; an
@@ -14,8 +16,8 @@ back to direct for approved traffic.
 
 ## Status
 
-`v2.0.0` is the current public release: 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v2.0.0)
+`v3.0.0` is the current public release: 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.0)
 (four Linux tarballs, four `.deb` packages, four RPM `.spec` files, four binary
 RPMs and `SHA256SUMS`). The project is a working Linux v1, not a finished
 multi-platform product. Only `amd64` has been executed in testing; `arm64`,
@@ -81,8 +83,11 @@ version-by-version detail.
 - A desktop menu entry in the packages and tarball, plus
   `routelatch desktop entry install|status|remove` for a user-only install.
 - Opt-in TUN mode, installed once with `sudo routelatch tun setup`.
-- An opt-in **external Xray engine** (`engine.external`) for Xray-native exits:
-  TCP only, with the embedded core as the default.
+- All Xray-native exits (TCP, UDP, TUN and DNS-through-pool) use a managed
+  external Xray process; there is no embedded routing-engine fallback or
+  `engine.external` setting. A missing mandatory binary is auto-installed at
+  startup from the verified release channel, with fail-closed Xray-native exits
+  and bounded background retry when offline or invalid.
 - Opt-in MAC randomization for the active Wi-Fi/Ethernet NetworkManager profile
   (layer 2 only).
 
@@ -114,8 +119,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 From a tarball:
 
 ```sh
-tar xzf routelatch-v2.0.0-linux-amd64.tar.gz
-cd routelatch-v2.0.0-linux-amd64
+tar xzf routelatch-v3.0.0-linux-amd64.tar.gz
+cd routelatch-v3.0.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
@@ -124,8 +129,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_2.0.0_amd64.deb
-sudo rpm -i routelatch-2.0.0-1.x86_64.rpm
+sudo apt install ./routelatch_3.0.0_amd64.deb
+sudo rpm -i routelatch-3.0.0-1.x86_64.rpm
 ```
 
 Full installation paths, desktop menu and icon setup, source builds, package
@@ -358,24 +363,29 @@ routelatch config set updates.check off
 routelatch config set updates.auto_install on
 ```
 
-`update install xray` installs the separate Xray binary used by external engine
-mode; the Xray core embedded in RouteLatch changes only with a new RouteLatch
-release. Automatic installation only installs a newer stable release the policy
-can verify without confirmation (typically a sing-box patch or an Xray update in
-the same calendar year); a larger jump needs the explicit command. Installs go
-only under the user data directory. The downloaded asset is checked against the
+`update install xray` installs the managed Xray binary that every Xray-native
+exit uses (unless an absolute `ROUTELATCH_XRAY_EXEC` override wins). A missing
+managed binary is also installed automatically once at startup from the same
+verified release channel, with a 45-second bound, fail-closed Xray-native exits
+and up to five total failed attempts with bounded background retries (1, 2, 4,
+8 minutes); a background install never restarts the running engine. Automatic
+installation of newer releases only installs a stable version the policy can
+verify without confirmation (typically a sing-box patch or an Xray update in the
+same calendar year); a larger jump needs the explicit command. Installs go only
+under the user data directory. The downloaded asset is checked against the
 GitHub release's SHA-256 digest and size, and the installed version is shown;
-there is no upstream signature, so trust is in the GitHub account and TLS (TOFU).
-An installed engine activates at the next engine start, using the tray's Restart
-engine action; RouteLatch never restarts itself. Checks contact GitHub directly
-and never use the pool. See
+there is no upstream signature, so trust is in the GitHub account and TLS
+(TOFU). An installed engine activates at the next engine start, using the tray's
+Restart engine action; RouteLatch never restarts itself. Checks contact GitHub
+directly and never use the pool. See
 [what update checks reveal](docs/security.md#what-update-checks-reveal) and
 [Keeping engines updated](docs/usage.md#keeping-engines-updated).
 
 ## Privacy options
 
-- TLS fingerprint values are validated against the embedded core; `unsafe` and
-  `hellogolang` are rejected, and an empty value keeps the core's Chrome default.
+- TLS fingerprint values are validated against the supported Xray core's uTLS
+  table; `unsafe` and `hellogolang` are rejected, and an empty value keeps the
+  core's Chrome default.
 - `privacy.tls_fragment` is opt-in. It splits the first TLS/REALITY writes on
   eligible TCP exits; it can help with simple plaintext ClientHello matching,
   costs latency, can itself be blocked, and does not hide SNI or cover QUIC/UDP.

@@ -8,17 +8,45 @@ through the CLI/management surface and the two loopback traffic listeners.
 
 ## Command
 
+`TestMain` builds both the shipped RouteLatch binary (with the TUN overlay) and
+a separate upstream `xray` binary from the local module cache, then gives every
+child `ROUTELATCH_XRAY_EXEC=<that xray>` so the offline suite never contacts the
+release channel. Run offline:
+
 ```sh
-export PATH=$PWD/.toolchain/go/bin:$PATH GOTOOLCHAIN=local \
-       GOMODCACHE=$PWD/.toolchain/modcache GOPROXY=direct
+export PATH=$PWD/.toolchain/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off
 go test -count=1 -v ./internal/acceptance/     # PASS/FAIL lines go to stdout
 ```
 
-Runtime was 114–144 s across two R6 full runs (pre-R6: 110–130 s); the three
-transport cells add about 5 s. Two waits dominate: `proposals recheck` waits out the
-prober's hard-coded 60 s destination cooldown, and A07 waits one 30 s rotation
-tick to observe startup health. Run `-v -run TestEndToEnd` for the main flow, or
+Runtime was about 132 s in the D89 always-external full run; the two waits
+dominate: `proposals recheck` waits out the prober's hard-coded 60 s destination
+cooldown, and A07 waits one 30 s rotation tick to observe startup health. Run
+`-v -run TestEndToEnd` for the main flow, or
 `-v -run 'TestFailureAndLimits|TestResourceBaseline'` for the cheap checks.
+
+### Isolating the acceptance run from a live host TUN
+
+The product detects the host-wide TUN helper at `/run/routelatch-tun` and, when
+coverage is active, correctly adds `streamSettings.sockopt.interface` to the
+external Xray outbounds so pool dials cannot loop through TUN. That is desired
+production behavior but breaks loopback-only acceptance fixtures on a machine
+whose live TUN service is running. Never stop or change the user's live TUN for
+the suite; isolate the run in a disposable user+network+mount namespace instead:
+
+```sh
+unshare -Urnm sh -c '
+  ip link set lo up
+  mount -t tmpfs tmpfs /run/routelatch-tun
+  setpriv --bounding-set=-dac_override,-dac_read_search \
+          --inh-caps=-all --ambient-caps=-all \
+  env PATH="$PWD/.toolchain/go/bin:$PATH" GOTOOLCHAIN=local GOPROXY=off \
+  go test -count=1 -v ./internal/acceptance/'
+```
+
+The tmpfs hides only the host helper runtime directory inside the namespace;
+the dropped DAC-override capabilities keep A13's `chmod 000` unreadable-state
+case meaningful for the mapped root user in that user namespace. No host TUN
+unit, link, route, socket or data is modified.
 
 ### Gated DNS follow-up shipped-binary cells (container-only)
 
@@ -162,16 +190,19 @@ it to close. "Long duration" for the v1 record is defined by these parameters.
 
 ## Fixtures
 
-* The test builds `./cmd/routelatch` once (`TestMain`) and starts it with
-  `run --headless --data-dir <tmp>`; each test has its own temp `HOME`,
-  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and data dir. The
-  foreground flag is explicit: plain `run` is the detached app/tray.
+* The test builds `./cmd/routelatch` and the separate upstream Xray binary once
+  in `TestMain` and starts the product with `run --headless --data-dir <tmp>`;
+  each test has its own temp `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+  `XDG_RUNTIME_DIR` and data dir. Every product child gets the absolute
+  `ROUTELATCH_XRAY_EXEC` path for that external binary. The foreground flag is
+  explicit: plain `run` is the detached app/tray.
 * A local fixture file carries a VLESS node, a Trojan node and a SOCKS5 node.
-  The VLESS/Trojan exits are **child processes** of this test binary running the
-  pinned core (the T1 technique), each with static DNS entries so the *exit*
-  resolves the fixture names to `127.0.0.1`. The host resolver cannot resolve
-  those names, so a successful tunnel proves the hostname reached the exit
-  unresolved.
+  The VLESS/Trojan exit servers are **child processes** of this test binary
+  using the pinned core (the T1 technique), each with static DNS entries so the
+  *exit* resolves the fixture names to `127.0.0.1`. The product reaches those
+  exits through its separate external Xray process. The host resolver cannot
+  resolve those names, so a successful tunnel proves the hostname reached the
+  exit unresolved.
 * The optional R6 matrix starts a separate pinned-core exit child per transport
   (WS, gRPC, XHTTP), each on TLS with a per-run self-signed leaf, an explicit
   ALPN (`http/1.1` for WS, `h2` for gRPC/XHTTP) and a local destination peer.
@@ -214,7 +245,7 @@ can change a desktop proxy setting.
 | A06 | File import = 3 valid/0 invalid/0 unsupported; per-protocol `import link` (VLESS/Trojan/SOCKS5) each valid 1 and merged to 3 records; Trojan credentials drive a live tunnel; a v2rayN JSON export imports 3 profiles and keeps its source attribution; a skip-verify link is `unsupported`/`insecure_tls_removed`, unselectable, and `doctor` reports it with a certificate/pin remediation; a certificate-pinned TLS exit imports and carries a real tunnel, a wrong pin fails on the first byte with 0 destination contacts, the same link with `allowInsecure` is accepted with an `allow_insecure_ignored` notice and stays usable, and a restart on the same state still starts and serves (D18); a failed subscription refresh (exit 1, `source_fetch`) leaves every row's identity/status/settings unchanged. |
 | A07 | Cold start has no health; the first rotation cools the dead exit; an egress probe with byte evidence promotes the live exit to healthy; `pool rerank` reports the healthy selection, the skip list and an unchanged policy version; with no pin the approved destination uses the healthy exit, skips the cooling one and does not pick the unknown one; `pool tcping`, `select`, `refresh` and `rerank` keep the process start time and a live compatible **pool** tunnel; an all-cooling pool gives `502` with 0 contacts and a no-usable-exit warning; a failed refresh keeps last-good. |
 | A08 | Fixture names do not resolve on the host; the VLESS exit logs its own DNS answer for `vless.rl.test`; the SOCKS exit receives the unresolved hostname. |
-| A09 | The process's own socket table has exactly two listening TCP sockets, both loopback, and management only as a Unix socket owned by the running uid with mode 0600; proxy-to-self is 403 `policy_denied`; directories 0700 and state/config/lock/`state.json.bak`/`log/routelatch.log` 0600; every captured CLI/log surface has no UUID/password/share link/subscription URL and no request nonce; a node title carrying ESC/CSI/OSC/BEL/CR appears sanitized in both pool tables, its printable text intact, and the service streams and log file carry no raw control byte; state carries secrets only in `records[].credentials`/`sources[].origin`. |
+| A09 | The process's own socket table has exactly two listening TCP sockets, both loopback, and management only as a Unix socket owned by the running uid with mode 0600; proxy-to-self is 403 `policy_denied`; directories 0700 (including `external/`) and state/config/lock/`state.json.bak`/`log/routelatch.log`/`external/xray.json` 0600; every captured CLI/log surface has no UUID/password/share link/subscription URL and no request nonce; a node title carrying ESC/CSI/OSC/BEL/CR appears sanitized in both pool tables, its printable text intact, and the service streams and log file carry no raw control byte; state carries secrets only in `records[].credentials`/`sources[].origin`. The required running external-Xray config `external/xray.json` is scanned after masking only each outbound `settings` block (the documented credential carrier), and still must not contain leaked secrets elsewhere; it is removed when the external process stops, exits or fails, and stale files from an abrupt kill are removed at the next service startup. |
 | A10 | `env`, `exec` (proxy env + child exit code; with `--json` the child's streams stay on stderr and stdout is one parseable Envelope per §7.1), `doctor`, `backup`/`restore` (private ref + sha256, traffic and rules after restore), `desktop proxy status`, `config get|path|set` (values and private paths; wildcard and valid LAN listeners are both `unsupported`/7), and the non-interactive menu (exit 0). |
 | A11 | An inherited `NO_PROXY` naming an approved destination is replaced by the product's fixed list in the child; with listeners stopped, and with no service at all, `env`/`exec` exit 3 and the child never runs (no silent direct). |
 | A11 (gated desktop) | `ROUTELATCH_DESKTOP_TEST=1`: the real KDE/GNOME setting is applied and read back from the OS, the state records the previous value, stopping the service leaves the desktop pointing at RouteLatch (never silent direct) with a closed listener, offline restore returns the exact snapshot, and the marker stops claiming ownership. |
@@ -302,7 +333,10 @@ them until the suite is updated.
   staging/rollback are not.
 * **A09:** second-uid `SO_PEERCRED` rejection needs privileges the suite does
   not have (running as the same uid); the interactive menu's TUI rendering is not
-  driven (CLI human output, the service streams and the log file are).
+  driven (CLI human output, the service streams and the log file are). The
+  separate `external/xray.json` is a required credential-bearing process config,
+  not a state file: A09 enforces its 0600/0700 private layout and scans the rest
+  of its bytes after masking the outbound `settings` blocks.
 * **A10:** menu item prompts/mappings and the 5/9/11/12 exit codes are not
   exercised (exit 7 is asserted by F6); the real desktop `set|restore` is only in
   the gated A11 desktop check.

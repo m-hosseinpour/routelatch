@@ -59,8 +59,8 @@ type Options struct {
 	// the Direct test seam: when set, the service uses it instead of building a
 	// sing-box runtime from the configured executable path.
 	Sidecar contract.SidecarRuntime
-	// External is an optional injected runtime for `engine.external`. When set,
-	// the service uses it instead of building the process-backed runtime; the
+	// External is an optional injected external-engine runtime. When set, the
+	// service uses it instead of building the process-backed runtime; the
 	// executable gate is still enforced, so a test still needs a resolvable
 	// executable that reports a version.
 	External engine.ExternalRuntime
@@ -154,9 +154,9 @@ type Service struct {
 	// sidecar is the runtime for hysteria2 exits. It is nil when no executable
 	// is configured, in which case the engine fails those exits closed.
 	sidecar contract.SidecarRuntime
-	// external is the runtime for Xray-native exits. It is nil in embedded mode
-	// and in external mode whose gate passed but whose runtime setup failed; in
-	// the latter case externalReason explains the refusal.
+	// external is the runtime for Xray-native exits. There is no embedded
+	// routing engine; nil or a nil runtime with externalReason explains the
+	// fail-closed refusal.
 	external         engine.ExternalRuntime
 	externalInjected engine.ExternalRuntime
 	externalVersion  string
@@ -199,8 +199,13 @@ type Service struct {
 	// and report unavailable/off rather than claiming activation.
 	tun contract.TunRuntime
 	// bypass binds RouteLatch's own dials to the physical interface while TUN
-	// is active. The same controller is registered with the pinned core once.
+	// is active. The external Xray process receives the same interface through
+	// its generated config.
 	bypass *egress.Controller
+	// tunBypassInterface is the physical interface discovered for the active
+	// TUN bypass. The external Xray process receives the same name so its
+	// outbounds use sockopt.interface and cannot loop through TUN.
+	tunBypassInterface string
 	// discoverInterface and bindingCheck are the TUN bypass feasibility seams.
 	discoverInterface func() (string, error)
 	bindingCheck      func() error
@@ -396,6 +401,7 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 		systemProxy:      opts.SystemProxy,
 		mac:              opts.MAC,
 		externalInjected: opts.External,
+		engineMode:       engineModeExternal,
 	}
 	s.snap.Store(&snap)
 	s.policy.Store(policy)
@@ -405,11 +411,8 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 	// The preview must validate the exact document this process would start,
 	// including the opt-in TLS fragment, so import and engine agree.
 	refresher.BuildCheck = s.buildCheck
-	// The stored mode is what a start would select; initExternal re-validates
-	// the gate and publishes the runtime once StartNetwork runs.
-	if snap.Config.EngineExternal {
-		s.engineMode = engineModeExternal
-	}
+	// The engine mode is external only; initExternal re-validates the gate and
+	// publishes the runtime once StartNetwork runs.
 	paths := opts.Paths
 	if paths.LogDir == "" {
 		paths = opts.Store.Paths()
@@ -537,6 +540,10 @@ func (s *Service) startNetworkLockedHeld(ctx context.Context) error {
 }
 
 func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
+	// A previous abrupt death may have left the external credential config
+	// behind before its child was killed; drop that stale file before any
+	// runtime is constructed. Read-only offline commands do not run this path.
+	s.clearStaleExternalConfig()
 	if s.stopped {
 		// A process that starts stopped must not leave crash coverage pointing
 		// at no listener. A missing helper is a warning, but a coverage state
@@ -557,11 +564,23 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 			bypassReady = true
 		}
 	}
+	// A missing mandatory Xray binary is installed automatically at startup.
+	// Only dial the network when the egress bypass covers any possible TUN
+	// coverage; otherwise the install waits for the background retry.
+	installDialsSafe := !snap.Config.TunEnabled || bypassReady
+	if !snap.Config.TunEnabled && s.tunCoverageMayExist(ctx) {
+		if err := s.prepareTunBypass(ctx); err != nil {
+			installDialsSafe = false
+			s.logger.Logf(levelWarning, "tun.bypass_unavailable", logTunUnavailable, err.Error())
+		}
+	}
+	if installDialsSafe {
+		s.startupExternalEngineInstall(ctx)
+	}
 	records := dialableRecords(snap.State)
-	// The engine mode is selected once per start: external mode re-checks its
-	// gate here, and a broken gate or failed runtime setup is reported through
-	// status/doctor instead of silently using the embedded core.
-	s.initExternal(snap.Config, records)
+	// The external engine gate is re-checked here; a broken gate or failed
+	// runtime setup is reported through status/doctor and stays fail-closed.
+	s.initExternal(records)
 	eng, err := engine.Start(engine.Options{
 		Exits: records, PolicyVersion: snap.State.PolicyVersion, LogLevel: snap.Config.LogLevel,
 		Sidecar: s.sidecar, External: s.external, Bypass: s.bypass,
@@ -861,8 +880,9 @@ func (s *Service) startProbeLoop() {
 		// A healthy-only episode only arms its alert here; its first bounded
 		// sweep waits for the regular tick so startup does not rewrite state.
 		s.guardianStepStartup(ctx)
-		// A due release check also starts at t0; the 24h cache makes later ticks
-		// no-ops and the check itself runs off this loop.
+		// A due release check or missing-engine install retry also starts at
+		// t0; the cache makes later ticks no-ops and the work runs off this loop.
+		s.maybeRetryEngineInstall()
 		s.maybeAutoCheck()
 		ticks := s.probeTicks
 		if ticks == nil {
@@ -875,6 +895,7 @@ func (s *Service) startProbeLoop() {
 			case <-s.probeStop:
 				return
 			case <-ticks:
+				s.maybeRetryEngineInstall()
 				s.maybeAutoCheck()
 				// The guardian runs first: a zero-usable pool must get its
 				// bounded recovery attempt before rotation can occupy the loop.

@@ -129,6 +129,10 @@ const (
 	// refusing coverage when the configured sidecar runtime cannot express that
 	// binding at all (docs/contracts.md §10.6). It never implies coverage on.
 	TunReasonSidecarLoopRisk TunReason = "sidecar_loop_risk"
+	// TunReasonExternalLoopRisk is the matching reason for the external Xray
+	// process: coverage stays off unless its outbounds can bind to the physical
+	// interface and cannot loop through TUN.
+	TunReasonExternalLoopRisk TunReason = "external_loop_risk"
 )
 
 // TunUDPRoute is the real UDP path the TUN service has applied, not the path
@@ -311,6 +315,7 @@ func TunReasons() []TunReason {
 		TunReasonConflict,
 		TunReasonServiceUnavailable,
 		TunReasonSidecarLoopRisk,
+		TunReasonExternalLoopRisk,
 	}
 }
 

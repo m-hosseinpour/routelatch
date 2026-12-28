@@ -35,6 +35,7 @@ import (
 
 	"routelatch/internal/contract"
 	"routelatch/internal/engine"
+	"routelatch/internal/xrayexec"
 )
 
 // The helpers below build loopback exits and destinations. They are test-only:
@@ -609,9 +610,53 @@ func socksRecord(id, server string, port uint16, user, pass string) contract.Rec
 	}
 }
 
+// testExternalRuntime runs the real pinned Xray binary as a separate process,
+// matching the product's always-external engine shape.
+type testExternalRuntime struct {
+	rt    *xrayexec.Runtime
+	mu    sync.Mutex
+	exits []xrayexec.Exit
+}
+
+func newTestExternal(t *testing.T) *testExternalRuntime {
+	t.Helper()
+	dir := t.TempDir()
+	rt, err := xrayexec.New(xrayexec.Options{
+		Executable: engine.HelperXrayExecutable(),
+		ConfigDir:  filepath.Join(dir, "external"),
+		LogLevel:   "none",
+	})
+	if err != nil {
+		t.Fatalf("configure external xray: %v", err)
+	}
+	return &testExternalRuntime{rt: rt}
+}
+
+func (r *testExternalRuntime) Sync(ctx context.Context, exits []engine.ExternalExit) error {
+	converted := make([]xrayexec.Exit, 0, len(exits))
+	for _, exit := range exits {
+		converted = append(converted, xrayexec.Exit{ID: exit.ID, Tag: exit.Tag, Outbound: exit.Outbound})
+	}
+	r.mu.Lock()
+	r.exits = append([]xrayexec.Exit(nil), converted...)
+	r.mu.Unlock()
+	return r.rt.Sync(ctx, converted)
+}
+
+func (r *testExternalRuntime) HandoffByID(id string) (contract.SidecarHandoff, bool) {
+	return r.rt.HandoffByID(id)
+}
+
+func (r *testExternalRuntime) Healthy() bool { return r.rt.Healthy() }
+
+func (r *testExternalRuntime) Stop(ctx context.Context) error { return r.rt.Stop(ctx) }
+
 func startEngine(t *testing.T, version contract.PolicyVersion, records ...contract.Record) *engine.Engine {
 	t.Helper()
-	e, err := engine.Start(engine.Options{Exits: records, PolicyVersion: version, LogLevel: "none"})
+	e, err := engine.Start(engine.Options{
+		Exits: records, PolicyVersion: version, LogLevel: "none",
+		External: newTestExternal(t),
+	})
 	if err != nil {
 		t.Fatalf("start engine: %v", err)
 	}
@@ -651,7 +696,9 @@ func failureKind(t *testing.T, err error) contract.ErrorKind {
 // asserts the record was isolated, reported, and not registered as an exit.
 func expectExcluded(t *testing.T, rec contract.Record, kind contract.ErrorKind) {
 	t.Helper()
-	e, err := engine.Start(engine.Options{Exits: []contract.Record{rec}, LogLevel: "none"})
+	e, err := engine.Start(engine.Options{
+		Exits: []contract.Record{rec}, LogLevel: "none", External: newTestExternal(t),
+	})
 	if err != nil {
 		t.Fatalf("start with unbuildable record %q: %v", rec.ID, err)
 	}
