@@ -115,13 +115,120 @@ with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released
 2026-12-27)" below. **v2.3.1** added the freedesktop `transient=true` hint
 only to new-proposal notifications; its evidence and release verification are
 in "Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up;
-implemented 2026-12-27; released 2026-12-27)" below. **v2.4.0** is the current
-public release: it derives the default suffix operand from the ICANN
-registrable domain (eTLD+1) for explicit suffix rules, bypass entries, kind
-conversions and proposal acceptance, and adds the `--narrow` / `narrow_suffix`
-opt-out; its evidence and release verification are in "Registrable-domain
-default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released
-2026-12-27)" below.
+implemented 2026-12-27; released 2026-12-27)" below. **v2.4.0** derived the
+default suffix operand from the ICANN registrable domain (eTLD+1) for explicit
+suffix rules, bypass entries, kind conversions and proposal acceptance, and
+added the `--narrow` / `narrow_suffix` opt-out; its evidence and release
+verification are in "Registrable-domain default for suffix rules (v2.4.0;
+D88/R50; implemented 2026-12-27; released 2026-12-27)" below. **v3.0.0** is the
+current public release: it removes the embedded main routing engine and always
+uses the managed external Xray process for Xray-native exits with TCP, UDP, TUN
+and DNS-through-pool parity, startup auto-install and bounded retry, staged TUN
+bypass replacement, schema-3 migration, and removal of `engine.external`; its
+evidence and release verification are in "Always-external Xray engine and
+embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released
+2026-12-28)" below.
+
+## Always-external Xray engine and embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)
+
+Major release `v3.0.0` from `v2.4.0` removes RouteLatch's embedded in-process
+routing engine. VLESS, Trojan, Shadowsocks and VMess exits always run through
+one separate managed `xray` process; SOCKS5 keeps RouteLatch's own adapter and
+hysteria2 keeps the existing sing-box sidecar. The separate TUN helper with its
+pinned/patched core, `CAP_NET_ADMIN` and root-owned binary is unchanged. The
+external process must report calendar-coded `YY.MM.BUILD` at least `26.11.9`;
+its executable comes from absolute `ROUTELATCH_XRAY_EXEC` or
+`<state>/engines/xray/current/xray` (never PATH). TCP, UDP, TUN and
+DNS-through-pool all use the external process with authenticated loopback SOCKS
+handoffs; any external runtime/gate failure excludes the affected exits as
+`external_unavailable` with no embedded or direct fallback. A missing mandatory
+binary auto-installs at non-stopped startup through the existing verified
+GitHub channel with a 45s bound; failed attempts fail closed and arm a bounded
+in-memory retry (at most 5 failures including startup, 1/2/4/8 minute delays),
+with no retry when the installer is unavailable, the install root is unwritable
+or the TUN bypass cannot be established; background install never restarts the
+engine. `tun on/off` stages a private replacement config, starts the new
+process before stopping the old one, promotes the staged file to canonical
+`external/xray.json` only after readiness, restores the previous active bypass
+if a live re-enable replacement fails, and otherwise refuses with
+`external_loop_risk`. An unexpected child exit removes its owned config; the
+child receives Linux parent-death `SIGKILL`, and the next service startup
+removes stale canonical/staging/temp config before constructing a runtime.
+Config cleanup is content-hash ownership matched under a shared per-`ConfigDir`
+lock so old cleanup cannot delete a replacement's canonical config. The
+obsolete `engine.external` key is removed from config/CLI/tray/help;
+`status.engine.mode` is always `external`; state/config schema is 3 with old
+schema-2 `engine_external` values accepted in memory and dropped on the next
+write; the existing opt-in newer-release policy (`updates.auto_install`) is
+unchanged.
+
+- **Implementation:** `internal/engine/{engine,external,udp,socks_udp}.go`
+  move every Xray-native exit to the external runtime;
+  `internal/control/{engine_external,engine_install,ops_tun,ops_update,ops_status,ops_dns,udp,service}.go`
+  own the gate, startup auto-install/retry ledger, status, TUN bypass and DNS
+  changes; `internal/xrayexec/{config,runtime}.go` generate/validate the
+  private config with `sockopt.interface`, staged promotion, ownership cleanup,
+  per-directory lock, parent-death signal and stale startup cleanup;
+  `internal/contract/{state,tun}.go` and `internal/store/store.go` carry
+  schema 3 and migration; CLI/tray/menu/help remove the old setting; the
+  acceptance harness builds a separate upstream `xray` binary and documents
+  isolated host-TUN operation. Live docs `README.md`,
+  `docs/{requirements,contracts,architecture,usage,security}.md` and
+  `internal/acceptance/README.md` were updated (D73/D74/D89).
+- **Checks run (2026-12-28):** `gofmt -l cmd internal` empty, `git diff
+  --check` clean, overlay `go vet ./...` clean; full overlay `CGO_ENABLED=0 go
+  test -count=1 -p 1 -timeout=15m ./...` passed: 38 packages plus isolated
+  acceptance `133.438s` with 295 PASS, 0 FAIL and 15 NOTE; acceptance ran in a
+  `unshare -Urnm` namespace with tmpfs over `/run/routelatch-tun` and dropped
+  DAC override capabilities so live host TUN remained untouched;
+  `CGO_ENABLED=1 go test -race -count=1` passed for `internal/{contract,store,update,xrayexec,engine,frontend,control,trayui}`
+  and `cmd/routelatch`; focused real-runtime tests cover shared-directory
+  success/rollback, old-crash/promotion TOCTOU (`TestOldCrashCleanupCannotDeleteReplacementConfig`),
+  unexpected exit, parent SIGKILL, stale cleanup and TUN re-enable restore.
+- **Independent review (completed 2026-12-28):** first read-only round returned
+  `Not ready` for external config lifecycle/TUN replacement flaws (old runtime
+  cleanup/stop could delete or overwrite the active canonical config) and the
+  SIGKILL orphan child/config issue; fixes added staged promotion,
+  ownership-checked cleanup and parent-death/stale cleanup. A focused follow-up
+  found a remaining read/hash/unlink TOCTOU between old crash cleanup and
+  promotion; the per-`ConfigDir` lock and deterministic concurrency test fixed
+  it. A fresh final review returned `Ready with findings`: only two
+  non-blocking exported `xrayexec.Runtime` API edge notes unreachable through
+  product service flows remained; it independently ran focused `-race` tests
+  (the TOCTOU test 10x) successfully.
+- **Independent behavioral testing (completed 2026-12-28):** first run passed
+  requested flows with gaps but reproduced an orphan Xray child/config after
+  SIGKILL; focused follow-up `PASS with gaps` verified with a fresh built
+  binary and local upstream Xray in an isolated namespace: real TCP/UDP/migration
+  flows, child death with SIGKILLed parent, stale config removed on normal and
+  stopped startup, unexpected exit config removal, graceful stop cleanup,
+  shared-directory replacement success/failure/old-stop/old-crash canonical
+  preservation, and migration/`engine.external` refusal. Gaps reported: no
+  public-exit traffic, physical host TUN transition, live GitHub startup
+  auto-install or physical tray click was exercised; TUN replacement/race was
+  covered by real-runtime unit tests and local loopback fixtures.
+- **D60 — decision (2026-12-28):** the diff from `v2.4.0` changes no TUN
+  helper, lease/wire, unit/packaging path or manual migration requirement; the
+  schema-2→3 state/config migration is automatic in memory/on next write, and
+  normal package/tarball replacement plus service/tray restart is the upgrade
+  flow. The release note omits `## Post-install / migration commands`.
+- **Publication (completed 2026-12-28; published 2026-12-28T03:30:18Z):**
+  commit `ba099cd0256b5fa00d0c227ded26b305e2529b1f` carries annotated tag
+  `v3.0.0` (tag object `4bec2c90bd5afa9997f79f0d6d28fcc56ee04511`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52215170182` on `main` succeeded; tag CI run
+  `52216254183` succeeded; Release workflow run `52216254212` succeeded and
+  published GitHub Release id `500305758`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v3.0.0, published
+  `2026-12-28T03:30:18Z`) with 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed v3.0.0 notes and omit
+  `## Post-install / migration commands`. The downloaded amd64 tarball matched
+  the published `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `d5f279a56e80308986e6387c98fa16da9bc1c9a9e939ec545ce5a3bf61abf641`); the
+  extracted binary reported `RouteLatch v3.0.0`, commit
+  `ba099cd0256b5fa00d0c227ded26b305e2529b1f`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v3.0.0`.
 
 ## Registrable-domain default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released 2026-12-27)
 
@@ -195,7 +302,8 @@ its own ICANN eTLD+1 (such as `githubusercontent.com`) stays itself.
   extracted binary reported `RouteLatch v2.4.0`, commit
   `3e5b8b591d92424afddf7c5e3da22fda084af3eb`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v2.4.0`.
+  publication-destination change. At that release the current public release
+  was `v2.4.0` (now superseded by `v3.0.0`).
 
 ## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
 
@@ -260,7 +368,7 @@ change; whether the host honors the hint remains outside RouteLatch control.
   `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.3.1` (now superseded by `v2.4.0`).
+  was `v2.3.1` (now superseded by `v3.0.0`).
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -498,7 +606,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v2.4.0`).
+  was `v2.1.0` (now superseded by `v3.0.0`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
