@@ -137,12 +137,99 @@ same destination, removed spurious `state_locked` failures from automatic
 probes, and preserved the manual cooldown semantics; its evidence and release
 verification are in "Manual proposal recheck priority over automatic
 diagnostics (v3.0.2; D81/A26 revision; implemented 2026-12-28; released
-2026-12-28)" below. **v3.1.0** is the current public release: it brings the
-complete RouteLatch task surface into the tray with native kdialog/zenity
-dialogs, explicit corrective actions, dead-row removal, and fixed-argv pkexec
-helper install/remove (D91); its evidence and release verification are in
-"Complete tray controls with native dialogs and helpers (v3.1.0; D91;
-implemented 2026-12-29; released 2026-12-29)" below.
+2026-12-28)" below. **v3.1.0** brought the complete RouteLatch task surface into
+the tray with native kdialog/zenity dialogs, explicit corrective actions,
+dead-row removal and fixed-argv pkexec helper install/remove (D91); its evidence
+and release verification are in "Complete tray controls with native dialogs and
+helpers (v3.1.0; D91; implemented 2026-12-29; released 2026-12-29)" below.
+**v3.2.0** is the current public release: it adds permanent rejection of route
+and unroute diagnostic proposals with persisted suppression, a separate
+rejection list and un-reject actions in the CLI, tray and notification, and
+validated state/backup fields (D92); its evidence and release verification are
+in "Permanent proposal rejections (v3.2.0; D92; implemented 2026-12-29;
+released 2026-12-29)" below.
+
+## Permanent proposal rejections (v3.2.0; D92; implemented 2026-12-29; released 2026-12-29)
+
+Minor release `v3.2.0` from `v3.1.0` lets the user reject a diagnostic proposal
+permanently from the CLI, tray menu and new-proposal notification, and never
+suggests that destination or rule again until explicitly un-rejected. The
+explicit `rejected_proposals` list in `state.json` and backups is the single
+D21 destination-storage exception besides approved and bypass lists; route
+entries use the port-independent stable destination ID and unroute entries use
+the rule ID. Auto-pruning removes unroute rejections once the rule no longer
+exists, and rule IDs are never reused. Automatic diagnostics refuses rejected
+destinations before queueing or probing with `reason=permanently_rejected`;
+manual `diagnose` still runs its probes but reports `eligible=false`,
+`reason=permanently_rejected` and no proposal/evidence. The separate
+`rejected_permanently` list keeps pool-endpoint redaction, `proposals un-reject`
+and tray `Allow again` remove one entry, and clear operations never touch the
+persisted list. Persisted entries are validated at startup, online restore and
+offline restore for canonical destinations, matching stable IDs, nonzero ports
+and absence of control characters or stray TLS/Prefix fields. Destination text
+and derived IDs remain absent from logs, status and result notifications;
+routing policy ownership, D09 gates and existing temporary rejection behavior
+are unchanged.
+
+- **Implementation:** `internal/contract/{probe,state}.go`,
+  `internal/proposals/{rejections,proposals,unroute}.go`,
+  `internal/diagnostics/{eligibility,https,manager}.go`,
+  `internal/store/write.go`, `internal/control/{protocol,service,ops_props,
+  ops_rules}.go`, `cmd/routelatch/{commands,execute,help,menu}.go` and
+  `internal/trayui/{action,caller,controller,menu,types}.go`; new/updated tests
+  cover proposals, diagnostics, store, control, CLI and trayui. Live docs
+  `README.md`, `docs/{requirements,contracts,architecture,security,usage}.md`
+  and `deploy/README.md` were updated.
+- **Checks run (2026-12-29):** `gofmt -l cmd internal` empty and `git diff
+  --check` clean; overlay `go vet ./...` clean; `CGO_ENABLED=1 go test -race
+  -count=1 ./internal/proposals ./internal/diagnostics ./internal/store
+  ./internal/control ./internal/trayui ./cmd/routelatch` passed; full
+  non-acceptance overlay suite passed all other packages and the isolated
+  `cmd/routelatch` rerun passed in `44.686s` (two unrelated load-sensitive
+  app-mode readiness tests timed out only under parallel full-suite load);
+  isolated namespace acceptance with tmpfs over `/run/routelatch-tun` passed in
+  `133.321s` (`295 PASS / 0 FAIL / 15 NOTE / 0 BLOCKED`). No live host
+  service/TUN/desktop/network change was made.
+- **Independent review (completed 2026-12-29):** first read-only round returned
+  `Not ready` with one Blocking finding (persisted rejection validation accepted
+  non-canonical hosts/stray fields/control characters) and one test nit
+  (misleading old-checksum test comment/assertion); both were fixed with
+  canonical destination validation, control-character rejection, startup/restore
+  test coverage and test cleanup/rename. Focused re-review returned `Ready`
+  with no remaining findings and confirmed the offline restore and manual
+  diagnose race paths.
+- **Independent behavioral testing (completed 2026-12-29):** returned `PASS
+  with gaps`; independent built-CLI tests with a live service and real loopback
+  probes verified persistence/restart/restore (online and offline), automatic
+  and manual suppression, unroute pruning, redaction, concurrent duplicate
+  reject/un-reject, leak checks and tray/notification harness behavior. Gaps:
+  real GUI/D-Bus, packaged headless supervisor, real HTTP-forwarder
+  diagnosticDialer path and interactive CLI pickers were not exercised.
+- **D60 — decision (2026-12-29):** no manual post-install or migration action
+  is needed: the state addition is additive and omitted while empty, existing
+  backups/checksums, helpers, units and packaging are unchanged, and the normal
+  package/tarball upgrade and app/tray restart suffice. The annotated release
+  note has no `Post-install / migration commands` section; the user-facing
+  capability makes this a minor release.
+- **Publication (completed 2026-12-29; published 2026-12-29T08:14:46Z):**
+  commit `9600e776002ac2c4563e897f55f681bdd1c5c8cb` carries annotated tag
+  `v3.2.0` (tag object `b9fdf94649ae583ca0146419a0d2642bfffdeec0`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52477094762` on `main` succeeded; Release workflow
+  run `52478444069` succeeded; tag CI run `52478444368` succeeded on
+  attempt 2 (attempt 1 hit the unrelated known
+  `TestStalePoolEndpointProposalIsRedactedAndRecheckable` timestamp flake in
+  `internal/control` and passed on rerun). GitHub Release id `502066457`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v3.2.0, published
+  `2026-12-29T08:14:46Z`) has 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed notes (GitHub adds a
+  trailing blank line) and contain no `Post-install / migration commands`
+  section. The downloaded amd64 tarball matched `SHA256SUMS` (`sha256sum --check`
+  reported `OK`; sha256 `db5f5ff92fee4253f2885badc64718607cecf17e21faa4fe1d9ecf8c4fe05dee`);
+  the extracted binary reported `RouteLatch v3.2.0`, commit
+  `9600e776002ac2c4563e897f55f681bdd1c5c8cb`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v3.2.0`.
 
 ## Complete tray controls with native dialogs and helpers (v3.1.0; D91; implemented 2026-12-29; released 2026-12-29)
 
@@ -231,7 +318,8 @@ keep service-system management, arbitrary `exec` and desktop-entry management.
   extracted binary reported `RouteLatch v3.1.0`, commit
   `7872b0ce0544861a9a6f77d098375db25c9f097c`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v3.1.0`.
+  publication-destination change. At that release the current public release
+  was `v3.1.0` (now superseded by `v3.2.0`).
 
 ## Manual proposal recheck priority over automatic diagnostics (v3.0.2; D81/A26 revision; implemented 2026-12-28; released 2026-12-28)
 
@@ -316,7 +404,7 @@ commands.
   `cdcdbe4fb4438c260c26768c9a9e6bf37d55a65e`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v3.0.2` (now superseded by `v3.1.0`).
+  was `v3.0.2` (now superseded by `v3.2.0`).
 
 ## Xray 26.12.22 flat outbound schema and minimum version (v3.0.1; D90; implemented 2026-12-28; released 2026-12-28)
 
@@ -408,7 +496,7 @@ conditional command in the release notes.
   `4eb64a698081996422bf005ecd737c53f2c0b21d`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v3.0.1` (now superseded by `v3.1.0`).
+  was `v3.0.1` (now superseded by `v3.2.0`).
 
 ## Always-external Xray engine and embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)
 
@@ -509,7 +597,7 @@ unchanged.
   extracted binary reported `RouteLatch v3.0.0`, commit
   `ba099cd0256b5fa00d0c227ded26b305e2529b1f`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.1.0`).
+  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.2.0`).
 
 ## Registrable-domain default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released 2026-12-27)
 
@@ -584,7 +672,7 @@ its own ICANN eTLD+1 (such as `githubusercontent.com`) stays itself.
   `3e5b8b591d92424afddf7c5e3da22fda084af3eb`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.4.0` (now superseded by `v3.1.0`).
+  was `v2.4.0` (now superseded by `v3.2.0`).
 
 ## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
 
@@ -649,7 +737,7 @@ change; whether the host honors the hint remains outside RouteLatch control.
   `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.3.1` (now superseded by `v3.1.0`).
+  was `v2.3.1` (now superseded by `v3.2.0`).
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -720,7 +808,7 @@ fixed stale-proposal messages.
   extracted binary reported `RouteLatch v2.3.0`, commit
   `cc151ea3445b6f669af27e6494af1867494658f1`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.1.0`).
+  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.2.0`).
 
 ## Direct TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)
 
@@ -805,7 +893,7 @@ destination data, TUN helper, wire, lease, unit or package-layout change.
   extracted binary reported `RouteLatch v2.2.0`, commit
   `003217009eafd759ce676b91a4d78add46df5ae4`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.1.0`).
+  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.2.0`).
 
 ## Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)
 
@@ -887,7 +975,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v3.1.0`).
+  was `v2.1.0` (now superseded by `v3.2.0`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
