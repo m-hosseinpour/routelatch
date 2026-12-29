@@ -120,16 +120,18 @@ func TestRenderedActionSurfaceIsComplete(t *testing.T) {
 				if terminals != 0 {
 					t.Fatalf("loading menu offers %d terminal entries", terminals)
 				}
-			} else if terminals != 4 {
-				t.Fatalf("terminal entries = %d, want Advanced/Rules/Bypass/Pool", terminals)
+			} else if terminals != 1 {
+				t.Fatalf("terminal entries = %d, want Advanced only", terminals)
 			}
-			for _, key := range []string{"advanced.terminal", "rules.add.terminal", "bypass.add.terminal", "pool.import.terminal"} {
-				if view.Engine == EngineLoading {
-					break
-				}
-				node, ok := findNode(view.Root, key)
+			if view.Engine != EngineLoading {
+				node, ok := findNode(view.Root, "advanced.terminal")
 				if !ok || node.Action != ActionTerminalMenu || !node.Enabled {
-					t.Fatalf("%s = %+v, want an enabled terminal entry", key, node)
+					t.Fatalf("advanced.terminal = %+v, want an enabled terminal entry", node)
+				}
+				for _, removed := range []string{"rules.add.terminal", "bypass.add.terminal", "pool.import.terminal"} {
+					if n, ok := findNode(view.Root, removed); ok {
+						t.Fatalf("removed terminal row %q still rendered: %+v", removed, n)
+					}
 				}
 			}
 		})

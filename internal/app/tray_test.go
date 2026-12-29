@@ -127,6 +127,7 @@ func TestTrayOptionsFromEnvIncludesSocketAndDataDir(t *testing.T) {
 	t.Setenv("ROUTELATCH_TRAY_SOCKET", socket)
 	t.Setenv("ROUTELATCH_DATA_DIR", dir)
 	t.Setenv("ROUTELATCH_LOG_PATH", filepath.Join(dir, "log", "app.log"))
+	t.Setenv("ROUTELATCH_STATE_PATH", filepath.Join(dir, "state.json"))
 
 	opts, err := TrayOptionsFromEnv()
 	if err != nil {
@@ -140,6 +141,9 @@ func TestTrayOptionsFromEnvIncludesSocketAndDataDir(t *testing.T) {
 	}
 	if opts.LogPath != filepath.Join(dir, "log", "app.log") {
 		t.Fatalf("log path = %q", opts.LogPath)
+	}
+	if opts.StatePath != filepath.Join(dir, "state.json") {
+		t.Fatalf("state path = %q", opts.StatePath)
 	}
 }
 

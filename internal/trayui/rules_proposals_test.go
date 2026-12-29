@@ -127,11 +127,17 @@ func TestRuleKindConversion(t *testing.T) {
 
 	node, ok := findNode(view.Root, "rules.r-005.convert-suffix")
 	if !ok || !node.Enabled || node.Action != ActionRuleSetKind ||
-		node.Target.RuleID != "r-005" || node.Target.RuleKind != contract.RuleDomainSuffix {
+		node.Target.RuleID != "r-005" || node.Target.RuleKind != contract.RuleDomainSuffix || node.Target.NarrowSuffix {
 		t.Fatalf("convert-suffix node = %+v", node)
 	}
 	if node.Label != "Convert to domain suffix" {
 		t.Fatalf("convert label = %q", node.Label)
+	}
+	narrow, ok := findNode(view.Root, "rules.r-005.convert-suffix-narrow")
+	if !ok || !narrow.Enabled || narrow.Action != ActionRuleSetKind ||
+		narrow.Target.RuleID != "r-005" || narrow.Target.RuleKind != contract.RuleDomainSuffix || !narrow.Target.NarrowSuffix ||
+		narrow.Label != "Convert to domain suffix (narrow)" {
+		t.Fatalf("narrow convert node = %+v, ok=%t", narrow, ok)
 	}
 	if _, ok := findNode(view.Root, "rules.r-005.convert-exact"); ok {
 		t.Fatal("a domain rule offered the exact-domain conversion")
@@ -172,19 +178,20 @@ func TestRuleKindConversion(t *testing.T) {
 		t.Fatalf("suffix conversion = %+v", n)
 	}
 
-	// IP/CIDR rules keep their kind: a disabled row explains why.
+	// IP/CIDR rules keep their kind: no dead conversion pseudo-option is
+	// rendered, and Details still shows the kind.
+	ipRule := control.RuleView{ID: "r-ip", Kind: contract.RuleIP, Addr: "192.0.2.10", Origin: contract.RuleOriginUser}
 	fixed := newFixture()
-	fixed.rules[0].Kind = contract.RuleIP
-	fixed.rules[0].Host = ""
-	fixed.rules[0].Addr = "192.0.2.10"
+	fixed.rules[0] = ipRule
 	view = newSetup(t, fixed, nil).ctl.View()
-	ruleKey = "rules." + stableKeyPart(string(fixed.rules[0].ID))
-	if _, ok := findNode(view.Root, ruleKey+".convert-suffix"); ok {
-		t.Fatal("an IP rule offered a suffix conversion")
+	ruleKey = "rules." + stableKeyPart(string(ipRule.ID))
+	for _, suffix := range []string{".convert-suffix", ".convert-suffix-narrow", ".convert-exact", ".convert.reason"} {
+		if n, ok := findNode(view.Root, ruleKey+suffix); ok {
+			t.Fatalf("an IP rule rendered conversion %s: %+v", suffix, n)
+		}
 	}
-	reason, ok := findNode(view.Root, ruleKey+".convert.reason")
-	if !ok || reason.Enabled || !strings.Contains(reason.Label, "keeps its kind") {
-		t.Fatalf("IP conversion reason = %+v", reason)
+	if kindRow, ok := findNode(view.Root, ruleKey+".details.kind"); !ok || !strings.Contains(kindRow.Label, string(contract.RuleIP)) {
+		t.Fatalf("IP details kind row = %+v, ok=%t", kindRow, ok)
 	}
 }
 

@@ -33,6 +33,12 @@
 // the controller only reports success, a launch failure, or the exact manual
 // command when no allowlisted terminal is installed.
 //
+// Dialog is the local native-dialog boundary for freeform text and file
+// paths. Administrator is the privileged helper-install boundary (pkexec with a
+// fixed argv, no terminal or shell). Both are optional in tests; a prompt
+// action reports ErrDialogUnavailable without Dialog and a privileged job
+// reports ErrAdminUnavailable without Administrator.
+//
 // # Binder contract
 //
 // A Binder applies View by stable node keys, forwards clicks as

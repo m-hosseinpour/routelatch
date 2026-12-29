@@ -96,6 +96,12 @@ func TestEnvProxyMenuRendersStatusRadiosFilesAndNotice(t *testing.T) {
 	// The env surface is a status view: it carries no proxy value or secret.
 	env, _ := findNode(view.Root, "envproxy")
 	walk(env, func(n Node) {
+		if n.Key == "envproxy.socks" {
+			if n.Label != "SOCKS ALL_PROXY (socks5h)" {
+				t.Fatalf("socks label = %q", n.Label)
+			}
+			return
+		}
 		for _, forbidden := range []string{"://", "127.0.0.1", "socks5", "secret"} {
 			if strings.Contains(n.Label, forbidden) {
 				t.Fatalf("env label leaked %q: %q", forbidden, n.Label)

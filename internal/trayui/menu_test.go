@@ -261,8 +261,9 @@ func TestStoppedDisablesDynamicAndMutationActions(t *testing.T) {
 	view := s.ctl.View()
 	for _, key := range []string{
 		"mode.stop", "proposals.clear", "proposals.clear_all", "rules.r-000.remove",
-		"pool.auto", "pool.pinned", "pool.refresh", "pool.rerank", "pool.realdelay", "pool.tcping.all",
-		"desktop.toggle", "diagnostics.doctor",
+		"rules.add.domain", "bypass.add.domain", "pool.auto", "pool.add.link", "pool.import.link",
+		"pool.refresh", "pool.rerank", "pool.realdelay", "pool.realdelay.target", "pool.tcping.all",
+		"desktop.toggle", "diagnostics.doctor", "diagnostics.diagnose",
 	} {
 		n, ok := findNode(view.Root, key)
 		if !ok {
@@ -272,7 +273,8 @@ func TestStoppedDisablesDynamicAndMutationActions(t *testing.T) {
 			t.Fatalf("%q enabled in stopped mode", key)
 		}
 	}
-	for _, key := range []string{"mode.targeted", "rules.r-000.details", "desktop.restore", "data.backup", "diagnostics.logpath", "pool.import.terminal"} {
+	for _, key := range []string{"mode.targeted", "rules.r-000.details", "desktop.restore", "data.backup", "data.restore",
+		"diagnostics.logpath", "dns.resolver.set", "dns.resolver.server_name", "envproxy.socks", "coverage.helper.install"} {
 		n, ok := findNode(view.Root, key)
 		if !ok {
 			t.Fatalf("missing %q", key)

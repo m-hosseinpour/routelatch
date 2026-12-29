@@ -68,18 +68,18 @@ func TestMenuUDPAxisStaysRadiosWithUnknownMode(t *testing.T) {
 	}
 }
 
-// TestMenuPoolAxisAlwaysHasAutoAndPinnedRadios covers the pool selection axis
-// (D51): the pinned row exists in auto mode as an unchecked, disabled radio.
-func TestMenuPoolAxisAlwaysHasAutoAndPinnedRadios(t *testing.T) {
+// TestMenuPoolAxisHidesUnpinnedDeadRow covers the D91 pool selection axis:
+// Auto and a real pinned row are radios; without a pin the dead "Pinned: none"
+// row is absent instead of a disabled pseudo-option.
+func TestMenuPoolAxisHidesUnpinnedDeadRow(t *testing.T) {
 	s := newSetup(t, newFixture(), nil)
 	view := s.ctl.View()
 	auto, _ := findNode(view.Root, "pool.auto")
 	if auto.Check != CheckRadio || !auto.Checked || !auto.Enabled {
 		t.Fatalf("auto = %+v, want a checked radio", auto)
 	}
-	pinned, ok := findNode(view.Root, "pool.pinned")
-	if !ok || pinned.Label != "Pinned: none" || pinned.Check != CheckRadio || pinned.Checked || pinned.Enabled {
-		t.Fatalf("pinned in auto mode = %+v, want an unchecked disabled radio", pinned)
+	if n, ok := findNode(view.Root, "pool.pinned"); ok {
+		t.Fatalf("unpinned pool still rendered %+v", n)
 	}
 
 	fx := newFixture()
@@ -89,9 +89,9 @@ func TestMenuPoolAxisAlwaysHasAutoAndPinnedRadios(t *testing.T) {
 	if auto.Checked || auto.Check != CheckRadio {
 		t.Fatalf("auto with a pin = %+v, want an unchecked radio", auto)
 	}
-	pinned, _ = findNode(view.Root, "pool.pinned")
-	if !pinned.Checked || pinned.Check != CheckRadio || pinned.Target.ExitID != contract.ExitID(fixturePoolID(0)) {
-		t.Fatalf("pinned with a pin = %+v", pinned)
+	pinned, ok := findNode(view.Root, "pool.pinned")
+	if !ok || !pinned.Checked || pinned.Check != CheckRadio || pinned.Target.ExitID != contract.ExitID(fixturePoolID(0)) {
+		t.Fatalf("pinned with a pin = %+v, ok=%t", pinned, ok)
 	}
 }
 

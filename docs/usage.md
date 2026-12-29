@@ -300,8 +300,12 @@ RouteLatch never silently falls back to direct for approved traffic.
 - A desktop menu entry in the packages and tarball, plus
   `routelatch desktop entry install|status|remove` for a user-only install.
 - A CLI, `--json` output on every command, a grouped type-to-filter
-  interactive menu, a tray control surface for the running app and documented
-  exit codes.
+  interactive menu, a tray control surface for the running app (with native
+  input/file dialogs for rule/bypass/pool/diagnose/restore/DNS/config actions and
+  system-auth helper setup) and documented exit codes. Only converting the
+  running app to a service/`--headless`, `service install|uninstall|status`,
+  arbitrary `exec`, and desktop-entry management remain CLI/Terminal-menu
+  operations.
 - Engine update checks, on by default, with verified installs under the user
   data directory; automatic installation is off by default.
 - All Xray-native exits run through a managed external Xray process (TCP and
@@ -328,14 +332,18 @@ sweep finishes.
 - No root, TUN, firewall change or system-wide proxy setting is needed for the
   normal proxy modes, including in v1.4.0. TLS verification uses the host CA
   bundle; RouteLatch does not install a root CA. The optional TUN coverage layer
-  in this source revision needs Linux ≥5.7 with systemd and a one-time
-  `sudo routelatch tun setup` that grants only the helper
-  `CAP_NET_ADMIN`; the package still ships no unit, helper or maintainer script.
+  in this source revision needs Linux ≥5.7 with systemd and a one-time helper
+  install (`sudo routelatch tun setup` or the tray's `Install/repair TUN
+  helper…` system-auth action) that grants only the helper `CAP_NET_ADMIN`; the
+  package still ships no unit, helper or maintainer script.
 - Plain `routelatch run` (app/tray) needs a StatusNotifier tray host and
   permitted `pidfd_open`: Linux ≥5.3, not blocked by seccomp/EPERM. Otherwise
   use `routelatch run --headless` or the opt-in service.
 - The optional desktop-proxy commands need a GNOME (`gsettings`) or KDE Plasma
   (`kwriteconfig6`/`kwriteconfig5`) session.
+- The tray's native input/file dialogs require `kdialog` or `zenity` on `PATH`;
+  tray helper install/removal requires `pkexec`/polkit. A missing dialog tool
+  gives a clear unavailable error and no terminal fallback.
 
 ## Install
 
@@ -816,7 +824,11 @@ The sing-box sidecar is the other separately installed engine. With
 `updates.auto_install on`, the automatic policy for *newer* releases installs a
 stable release it can verify without confirmation (typically a sing-box patch
 or an Xray update in the same calendar year); a larger jump needs an explicit
-`update install`.
+`update install`. In the tray, the `Updates` submenu has fixed
+`Install/update xray` and `Install/update sing-box` actions (so an absent or
+outdated engine can be installed without waiting for an offered update row),
+plus offered update rows after a completed check; `Restart engine to apply`
+appears only while a change is pending the next engine start.
 
 Verification and limits:
 
@@ -830,8 +842,9 @@ Verification and limits:
   test leaves the installed binary untouched.
 - No engine is restarted automatically. An install (including the automatic
   missing-binary retry) is reported as a notice and activates at the next engine
-  start; use the restart action (tray **Advanced → Restart engine**, or stop and
-  start the process) when you want it now.
+  start; use the restart action (tray `Restart engine to apply` when a change is
+  pending, or **Advanced → Restart engine**, or stop and start the process) when
+  you want it now.
 - If the external Xray executable is absent, offline, wrong-version or fails its
   check, Xray-native destinations stay fail-closed with no direct or embedded
   fallback. Direct/SOCKS5 traffic still uses its normal path; `status.engine`
@@ -885,20 +898,20 @@ routing/pool policy of its own. The menu is in English in this release.
 | Pool alert | A persistent amber icon badge and root row `No usable exit — checking the pool every 60s` (or `No usable exit — add or import an exit, or configure a probe target` when nothing is probeable). When the pool is usable but no exit has proven connectivity it uses the lighter `No healthy exit — …` text instead. One desktop notification stays until dismissed and a reason change inside the same episode does not repeat it. When an exit becomes healthy, one ordinary "Pool recovered" notification is sent and the badge clears. Not shown in `all-direct` or `stopped`. |
 | Mode | Switch between targeted, all-proxy and all-direct; `Stop listening` closes the traffic listeners. In stopped mode, `Restart engine to resume` replaces the engine process first. Switching to all-proxy while no exit has proven connectivity first shows a cancelable Confirm/Cancel pair; routing is unchanged until Confirm. |
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
-| TUN | `TUN: <state> · desired <on\|off>`, helper/interface status and fixed warnings, plus one `TUN mode (system-wide)` checkbox: unchecked enables TUN, checked disables it. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
-| DNS | `DNS: Direct`, `DNS: Pool (DoH)` or `DNS: Pool unavailable` status line plus one `DNS through the pool (DoH)` checkbox that sends the same `dns on`/`dns off` request. It never shows the resolver URL, a query, domain, destination or exit; editing the resolver URL stays in the CLI or Terminal menu. |
+| TUN | `TUN: <state> · desired <on\|off>`, helper/interface status and fixed warnings, plus one `TUN mode (system-wide)` checkbox: unchecked enables TUN, checked disables it. `Install/repair TUN helper…` and `Remove TUN helper…` run through a system authorization dialog (`pkexec --disable-internal-agent` with a fixed argv; configured SOCKS listener only) and are enabled only when TUN status is known and `off`/`error`/`unavailable` (including a stopped engine); the installer also requires the running configuration to be known so it never fixes a default listener silently (removal does not need config). They are disabled with a reason while TUN is on/transitional, the status is unknown, or installer config is unavailable. Labels and reasons never tell you to run sudo in a terminal. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
+| DNS | `DNS: Direct`, `DNS: Pool (DoH)` or `DNS: Pool unavailable` status line, `Set DNS resolver…` and `Set resolver server name…` (empty clears the override) native input dialogs, and one `DNS through the pool (DoH)` checkbox that sends the same `dns on`/`dns off` request. The dialog values go only to `config set` and never appear in labels, results, logs, notifications or `Last action`; the menu never shows the resolver URL, server name, a query, domain, destination or exit. A missing/invalid resolver reason points at `Set DNS resolver` in the DNS menu. |
 | Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. Each new pending proposal also raises one ordinary desktop notification with the live destination and buttons for its enabled actions; RouteLatch never logs or persists that text and releases button mappings on click/close (D87). |
-| Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. Add a rule from the Terminal menu. |
-| Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. Add an entry from the Terminal menu. |
-| Pool | Counts, auto/pinned exit, groups `Healthy` / `Reachable · tcping checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its tcping delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. Test real delay (configured targets), refresh, re-rank, Test tcping selected exit / Test tcping, and remove; there is no tray target input and no 20-exit quick item. Imports stay in the Terminal menu. |
+| Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. `Add rule` opens a five-kind submenu (Exact hostname, Host and subdomains with the default registrable eTLD+1, Narrow suffix (typed host and subdomains), IP address, CIDR range); each opens a native input dialog and starts a generic-result job. Domain rules offer `Convert to domain suffix` (default eTLD+1), `Convert to domain suffix (narrow)` and `Convert to exact domain`; IP/CIDR rules have no dead convert row. |
+| Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. `Add bypass` offers the same five native-dialog kinds as `Add rule` (exact hostname, host and subdomains, narrow suffix, IP address, CIDR range) and reports a generic result without echoing the operand. |
+| Pool | Counts, `Auto select` and a `Pinned` radio only when an exit is actually pinned (no dead `Pinned: none` row), groups `Healthy` / `Reachable · tcping checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its tcping delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. `Test real delay` uses configured targets; `Test real delay with a target…` asks for one target in a native dialog and walks `pool.test` (egress) with the stable cursor; `Test tcping selected exit` / `Test tcping` and per-row tests stay available, and there is still no 20-exit quick item. `Add exit` (`From share link…` / `From file…`) and `Import source` (`Share link…` / `Local file…` / `Subscription URL…` / `v2rayN export…`) open dialogs/file pickers and run generic-result jobs. `Sources (N)` is loaded from `pool.sources`; each source shows only short id, kind, record count and ok/error (errors redacted, never origin/path/URL) and offers `Refresh this source`, `Repoint to file…` for file/v2rayN sources, `Remove source (keep shared exits)` and `Remove source and delete its exits…`. |
 | Desktop proxy | Status and refresh, a `Desktop proxy (system settings)` checkbox (unchecked applies, checked restores), plus `Restore previous settings…` and `Clear without restoring…` (disable the system proxy). Clear works with or without a previous marker, while stopped, and when the proxy is already disabled; it keeps the restore point. Only GNOME (`gsettings`) and KDE Plasma (`kwriteconfig`) are supported. |
-| Env proxy | Derived status (`Env proxy: <mode> · applied\|not applied`), three single-click radios `Follow desktop proxy` / `Always on` / `Off`, a Refresh status item, and the read-only managed-file view. The files carry no value and the submenu never claims coverage for an already-running process. |
-| Diagnostics | Run doctor, doctor results, warnings, the log path, and the launcher proxy environment (the values `routelatch env` prints). |
-| Data | Back up state now (the backup is written under the data directory). Restore and arbitrary paths stay in the CLI. |
-| Updates | A root `Update available · <engines>` indication after a completed check, a status row per engine (`xray · 26.3.27 → 26.3.28`, `sing-box · up to date`, `sing-box · optional, not installed`, checking or error), `Check for updates now`, one-click `Install xray update` / `Install sing-box update` when a completed check offers one, and `Restart engine to apply`. The install action also works for an engine that is not installed yet; the terminal menu keeps fixed install rows for both engines. |
-| Privacy | `Show MAC status`, `Randomize MAC (stable per network)`, `Randomize MAC (random each connect)`, `Restore previous MAC` and `Forget MAC change record` sit directly under Privacy, followed by a preview row and, when blocked, a fixed reason. Apply/revert are disabled while TUN is on (or the engine is transitional); `Forget MAC change record` is not gated because it does not touch NetworkManager. |
-| Settings | `Start at login: On/Off` plus the checkboxes `Check for updates`, `Install updates automatically`, `TLS fragmentation (stealth)` and `UDP failover`; a read-only engine mode/availability/version row (always `external`), the engine gate/runtime reason, and the read-only config/path summary. When a change takes effect at the next start, an `Applies at the next engine start` row and `Restart engine to apply` appear. |
-| Advanced | Restart engine, and Terminal menu. |
+| Env proxy | Derived status (`Env proxy: <mode> · applied\|not applied`), the system package-manager helper status, `Install/repair package-manager proxy helper…` / `Remove package-manager proxy helper…` (system authorization dialog, fixed argv with `http://` plus the configured HTTP listener; installer requires known configuration, removal does not), three single-click radios `Follow desktop proxy` / `Always on` / `Off`, a `SOCKS ALL_PROXY (socks5h)` checkbox (`env.socks` on/off), a Refresh status item, and the read-only managed-file view. Status refreshes after helper install/removal. The files carry no value and the submenu never claims coverage for an already-running process. |
+| Diagnostics | Run doctor, `Diagnose destination…` (native input dialog; generic result without the destination), doctor results, warnings, the log path, and the launcher proxy environment (the values `routelatch env` prints). |
+| Data | Back up state now (the backup is written under the data directory). `Restore backup…` opens a native file picker starting in the `backup` directory next to the state path with a `state-*.json` filter; it runs the process-exclusive restore job with a generic result and refreshes all layers after success. |
+| Updates | A root `Update available · <engines>` indication after a completed check, a status row per engine (`xray · 26.3.27 → 26.3.28`, `sing-box · up to date`, `sing-box · optional, not installed`, checking or error), `Check for updates now`, one-click `Install xray update` / `Install sing-box update` only when a completed check offers one, fixed `Install/update xray` and `Install/update sing-box` actions for installing or updating either engine without a completed check, and `Restart engine to apply` only while a restart is pending. The install action also works for an engine that is not installed yet; nothing restarts the engine automatically. |
+| Privacy | `Show MAC status`, `Randomize MAC (stable per network)`, `Randomize MAC (random each connect)`, `Restore previous MAC` and `Forget MAC change record` sit directly under Privacy, followed by a preview row and, when blocked, a fixed reason. Apply/revert are disabled while TUN is on (or transitional); when TUN on is the blocker, an explicit `Turn off TUN to change MAC` corrective action is also shown (it never turns TUN off silently). `Forget MAC change record` is not gated because it does not touch NetworkManager. |
+| Settings | `Start at login: On/Off` plus the checkboxes `Check for updates`, `Install updates automatically`, `TLS fragmentation (stealth)` and `UDP failover`; an `Advanced configuration` submenu for the non-secret config keys: HTTP/SOCKS listener dialogs (apply at next engine start), `Log level` radios, `Diagnostics` (enabled checkbox, queue limit, max concurrent, retention days) and `Probes` (targets with empty clearing, timeout, cooldown base/max); a read-only engine mode/availability/version row (always `external`), the engine gate/runtime reason, and the read-only config/path summary. Values come from the config, but the DNS resolver and resolver server name are deliberately never stored or displayed in the tray. `Applies at the next engine start` and `Restart engine to apply` appear only while a restart is pending (listener/log-level/TLS-fragment/probe changes or an install that needs a restart). |
+| Advanced | Restart engine, and `Terminal menu…` as the CLI fallback for operations kept outside the tray (`--headless`/service conversion, `service install\|uninstall\|status`, arbitrary `exec`, desktop-entry management). |
 | Last action | Short, sanitized result of the most recent action or job. |
 | Quit | Plain quit when the desktop proxy is not applied (or is cleared). If it is applied, quit becomes the explicit restore-and-quit or keep-and-quit choice. Quit never restores the desktop proxy silently. |
 
@@ -937,10 +950,26 @@ commit crossing that dial. The probe engine is shared, so a pool real delay test
 proposal recheck never run at the same time. Stop listening closes the probe
 engine, so it
 interrupts a running probe job and the job reports `Interrupted` (or a
-`Tcping stopped early` result) instead of a completed test. Operations that need typed input (adding a rule, importing a
-pool, diagnose, `config set`, restoring a backup) stay in the CLI;
-`Terminal menu…` opens that menu in `konsole`, `gnome-terminal` or `xterm`, or
-shows the exact manual command when none is installed.
+`Tcping stopped early` result) instead of a completed test.
+
+Operations that need typed text or a file no longer stay in the CLI: the tray
+uses a fixed native-dialog boundary (`kdialog` or `zenity`, explicit argv, no
+shell, bounded 64 KiB stdout, cancel as a silent no-op, and a clear unavailable
+error with no terminal fallback when neither tool exists). The answer is sent
+only to the management request after the service validates it; it is never put
+in dialog argv, a label, a log, a notification or `Last action`. A missing tool
+gives a clear error; cancel changes nothing. Privileged helper install/removal
+uses `pkexec --disable-internal-agent <absolute current executable>` with a
+fixed subcommand and the configured SOCKS/HTTP listener; a system authorization
+prompt replaces any terminal/sudo instruction, and cancel/unavailable/failure
+outcomes are reported without helper output. Only converting the running app to
+a service or `--headless`, `service install|uninstall|status`, arbitrary
+`exec`, and desktop-entry management remain CLI/`Terminal menu` operations.
+`Terminal menu…` remains under Advanced as the fallback and opens the CLI menu in
+`konsole`, `gnome-terminal` or `xterm`, or shows the exact manual command when
+none is installed. Native dialogs require `kdialog` or `zenity` on `PATH`, and
+tray helper setup requires `pkexec`/polkit; the actual GNOME/Wayland GUI and a
+live polkit prompt have not been exercised in this implementation batch.
 
 #### Status icon
 
@@ -973,10 +1002,16 @@ does not mark the engine unavailable.
 
 Limits: the tray needs a StatusNotifier host, so GNOME without an extension and
 SSH/no-display sessions still use `--headless`. Linux Wayland and GNOME were not
-tested for this surface; the acceptance run used Plasma 6 on X11. Starting at
-login is offered only for the default data directory (a `--data-dir` session
-shows why it is unavailable). Commands and lists that need a live engine are
-disabled while the engine is unavailable or stopped. Dynamic labels are
+tested for this surface; the acceptance run used Plasma 6 on X11. Native input
+and file dialogs need `kdialog` or `zenity` on `PATH`; without them the action
+reports that the dialog could not be started and does not fall back to a
+terminal. Tray helper install/removal needs `pkexec`/polkit; a live polkit
+prompt and the GNOME/Wayland GUI were not exercised in this implementation
+batch. Starting at login is offered only for the default data directory (a
+`--data-dir` session shows why it is unavailable). Commands and lists that need a
+live engine are disabled while the engine is unavailable or stopped (except
+operations explicitly allowed while stopped, such as restore, config, helper and
+update actions). Dynamic labels are
 sanitized and bounded, and result notifications, pool alerts and logs carry
 counts, modes, short IDs and paths, never destination hostnames, share URLs or
 credentials; the one exception is the live new-proposal notification, which
@@ -1010,10 +1045,13 @@ a configured egress target it is reported as unverified rather than tested or
 cooled. The job result reads `Real delay finished (T of N exits; K unverified:
 no egress target)`; if no exit in a non-empty pool could be verified it reports a
 failure instead of claiming a completed test, while an empty pool reports
-`Real delay finished (0 exits)`. A custom target is terminal/CLI-only: use
-`routelatch pool real-delay --target HOST:PORT [--exit ID] [--limit N]` or the
-terminal-menu row `Test real delay with a target…`, because the tray has no
-target input. An exit label shows the last measured tcping round trip (`· N ms`)
+`Real delay finished (0 exits)`. A custom target is available from the tray's
+`Test real delay with a target…` native dialog (it asks for one target and
+walks `pool.test` egress results with the stable cursor and a generic result),
+from the terminal-menu row of the same name, or in the CLI:
+`routelatch pool real-delay --target HOST:PORT [--exit ID] [--limit N]`. The
+tray never stores or displays that target in a label, result or log. An exit
+label shows the last measured tcping round trip (`· N ms`)
 or `· tcping —`; the `Reachable · tcping checked` group means its endpoint
 answered but egress is not proven. Nesting one `Page n/m` menu per page keeps
 navigation inside the open menu but makes the menu deeper as a list grows; the
@@ -1053,10 +1091,14 @@ the mode. Neither path blocks the choice permanently or falls back to direct.
 It groups commands into `Status`, `Mode & runtime`, `Updates`, `Privacy`,
 `Pool`, `Approved rules`, `Direct bypass`, `Proposals`, `Diagnostics`,
 `Settings`, `Data & config` and (on a desktop) `Desktop`; every row still runs
-the same CLI command. The `Updates` group keeps fixed install rows for xray and
-sing-box, so an absent engine can be installed from there even when no update
-row is offered, and the `Privacy` group has the same MAC rows as the tray.
-Destructive rows still ask for the CLI confirmation described above.
+the same CLI command. With the tray's native-dialog surface, it remains the
+fallback and the surface for operations kept outside the tray: converting the
+running app to a service/`--headless`, `service install|uninstall|status`,
+arbitrary `exec`, and desktop-entry management. The `Updates` group keeps fixed
+install rows for xray and sing-box, so an absent engine can be installed from
+there even when no update row is offered, and the `Privacy` group has the same
+MAC rows as the tray. Destructive rows still ask for the CLI confirmation
+described above.
 
 - **Type to filter.** The filter is active from the first keystroke, so there is
   no `/` to press: type `pool`, then Enter, to open the Pool group. Arrow keys
@@ -1076,13 +1118,14 @@ Destructive rows still ask for the CLI confirmation described above.
   exit, with `--exit`/`--limit N` supported in the CLI), `Test real delay` (the
   `routelatch pool real-delay` command: configured egress targets over the whole
   dialable pool via the same stable cursor walk as the tray) and the separate
-  terminal-only `Test real delay with a target…` row, which prompts for one
-  `HOST:PORT` target and maps to `routelatch pool real-delay --target`. The last
-  form is not present in the tray because it has no target input. None reports
-  a page-local probe-budget cutoff as a finished-with-truncation result. In a
-  non-empty pool a real-delay test that verifies no exit fails instead of
-  claiming success; an empty pool reports zero tested exits. `Test first 20
-  usable` was removed from the menus; `--limit` stays available in the CLI.
+  `Test real delay with a target…` row, which prompts for one `HOST:PORT` target
+  and maps to `routelatch pool real-delay --target`. The tray now offers the
+  same target input through a native dialog, while the terminal row remains for
+  SSH/no-dialog sessions. None reports a page-local probe-budget cutoff as a
+  finished-with-truncation result. In a non-empty pool a real-delay test that
+  verifies no exit fails instead of claiming success; an empty pool reports zero
+  tested exits. `Test first 20 usable` was removed from the menus; `--limit`
+  stays available in the CLI.
 - **Where is the log?** `routelatch config path` prints
   `log: .../routelatch.log` (also available under `Data & config` in the menu).
 
@@ -1099,7 +1142,12 @@ Prerequisites and scope:
 
 - Linux ≥5.7 and systemd, with a working `/dev/net/tun`. The setup command is
   the only thing that runs as root and the only program that receives
-  `CAP_NET_ADMIN`; the engine, tray and CLI never become root.
+  `CAP_NET_ADMIN`; the engine, tray and CLI never become root. Run it with
+  `sudo routelatch tun setup` from a terminal or with `Install/repair TUN
+  helper…` in the tray's TUN menu (system authorization via `pkexec`/polkit; the
+  configured SOCKS listener is passed in a fixed argv and no terminal is
+  opened). Both managers accept the invoking uid from `SUDO_UID` or
+  `PKEXEC_UID` (and refuse invalid/root ids).
 - One helper per machine. TUN captures **all host users'** traffic, including
   other logged-in users, so enabling it is a deliberate system-wide change.
   A per-user/per-app model is not part of this phase.
@@ -1148,12 +1196,18 @@ Prerequisites and scope:
 One-time install and use:
 
 ```sh
-sudo routelatch tun setup          # records the invoking uid; no root target
+sudo routelatch tun setup          # terminal option; records the invoking uid
 routelatch tun on                  # only while mode is not stopped
 routelatch tun status
 routelatch tun off                 # needs a running engine
 ```
 
+The tray's TUN menu exposes the same one-time install as `Install/repair TUN
+helper…` (and `Remove TUN helper…`); these actions run only while TUN status is
+known and off/error/unavailable (including a stopped engine) — and installer
+jobs also require the running configuration to be known — use a system
+authorization dialog instead of a terminal, and are disabled with a reason
+otherwise (removal does not need config). The TUN labels/reasons do not tell you to run sudo in a terminal.
 `tun setup` writes root-owned units, `/etc/routelatch/tun.json`, a tmpfiles
 entry that recreates `/run/routelatch-tun` after boot, and a root-owned copy of
 this binary under `/usr/libexec/routelatch/`. It is idempotent, waits for the
@@ -1169,8 +1223,9 @@ user-writable binary with `CAP_NET_ADMIN`.
 
 Upgrading the RouteLatch binary or package does not replace the root-owned
 helper copy under `/usr/libexec/routelatch/tun-service`. After upgrading,
-re-run `sudo routelatch tun setup` so the helper matches the new binary (then
-restart or toggle TUN if coverage was on). When a release changes the helper,
+re-run `sudo routelatch tun setup` (or `Install/repair TUN helper…` in the tray)
+so the helper matches the new binary (then restart or toggle TUN if coverage
+was on). When a release changes the helper,
 its note lists this command under the exact heading
 `## Post-install / migration commands`; for the DNS-through-pool batch below,
 existing TUN users must run it as the same invoking user that originally ran
@@ -1186,6 +1241,9 @@ sudo routelatch tun uninstall
 sudo systemctl stop routelatch-tun.socket
 sudo systemctl stop routelatch-tun.service
 ```
+
+The tray TUN menu's `Remove TUN helper…` action runs the same privileged
+uninstall through the system authorization dialog when TUN status is known.
 
 Stop the socket first so it cannot reactivate the service from its restart
 lease. `tun uninstall` disables the socket before the service and removes only
@@ -1251,10 +1309,15 @@ The resolver URL and optional `dns.resolver_server_name` override are explicit
 user configuration: only `config get` displays them (and `config set` omits
 both, including from JSON echoes); `status`, `dns status`, the tray, logs,
 state, backups, `diagnose`, `doctor` and helper output never show either
-value, a query, a domain, a destination or an exit. The Terminal menu has
-`DNS status`, `DNS through the pool (on/off)`, a validated
-`Set DNS resolver (DoH URL)` prompt and a `Set DNS resolver server name
-(optional)` prompt (empty input clears the override).
+value, a query, a domain, a destination or an exit. The tray's DNS submenu now
+offers `Set DNS resolver…` and `Set resolver server name…` through native input
+dialogs (empty server name clears the override), and the Terminal menu has the
+same `DNS status`, `DNS through the pool (on/off)`, `Set DNS resolver (DoH URL)`
+and `Set DNS resolver server name (optional)` prompts. Dialog input goes only to
+the `config set` request and is never shown in labels, results, logs,
+notifications or `Last action`; a missing/invalid resolver reason points at the
+DNS menu action. The DNS values are deliberately not stored or displayed in the
+tray's Settings/advanced view.
 
 ### Server-name override for IP-literal resolvers
 
@@ -1815,9 +1878,17 @@ from that second instance may therefore need a new apply or restart to reach
 the intended values. Run the proxy environment from one instance only.
 
 The tray has an `Env proxy` submenu with the derived status
-(`Env proxy: <mode> · applied` / `not applied`), three radio choices
-`Follow desktop proxy`, `Always on` and `Off`, and a read-only managed-file view.
-It never claims coverage for a process that was already running.
+(`Env proxy: <mode> · applied` / `not applied`), the system package-manager
+helper row and `Install/repair package-manager proxy helper…` /
+`Remove package-manager proxy helper…` actions (system authorization dialog;
+fixed argv passes the configured HTTP listener as an `http://` URL; the
+installer requires known configuration, removal does not), three radio choices
+`Follow desktop proxy`, `Always on` and `Off`, a `SOCKS ALL_PROXY (socks5h)`
+checkbox (`env.socks` on/off), a refresh item and a read-only managed-file view.
+After helper install or removal, the helper status refreshes. The submenu never
+claims coverage for a process that was already running; the tray helper setup
+requires `pkexec`/polkit and has not been live-tested with a real polkit prompt
+in this batch.
 
 ## Privacy: TLS fingerprint and fragmentation
 
@@ -1871,13 +1942,17 @@ routelatch mac reset
   restored through NetworkManager.
 - It needs NetworkManager permission to modify settings (`settings.modify=yes`);
   RouteLatch never prompts for or escalates privileges. It refuses while TUN is
-  on. Global defaults, scan randomization and unrelated profiles are untouched.
+  on; the tray shows an explicit `Turn off TUN to change MAC` corrective action
+  when TUN is the blocker and never turns TUN off silently. Global defaults,
+  scan randomization and unrelated profiles are untouched.
 - Only the layer-2 address changes. IP address, DNS, hostname, 802.1X/association
   identity and anything above layer 2 are not protected; captive portals or
   MAC-based access control may re-authenticate or reject the connection. It is
   not anonymity.
 - In the tray the MAC rows sit directly under **Privacy** (status, stable/random
-  apply, revert, reset); the terminal menu has the same entries under `Privacy`.
+  apply, revert, reset); apply/revert are disabled while TUN is on/transitional
+  and `Forget MAC change record` is not TUN-gated. The terminal menu has the
+  same entries under `Privacy`.
 
 ## Modes and the fail-closed rule
 

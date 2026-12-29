@@ -452,12 +452,20 @@ func (m *Manager) Uninstall(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-// targetUID resolves the invoking user, never root.
+// targetUID resolves the invoking user, never root. Under sudo SUDO_UID names
+// the caller; under pkexec PKEXEC_UID names the caller.
 func (m *Manager) targetUID() (int, error) {
 	if raw := strings.TrimSpace(m.getenv("SUDO_UID")); raw != "" {
 		uid, err := strconv.Atoi(raw)
 		if err != nil || uid <= 0 {
 			return 0, denied("SUDO_UID is not a valid non-root user id; run setup with sudo from the user that runs RouteLatch")
+		}
+		return uid, nil
+	}
+	if raw := strings.TrimSpace(m.getenv("PKEXEC_UID")); raw != "" {
+		uid, err := strconv.Atoi(raw)
+		if err != nil || uid <= 0 {
+			return 0, denied("PKEXEC_UID is not a valid non-root user id; run setup with pkexec from the user that runs RouteLatch")
 		}
 		return uid, nil
 	}

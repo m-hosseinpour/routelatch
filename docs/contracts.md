@@ -1411,7 +1411,7 @@ authentication دست‌نخورده‌اند.
   قابل‌خواندن است، `applied` از drop-inهای helper مشتق می‌شود، `files` فقط
   `system-apt|system-dnf5` را فهرست می‌کند و `notice` متن ثابت بدون URL است. `applied`
   بالای payload همچنان فقط لایهٔ per-user را نشان می‌دهد؛ helper جدا گزارش می‌شود.
-- `env system setup|uninstall` (sudo، CLI-only؛ setup فلگ اختیاری `--proxy URL` دارد)
+- `env system setup|uninstall` (privileged؛ setup فلگ اختیاری `--proxy URL` دارد؛ از CLI با sudo یا از tray با `Administrator`/pkexec و argv ثابت، نه از management socket)
   در envelope خود `unit/socket_unit/config/binary/tmpfiles/allowed_uid/proxy?/changed/managed` و در uninstall
   `removed` و در صورت وجود `notice` را برمی‌گرداند. `proxy?` همان listener لوپ‌بک
   ثابت‌شده است و secret نیست؛ هیچ credential/query در آن وجود ندارد.
@@ -2181,7 +2181,9 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 
 > فرمان‌های `tun status|on|off|setup|uninstall` در R16-E اضافه شدند؛ معنای opها،
 > خطاها و exitها در §۱۰.۳ و قرارداد helper/unit در §۱۰.۴ است. `setup|uninstall`
-> privileged و فقط CLI هستند و از management socket عبور نمی‌کنند.
+> privileged هستند و از management socket عبور نمی‌کنند؛ از CLI با sudo یا از
+> tray با `Administrator`/pkexec و argv ثابت/`--socks <configured>` اجرا می‌شوند
+> (D91).
 >
 > شیء `tun` در `data` یک افزودهٔ schema 1 است: payload قدیمی آن را ندارد و
 > مصرف‌کننده آن را nil/unknown می‌بیند. `since`/`last_error`/`detail` وقتی مقدار
@@ -2209,7 +2211,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `tun status` | `{tun{desired,state,interface,since?,dns,udp,udp_desired,udp_state,udp_applied_route,udp_last{route,since,switches},engine_down{since,until?,route,count},ipv6,helper,last_error?,detail?,warnings}, warnings, udp_counters}`؛ counters بیرون از `tun` | 0، 1، 3 | «TUN coverage» |
 | `tun on` | همان `tun` | 0، 1، 3، 6، 7 | «TUN coverage» |
 | `tun off` | همان `tun` | 0، 1، 3، 6 | «TUN coverage» |
-| `tun setup\|uninstall` | `unit, socket_unit, config, binary, tmpfiles, changed, managed, removed?, allowed_uid?` | 0، 1، 2، 6، 7، 9 | — |
+| `tun setup\|uninstall` (privileged command؛ از CLI با sudo یا از tray با pkexec و argv ثابت) | `unit, socket_unit, config, binary, tmpfiles, changed, managed, removed?, allowed_uid?` | 0، 1، 2، 6، 7، 9 | «TUN» (job `Administrator`) |
 | `udp status` | `udp_mode, tun_state, udp_desired, udp_state, udp_applied_route, udp_last{route,since,switches}, engine_down{since,until?,route,count}, udp_counters{...}, warnings`؛ پنج فیلد route-view فقط وقتی `tun_state=on` می‌آیند | 0، 2، 3 | «UDP status» |
 | `udp mode <on-block\|on-fallback\|off>` (prefix یکتا مجاز) | `udp_mode, closed{count,pending}, notice` | 0، 1، 2، 3، 6، 7، 8 | «UDP mode» |
 | `update status` | `enabled, auto_install, checking, checked_at, engines[{engine,current,latest,update_available,kind,installed,path,installed_version,installed_path,error,confirmation_required,reason}]`؛ بدون شبکه، فقط cache حافظه | 0، 3 | «Updates» |
@@ -2234,7 +2236,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool remove <id>` | `removed, closed` | 0، 3، 5، 6 | «حذف خروجی» |
 | `pool refresh [--source\|--all] [--allow-empty]` | `sources[{id,ok,records,error}], kept_last_good` | 0، 3، 5، 6، 8 | «به‌روزرسانی pool» |
 | `pool tcping [--exit\|--limit]` | `results[{exit,kind,outcome,duration_ms,bytes_down}], truncated?` از `pool.test` (kind=transport)؛ CLI برش‌های management (`cursor`/`next_cursor`) را تا پایان (یا N درخواستی با `--limit`) خودکار ادامه می‌دهد و خروجی نهایی `truncated` فقط برای قطع واقعی دارد؛ پیش‌فرض همهٔ exitهای usable، `--limit N` (N مثبت) فقط N مورد اول و بدون `--exit`؛ رکورد sidecar کنار گذاشته می‌شود و `--exit` صریح sidecar بدون target `usage`/`2` است؛ positional target پذیرفته نمی‌شود | 0، 2، 3، 8، 11 | «آزمون tcping» |
-| `pool real-delay [--target HOST:PORT] [--exit ID] [--limit N]` | بدون `--target`: `tested, skipped, total, next=-1, results[{exit,kind,outcome,duration_ms,bytes_down}], truncated?` از پیمایش کامل صفحه‌های `pool.scan` با `cursor`/`next_cursor` و targetهای configure تا پایان؛ sidecar بدون target در `skipped` می‌آید؛ در pool غیرخالی همه‌canceled/بدون‌تأیید شکست است (canceled → exit 12) و pool خالی موفق است؛ با `--target` (فقط ترمینال/CLI): `results[...]` از `pool.test` (kind=egress) روی exitهای usable یا `--exit`/`--limit`؛ `--exit`/`--limit` بدون `--target` `usage`/`2` است | 0، 2، 3، 8، 11، 12 | «آزمون real delay» |
+| `pool real-delay [--target HOST:PORT] [--exit ID] [--limit N]` | بدون `--target`: `tested, skipped, total, next=-1, results[{exit,kind,outcome,duration_ms,bytes_down}], truncated?` از پیمایش کامل صفحه‌های `pool.scan` با `cursor`/`next_cursor` و targetهای configure تا پایان؛ sidecar بدون target در `skipped` می‌آید؛ در pool غیرخالی همه‌canceled/بدون‌تأیید شکست است (canceled → exit 12) و pool خالی موفق است؛ با `--target` (فرم CLI/ترمینال؛ tray همان input را با dialog بومی به `pool.test` می‌فرستد): `results[...]` از `pool.test` (kind=egress) روی exitهای usable یا `--exit`/`--limit`؛ `--exit`/`--limit` بدون `--target` `usage`/`2` است | 0، 2، 3، 8، 11، 12 | «آزمون real delay» |
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
@@ -2245,7 +2247,7 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,socks`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است؛ `ALL_PROXY` با D66 ممکن است `socks5h://<SOCKS5 listener>` باشد و `socks` وضعیت additive آن است | 0، 3، 7 | «اجرای برنامه» |
 | `env status\|on\|off\|auto` | `mode, follow_desktop, socks, applied, applied_at, desktop_applied, files[{path,scope,present,managed,drifted}], system{installed,applied,files[],notice}, keys[], notice` (همان شکل برای هر دو op؛ §۴.۹) | 0، 1، 2، 3، 6 | «Env proxy» |
 | `env socks <on\|off>` (prefix یکتا) | همان شکل `env status\|on\|off\|auto` با `socks` به‌روزشده؛ مقدار canonical `on`/`off` | 0، 1، 2، 3، 6 | «Env proxy» |
-| `env system setup\|uninstall` (sudo، CLI-only؛ `--proxy URL`) | `unit, socket_unit, config, binary, tmpfiles, allowed_uid, proxy?, changed, managed, removed?, notice?` | 0، 1، 2، 6، 7، 9 | — |
+| `env system setup\|uninstall` (privileged؛ از CLI با sudo یا از tray با pkexec و argv ثابت؛ `--proxy URL`) | `unit, socket_unit, config, binary, tmpfiles, allowed_uid, proxy?, changed, managed, removed?, notice?` | 0، 1، 2، 6، 7، 9 | «Env proxy» (job `Administrator`) |
 | `exec -- <cmd>` | child exit code | 0، 3، 7 + کد فرزند | «اجرای برنامه» |
 | `desktop proxy status\|set\|restore` | `environment, supported, applied, cleared, previous_set, conflict` | 0، 1، 3، 6، 7، 8، 10، 12 | «پروکسی دسکتاپ» |
 | `desktop entry install\|status\|remove` | `path, present, managed, exec` | 0، 1، 2، 6 | — |
@@ -2376,10 +2378,12 @@ service وابسته است (exit `3` وقتی سرویس نیست) و از فا
 خروجی را مثل `env status` نشان می‌دهد؛ `on`/`of` prefix یکتاست و کلاینت بدون
 `socks5h` می‌تواند دستی `socks5://127.0.0.1:8318` بگذارد. رادیوهای زیرمنوی
 `Env proxy` در tray دقیقاً همان `env.set` را با
-`Target.ProxyEnvMode` می‌فرستند و Refresh فقط `env.status` است. `env system
-setup|uninstall` (D62) برخلاف بقیهٔ زیرفرمان‌ها root و CLI-only است، قبل از
+`Target.ProxyEnvMode` می‌فرستند و Refresh فقط `env.status` است؛ checkbox
+`SOCKS ALL_PROXY (socks5h)` همان `env.socks` را با on/off می‌فرستد. `env system
+setup|uninstall` (D62) برخلاف بقیهٔ زیرفرمان‌ها root و privileged است، قبل از
 ResolvePaths اجرا می‌شود، از management socket استفاده نمی‌کند و فقط helper ثابت
-root را نصب/حذف می‌کند؛ drop-inهای APT/DNF5 پس از نصب از همان `env.set`/stop
+root را نصب/حذف می‌کند (از tray با `Administrator`/pkexec و `--proxy http://<configured
+HTTP listener>`، D91)؛ drop-inهای APT/DNF5 پس از نصب از همان `env.set`/stop
 مدیریت می‌شوند. `exec -- <cmd>` رفتار قبلی خود را دارد و proxy variables محیط
 فرزند را عوض می‌کند، نه فایل‌های مدیریت‌شده.
 
@@ -2575,21 +2579,76 @@ policy یا state ندارد:
 - GUI کامل خارج از دامنه است؛ یک GUI آینده باید از همان management contract
   استفاده کند، نه از `internal/trayui`.
 
+**بازنگری D91 (۲۰۲۶-۱۲-۲۹؛ سطح کامل tray، دیالوگ بومی، helper ممتاز).** سطح
+tray دوباره باز شد تا همهٔ کارهای runtime/داده/config از خود منو در دسترس باشند:
+افزودن rule/bypass با نوع/coverage، افزودن/import pool و مدیریت sourceها،
+Test real delay با target، Diagnose، Backup/Restore با انتخاب فایل، DNS
+resolver/server-name، Env SOCKS و helper پکیج‌منیجر، همهٔ کلیدهای غیرحساس
+config و نصب/به‌روزرسانی هر دو engine، و نصب/حذف TUN helper. فقط تبدیل نمونهٔ در
+حال اجرا به سرویس systemd/`--headless`، مدیریت سرویس
+(`service install|uninstall|status`)، `exec` دلخواه و desktop-entry در
+CLI/`Terminal menu` می‌مانند؛ `Terminal menu…` زیر Advanced به‌عنوان fallback
+باقی می‌ماند. tray همچنان کلاینت نازک روی همان management socket است و هیچ
+state/config/listener جدیدی نمی‌سازد؛ D21، no-direct-fallback و «هیچ منطق
+مسیریابی دوم» بدون تغییرند. ردیف‌های اطلاعاتی (status، warning، details، خلاصهٔ
+engine/config/path و Last action) label غیرقابل‌کلیک‌اند نه گزینه؛ ردیف‌های مرده
+حذف/شرطی شده‌اند و برای گزینه‌های مسدود با پیش‌نیاز قابل‌رفع یک اقدام اصلاحی صریح
+است (بی‌تغییر ماندن تنظیم حساس بی‌صدا مجاز نیست). موارد واقعاً ناممکن/موقت با
+دلیل ثابت disabled می‌مانند.
+
+**مرز دیالوگ بومی.** `Dialog` فقط دو درخواست ثابت `InputRequest` و
+`FileRequest` دارد؛ title/prompt/labelهای آن از ثابت‌های همین بسته‌اند و هیچ
+دادهٔ کاربر/URL/credential در argv دیالوگ نمی‌رود. آداپتور production فقط
+allowlist ثابت `kdialog`/`zenity` (به همین ترتیب) را با argv صریح و بدون shell
+اجرا می‌کند؛ `Stdin=nil`، stdout تا سقف ۶۴ KiB و stderr تا سقف ۴ KiB محدود
+است. stderr هرگز نمایش/لاگ نمی‌شود و فقط برای تشخیص شکست واقعی شروع از cancel
+بررسی می‌شود: خروج ۱ با stderr غیرخالی `ErrDialogUnavailable` می‌دهد، خروج ۱
+بدون آن یک no-op بی‌صدا است که هیچ request، job، notification یا تغییر Last
+action نمی‌سازد. نبود یا شکست ابزار `ErrDialogUnavailable` می‌دهد و fallback
+ترمینالی/پرش به ابزار بعدی پس از یافتن باینری ناموفق وجود ندارد. خروجی بیش از
+سقف یا خطای اجرای دیالوگ کران‌دار و پاک‌سازی‌شده است. `File` برای restore
+StartDir مشتق از دایرکتوری backup کنار مسیر دقیق/canonical state path (با رد
+NUL و مسیر غیرمطلق؛ این مسیر خام هرگز نمایش/لاگ نمی‌شود و نمایش مسیرها همچنان
+sanitize است) و فیلتر `state-*.json` را می‌فرستد. پاسخ دیالوگ (متن یا مسیر فایل) فقط transient روی `Target.Input`/`Value`
+قرار می‌گیرد و مستقیماً به همان management request اعتبارسنجی‌شده در سرویس
+می‌رود؛ هرگز در label، log، notification، Last action یا snapshot ذخیره نمی‌شود.
+ورودی خالی برای server-name و `probes.targets` مجاز است (clear) و برای بقیه
+`ErrInvalidInput` است.
+
+**مرز_helper ممتاز و هویت فراخوان.** نصب/حذف TUN helper و helper پکیج‌منیجرها از
+tray از `Administrator` می‌گذرد: `pkexec --disable-internal-agent <absolute current
+executable> tun setup [--socks <configured>]`، `tun uninstall`،
+`env system setup [--proxy http://<configured HTTP listener>]` و `env system uninstall`.
+مقدار `--socks`/`--proxy` فقط از config در حال اجرا می‌آید و در سرویس دوباره
+اعتبارسنجی می‌شود؛ نصب helper (نه remove) تا وقتی config معلوم نباشد disabled
+است تا listener پیش‌فرض بی‌صدا تثبیت نشود؛ هیچ ورودی کاربر، shell، terminal یا خروجی کمکی به tray
+نمی‌رسد (`Stdin`/stdout/stderr به null). نبود `pkexec`/executable مطلق
+`ErrAdminUnavailable` است؛ خروج ۱۲۶ (لغو پنجرهٔ مجوز) `ErrAdminCanceled`، ۱۲۷
+`ErrAdminUnavailable` و سایر خروج‌های غیرصفر `ErrAdminFailed` است. این اقدام‌ها
+job هستند و label/result/log هیچ operand یا URLی ندارند. در هر دو مدیر setup
+ممتاز (`internal/tun/setup` و `internal/systemproxy/setup`) هویت کاربر
+فراخوان ابتدا از `SUDO_UID` و سپس `PKEXEC_UID` خوانده می‌شود؛ مقدار نامعتبر یا
+`0` رد می‌شود و اجرای مستقیم با uid `0` هنوز مجاز نیست. تأیید نصب با پنجرهٔ
+سیستمی polkit/pkexec انجام می‌شود، نه با پیام «sudo در ترمینال اجرا کن».
+
 **درخت منو (قرارداد).** ترتیب آیتم‌های اصلی در هر حالت ثابت است؛ آیتم‌های
 وابسته به state (mode/stopped، desktop، Quit) با `enabled=false` یا
 `visible=false` کنترل می‌شوند و حذف بی‌صدا نمی‌شوند. متن داخل `<>` پویا و
 sanitize شده است. اگر host رادیو/checkmark را رندر نکند (نتیجهٔ R15-A)، وضعیت
 انتخاب با `✓` یا `(current)` در label نشان داده می‌شود؛ action و داده یکی
-می‌مانند.
+می‌مانند. ردیف‌های اطلاعاتی عمداً disabled/غیرقابل‌کلیک‌اند و گزینه حساب
+نمی‌شوند؛ ردیف‌های مرده مثل `Pinned: none` یا `Restart engine to apply` بی‌شرط
+وجود ندارند.
 
 ```text
 RouteLatch
-  <status line>                                  disabled
+  <status line>                                  disabled (info row)
   No usable exit — checking the pool every 60s    disabled (D48 reason, retrying)
-  No usable exit — add/import or probe target     disabled (D48 reason, retrying=false)
+  No usable exit — add or import an exit, or configure a probe target  disabled (D48 retrying=false)
   No healthy exit — checking the pool every 60s   disabled (D70 reason, retrying)
-  No healthy exit — add/import or probe target    disabled (D70 reason, retrying=false)
+  No healthy exit — add or import an exit, or configure a probe target  disabled (D70 retrying=false)
   Update available · <engine,…>                  disabled (after a completed check)
+  Job: <name> running|interrupted                disabled (one row per running job)
   Mode ▸
     Targeted | All proxy | All direct            radio (D51)
     Stop listening                               radio, checked when stopped
@@ -2598,14 +2657,16 @@ RouteLatch
     Cancel switch                                action (clears the confirmation; D70)
     Desktop proxy warning: <reason>              disabled (applied, not cleared, or unknown)
   TUN ▸
-    TUN: <state> · desired <on|off>              disabled
-    Interface: <local interface>                 disabled
-    Helper: <installed|missing|incompatible>     disabled
-    Error: <stable reason>                       disabled
+    TUN: <state> · desired <on|off>              disabled (info row)
+    Interface: <local interface>                 disabled (info row)
+    Helper: <installed|missing|incompatible>     disabled (info row)
+    Error: <stable reason>                       disabled (info row)
     Warnings (N) ▸
-      <dns/udp/conflict/all-direct/desktop overlap>  disabled
+      <dns/udp/conflict/all-direct/desktop overlap>  disabled (info row)
     TUN mode (system-wide)                       checkbox (D51)
-    Unavailable: <fixed reason>                  disabled (only when blocked)
+    Install/repair TUN helper…                   job via system authorization (`Administrator`/pkexec)
+    Remove TUN helper…                           job via system authorization (`Administrator`/pkexec)
+    Unavailable: <fixed reason>                  disabled (key `coverage.helper.reason`; only when helper action blocked)
   UDP ▸
     UDP: <mode>[ · route <direct|proxied|blocked>]  disabled; route word only while TUN is confirmed on
     Off — no UDP proxy                             radio
@@ -2614,8 +2675,10 @@ RouteLatch
     Unavailable: <fixed reason>                    disabled (only when blocked)
   DNS ▸                                            submenu (key `dns`, D80/R16-I-1E)
     DNS: Direct | DNS: Pool (DoH) | DNS: Pool unavailable  disabled (key `dns.status`)
+    Set DNS resolver…                             dialog → `config.set dns.resolver` job (key `dns.resolver.set`)
+    Set resolver server name…                    dialog → `config.set dns.resolver_server_name` job; empty clears (key `dns.resolver.server_name`)
     DNS through the pool (DoH)                     checkbox (key `dns.toggle`; D51/D33)
-    Unavailable: <fixed reason>                    disabled (key `dns.reason`; only when blocked)
+    Unavailable: <fixed reason>                    disabled (key `dns.reason`; only when blocked; missing/invalid resolver points at Set DNS resolver)
   Proposals (N) ▸
     <pending proposal> ▸
       Accept | Accept as domain suffix (<derived eTLD+1>) | Reject | Recheck
@@ -2625,99 +2688,255 @@ RouteLatch
   Approved rules (N) ▸
     <rule> ▸                                     (newest first)
       Remove
-      Convert to domain suffix | Convert to exact domain   (disabled for ip/cidr)
-      Details ▸                                   submenu (id, kind, operand, note, added)
+      Convert to domain suffix | Convert to domain suffix (narrow) | Convert to exact domain  (no convert row for ip/cidr)
+      Details ▸                                   submenu (id, kind, operand, note, added) — info rows non-clickable
     Page 2/m ▸ …                                 (nested; page 3 inside page 2, …)
-    Add rule… (Terminal menu)
+    Add rule ▸
+      Exact hostname…                            dialog → `rules.add` kind=domain
+      Host and subdomains…                       dialog → `rules.add` kind=domain_suffix (default eTLD+1)
+      Narrow suffix (typed host and subdomains)…            dialog → `rules.add` kind=domain_suffix narrow_suffix=true
+      IP address…                                dialog → `rules.add` kind=ip
+      CIDR range…                                dialog → `rules.add` kind=cidr
   Direct bypass (N) ▸
     <entry> ▸                                    (newest first)
       Remove from bypass
-      Details ▸                                  submenu (id, kind, operand, NO_PROXY, note, added)
+      Details ▸                                  submenu (id, kind, operand, NO_PROXY, note, added) — info rows non-clickable
     Page 2/m ▸ …                                 (nested; page 3 inside page 2, …)
-    Add bypass… (Terminal menu)
+    Add bypass ▸
+      Exact hostname…                            dialog → `bypass.add` kind=domain
+      Host and subdomains…                       dialog → `bypass.add` kind=domain_suffix (default eTLD+1)
+      Narrow suffix (typed host and subdomains)…            dialog → `bypass.add` kind=domain_suffix narrow_suffix=true
+      IP address…                                dialog → `bypass.add` kind=ip
+      CIDR range…                                dialog → `bypass.add` kind=cidr
   Pool ▸
-    <summary>                                    disabled
+    <summary>                                    disabled (info row)
     Auto select                                  radio
-    Pinned: none | Pinned: <short id>            radio (disabled while none)
+    Pinned: <short id>                           radio (only when an exit is actually pinned; no Pinned: none row)
     Healthy (N) ▸                                pages, best delay first
     Reachable · tcping checked (N) ▸            pages, best delay first
     Untested (N) ▸                               pages
     Cooling (N) ▸                                pages
     Unsupported/Invalid (N) ▸                    pages
     Test real delay                              job
+    Test real delay with a target…               dialog → `pool.test` egress input job loop
+    Sources (N) ▸                                pages; snapshot from `pool.sources` (key `pool.sources`)
+      <source> ▸                                 id · kind · N records · ok|error: <redacted reason> (no origin/path/URL)
+        Refresh this source                      job `pool.refresh` with source id
+        Repoint to file…                         only file/v2rayn sources; dialog file picker → `pool.repoint`
+        Remove source (keep shared exits)        job `pool.remove-source`
+        Remove source and delete its exits…      job `pool.remove-source` with purge-records
+    Add exit ▸
+      From share link…                           dialog → `pool.add` kind=link job
+      From file…                                 file picker → `pool.add` kind=file job
+    Import source ▸
+      Share link…                                dialog → `import` kind=link job
+      Local file…                                file picker → `import` kind=file job
+      Subscription URL…                          dialog → `import` kind=subscription job
+      v2rayN export…                             file picker → `import` kind=v2rayn job
     Refresh all sources                          job
     Re-rank now
     Test tcping selected exit | Test tcping      job (a sidecar exit needs a target)
-    Add/import… (Terminal menu)
   Desktop proxy ▸
-    Desktop proxy: <state>                       disabled
+    Desktop proxy: <state>                       disabled (info row)
     Desktop proxy (system settings)              checkbox (unchecked→set، checked→restore)
     Refresh status
     Restore previous settings…
     Clear without restoring…
   Env proxy ▸
-    Env proxy: <mode> · <applied|not applied>    disabled
-    Follow desktop proxy                         radio
-    Always on                                    radio
-    Off                                          radio
+    Env proxy: <mode> · <applied|not applied>    disabled (info row)
+    System package managers: <state>             disabled (info row)
+    Install/repair package-manager proxy helper… job via system authorization (`Administrator`/pkexec)
+    Remove package-manager proxy helper…         job via system authorization (`Administrator`/pkexec)
+    Unavailable: <fixed reason>                  disabled (only when helper action blocked)
+    Follow desktop proxy | Always on | Off       radios
+    SOCKS ALL_PROXY (socks5h)                    checkbox (`env.socks` on/off)
     Refresh status
-    Files (N) ▸                                  per file: managed|drift|missing|unmanaged · scope · path
+    Files (N) ▸                                  per file: managed|drift|missing|unmanaged · scope · path (info rows)
     Unavailable: <fixed reason>                  disabled (only when blocked)
   Diagnostics ▸
     Run doctor                                   job
-    Doctor results ▸
-    Warnings (N) ▸
+    Diagnose destination…                        dialog → `diagnose` input job (generic result, no destination)
+    Doctor results ▸                             info rows
+    Warnings (N) ▸                               info rows
     Show log path
-    Environment ▸
+    Environment ▸                                info rows
   Data ▸
     Back up state now                            job
-    Restore backup… (CLI)                        disabled hint
+    Restore backup…                              file picker job (`restore`; StartDir backup derived from state path, filter `state-*.json`)
   Updates ▸
-    <engine> · <status>                          disabled, one row per engine
+    <engine> · <status>                          disabled (info row), one row per engine
     Check for updates now                        job
     Install <engine> update                      action (offered only with a completed check's update; D33)
-    Restart engine to apply                      action
+    Install/update xray                          action (fixed update-any; key `updates.install-fixed.xray`)
+    Install/update sing-box                      action (fixed update-any; key `updates.install-fixed.sing-box`)
+    Restart engine to apply                      action (only while a restart is pending)
   Privacy ▸
     Show MAC status                              action
     Randomize MAC (stable per network)           action (disabled while TUN is on/transitional)
     Randomize MAC (random each connect)          action (same TUN gate)
     Restore previous MAC                         action (same TUN gate)
     Forget MAC change record                     action (not TUN-gated)
-    MAC: <profile> · <device> · <live>           disabled (preview, when known)
+    MAC: <profile> · <device> · <live>           disabled (preview info row, when known)
     MAC change unavailable: <reason>             disabled (only when gated)
+    Turn off TUN to change MAC                   corrective action (only when TUN on blocks MAC apply/revert)
   Settings ▸
     Start at login: On/Off                       checkbox
     Check for updates                            checkbox
     Install updates automatically                checkbox
     TLS fragmentation (stealth)                  checkbox
     UDP failover                                 checkbox
-    External Xray engine                         checkbox (disabled with a reason when gated)
-    Engine: <mode> · <availability> · <version>  disabled
-    Engine reason: <safe reason>                 disabled
-    Applies at the next engine start             disabled (only when a restart is pending)
-    Restart engine to apply                      action (only when a restart is pending)
-    <config summary>                             disabled
-    <data paths>                                 disabled
+    Advanced configuration ▸
+      HTTP listener (applies at next engine start)…   dialog → `config set http_listen`
+      SOCKS listener (applies at next engine start)…  dialog → `config set socks_listen`
+      Log level ▸                                Debug | Info | Warning | Error | None radios
+      Diagnostics ▸
+        <state summary>                          disabled (info row, when config known)
+        Diagnostics enabled                      checkbox
+        Queue limit… | Max concurrent… | Retention days…  dialogs → `config set`
+      Probes ▸
+        <state summary>                          disabled (info row, when config known)
+        Probe targets…                           dialog → `config set probes.targets` (empty clears)
+        Probe timeout (ms)… | Cooldown base (s)… | Cooldown max (s)…  dialogs → `config set`
+    Engine: <mode> · <availability> · <version>  disabled (info row)
+    Engine reason: <safe reason>                 disabled (info row)
+    Settings unavailable: configuration was not read  disabled (only when config unknown)
+    Applies at the next engine start             disabled (only while a restart is pending)
+    Restart engine to apply                      action (only while a restart is pending)
+    <config summary>                             disabled (info row)
+    <data paths>                                 disabled (info row)
   Advanced ▸
     Restart engine
-    Terminal menu…
+    Terminal menu…                               fallback/CLI for excluded operations
     Restart warning: <reason>                    disabled (applied, not cleared, or unknown)
-  Last action: <short result>                    disabled
+  Last action: <short result>                    disabled (info row)
   Quit ▸
     Quit RouteLatch
     Restore desktop proxy and quit
     Quit and keep desktop proxy
 ```
 
-**ردیف‌های Updates/Privacy/Settings (۲۰۲۶-۱۲-۱۴؛ پیاده‌شده).** درخت بالا همان
-ردیف‌های واقعی tray است. Settings پنج checkbox مستقل دارد — `Check for updates`،
-`Install updates automatically`، `TLS fragmentation (stealth)`، `UDP failover` و
-`External Xray engine` — که هر کدام با یک کلیک `config set <key> on|off` را با
-جفت کلید/مقدار دقیق (نه پارس label) می‌فرستند؛ `TLS fragmentation` و
-`External Xray engine` فقط در start بعدی اثر می‌کنند و ردیف
-`Applies at the next engine start` + `Restart engine to apply` را نشان می‌دهند.
-`UDP failover` فقط همین یک ردیف Settings است و در زیرمنوی `UDP` ردیف تکراری
+**سطح‌های D91 در عمل.** جزئیات هر بخش:
+
+- **Rules/Bypass:** زیرمنوی مشترک پنج‌نوعی `Add rule`/`Add bypass` operand را از
+  dialog می‌گیرد و action را به job `rule add`/`bypass add` با همان
+  `Input`/`RuleKind`/`NarrowSuffix` می‌فرستد. نتیجه فقط شمارش/اضافه‌شدن عمومی است
+  و operand یا دامنه را echo نمی‌کند (`Approved rule added`، `Bypass entry added`،
+  `already` بدون مقصد). برای `domain_suffix` گزینهٔ پیش‌فرض eTLD+1 و گزینهٔ
+  narrow (`narrow_suffix=true`) جداست. تبدیل rule دامنه شامل «Convert to domain
+  suffix» (پیش‌فرض eTLD+1) و «Convert to domain suffix (narrow)» است و
+  `domain_suffix` به exact تبدیل می‌شود؛ IP/CIDR دیگر ردیف disabled ندارد و فقط
+  Details نوع را نشان می‌دهد. گیت دامنهٔ job (`domainRules`) و stopped/transition
+  طبق §۷.۳ است؛ dialog هرگز داخل lock کنترلر اجرا نمی‌شود و cancel no-op است.
+- **Pool و sourceها:** `Test real delay with a target…` از dialog یک target
+  می‌گیرد و `pool.test` (kind=egress) را با cursor/next_cursor تا پایان با
+  نام job `pool real delay target` تکرار می‌کند؛ نتیجه عمومی است و target در
+  label/notification/Last action نمی‌آید. `Add exit` دو شکل link/file و
+  `Import source` چهار شکل link/file/subscription/v2rayn دارند؛ هر دو job با
+  نتیجهٔ عمومی «Added/Imported N valid, N invalid, N unsupported» هستند. فهرست
+  `Sources (N)` از snapshot `pool.sources` می‌آید و هر source با ID کوتاه، kind،
+  شمار رکورد و ok/error نمایش داده می‌شود؛ origin/مسیر/URL هرگز در label یا
+  snapshot نیست و خطای source با redaction (`[link]`/`[host]`/`[path]`) و سقف
+  label می‌آید. `Repoint to file…` فقط برای sourceهای file/v2rayN است؛ حذف
+  پیش‌فرض «keep shared exits» است و `Remove source and delete its exits…` با
+  `purge_records` صریح جدا شده است. `Pinned: none` و ردیف‌های مرده حذف شده‌اند؛
+  ردیف Pinned فقط با پین واقعی دیده می‌شود. هیچ ردیف «Add/import… (Terminal menu)»
+  یا `Add/import` غیرفعال وجود ندارد.
+- **Diagnostics/Data:** `Diagnose destination…` یک destination از dialog می‌گیرد
+  و job `diagnose` را با نتیجهٔ عمومی (`Diagnose finished: N attempts · eligible/
+  not eligible`) اجرا می‌کند؛ destination در نتیجه/label/log نیست. Diagnose فقط
+  در mode `targeted` و با engine آماده/status معلوم فعال است؛ در modeهای دیگر
+  یا transition/stopped غیرفعال با ردیف ثابت `Diagnose unavailable: ...` است و
+  کلیک مستقیم `ErrBlocked` می‌دهد (مستقل از checkbox خودکار
+  `diagnostics.enabled`). `Restore backup…` واقعی است: file picker با StartDir
+  دایرکتوری `backup` کنار canonical state path (اگر معلوم باشد؛ مسیر خام فقط
+  داخلی و بدون نمایش/لاگ) و فیلتر `state-*.json` باز می‌شود؛ آدرس
+  فایل فقط `Ref` همان `restore` است و نتیجهٔ موفق `Backup restored` عمومی است.
+  restore job انحصاری/process-exclusive است (در کنار هیچ job دیگری شروع نمی‌شود
+  و همهٔ mutationها را می‌بندد) و پس از موفقیت `RefreshAll` همهٔ لایه‌ها را تازه
+  می‌کند، چون restore می‌تواند routing/pool/desktop/env را عوض کند.
+  `Back up state now` مثل قبل است.
+- **DNS:** `Set DNS resolver…` و `Set resolver server name…` از dialog مقدار
+  می‌گیرند و به jobهای `config.set` با کلید `dns.resolver`/
+  `dns.resolver_server_name` می‌روند (server-name خالی = clear). URL/سرور-نام
+  هیچ‌جا در label، نتیجه، notification، Last action یا log نمی‌آید و در
+  ConfigView/منوی tray ذخیره/نمایش نمی‌شود؛ `config get` در CLI تنها جای نمایش
+  این مقادیر است و tray هرگز مقدار را تکرار نمی‌کند.
+  دلیل غایب/نامعتبر بودن resolver و غایب/ناسازگار بودن helper به اقدام tray
+  اشاره می‌کند (`use Set DNS resolver in the DNS menu`، `install/reinstall ... from
+  the TUN menu`). checkbox `DNS through the pool (DoH)` همان `dns.on`/`dns.off`
+  است و گیت‌های resolver/helper/unsupported/state/job خود را دارد.
+- **TUN:** زیرمنوی TUN دو action جدید `Install/repair TUN helper…` و
+  `Remove TUN helper…` دارد که هر دو job از مسیر `Administrator`/pkexec هستند
+  (بدون terminal/shell/خروجی خام) و gate آن‌ها با TUN status معلوم در
+  `off`/`error`/`unavailable` (از جمله engine `stopped` اگر status معلوم
+  باشد) باز است؛ نصب helper به‌علاوه config معلوم می‌خواهد و با نبود آن دلیل
+  ثابت `configuration is unavailable` می‌گیرد (remove config نمی‌خواهد)؛ در TUN `on`/`starting`/`stopping`، status نامعلوم یا engine
+  گذرا/غیرقابل‌دسترس با دلیل ثابت disabled می‌مانند. labelها/دلیل‌ها دیگر
+  کاربر را به اجرای sudo در ترمینال راهنمایی نمی‌کنند و helper operations
+  مقصد/URL/credential ندارند. toggle و disable در stopped همچنان طبق قواعد
+  قبل‌اند؛ خاموش‌کردن TUN هیچ‌گاه بی‌صدا انجام نمی‌شود.
+- **Privacy/MAC:** MAC apply/revert هنگام TUN `on`/`starting`/`stopping` یا
+  engine گذرا disabled و دلیل ثابت `MAC change unavailable: TUN must be off`
+  نمایش داده می‌شود؛ اگر علت `TUN must be off` باشد یک action اصلاحی صریح
+  `Turn off TUN to change MAC` (`tun.disable`) اضافه می‌شود. این action خود
+  تحت gate/job معمول TUN است و هرگز به‌طور خودکار TUN را خاموش نمی‌کند.
+  `Forget MAC change record` همچنان گیت TUN ندارد؛ preview و اطلاعات MAC
+  ردیف غیرقابل‌کلیک‌اند.
+- **Env proxy:** `SOCKS ALL_PROXY (socks5h)` یک checkbox با action `env.socks`
+  و مقدار `on`/`off` است. Install/repair و Remove package-manager helper دو job
+  از `Administrator`/pkexec با `--proxy http://<configured HTTP listener>` هستند؛
+  نصب helper تا وقتی config معلوم نباشد disabled است (`configuration is
+  unavailable`) و remove config نمی‌خواهد؛
+  پس از موفقیتشان هم core و هم `env.status`/`proxy status` تازه می‌شوند تا
+  `System package managers` و دلایل دوباره خوانده شوند. رادیوهای mode و
+  `Refresh status` مثل قبل‌اند؛ Files/notice بدون مقدار یا secret است.
+- **Settings/Updates:** `Advanced configuration` فقط کلیدهای غیرحساس config را
+  نشان می‌دهد: listenerهای HTTP/SOCKS با dialog، رادیوهای Log level
+  (`debug`/`info`/`warning`/`error`/`none`)، `Diagnostics` (enabled checkbox،
+  queue limit، max concurrent، retention days) و `Probes` (targets با
+  ورودی comma-separated و خالی=clear، timeout ms، cooldown base/max). مقادیر
+  از `config get` می‌آیند؛ `dns.resolver` و `dns.resolver_server_name` عمداً
+  در ConfigView/این زیرمنو ذخیره یا نمایش داده نمی‌شوند. checkbox/radioها و
+  مقادیر ثابت با `ActionConfigSet` و مقادیر dialog با `ActionConfigSetValue`
+  هر دو `config.set` را با کلید/مقدار دقیق می‌فرستند و job نیستند ولی دامنهٔ
+  `domainSettings` و گیت config/engine را دارند. کلیدهای
+  `privacy.tls_fragment`، `http_listen`، `socks_listen`، `log_level` و
+  `probes.targets`/`probes.timeout_ms`/`probes.cooldown_base`/
+  `probes.cooldown_max` اثرشان start بعدی engine است و `restartPending` را
+  روشن می‌کنند؛ نصب engine که restart لازم دارد هم همین flag را روشن می‌کند.
+  ردیف‌های `Applies at the next engine start` و `Restart engine to apply` در
+  Settings و `Restart engine to apply` در Updates فقط تا وقتی `restartPending`
+  است دیده می‌شوند و با ready event پاک می‌شوند. Updates علاوه بر ردیف‌های
+  پیشنهادی پس از check کامل‌شده، دو action ثابت `Install/update xray` و
+  `Install/update sing-box` با `update-any` دارد که نصب engine غایب/به‌روزرسانی
+  صریح را بدون نیاز به check کامل ممکن می‌کند؛ ردیف `Install <engine> update`
+  همچنان فقط برای update پیشنهادی `Error==""` و `Checking=false` است.
+  هیچ نصبی خودکار restart نمی‌کند.
+- **ردیف‌های غیرقابل‌کلیک و disabled:** status/warning/doctor/environment/
+  summary/path/preview/Last action همیشه label غیرقابل‌کلیک‌اند نه گزینه.
+  disabledهای واقعی با دلیل ثابت باقی می‌مانند: job هم‌زمان/هم‌دامنه یا
+  process-exclusive، engine loading/starting/restarting/unavailable، stopped
+  برای mutationهای غیرمجاز، desktop پشتیبانی‌نشده، autostart با data-dir
+  سفارشی یا conflict سرویس، Accept پیشنهاد route با `destination_redacted`،
+  Recheck پیشنهاد `unroute`، statusهای ناشناخته/helper ناشناخته، و نبود
+  config/resolver/helper. ردیف‌های مرده (از جمله IP/CIDR convert،
+  `Pinned: none`، `Restore backup… (CLI)`، `Add/import… (Terminal menu)` و
+  `Restart engine to apply` بی‌شرط) حذف/شرطی شده‌اند.
+
+**ردیف‌های Updates/Privacy/Settings (D73–D79/D91؛ پیاده‌شده).** درخت بالا همان
+ردیف‌های واقعی tray است. Settings چهار checkbox مستقل دارد — `Check for updates`،
+`Install updates automatically`، `TLS fragmentation (stealth)` و
+`UDP failover` — که هر کدام با یک کلیک `config set <key> on|off` را با جفت
+کلید/مقدار دقیق (نه پارس label) می‌فرستند؛ `External Xray engine` با D89 حذف
+شده و دیگر ردیفی ندارد. `TLS fragmentation` فقط در start بعدی اثر می‌کند و
+`restartPending` را روشن می‌کند؛ advanced configuration کلیدهای غیرحساس
+listener/log/diagnostics/probes را با dialog/radio/checkbox و همان `config set`
+پوشش می‌دهد. `UDP failover` فقط همین یک ردیف Settings است و در زیرمنوی `UDP` ردیف تکراری
 ندارد (بازنگری D69 در همین batch)؛ toggle زنده است و هیچ flowای را نمی‌بندد.
+ردیف‌های `Applies at the next engine start` و `Restart engine to apply` در
+Settings (و `Restart engine to apply` در Updates) فقط تا وقتی `restartPending`
+باشد دیده می‌شوند؛ نصب موفق engine که restart لازم دارد نیز همین flag را روشن
+می‌کند.
 
 زیرمنوی `Updates` هر engine را با یک ردیف وضعیت نشان می‌دهد (`xray · 26.3.27 →
 26.3.28`، `sing-box · up to date`، `sing-box · optional, not installed`،
@@ -2726,13 +2945,18 @@ RouteLatch
 در جریان یا خطا هرگز ادعای update نمی‌کند. `Check for updates now` یک job است.
 برای هر engine که بررسی کامل‌شده update پیشنهاد داده باشد، یک ردیف تک‌کلیکی
 `Install <engine> update` هست (بدون Confirm/Cancel، D33)؛ نصب برای engine
-نصب‌نشده هم کار می‌کند و منوی ترمینال ردیف‌های ثابت نصب هر دو engine را همیشه
-دارد. `Restart engine to apply` فقط restart صریح است؛ هیچ نصبی خودکار restart
-نمی‌کند. MAC زیر `Privacy` مستقیم است: `Show MAC status`، دو ردیف
+نصب‌نشده هم کار می‌کند. علاوه بر آن دو ردیف ثابت `Install/update xray` و
+`Install/update sing-box` (`Target.UpdateAny=true`) همیشه هستند تا نصب/به‌روزرسانی
+صریح یک engine غایب یا قدیمی بدون نیاز به check کامل‌شده از tray ممکن باشد؛
+منوی ترمینال هم همان ردیف‌های ثابت نصب هر دو engine را دارد. `Restart engine to
+apply` فقط restart صریح است و تنها وقتی `restartPending` است نمایش داده می‌شود؛
+هیچ نصبی خودکار restart نمی‌کند. MAC زیر `Privacy` مستقیم است: `Show MAC status`، دو ردیف
 `Randomize MAC (stable per network)` / `(random each connect)`،
 `Restore previous MAC` و `Forget MAC change record`، به‌همراه ردیف preview و
 reason. `apply`/`revert` هنگام TUN `on`/`starting`/`stopping` یا engine
-گذرا disabled می‌شوند؛ `reset` گیت نمی‌شود چون NetworkManager را صدا نمی‌زند.
+گذرا disabled می‌شوند؛ اگر TUN on باعث بستن آن‌ها باشد، action اصلاحی صریح
+`Turn off TUN to change MAC` (`tun.disable`) اضافه می‌شود و هرگز TUN بی‌صدا
+خاموش نمی‌شود. `reset` گیت نمی‌شود چون NetworkManager را صدا نمی‌زند.
 همهٔ این ردیف‌ها مثل بقیهٔ tray تک‌کلیکی‌اند (D33)؛ تنها Confirm/Cancel موجود،
 جفت مستند D70 برای تغییر واقعی به all-proxy با `healthy == 0` است.
 
@@ -2768,9 +2992,10 @@ D48) جای خود را حفظ می‌کند. tooltip بعد از هدر status 
 بج ثابت‌اند. هیچ بخش tooltip مقدار فایل، مقصد یا hostname ندارد (D21) و کل
 tooltip با `SanitizeHeader` به ۱۲۰ rune بریده می‌شود.
 
-**TUN (R16-F).** زیرمنوی TUN فقط نمای `status.tun` و دو op
-`tun.enable`/`tun.disable` است؛ هیچ state، route، helper یا setup مستقلی در tray
-نیست. state/desired/helper/DNS/UDP/آخرین خطای امن و warningهای TUN نمایش داده
+**TUN (R16-F؛ بازنگری D91 ۲۰۲۶-۱۲-۲۹).** زیرمنوی TUN نمای `status.tun`، دو op
+`tun.enable`/`tun.disable` و دو job ممتاز `Install/repair TUN helper…` و
+`Remove TUN helper…` دارد؛ هیچ state، route یا helper مستقلی در tray نیست.
+state/desired/helper/DNS/UDP/آخرین خطای امن و warningهای TUN نمایش داده
 می‌شوند. به‌جای دو آیتم جدا، یک checkbox با کلید `coverage.toggle` و متن
 `TUN mode (system-wide)` وجود دارد (D51): unchecked کلیکش `tun.enable` و
 checked کلیکش `tun.disable` را می‌فرستد؛ هر دو با همان کلیک صریح اجرا می‌شوند
@@ -2783,7 +3008,15 @@ on/starting/stopping نیست فعال است و برای retry در off/error/u
 غیرفعال نمی‌کند؛ تنها job انحصاری در حال اجرا (restart/quit+restore/TUN
 transition) یا تغییر هم‌زمان TUN آن را می‌بندد (D56). آیتم غیرقابل‌اجرا با ردیف
 `coverage.reason` و دلیل کوتاه disabled می‌شود، نه حذف یا checkbox جعلی.
-`tun setup|uninstall` در tray آیتم ندارند (فقط CLI/`Terminal menu`). labelها
+`Install/repair TUN helper…` و `Remove TUN helper…` jobهای `Administrator`/pkexec
+هستند و فقط وقتی TUN status معلوم در `off`/`error`/`unavailable` باشد (از جمله
+engine `stopped` با status معلوم) فعال‌اند؛ در TUN `on`/`starting`/`stopping`،
+status نامعلوم یا engine گذرا/غیرقابل‌دسترس با ردیف `coverage.helper.reason` و
+دلیل ثابت disabled می‌مانند. labelها/دلیل‌ها دیگر به اجرای sudo در ترمینال
+اشاره نمی‌کنند و `--socks` فقط از listener SOCKS در حال اجرا به fixed argv
+pkexec می‌رود. `routelatch tun setup|uninstall` همچنان فرمان privileged CLI با
+sudo است (از management socket عبور نمی‌کند) و برای TUN gate/toggle از tray
+کافی است helper نصب باشد. labelها
 هیچ مقصد/URL/credential ندارند و interface فقط با شکل نام مجاز نمایش داده
 می‌شود. آیکن، TUN active/error/desired-off را به‌صورت بج پایین-راست جدا از
 حالت‌های engine نشان می‌دهد (§۱۰.۲، D29، D50).
@@ -2820,28 +3053,32 @@ udp_failover` را می‌فرستد (D33). `udp status` فیلد additive `udp_
 فیلد `udp_capability` سه‌حالتی را اضافه می‌کند. هیچ‌کدام destination/port/domain
 یا credential ندارند و toggle زنده هیچ flow‌ای را نمی‌بندد.
 
-**DNS (D80/R16-I-1).** زیرمنوی ریشهٔ `DNS` (کلید گره `dns`) فقط نمای
-`status.dns` authoritative (با mirror کردن `status.tun.dns` وقتی payload قدیمی
-`status.dns` ندارد) را مصرف می‌کند و checkbox را به opهای `dns.on`/`dns.off`
+**DNS (D80/R16-I-1؛ بازنگری D91 ۲۰۲۶-۱۲-۲۹).** زیرمنوی ریشهٔ `DNS` (کلید گره
+`dns`) نمای `status.dns` authoritative (با mirror کردن `status.tun.dns` وقتی
+payload قدیمی `status.dns` ندارد) را مصرف می‌کند، دو dialog-action
+`Set DNS resolver…` (`config.set dns.resolver`) و `Set resolver server name…`
+(`config.set dns.resolver_server_name`؛ ورودی خالی = clear) را به jobهای دامنهٔ
+DNS می‌فرستد و checkbox را به opهای `dns.on`/`dns.off`
 (اکشن‌های `ActionDNSEnable`/`ActionDNSDisable` با نام پایدار `dns.enable`/
-`dns.disable`) نگاشت می‌کند؛ resolver URL، query، دامنه، مقصد یا exit هرگز در
-خط وضعیت، checkbox، دلیل یا نتیجه نمایش داده نمی‌شود (D21) و ویرایش متنی resolver
-در CLI/`Terminal menu` می‌ماند. خط وضعیت (کلید `dns.status`) یکی از سه متن ثابت
-`DNS: Direct`، `DNS: Pool (DoH)` یا `DNS: Pool unavailable` است و مقدار
+`dns.disable`) نگاشت می‌کند؛ resolver URL، server-name، query، دامنه، مقصد یا
+exit هرگز در خط وضعیت، checkbox، label، دلیل، نتیجه یا log نمایش داده نمی‌شود
+(D21) و در ConfigView/تنظیمات advanced ذخیره/نمایش داده نمی‌شود. پاسخ dialog
+فقط `Value` همان `config.set` است. خط وضعیت (کلید `dns.status`) یکی از سه متن
+ثابت `DNS: Direct`، `DNS: Pool (DoH)` یا `DNS: Pool unavailable` است و مقدار
 ناشناخته/غایب هرگز `Direct` نمایش داده نمی‌شود. یک checkbox تک‌کلیکی با کلید
 `dns.toggle` و متن `DNS through the pool (DoH)` روی `desired=pool` علامت می‌خورد.
-**به‌روزرسانی D82/A27 (۲۰۲۶-۱۲-۲۴؛ پیاده/اثبات‌شده در R16-I-3A..D؛ ۲۰۲۶-۱۲-۲۵):**
-در follow-up پیاده‌شده،
-`Terminal menu` علاوه بر پرامپت resolver یک پرامپت set/clear برای
-`dns.resolver_server_name` دارد (ورودی خالی = clear)؛ tray/منوی `DNS` بدون ردیف
-یا مقدار جدید باقی می‌ماند و URL/hostname/server-name/redirect target هرگز در
-label/result/notification نمی‌آید. جزئیات و قواعد اعتبارسنجی/apply در §۱۲.۹ است.
+**به‌روزرسانی D82/A27 و D91:** در follow-up D82، `Terminal menu` پرامپت resolver و
+پرامپت set/clear برای `dns.resolver_server_name` داشت (ورودی خالی = clear)؛ D91
+همان دو ورودی را با dialog بومی به tray هم آورد و مقدارها همچنان هرگز در
+label/result/notification نمی‌آیند. جزئیات و قواعد اعتبارسنجی/apply در §۱۲.۹ است.
 Enabling تنها وقتی فعال است که resolver `configured` باشد، helper `installed` باشد
 و engine در حالت‌های starting/unavailable/restarting نباشد؛ برای Enabling،
 نبود/نامعلوم‌بودن `status.dns` یا `status.tun`، `dns_pool_unsupported` در
 `status.warnings`، resolver غایب/نامعتبر/نامعلوم یا helper
 غایب/ناسازگار/نامعلوم با ردیف `dns.reason` (`Unavailable: <fixed reason>`)
-disabled می‌شود. موتور همیشه خارجی Xray مانع DNS نیست (D89). در TUN خاموش یا mode `stopped` enabling مسدود نمی‌شود؛ wish ذخیره و
+disabled می‌شود؛ دلیل resolver غایب/نامعتبر به `Set DNS resolver in the DNS
+menu` و دلیل helper به `install/reinstall ... from the TUN menu` اشاره می‌کند.
+موتور همیشه خارجی Xray مانع DNS نیست (D89). در TUN خاموش یا mode `stopped` enabling مسدود نمی‌شود؛ wish ذخیره و
 `dns_pool_requires_tun` گزارش می‌شود. Disable پس از معلوم‌بودن status از شرط‌های
 resolver/helper/unsupported آزاد است چون `dns off` همیشه موفق است، ولی
 engine در starting/unavailable/restarting و job انحصاری (restart، quit+restore،
@@ -2850,9 +3087,12 @@ TUN/coverage transition، MAC؛ D56) آن را هم blocked می‌کنند. د�
 «Last action»/notification متن ثابت بدون URL/query است و هرگز direct/off را وقتی
 تأیید نشده ادعا نمی‌کند.
 
-**Env proxy (D49).** زیرمنوی ریشهٔ `Env proxy` (کلید گره `envproxy`) بین
-`Desktop proxy` و `Diagnostics` قرار می‌گیرد و فقط نمای `env.status` و op
-`env.set` را مصرف می‌کند؛ هیچ حالت، مقدار یا فایل مستقلی در tray نیست. خط وضعیت
+**Env proxy (D49؛ بازنگری D91 ۲۰۲۶-۱۲-۲۹).** زیرمنوی ریشهٔ `Env proxy` (کلید
+گره `envproxy`) بین `Desktop proxy` و `Diagnostics` قرار می‌گیرد و نمای
+`env.status`، op `env.set`، checkbox `env.socks` (`SOCKS ALL_PROXY (socks5h)`)
+و دو job ممتاز helper پکیج‌منیجر (`Install/repair package-manager proxy
+helper…` / `Remove package-manager proxy helper…`) را مصرف می‌کند؛ هیچ حالت،
+مقدار یا فایل مستقلی در tray نیست. خط وضعیت
 (کلید `envproxy.status`) متن `Env proxy: <mode> · <applied|not applied>` است
 (`<mode>` همان `mode` payload و یکی از سه حالت است؛ خواندن ناموفق متن جدا دارد)؛
 خطای خواندن
@@ -2866,7 +3106,12 @@ TUN/coverage transition، MAC؛ D56) آن را هم blocked می‌کنند. د�
 گزارش می‌شود. زیرمنوی `envproxy.files` با عنوان `Files (N)` هر فایل را
 `managed|drift|missing|unmanaged · <scope> · <path>` نشان می‌دهد و notice سرویس
 یک ردیف `envproxy.notice` است؛ هیچ محتوا/مقدار/secretی نمایش داده نمی‌شود و
-مسیرها sanitize می‌شوند. چون `env.set` خودش job است، رادیوها در طول یک `env.set`
+مسیرها sanitize می‌شوند. checkbox سوکس با action `env.socks` مقدار on/off را به
+همان op می‌فرستد؛ helperهای سیستمی از `Administrator`/pkexec با
+`--proxy http://<configured HTTP listener>` اجرا می‌شوند، هیچ terminal/shell/خروجی
+خامی ندارند و نتیجه/دلیل هیچ URL یا credentialی نشان نمی‌دهد. پس از موفقیت
+نصب/حذف helper، هم core و هم `env.status`/`proxy status` تازه می‌شوند تا ردیف
+`System package managers` و دلایل به‌روز باشند. چون `env.set` خودش job است، رادیوها در طول یک `env.set`
 دیگر (و در حالت‌های loading/starting/unavailable/restarting) disabled و یک ردیف
 `envproxy.mode.reason` با `Unavailable: <fixed reason>` نمایش داده می‌شود؛ در
 `stopped` تغییر preference مجاز است و برای start بعدی persist می‌شود (چون listener
@@ -2895,8 +3140,8 @@ TUN/coverage transition، MAC؛ D56) آن را هم blocked می‌کنند. د�
 Untested، Cooling و Unsupported/Invalid. Healthy و Reachable با تأخیر صعودی مرتب
 می‌شوند و ردیف بدون اندازه‌گیری آخر می‌آید؛ هر exit برچسب `· N ms` یا `· tcping —`
 دارد. Reachable یعنی endpoint شاهد دارد ولی egress اثبات نشده و Healthy نیست (D36).
-در tray فقط «Test real delay»، «Test tcping» و در صورت انتخاب exit «Test tcping selected exit» وجود دارد و در
-ردیف هر exit «Test tcping this exit»؛ هیچ آیتم target یا 20تایی در tray نیست (D84).
+در tray «Test real delay»، «Test real delay with a target…»، «Test tcping» و در صورت انتخاب exit «Test tcping selected exit» وجود دارد و در
+ردیف هر exit «Test tcping this exit»؛ آیتم 20تایی همچنان وجود ندارد (D84/D91).
 «Test real delay» یک job است و تا پایان آن actionهای دامنهٔ pool (به‌جز انتخاب خروجی
 `pool select`/`auto`) و probe مشترک غیرفعال می‌مانند؛ انتخاب فقط selection/policy
 را در یک commit اتمیک عوض می‌کند و نه رکورد، health یا هدف probe را، پس با probe
@@ -2920,9 +3165,11 @@ cursor و targetهای پیکربندی‌شده با egress probe به ترتی
 می‌گوید. اگر برای pool غیرخالی هیچ exitی تأیید نشود (همه skipped یا همه canceled)
 job موفقیت اعلام نمی‌کند و «Real delay finished» نمی‌گوید؛ pool خالی
 `Real delay finished (0 exits)` است. منوی ترمینال سه ردیف جدا دارد: «Test tcping»
-(`pool tcping`)، «Test real delay» (`pool real-delay`) و ردیف فقط‌ترمینالی «Test real
+(`pool tcping`)، «Test real delay» (`pool real-delay`) و «Test real
 delay with a target…» که یک target می‌پرسد و به `pool real-delay --target` نگاشت
-می‌شود؛ فرم target دلخواه چون tray ورودی target ندارد فقط در ترمینال/CLI است. آن
+می‌شود؛ D91 همین ورودی target را در tray با dialog بومی «Test real delay with a
+target…» به job `pool.test` (kind=egress) با ورودی و loop مستقل `pool real delay
+target` اضافه کرد (ورودی هرگز در label/result/log نیست). آن
 فرمان با `pool.test` (kind=egress) و `results`/`truncated` همان cursor پایدار را روی
 exitهای usable (یا `--exit`/`--limit`) تا پایان می‌پیماید و فقط همان یک target را
 آزمایش می‌کند؛ این فرم `pool.scan` یا فهرست configure را اجرا نمی‌کند. فرم بدون
@@ -3002,16 +3249,19 @@ labelهای sanitize‌شده را در حافظه دارد و با `ActionInvok
 هیچ hintی persist یا بخشی از evidence/policy نمی‌شود و پیشنهاد IP موجود هم اگر
 همان IP بعداً در نقشهٔ زندهٔ DNS دیده شود در زمان نمایش نام می‌گیرد (D21).
 **Details** یک rule شامل ID کوتاه، kind، operand، note
-sanitize‌شده و added_at است. برای ruleهای دامنه، بین Remove و Details یک آیتم
-تبدیل هست (D51): `domain` → «Convert to domain suffix» (کلید
-`<rule>.convert-suffix`) و `domain_suffix` → «Convert to exact domain» (کلید
-`<rule>.convert-exact`) که `ActionRuleSetKind` و `rules.set-kind` را با
-`Target.RuleKind` صدا می‌زند؛ برای `ip`/`cidr` به‌جای آن یک ردیف disabled
-`<rule>.convert.reason` با متن «an IP/CIDR rule keeps its kind» می‌آید. نتیجه در
+sanitize‌شده و added_at است. برای ruleهای دامنه، بین Remove و Details آیتم‌های
+تبدیل هستند (D51/D91): `domain` → «Convert to domain suffix» (کلید
+`<rule>.convert-suffix`، پیش‌فرض eTLD+1) و «Convert to domain suffix (narrow)»
+(کلید `<rule>.convert-suffix-narrow`، `narrow_suffix=true`) و `domain_suffix` →
+«Convert to exact domain» (کلید `<rule>.convert-exact`) که `ActionRuleSetKind` و
+`rules.set-kind` را با `Target.RuleKind` و در صورت لزوم `NarrowSuffix` صدا
+می‌زند؛ برای `ip`/`cidr` هیچ ردیف تبدیل یا disabled مرده‌ای وجود ندارد (فقط
+Details نوع را نشان می‌دهد). نتیجه در
 Last action/notification به شکل `Rule converted to a domain suffix` یا
 `Rule converted to an exact domain` و در صورت نیاز ` · N flows closed` است و
 operand/مقصد در آن نیست (D21). زیرمنوهای خالی یک آیتم disabled با متن
-`No …` و در صورت لزوم اشاره به `Terminal menu` دارند، نه یک منوی خالی. `Doctor results` هر check را به‌صورت `[ok|warn|error] name: detail` کوتاه
+`No …` دارند، نه یک منوی خالی؛ ردیف‌های اطلاعاتی (doctor/environment/config
+summary/paths/preview/warnings) label غیرقابل‌کلیک‌اند. `Doctor results` هر check را به‌صورت `[ok|warn|error] name: detail` کوتاه
 نشان می‌دهد؛ `Warnings` از `status` می‌آید؛ `Environment` چهار مقدار
 `OpEnv` (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`) را نمایش می‌دهد؛
 `config summary` از `config get` فقط `http_listen`/`socks_listen`/`log_level`
@@ -3042,8 +3292,10 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | UDP mode: off/on-block/on-fallback | `udp.mode` با همان mode | نه |
 | DNS toggle (unchecked→checked) | `dns.on` (`ActionDNSEnable`) | نه (job نیست) |
 | DNS toggle (checked→unchecked) | `dns.off` (`ActionDNSDisable`) | نه (job نیست) |
+| DNS Set resolver / Set resolver server name | dialog → `config.set dns.resolver` / `dns.resolver_server_name` (خالی=clear) | بله (دامنهٔ DNS) |
 | TUN toggle (unchecked→checked) | `tun.enable` | بله |
 | TUN toggle (checked→unchecked) | `tun.disable` | بله |
+| TUN Install/repair helper / Remove helper | pkexec fixed argv → `tun setup --socks <configured>` / `tun uninstall` | بله (`Administrator`، دامنهٔ coverage) |
 | Restart engine | pipe `restart-engine` به supervisor | بله (انتظار readiness) |
 | Proposal Accept (route) | `proposals.accept` | نه |
 | Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` روی دامنهٔ registrable (eTLD+1) | نه |
@@ -3053,12 +3305,21 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Clear decided/expired | `proposals.clear` | نه |
 | Clear all proposals (including pending) | `proposals.clear_all` | نه |
 | Rule Remove | `rules.remove` | نه |
-| Rule Convert to domain suffix / exact domain | `rules.set-kind` با `rule_kind=domain_suffix|domain` | نه |
+| Rule Add (five submenu kinds) | dialog → `rules.add` با Input/RuleKind/NarrowSuffix | بله (دامنهٔ rules) |
+| Rule Convert to domain suffix (default/narrow) / exact domain | `rules.set-kind` با `rule_kind=domain_suffix|domain` و `narrow_suffix?` | نه |
+| Bypass Remove | `bypass.remove` | نه |
+| Bypass Add (five submenu kinds) | dialog → `bypass.add` با Input/RuleKind/NarrowSuffix | بله (دامنهٔ rules) |
 | Pool Auto/Pin | `pool.select` با `auto` یا id | نه |
 | Pool Remove | `pool.remove` | نه |
-| Pool Refresh all | `pool.refresh` با `all=true` | بله |
-| Pool Test tcping selected / all | `pool.test` با id یا بدون id (فرم target دلخواه فقط ترمینال/CLI است) | بله |
+| Pool Refresh all / source | `pool.refresh` با `all=true` یا `source_id` | بله |
+| Pool Repoint source | file picker → `pool.repoint` با `source_id`/Input | بله |
+| Pool Remove source | `pool.remove-source` با `source_id` و `purge_records?` | بله |
+| Pool Add exit (link/file) | dialog/file → `pool.add` با Input/Kind | بله |
+| Pool Import source (link/file/subscription/v2rayn) | dialog/file → `import` با Input/Kind | بله |
+| Pool Sources list | `pool.sources` (snapshot خواندنی؛ بدون origin/path/URL) | نه |
+| Pool Test tcping selected / all | `pool.test` با id یا بدون id (فرم target دلخواه حالا در tray dialog هم هست) | بله |
 | Pool Test real delay | `pool.scan` با `cursor`/`next_cursor` پایدار تا پایان (targetهای configure) | بله |
+| Pool Test real delay with target | dialog → `pool.test` (kind=egress) با Input و cursor loop | بله |
 | Pool Re-rank | `pool.rerank` | نه |
 | Desktop Refresh status | `desktop.status` | نه |
 | Desktop checkbox (unchecked→checked) | `desktop.set` | بله |
@@ -3066,14 +3327,21 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Desktop Restore previous settings | `desktop.restore` | بله |
 | Desktop Clear without restoring | `desktop.clear` | بله |
 | Env mode: auto/on/off | `env.set` با همان mode | بله |
+| Env SOCKS ALL_PROXY checkbox | `env.socks` with `on|off` | بله |
+| Env system helper install/remove | pkexec fixed argv → `env system setup --proxy http://<configured>` / `uninstall` | بله (`Administrator`، دامنهٔ env) |
 | Env Refresh status | `env.status` | نه |
 | Update check | `control.OpUpdateCheck` | بله |
 | Update install xray/sing-box | `control.OpUpdateInstall` با engine | بله |
+| Update fixed install/update xray/sing-box | `control.OpUpdateInstall` با engine و `UpdateAny=true` | بله |
 | MAC status | `mac.status` | نه |
 | MAC apply stable/random | `mac.apply` با mode | بله (process-exclusive) |
 | MAC revert | `mac.revert` | بله (process-exclusive) |
 | MAC reset | `mac.reset --force` | بله (انحصاری) |
 | Back up now | `backup` | بله |
+| Restore backup | file picker → `restore` با Ref | بله (process-exclusive) |
+| Diagnose destination | dialog → `diagnose` با Input؛ فقط targeted با engine آماده و status معلوم | بله (دامنهٔ diagnostics) |
+| Config set (checkbox/radio/log level) | `config.set` با ConfigKey/ConfigValue دقیق | نه |
+| Config set value (advanced dialog) | dialog → `config.set` با ConfigKey/دریافت‌شده Value | نه |
 | Run doctor | `doctor` | بله |
 | Start at login | `autostart.Manager.Status/Enable/Disable` محلی | بله (محلی) |
 | Terminal menu | اجرای همان باینری با `menu` | نه |
@@ -3090,19 +3358,25 @@ update install، TUN transition، restart و quit+restore — هم‌زمان ش
 تا پایانشان همهٔ mutationهای جدید بسته‌اند؛ `MAC reset` در دامنهٔ MAC انحصاری است
 ولی process-exclusive نیست چون process را جابه‌جا نمی‌کند.
 
-`add/import` pool، `rules add`، `bypass add`، `diagnose`، `config set`، `restore
-<path>` و `exec` در tray نیستند و از `Terminal menu…` یا CLI انجام می‌شوند؛
-`Rules → Add rule…`، `Bypass → Add bypass…` و `Pool → Add/import…` فقط همان
-action ترمینال را باز می‌کنند (متن در ترمینال وارد می‌شود، نه در tray). برای
-kind=`domain_suffix` در Add rule/Add bypass و تبدیل به suffix، منوی ترمینال طبق
-D88 انتخاب صریح «Registrable domain» (پیش‌فرض، بدون `--narrow`) یا «Narrow»
-(`--narrow`) می‌پرسد؛ action Convert to domain suffix در tray فقط پیش‌فرض
-eTLD+1 را می‌فرستد. حذف یک
-bypass از tray یک کلیک صریح است (D33). مدیریت
-`service install/uninstall/status` هم در tray نیست؛ این یک اقدام نصب/میزبان است
-و با app/tray هم‌زمان تعارض دارد. برای unroute proposal، `Recheck` غیرفعال است
+add/import pool، افزودن rule/bypass، diagnose، restore بکاپ با انتخاب فایل، DNS
+resolver/server-name، MAC، helper TUN/Env و config set اکنون همه از tray با
+dialog بومی یا action مستقیم انجام می‌شوند؛ ورودی متن/فایل فقط به management
+request می‌رود و هرگز در label/log/notification/Last action ذخیره نمی‌شود.
+`exec`، تبدیل نمونهٔ در حال اجرا به سرویس systemd/`--headless`، مدیریت
+`service install/uninstall/status` و desktop-entry همچنان فقط CLI/`Terminal
+menu` هستند؛ `service` اقدامی نصب/میزبان است و با app/tray هم‌زمان تعارض دارد.
+`Terminal menu…` زیر Advanced همچنان fallback کامل CLI است. برای
+kind=`domain_suffix` منوی ترمینال طبق D88 انتخاب صریح «Registrable domain»
+(پیش‌فرض، بدون `--narrow`) یا «Narrow» (`--narrow`) می‌پرسد؛ در tray هر دو
+گزینهٔ default و narrow در Add rule/Add bypass و تبدیل rule جداگانه هستند. حذف یک
+bypass از tray یک کلیک صریح است (D33). restore بکاپ یک job انحصاری
+(process-exclusive) است و با هر job دیگری شروع نمی‌شود؛ پس از موفقیت تمام
+لایه‌ها (`RefreshAll`) تازه می‌شوند. برای unroute proposal، `Recheck` غیرفعال است
 چون شواهد probe ندارد؛ Accept آن چون rule را حذف می‌کند یک کلیک صریح روی همان
-پیشنهاد است و مرحلهٔ دوم ندارد (D33).
+پیشنهاد است و مرحلهٔ دوم ندارد (D33). `config set`ها (checkbox/radio/dialog)
+job نیستند ولی actionهای هم‌دامنه/engine gate دارند؛ کلیدهایی که اثرشان start
+بعدی است `restartPending` را روشن می‌کنند و ردیف‌های restart در Settings/Updates
+فقط تا پاک‌شدن آن flag دیده می‌شوند.
 
 **اجرای تک‌کلیکی (D33، ۲۰۲۶-۱۱-۲۸؛ استثنای D70).** هر action tray با همان کلیک روی آیتم منو
 اجرا می‌شود و به‌جز استثنای D70 هیچ pending/Confirm/Cancel جداگانه‌ای وجود ندارد؛ label هرگز برای
@@ -3132,11 +3406,21 @@ pool و proposal هم‌زمان اجرا نمی‌شوند. jobهای انحص�
 mode، rules، UDP، تصمیم‌های proposal، TUN، Env/Desktop، backup، doctor و autostart در
 طول jobهای بی‌ارتباط فعال می‌مانند (D56). probe دستی نسخهٔ سیاست را هنگام dial از سیاست
 جاری می‌گیرد.
-jobهای تعریف‌شده: pool refresh/tcping/real delay، proposal recheck، desktop set/restore/clear،
-env set، backup، doctor، restart، tun enable/disable، quit+restore و autostart toggle. job «Test real delay» نام خود را با
+jobهای تعریف‌شده: pool refresh/tcping/real delay/real delay target/add/import/
+repoint/remove-source، rule add، bypass add، proposal recheck، desktop
+set/restore/clear، env set/socks/system-setup/system-uninstall، backup، restore
+(process-exclusive)، doctor، diagnose، restart، tun enable/disable/setup/uninstall،
+config set DNS resolver/server name، update check/install، autostart toggle،
+MAC apply/revert/reset و quit+restore. job «Test real delay» نام خود را با
 پیشرفت («pool real delay x/y») به‌روز می‌کند و فقط وقتی `next_cursor` تمام شد یا batch پیشرفت
 نکرد تمام می‌شود؛ توقف بدون هیچ probe یا صفحهٔ تماماً canceled موفقیت گزارش
-نمی‌شود. status هر ۲ ثانیه و لیست‌ها هر ۱۵
+نمی‌شود. job `Test real delay with a target` نام خود را با «pool real delay target»
+نگه می‌دارد و همان loop پایدار `pool.test` را اجرا می‌کند؛ rule/bypass/pool
+add/import/diagnose نیز jobهای دامنهٔ خودشان‌اند. پس از موفقیت job، refresh
+پیش‌فرض core است؛ restore کل snapshot را با `RefreshAll` تازه می‌کند و
+نصب/حذف helper پکیج‌منیجر هم core و هم proxy/env status را تازه می‌کند.
+`config set`ها و helper jobها دامنهٔ settings/coverage/env/dns دارند و
+سیاست «هر دامنه یک job» را رعایت می‌کنند. status هر ۲ ثانیه و لیست‌ها هر ۱۵
 ثانیه (و بلافاصله پس از action) refresh می‌شوند؛ تغییر `status.diagnostics.pending_proposals`
 بلافاصله `proposals.list` را هم تازه می‌کند (D87)؛ فراخوانی status/list یک
 deadline کوتاه (۱–۲ ثانیه) دارد، در goroutine جدا اجرا می‌شود و tick بعدی را
@@ -3162,6 +3446,9 @@ slot مستقل و coalescing مستقل است تا نتیجهٔ job یا rate 
 `listeners_open=false`). tray هدر «Stopped · listeners closed» نشان می‌دهد و
 actionهای pool/probe/rules mutation و proposalها را غیرفعال می‌کند (diagnostics
 و probe در stopped اجرا نمی‌شوند)؛ read-onlyها مثل status/rules list باز می‌مانند.
+D91 در stopped به‌جز mutationهای مسدود، config set/advanced، DNS resolver/
+server-name، restore backup، helper نصب/حذف TUN و پکیج‌منیجر، `env.socks`،
+update check/install و MAC را مجاز می‌داند (طبق gateهای دامنه/job/helper)؛
 `Set/Re-apply desktop proxy` — سمت set همان checkbox دسکتاپ — در stopped
 غیرفعال است (listenerی نیست که آدرسش اعمال شود)؛ `Restore` و `Clear` مجاز و
 برای پاک‌کردن/غیرفعال‌کردن یک setting قدیمی مفیدند. اگر
@@ -3206,8 +3493,11 @@ interrupted می‌کند و سپس خارج می‌شود؛ jobهای restart �
 `Setsid` detached و مستقل از tray است. اگر ترمینالی پیدا نشد، notification
 دستور دقیق برای اجرای دستی می‌دهد؛ اگر notification با این دستور از سقف ۱۲۰
 rune بیشتر شود، میان آن با `…` کوتاه می‌شود تا executable و پسوند اجرایی `menu`
-حفظ شوند. این مسیر برای عملیات متنی و restore بکاپ است و هیچ secret/URLی به tray
-داده نمی‌شود.
+حفظ شوند. این مسیر دیگر مسیر اصلی عملیات متنی/restore نیست (این‌ها با dialog
+بومی در tray انجام می‌شوند)؛ `Terminal menu…` همچنان fallback کامل CLI برای
+SSH/بدون-dialog و برای `exec`، تبدیل به سرویس/`--headless`، مدیریت `service` و
+desktop-entry است. هیچ secret/URLی به tray داده نمی‌شود و argv ترمینال فقط
+ثابت/executable/menu است.
 
 **امنیت خروجی و D21.** هر label پویا (نام node، rule note، نام source، دلیل
 خطا و…) پیش از نمایش از `SanitizeTerminal` و یک truncation ثابت عبور می‌کند؛
@@ -3220,7 +3510,10 @@ label هرگز منبع id فرمان نیست. notificationهای نتیجه/ه
 مقصد را فقط در همان نمایش حافظه‌ای نشان می‌دهد و نه log می‌شود و نه persist؛
 پس از بسته‌شدن نوتیف نگاشت دکمه‌ها هم چیزی نگه نمی‌دارد. label دکمه‌های این نوتیف هم از همان sanitize/سقف
 label آیتم عبور می‌کند و کلید D-Bus آن‌ها شماره‌ای opaque است، نه label یا id. logهای tray فقط نام action و outcome را دارند، نه
-label/input. منوی rules/proposals مقصدها را به‌عنوان نمای زندهٔ حافظه نشان
+label/input. ورودی دیالوگ (متن یا مسیر فایل) و operandهای `--socks`/`--proxy`
+نیز هرگز در label، log، notification، argv دیالوگ یا Last action نیستند؛ فقط به
+management request یا argv ثابت pkexec می‌روند و خطاهای dialog کران‌دار/پاک‌سازی
+شده‌اند. منوی rules/proposals مقصدها را به‌عنوان نمای زندهٔ حافظه نشان
 می‌دهد (D21) و هیچ‌جا persist نمی‌کند؛ backup/state/launch log مسیر متفاوتی
 دارند. منو روی session bus قابل خواندن برای همان کاربر است و مرز ذخیره‌سازی
 نیست؛ رویدادهای dbusmenu هم از هر فرآیند همان کاربر روی همان bus قابل ارسال‌اند،
@@ -3228,11 +3521,14 @@ label/input. منوی rules/proposals مقصدها را به‌عنوان نما
 نمی‌کند؛ هیچ secret جدیدی فراتر از داده‌ای که state/CLI همان کاربر نشان می‌دهد
 از این مسیر افشا نمی‌شود.
 
-**خارج از دامنه.** GUI، i18n، مدیریت service/systemd، restore بکاپ دلخواه،
-افزودن/import pool و rule از داخل tray، diagnose با ورودی متن، `exec`،
-ویرایش متنی resolver DNS (فقط CLI/`Terminal menu`) و هر actionی که نیازمند
-credential یا URL است. GNOME بدون
-extension/SSH همچنان tray ندارد و رفتار D26 تغییر نمی‌کند.
+**خارج از دامنه (بازنگری D91).** GUI کامل، i18n، تبدیل نمونهٔ در حال اجرا به
+سرویس systemd/`--headless`، مدیریت `service install|uninstall|status`، `exec`
+دلخواه و مدیریت desktop-entry همچنان در CLI/`Terminal menu` می‌مانند. GNOME
+بدون extension/SSH همچنان tray ندارد و رفتار D26 تغییر نمی‌کند. دیالوگ بومی
+نیازمند نصب `kdialog` یا `zenity` است؛ نبودشان خطای روشن `ErrDialogUnavailable`
+بدون fallback ترمینال می‌دهد. راه‌اندازی helper از tray نیازمند `pkexec`/polkit
+است؛ در نبود آن `ErrAdminUnavailable` برمی‌گردد. تأیید زندهٔ GUI/Wayland/GNOME و
+پنجرهٔ واقعی pkexec/polkit در این batch انجام نشده و ادعای آزمون زنده نداریم.
 
 ### ۷.۴ امنیت خروجی
 
@@ -3739,7 +4035,7 @@ orphan یا direct fallback رخ نمی‌دهد، و مسیر انتخاب‌ش
 | R-15 | failover پیش از بایت اول CONNECT فقط ۳ exit و ۶۴KiB را پوشش می‌دهد و زمان‌دار نیست: مقصدی که عمداً ساکت می‌ماند نامتعهد می‌ماند و بایت‌های دیررس همچنان replay می‌شوند؛ مقصدی که روی همهٔ exitها پیش از بایت اول می‌بندد می‌تواند همه را cooling کند؛ replay از دید کلاینت حداکثر یک‌بار است، نه لزوماً از دید مقصد | سقف‌ها تصمیم مهندسی‌اند و با شواهد جدید بازبینی می‌شوند؛ درمان اصلی خرابی ۴۰–۵۰٪ exit، pool سالم‌تر است، نه retry نامحدود |
 | R-16 | tray پیش‌فرض به StatusNotifier host وابسته است؛ GNOME بدون extension و SSH/بدون display آن را ندارند و `run` پیش‌فرض در این محیط‌ها fail می‌شود | `--headless` یا سرویس opt-in؛ fallback بی‌صدا عمداً وجود ندارد (D26) |
 | R-17 | بدون سرویس نصب‌شده، crash recovery فقط best-effort و وابسته به زنده‌بودن tray است؛ قبل از login/بعد از logout هم اجرا نمی‌شود | سرویس systemd user opt-in + linger برای VPS؛ مدل دسکتاپ فقط autostart بعد از login |
-| R-18 | `service install` فقط systemd user unit می‌سازد؛ system unit برای **engine**، OpenRC و سرویس‌های OSهای دیگر پشتیبانی نمی‌شوند و linger نیاز به اقدام root/polkit دارد. استثنای D29/R16 فقط `routelatch-tun.service` است: سرویس کوچک TUN با `CAP_NET_ADMIN` محدود، بدون traffic listener و فقط با `sudo routelatch tun setup` نصب می‌شود | تصمیم/پیاده‌سازی milestone بعد؛ مستند به‌عنوان مرز v1؛ این استثنا engine/tray را root نمی‌کند و بستهٔ منتشرشده همچنان هیچ unit ندارد |
+| R-18 | `service install` فقط systemd user unit می‌سازد؛ system unit برای **engine**، OpenRC و سرویس‌های OSهای دیگر پشتیبانی نمی‌شوند و linger نیاز به اقدام root/polkit دارد. استثنای D29/R16 فقط `routelatch-tun.service` است: سرویس کوچک TUN با `CAP_NET_ADMIN` محدود، بدون traffic listener و فقط با `sudo routelatch tun setup` یا tray action همان setup با `pkexec` (D91) نصب می‌شود | تصمیم/پیاده‌سازی milestone بعد؛ مستند به‌عنوان مرز v1؛ این استثنا engine/tray را root نمی‌کند و بستهٔ منتشرشده همچنان هیچ unit ندارد |
 | R-19 | lock فقط per data directory است؛ app/service با `--data-dir` متفاوت می‌توانند هم‌زمان اجرا شوند و بر سر port تصادم کنند. `autostart`/`service` فقط setupهای managed را از هم منع می‌کنند، نه فایل‌های دستی را | app و service پیش‌فرض همان data-dir را دارند؛ data-dir سفارشی یک instance جدا و پیشرفته است؛ تعارض port با exit 6 گزارش می‌شود |
 | R-20 | پنجرهٔ migration فقط مسیرهای legacy شناخته‌شدهٔ R12 را probe/نگه می‌دارد؛ engine قدیمی default با `XDG_RUNTIME_DIR` سفارشی/غیرقابل‌حدس ممکن است دیده نشود (instanceهای `--data-dir` فقط lock همان data-dir را می‌بینند) | migration صریحاً old unit را stop/disable می‌کند؛ پس از یک نسخه سازگاری حذف می‌شود؛ `doctor` مسیر lockهای resolve‌شده را نشان می‌دهد |
 | R-21 | حالت اپ برای teardown ایمن به `pidfd_open` **مجاز** نیاز دارد (Linux ≥5.3 و مسدودنشده با seccomp/EPERM)؛ در غیر این صورت `run` پیش‌فرض و `autostart enable` با `unsupported`/`7` و دلیل `pidfd_unavailable` refuse می‌کنند | `run --headless` مستقل از pidfd است؛ ارتقای kernel/رفع seccomp یا استفاده از سرویس opt-in |
@@ -3944,15 +4240,24 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   می‌کند و هیچ سیاست مقصد/interface/دامنه/resolver نمی‌پذیرد؛ `dns off` صریح
   کمک می‌کند قاعده به `rl-tun-dns-direct` برگردد و relay برای عمر core بی‌اثر
   بماند.
-- tray (R16-F) فقط همین دو op را از زیرمنوی TUN با کلیک صریح صدا
-  می‌زند (D33)؛ enable با mode stopped/helper ناموجود یا ناسازگار/state فعال یا
-  درحال‌گذار disabled است و disable (کاهش پوشش) در هر mode از جمله stopped
-  مجاز می‌ماند. tray هیچ setup/uninstall یا route/interface دلخواهی ندارد و
-  دلیل خطای نمایش‌داده‌شده فقط از واژگان امن §۱۰.۲ است.
+- tray (R16-F؛ بازنگری D91 ۲۰۲۶-۱۲-۲۹) opهای `tun.enable`/`tun.disable` را از
+  زیرمنوی TUN با کلیک صریح صدا می‌زند (D33) و دو job
+  `Install/repair TUN helper…`/`Remove TUN helper…` را از `Administrator`/pkexec
+  با argv ثابت `tun setup [--socks <configured>]`/`tun uninstall` اجرا می‌کند؛
+  enable با mode stopped/helper ناموجود یا ناسازگار/state فعال یا درحال‌گذار
+  disabled است و disable (کاهش پوشش) در هر mode از جمله stopped مجاز می‌ماند.
+  helper actions فقط با TUN status معلوم در `off`/`error`/`unavailable` (از جمله
+  stopped) فعال‌اند؛ نصب helper به‌علاوه config معلوم می‌خواهد و در `on`/`starting`/
+  `stopping`، status نامعلوم یا config نامعلوم با دلیل ثابت disabled می‌شوند؛ tray هیچ route/interface دلخواهی ندارد، هیچ terminal
+  fallback یا پیام sudo در ترمینال نمی‌دهد و دلیل خطای نمایش‌داده‌شده فقط از
+  واژگان امن §۱۰.۲ است.
 - `routelatch tun status|on|off` معادل همین opهاست. `routelatch tun setup` و
-  `routelatch tun uninstall` **privileged CLI-only** هستند، از management socket
-  عبور نمی‌کنند، در tray آیتم مستقیم ندارند و در `Terminal menu` فقط راهنما/دستور
-  نشان داده می‌شود (D28).
+  `routelatch tun uninstall` **privileged** هستند، از management socket عبور
+  نمی‌کنند و از CLI با sudo یا از tray با `Administrator`/pkexec (argv ثابت و
+  بدون terminal/shell/خروجی خام) اجرا می‌شوند؛ `Terminal menu` هم راهنما/دستور
+  CLI را نشان می‌دهد (D28؛ بازنگری D91). نبود `pkexec`/لغو پنجرهٔ مجوز به
+  ترتیب `ErrAdminUnavailable`/`ErrAdminCanceled` (خروج ۱۲۶) و خطای دیگر
+  `ErrAdminFailed` است.
 - اگر آدرس SOCKS فعال با config جدید فرق کند (تغییر listener + restart)، engine
   اول TUN را disable می‌کند و سپس enable را با همان کانفیگ سرویس امتحان می‌کند؛
   آدرس هدف فقط در `/etc/routelatch/tun.json` (root-owned) است و R16-D آن را
@@ -3978,9 +4283,9 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   نصب، و unit فعال غیرمالک هرگز (حتی با `--force`) جایگزین نمی‌شوند. setup
   هرگز binary قابل‌نوشتن کاربر را با `CAP_NET_ADMIN` اجرا نمی‌کند.
 - شکست privilege در `tun setup|uninstall` (مثلاً اجرای بدون root) یک خطای
-  CLI-only با `PolicyDenied`/`9` است و `error.detail.reason` ندارد، چون
-  allowlist §۱۰.۲ فقط دلیل‌های runtime/status را نگه می‌دارد؛ ErrorKind تازه
-  ساخته نمی‌شود.
+  privileged-command (CLI) با `PolicyDenied`/`9` است و `error.detail.reason`
+  ندارد، چون allowlist §۱۰.۲ فقط دلیل‌های runtime/status را نگه می‌دارد؛
+  ErrorKind تازه ساخته نمی‌شود.
 - codeهای خروج از همان جدول §۷.۲ می‌آیند؛ ErrorKind تازه ساخته نمی‌شود.
   نبود helper/kernel/systemd → `unsupported`/`7` با دلیل پایدار
   `tun_helper_unavailable` یا `tun_platform_unsupported`؛ تعارض instance →
@@ -4027,8 +4332,8 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 
 > **§۱۲ supersedes (R16-I-1D، پیاده‌شده):** control socket علاوه بر `udp_mode` فیلدهای `dns_mode`/`dns_target` لوپ‌بک را برای `enable|configure` می‌پذیرد (فیلد ناشناخته همچنان `bad_request` است) و پاسخ خصوصی capability `dns-v1` را برمی‌گرداند؛ lease علاوه بر فیلدهای فعلی DNS mode، target لوپ‌بک relay سرویس، target لوپ‌بک forwarder engine و توکن `desired` خارج از `on|off` (مثل `on-pool`) را با capability/version check fail-closed نگه می‌دارد (§۱۲.۳.۹/§۱۲.۸). کپی root-owned helper با upgrade بسته جایگزین نمی‌شود؛ کاربران TUN موجود پس از ارتقا باید `sudo routelatch tun setup` را دوباره اجرا کنند (D60؛ §۱۲.۸).
 
-- `tun setup` باید uid کاربر فراخوان (`SUDO_UID`/real uid) را ثبت کند، نه uid
-  روت؛ اجرای مستقیم با root بدون کاربر هدف مجاز نیست. این فایل‌های root-owned
+- `tun setup` باید uid کاربر فراخوان (`SUDO_UID`، سپس `PKEXEC_UID`، سپس real uid) را ثبت کند، نه uid
+  روت؛ مقدار نامعتبر یا `0` برای این متغیرها رد می‌شود و اجرای مستقیم با root بدون کاربر هدف مجاز نیست (D91). این فایل‌های root-owned
   را می‌سازد (و در uninstall پاک می‌کند):
   - `/etc/systemd/system/routelatch-tun.service`
   - `/etc/systemd/system/routelatch-tun.socket`
@@ -5427,10 +5732,12 @@ routelatch config get
   ناسازگاری helper/engine `unsupported`/`dns_pool_unsupported` می‌دهد؛ موتور
   همیشه‌خارجی Xray مانع نیست (D89). `dns off` همیشه موفق است و DNS
   مستقیم فاز اول را برمی‌گرداند. `config get` می‌تواند resolver را نشان دهد (config
-  صریح کاربر)؛ status/tray هرگز URL را نشان نمی‌دهند. tray فقط خط وضعیت
-  (`DNS: Direct`، `DNS: Pool (DoH)`، `DNS: Pool unavailable`) و checkbox تک‌کلیکی
-  (D33) دارد و URL/query/domain/destination/exit نشان نمی‌دهد؛ ویرایش متنی resolver
-  در CLI/`Terminal menu…` می‌ماند.
+  صریح کاربر)؛ status/tray هرگز URL یا server-name را نشان نمی‌دهند. tray خط وضعیت
+  (`DNS: Direct`، `DNS: Pool (DoH)`، `DNS: Pool unavailable`)، checkbox تک‌کلیکی
+  (D33) و دو dialog-action «Set DNS resolver…»/«Set resolver server name…»
+  (D91، ورودی خالی server-name = clear) دارد و URL/query/domain/destination/exit
+  یا مقدار dialog را در label/result/log نشان نمی‌دهد؛ ویرایش همان دو مقدار
+  علاوه بر tray در CLI/`Terminal menu…` هم هست.
 - شیء additive `status.dns` (authoritative): `desired` (`direct|pool`)، `actual`
   (`direct|pool|unavailable`)، `state` (`off|applied|applying|mismatch|error`)،
   `resolver` (`configured|missing|invalid`)، `since` و `last_error`. `status.dns`
@@ -5655,8 +5962,8 @@ spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1
   کهنه) در store رد نمی‌شود اما ترکیب resolver/server-name `invalid` می‌شود و
   DNS fail-closed با `dns_resolver_invalid` و قاعدهٔ pool/relay را نگه می‌دارد؛
   هرگز override را بی‌صدا نادیده نمی‌گیرد یا به IP-SAN/بدون-SNI برنمی‌گردد.
-  `routelatch config set dns.resolver_server_name ''` (یا clear معادل در
-  Terminal menu) همیشه پذیرفته و idempotent است: با IP-literal به رفتار
+  `config set dns.resolver_server_name ''` (یا clear معادل در منوی ترمینال یا
+  dialog «Set resolver server name…» در tray با ورودی خالی، D91) همیشه پذیرفته و idempotent است: با IP-literal به رفتار
   بدون-override برمی‌گردد و با hostname URL از قبل غایب است. تغییر مقدار یا
   پاک‌کردن از مسیر صریح apply/invalidation DNS استفاده می‌کند: اعتبارسنجی کل
   ترکیب، cancel queryهای in-flight، بستن اتصال‌های upstream قدیمی،
@@ -5771,7 +6078,9 @@ spec پیش از کد گذشت و نبود تغییر helper/wire/lease از `v1
   قوانین تغییر config عمومی bypass نمی‌کنند. help باید hostname URL، قاعدهٔ
   IP-literal-only override، پاک‌کردن با رشتهٔ خالی، سقف redirect و دلیل ثابت
   جدید را توضیح دهد. Terminal menu پرامپت resolver و پرامپت set/clear معادل
-  server-name دارد؛ tray بدون تغییر است و این مقادیر را نمایش/ویرایش نمی‌کند.
+  server-name دارد؛ D91 همین دو ورودی را با dialog بومی به tray هم اضافه کرد
+  (ورودی خالی = clear) و tray همچنان این مقادیر را نمایش نمی‌دهد و مقدار dialog
+  فقط به management request می‌رود (D21).
 - **Persistence/compat:** در زمان افزوده‌شدن این follow-up، config schema روی `2`
   ماند و فیلد جدید additive بود (D89 اکنون schema فعلی را ۳ کرده است).
   backup/restore فقط State است. state/lease/helper/wire contract تغییر نمی‌کند:

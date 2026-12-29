@@ -46,7 +46,12 @@ connection, and no hidden fallback listener exists.
   notifications keep their existing hints. The notification daemon still
   receives the text, may ignore the hint, and owns its own history/logging. The same redaction applies
   to `diagnose`/`doctor` output and helper diagnostics output: they expose fixed
-  identifiers, not destinations, resolver URLs or query data. What is stored is the
+  identifiers, not destinations, resolver URLs or query data. Tray native-dialog
+  responses and helper listener operands (`--socks`, `--proxy`) are never written
+  to labels, logs, notifications or `Last action`; dialog input goes only to the
+  validated management request and helper operands only to the fixed `pkexec`
+  argv. Privileged helpers run without a terminal or raw output reaching the
+  tray. What is stored is the
   approved list, pool records (including credentials), health summaries and
   configuration, in private `0600` files. The running external Xray process also
   needs its generated config at `<state-dir>/external/xray.json` (mode `0600`

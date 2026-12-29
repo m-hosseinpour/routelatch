@@ -499,6 +499,13 @@ value, and a schema-2 build that predates the capability ignores the unknown JSO
 
 ### 5.5 CLI, tray, status, and warnings
 
+> **D91 supersession (2026-12-29):** the historical v1.29.0 scope kept typed
+> input in the CLI and the tray as status/toggle only. Current D91 instead adds
+> native `kdialog`/`zenity` dialogs for `Set DNS resolver…` and `Set resolver
+> server name…` (empty clears) in the tray, still without displaying either
+> value in labels, results, logs or notifications; CLI and Terminal menu remain
+> available. This note updates only the tray surface, not the DNS contract.
+
 Text operations stay in the CLI (D28); the tray is a thin status/toggle client.
 
 Approved CLI:

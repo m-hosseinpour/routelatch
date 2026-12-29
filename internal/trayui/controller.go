@@ -18,18 +18,25 @@ import (
 )
 
 // Options wires the controller to its boundaries. Caller is required;
-// Lifecycle, Notifier, Autostart and Terminal may be nil in tests or in a
-// headless controller, where the corresponding actions report a safe failure.
+// Lifecycle, Notifier, Autostart, Terminal, Dialog and Admin may be nil in
+// tests or in a headless controller, where the corresponding actions report a
+// safe failure.
 type Options struct {
 	Caller    Caller
 	Lifecycle Lifecycle
 	Notifier  Notifier
 	Autostart AutostartManager
 	Terminal  Terminal
+	Dialog    Dialog
+	Admin     Administrator
 
 	// Paths are the canonical paths from store.Paths. config.path refreshes
 	// Config/State/Socket; Log is the configured log path (Show log path).
 	Paths Paths
+	// StatePath is the exact canonical state.json path used only to derive the
+	// restore file picker's start directory. It is never displayed, logged or
+	// stored in the snapshot; Paths.State remains the sanitized display copy.
+	StatePath string
 	// CustomDataDir disables Start at login: XDG autostart only manages the
 	// default instance (D26).
 	CustomDataDir bool
@@ -149,6 +156,10 @@ type Controller struct {
 	// restartPending marks a TLS/external settings change that only the next
 	// engine start can apply. The tray keeps a Restart engine action visible.
 	restartPending bool
+	// statePath is the exact canonical state.json path for the restore picker
+	// StartDir. It is never displayed or logged; snap.Paths.State is the
+	// sanitized display copy.
+	statePath string
 
 	cachedRoot Node
 	cachedFP   string
@@ -176,6 +187,7 @@ func New(opts Options) (*Controller, error) {
 	return &Controller{
 		opts:              opts,
 		snap:              Snapshot{Engine: EngineLoading, Paths: opts.Paths},
+		statePath:         canonicalStatePath(opts.StatePath),
 		notifiedProposals: make(map[contract.ProposalID]struct{}),
 	}, nil
 }
@@ -199,6 +211,8 @@ func copySnapshot(s Snapshot) Snapshot {
 	out.Rules = append([]Rule(nil), s.Rules...)
 	out.Bypass = append([]Rule(nil), s.Bypass...)
 	out.Pool.Rows = append([]PoolRow(nil), s.Pool.Rows...)
+	out.Pool.Sources = append([]PoolSource(nil), s.Pool.Sources...)
+	out.Config.ProbesTargets = append([]string(nil), s.Config.ProbesTargets...)
 	out.Proposals = append([]Proposal(nil), s.Proposals...)
 	out.Desktop.Conflict = append([]string(nil), s.Desktop.Conflict...)
 	out.Desktop.Restored = append([]string(nil), s.Desktop.Restored...)
@@ -490,8 +504,38 @@ func (c *Controller) Trigger(ctx context.Context, action Action, target Target) 
 	case ActionModeAllProxyConfirm:
 		c.pendingAllProxyConfirm = false
 	}
+	var dialog dialogCall
+	prompt := false
+	if kindOf(action) == kindRequest {
+		dialog, prompt = dialogFor(action, target, c.statePath)
+	}
 	c.mu.Unlock()
 	c.notify(notes)
+	if prompt {
+		if c.opts.Dialog == nil {
+			return c.failSync(action, ErrDialogUnavailable)
+		}
+		var value string
+		var accepted bool
+		var err error
+		if dialog.useFile {
+			value, accepted, err = c.opts.Dialog.File(ctx, dialog.file)
+		} else {
+			value, accepted, err = c.opts.Dialog.Input(ctx, dialog.input)
+		}
+		if err != nil {
+			return c.failSync(action, normalizeDialogError(err))
+		}
+		if !accepted {
+			// Cancelling the native dialog is a silent no-op: no request, job,
+			// notification or Last action change.
+			return Result{Status: ResultNoop}, nil
+		}
+		if strings.TrimSpace(value) == "" && !dialog.input.AllowEmpty {
+			return c.failSync(action, ErrInvalidInput)
+		}
+		target = applyDialogValue(action, target, value)
+	}
 	return c.dispatch(ctx, action, target)
 }
 
@@ -672,6 +716,30 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 			return ErrBlocked
 		}
 		return nil
+	case ActionTunSetup, ActionTunUninstall:
+		if c.jobBlocksLocked(action) {
+			return ErrBusy
+		}
+		if reason := c.tunHelperActionBlockedReasonLocked(action); reason != "" {
+			switch engine {
+			case EngineLoading, EngineStarting, EngineUnavailable, EngineRestarting:
+				return ErrUnavailable
+			}
+			return ErrBlocked
+		}
+		return nil
+	case ActionEnvSystemSetup, ActionEnvSystemUninstall:
+		if c.jobBlocksLocked(action) {
+			return ErrBusy
+		}
+		if c.envSystemActionBlockedReasonLocked(action) != "" {
+			switch engine {
+			case EngineLoading, EngineStarting, EngineUnavailable, EngineRestarting:
+				return ErrUnavailable
+			}
+			return ErrBlocked
+		}
+		return nil
 	}
 
 	// Management operations need a live socket.
@@ -763,14 +831,54 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if !target.ProxyEnvMode.Valid() {
 			return ErrBlocked
 		}
-		if c.envModeBlockedReasonLocked() != "" {
+		if c.envProxyBlockedReasonLocked(action) != "" {
+			return ErrBlocked
+		}
+	case ActionEnvSocks:
+		if c.envProxyBlockedReasonLocked(action) != "" {
 			return ErrBlocked
 		}
 	case ActionConfigSet:
 		if !c.snap.Config.Known {
 			return ErrBlocked
 		}
-		if c.configSetBlockedReasonLocked(target) != "" {
+		if c.configSetBlockedReasonLocked(action, target) != "" {
+			return ErrBlocked
+		}
+	case ActionConfigSetValue:
+		if !c.snap.Config.Known {
+			return ErrBlocked
+		}
+		if c.configSetBlockedReasonLocked(action, target) != "" {
+			return ErrBlocked
+		}
+	case ActionDiagnose:
+		if reason := c.diagnoseActionBlockedReasonLocked(); reason != "" {
+			return ErrBlocked
+		}
+	case ActionRuleAdd, ActionBypassAdd:
+		if !ruleAddKindValid(target.RuleKind) || (target.NarrowSuffix && target.RuleKind != contract.RuleDomainSuffix) {
+			return ErrBlocked
+		}
+	case ActionRuleSetKind:
+		if target.RuleKind != contract.RuleDomain && target.RuleKind != contract.RuleDomainSuffix {
+			return ErrBlocked
+		}
+		if target.NarrowSuffix && target.RuleKind != contract.RuleDomainSuffix {
+			return ErrBlocked
+		}
+	case ActionPoolAdd:
+		if target.InputKind != "link" && target.InputKind != "file" {
+			return ErrBlocked
+		}
+	case ActionPoolImport:
+		switch target.InputKind {
+		case "link", "file", "subscription", "v2rayn":
+		default:
+			return ErrBlocked
+		}
+	case ActionPoolRepoint, ActionPoolRemoveSource:
+		if target.SourceID == "" {
 			return ErrBlocked
 		}
 	case ActionUpdateCheck:
@@ -779,7 +887,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		if target.UpdateEngine != updateEngineXray && target.UpdateEngine != updateEngineSingBox {
 			return ErrBlocked
 		}
-		if !c.updateInstallAvailableLocked(target.UpdateEngine) {
+		if !target.UpdateAny && !c.updateInstallAvailableLocked(target.UpdateEngine) {
 			return ErrBlocked
 		}
 	case ActionMACApply:
@@ -800,8 +908,11 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 func stoppedActionAllowed(action Action) bool {
 	switch action {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllProxyCancel, ActionModeAllDirect,
-		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionTunDisable,
-		ActionUDPMode, ActionDNSEnable, ActionDNSDisable, ActionEnvRefresh, ActionEnvSet, ActionConfigSet,
+		ActionDesktopRefresh, ActionDesktopRestore, ActionDesktopClear, ActionBackup,
+		ActionTunDisable, ActionTunSetup, ActionTunUninstall,
+		ActionUDPMode, ActionDNSEnable, ActionDNSDisable, ActionDNSResolver, ActionDNSResolverServerName,
+		ActionEnvRefresh, ActionEnvSet, ActionEnvSocks, ActionEnvSystemSetup, ActionEnvSystemUninstall,
+		ActionConfigSet, ActionConfigSetValue, ActionRestore,
 		ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
 		return true
 	default:
@@ -919,9 +1030,9 @@ func (c *Controller) tunActionBlockedReasonLocked(action Action) string {
 	case contract.TunHelperInstalled:
 		return ""
 	case contract.TunHelperMissing:
-		return "helper is missing; run 'sudo routelatch tun setup'"
+		return "TUN helper is missing; install it from the TUN menu"
 	case contract.TunHelperIncompatible:
-		return "helper is incompatible; rerun 'sudo routelatch tun setup'"
+		return "TUN helper is incompatible; reinstall it from the TUN menu"
 	default:
 		return "the helper state is unknown"
 	}
@@ -954,11 +1065,12 @@ func (c *Controller) udpModeBlockedReasonLocked() string {
 	return ""
 }
 
-// envModeBlockedReasonLocked is the one rule behind the disabled env radios and
-// a rejected click. The preference is independent of mode and desktop state,
-// and stays changeable while stopped: it is persisted for the next start.
-func (c *Controller) envModeBlockedReasonLocked() string {
-	if c.jobBlocksLocked(ActionEnvSet) {
+// envProxyBlockedReasonLocked is the one rule behind the disabled env controls
+// and a rejected click. The preference is independent of mode and desktop
+// state, and stays changeable while stopped: it is persisted for the next
+// start.
+func (c *Controller) envProxyBlockedReasonLocked(action Action) string {
+	if c.jobBlocksLocked(action) {
 		return "another job is running"
 	}
 	switch c.snap.Engine {
@@ -980,22 +1092,89 @@ func (c *Controller) envModeBlockedReasonLocked() string {
 	return ""
 }
 
-// configSetBlockedReasonLocked is the one rule behind both a disabled
-// Settings checkbox and a rejected click.
-func (c *Controller) configSetBlockedReasonLocked(t Target) string {
-	if c.jobBlocksLocked(ActionConfigSet) {
+func (c *Controller) envModeBlockedReasonLocked() string {
+	return c.envProxyBlockedReasonLocked(ActionEnvSet)
+}
+
+// configSetBlockedReasonLocked is the one rule behind a disabled Settings
+// action and a rejected click. ActionConfigSet carries the fixed toggles, the
+// diagnostics boolean and the log-level enum; ActionConfigSetValue carries the
+// freeform non-secret keys whose value comes from a dialog at click time.
+func (c *Controller) configSetBlockedReasonLocked(action Action, t Target) string {
+	if c.jobBlocksLocked(action) {
 		return "another job is running"
 	}
-	switch t.ConfigKey {
-	case "updates.check", "updates.auto_install", "privacy.tls_fragment", "udp_failover":
+	switch action {
+	case ActionConfigSet:
+		switch t.ConfigKey {
+		case "updates.check", "updates.auto_install", "privacy.tls_fragment", "udp_failover":
+			if t.ConfigValue != "on" && t.ConfigValue != "off" {
+				return "invalid value"
+			}
+		case "diagnostics.enabled":
+			if t.ConfigValue != "true" && t.ConfigValue != "false" {
+				return "invalid value"
+			}
+		case "log_level":
+			switch t.ConfigValue {
+			case "debug", "info", "warning", "error", "none":
+			default:
+				return "invalid value"
+			}
+		default:
+			return "unknown setting"
+		}
+	case ActionConfigSetValue:
+		switch t.ConfigKey {
+		case "http_listen", "socks_listen",
+			"diagnostics.queue_limit", "diagnostics.max_concurrent", "diagnostics.retention_days",
+			"probes.targets", "probes.timeout_ms", "probes.cooldown_base", "probes.cooldown_max":
+		default:
+			return "unknown setting"
+		}
 	default:
 		return "unknown setting"
 	}
-	if t.ConfigValue != "on" && t.ConfigValue != "off" {
-		return "invalid value"
-	}
 	if !c.snap.Config.Known {
 		return "configuration is unavailable"
+	}
+	return ""
+}
+
+func ruleAddKindValid(kind contract.RuleKind) bool {
+	switch kind {
+	case contract.RuleDomain, contract.RuleDomainSuffix, contract.RuleIP, contract.RuleCIDR:
+		return true
+	default:
+		return false
+	}
+}
+
+// diagnoseActionBlockedReasonLocked is the one rule behind the Diagnose row
+// and a rejected click. Manual diagnosis compares direct and pool paths, so the
+// service accepts it only in targeted mode. It is independent of the automatic
+// diagnostics.enabled toggle.
+func (c *Controller) diagnoseActionBlockedReasonLocked() string {
+	if c.jobBlocksLocked(ActionDiagnose) {
+		return "another job is running"
+	}
+	switch c.engineLocked() {
+	case EngineLoading:
+		return "status is loading"
+	case EngineStarting:
+		return "the engine is starting"
+	case EngineUnavailable:
+		return "the engine is unavailable"
+	case EngineRestarting:
+		return "the engine is restarting"
+	case EngineStopped:
+		return "the engine is stopped"
+	}
+	if !c.snap.Status.Known {
+		return "status is unavailable"
+	}
+	if c.snap.Status.Mode != contract.ModeTargeted {
+		return "diagnose runs only in targeted mode"
 	}
 	return ""
 }
@@ -1080,6 +1259,8 @@ func (c *Controller) runJob(j *job) {
 		message, err = c.jobAutostart(j.ctx)
 	case kindRequest:
 		message, err = c.jobRequest(j.ctx, j, j.action, j.target)
+	case kindAdmin:
+		message, err = c.jobAdmin(j.ctx, j)
 	default:
 		err = ErrBlocked
 	}
@@ -1139,7 +1320,7 @@ func (c *Controller) finishJob(j *job, message string, err error) {
 
 	c.notify([]Notification{{Title: "RouteLatch", Body: message}})
 	if err == nil && !interrupted && j.action != ActionAutostartToggle && j.action != ActionQuitRestoreDesktop {
-		c.refreshAfterJob()
+		c.refreshAfterJob(j.action)
 	}
 }
 
@@ -1590,7 +1771,7 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 		c.applyDNS(data.DNS)
 		message = dnsActionResultLabel(action, data.DNS)
-	case ActionConfigSet:
+	case ActionConfigSet, ActionConfigSetValue:
 		var data control.ConfigData
 		if err := decodeData(env, &data); err != nil {
 			return c.failSync(action, err)
@@ -1640,14 +1821,93 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 	if action == ActionPoolRealDelay {
 		return c.jobPoolScan(ctx, j, req)
 	}
-	if action == ActionPoolTCPingAll {
-		return c.jobPoolTest(ctx, j, req)
+	if action == ActionPoolTCPingAll || action == ActionPoolRealDelayTarget {
+		return c.jobPoolTest(ctx, j, action, req)
 	}
 	env, err := c.call(ctx, req)
 	if err != nil {
 		return "", err
 	}
 	switch action {
+	case ActionRuleAdd:
+		var data control.RuleAddData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(data.Notice, "destination is already approved") {
+			return "Rule already approved", nil
+		}
+		return "Approved rule added", nil
+	case ActionBypassAdd:
+		var data control.BypassAddData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(data.Notice, "destination is already in the bypass list") {
+			return "Bypass entry already present", nil
+		}
+		return "Bypass entry added", nil
+	case ActionPoolAdd:
+		var data control.AddData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Added %d valid, %d invalid, %d unsupported", data.Records.Valid, data.Records.Invalid, data.Records.Unsupported), nil
+	case ActionPoolImport:
+		var data control.AddData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Imported %d valid, %d invalid, %d unsupported", data.Records.Valid, data.Records.Invalid, data.Records.Unsupported), nil
+	case ActionPoolRepoint:
+		return "Source repointed", nil
+	case ActionPoolRemoveSource:
+		if target.PurgeRecords {
+			return "Source and its exits removed", nil
+		}
+		return "Source removed", nil
+	case ActionDiagnose:
+		var data control.DiagnoseData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		message := fmt.Sprintf("Diagnose finished: %d attempts", len(data.Attempts))
+		if data.Eligible {
+			message += " · eligible"
+		} else {
+			message += " · not eligible"
+		}
+		return message, nil
+	case ActionRestore:
+		return "Backup restored", nil
+	case ActionDNSResolver:
+		var data control.ConfigData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		c.applyConfigSet(data, "dns.resolver", target.Input)
+		return "DNS resolver updated", nil
+	case ActionDNSResolverServerName:
+		var data control.ConfigData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		value := strings.TrimSpace(target.Input)
+		c.applyConfigSet(data, "dns.resolver_server_name", value)
+		if value == "" {
+			return "DNS resolver server name cleared", nil
+		}
+		return "DNS resolver server name updated", nil
+	case ActionEnvSocks:
+		var data control.EnvStateData
+		if err := decodeData(env, &data); err != nil {
+			return "", err
+		}
+		c.applyProxyEnv(proxyEnvFromData(data))
+		if target.SOCKS {
+			return "SOCKS ALL_PROXY: on", nil
+		}
+		return "SOCKS ALL_PROXY: off", nil
 	case ActionDoctor:
 		var data control.DoctorData
 		if err := decodeData(env, &data); err != nil {
@@ -1710,8 +1970,11 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		c.applyProxyEnv(proxyEnvFromData(data))
 		return envProxySetSummary(data), nil
 	case ActionPoolRefresh:
+		if target.SourceID != "" {
+			return "Source refreshed", nil
+		}
 		return "Sources refreshed", nil
-	case ActionPoolTCPing, ActionPoolTCPingAll:
+	case ActionPoolTCPing:
 		var data control.PoolTestData
 		if err := decodeData(env, &data); err != nil {
 			return "", err
@@ -1793,20 +2056,42 @@ func (c *Controller) jobRequest(ctx context.Context, j *job, action Action, targ
 		if err := decodeData(env, &data); err != nil {
 			return "", err
 		}
+		notice := SanitizeHeader(data.Notice)
 		if !data.Installed {
-			if notice := SanitizeHeader(data.Notice); notice != "" {
+			if strings.HasPrefix(notice, "already up to date") {
+				name := SanitizeLabel(string(data.Engine))
+				if name == "" {
+					name = "engine"
+				}
+				return name + " is already up to date", nil
+			}
+			if notice != "" {
 				return "Install did not complete: " + notice, nil
 			}
 			return "Install did not complete", nil
+		}
+		if strings.HasPrefix(notice, "already installed") {
+			message, restart := alreadyInstalledLabel(data, notice)
+			if restart {
+				c.mu.Lock()
+				c.restartPending = true
+				c.mu.Unlock()
+			}
+			return message, nil
 		}
 		message := "Installed " + SanitizeLabel(string(data.Engine))
 		if version := SanitizeLabel(data.Version); version != "" {
 			message += " " + version
 		}
-		if notice := SanitizeHeader(data.Notice); notice != "" {
+		if notice != "" {
 			// The service notice stays verbose for CLI/JSON; the tray only needs
 			// the short action and whether the managed binary is actually used.
 			message = installCompletionLabel(string(data.Engine), data.Version, notice)
+		}
+		if installRequiresRestart(data.Notice) {
+			c.mu.Lock()
+			c.restartPending = true
+			c.mu.Unlock()
 		}
 		return message, nil
 	case ActionMACApply:
@@ -1876,7 +2161,40 @@ func installCompletionLabel(engine, version, notice string) string {
 	return "Installed " + string(r) + tail
 }
 
-func (c *Controller) jobPoolTest(ctx context.Context, j *job, req control.Request) (string, error) {
+// installRequiresRestart reports whether a verified install needs the engine
+// restarted. A managed install that an environment override keeps unused needs
+// no engine restart; every other verified install applies at the next start.
+func installRequiresRestart(notice string) bool {
+	if notice == "" {
+		return true
+	}
+	return strings.Contains(notice, "restart required") && !strings.Contains(notice, "takes precedence")
+}
+
+// alreadyInstalledLabel words the service's no-op reply for a release that is
+// already installed. An install did not happen, so the tray never says
+// "Installed"; the restart action only appears if the running engine is not
+// already that release and no environment override takes precedence.
+func alreadyInstalledLabel(data control.UpdateInstallData, notice string) (string, bool) {
+	name := SanitizeLabel(string(data.Engine))
+	if name == "" {
+		name = "engine"
+	}
+	version := SanitizeLabel(data.Version)
+	base := name + " is already installed"
+	if version != "" {
+		base = name + " " + version + " is already installed"
+	}
+	if strings.Contains(notice, "takes precedence") {
+		return SanitizeLabel(base + "; an environment override is still in use"), false
+	}
+	if version != "" && SanitizeLabel(data.Current) == version {
+		return SanitizeLabel(base), false
+	}
+	return SanitizeLabel(base + "; restart the engine to use it"), true
+}
+
+func (c *Controller) jobPoolTest(ctx context.Context, j *job, action Action, req control.Request) (string, error) {
 	cursor := ""
 	remaining := req.Limit
 	results := 0
@@ -1925,7 +2243,13 @@ func (c *Controller) jobPoolTest(ctx context.Context, j *job, req control.Reques
 		}
 	}
 	if truncated {
+		if action == ActionPoolRealDelayTarget {
+			return fmt.Sprintf("Real delay target stopped early (%d results; some probes were canceled or timed out)", results), nil
+		}
 		return fmt.Sprintf("Tcping stopped early (%d results; some probes were canceled or timed out)", results), nil
+	}
+	if action == ActionPoolRealDelayTarget {
+		return fmt.Sprintf("Real delay target finished (%d results)", results), nil
 	}
 	return fmt.Sprintf("Tcping finished (%d results)", results), nil
 }

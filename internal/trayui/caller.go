@@ -328,6 +328,17 @@ func (c *Controller) loadPool(ctx context.Context) (PoolView, error) {
 			return PoolView{}, &EnvelopeError{Kind: contract.Internal, Message: "pool list exceeds the tray bound"}
 		}
 	}
+	readCtx, cancel := c.readContext(ctx)
+	env, err := c.call(readCtx, control.Request{Op: control.OpPoolSources})
+	cancel()
+	if err != nil {
+		return PoolView{}, err
+	}
+	var sources control.PoolSourcesData
+	if err := decodeData(env, &sources); err != nil {
+		return PoolView{}, err
+	}
+	out.Sources = poolSourcesFromData(sources)
 	return out, nil
 }
 
@@ -419,32 +430,35 @@ func (c *Controller) loadEnv(ctx context.Context) (EnvView, error) {
 	return envFromData(data), nil
 }
 
-func (c *Controller) loadConfig(ctx context.Context) (ConfigView, Paths, error) {
+func (c *Controller) loadConfig(ctx context.Context) (ConfigView, Paths, string, error) {
 	readCtx, cancel := c.readContext(ctx)
 	env, err := c.call(readCtx, control.Request{Op: control.OpConfigGet})
 	cancel()
 	if err != nil {
-		return ConfigView{}, Paths{}, err
+		return ConfigView{}, Paths{}, "", err
 	}
 	var get control.ConfigData
 	if err := decodeData(env, &get); err != nil {
-		return ConfigView{}, Paths{}, err
+		return ConfigView{}, Paths{}, "", err
 	}
 	readCtx, cancel = c.readContext(ctx)
 	env, err = c.call(readCtx, control.Request{Op: control.OpConfigPath})
 	cancel()
 	if err != nil {
-		return ConfigView{}, Paths{}, err
+		return ConfigView{}, Paths{}, "", err
 	}
 	var pathData control.ConfigPathData
 	if err := decodeData(env, &pathData); err != nil {
-		return ConfigView{}, Paths{}, err
+		return ConfigView{}, Paths{}, "", err
 	}
 	paths := pathsFromData(pathData, c.opts.Paths.Log)
 	if paths.Log == "" {
 		paths.Log = SanitizeHeader(c.opts.Paths.Log)
 	}
-	return configFromData(get), paths, nil
+	// Keep the exact state path for the restore picker separately from the
+	// sanitized display copy in paths; canonicalStatePath rejects NUL and
+	// non-absolute values without logging the raw path.
+	return configFromData(get), paths, canonicalStatePath(pathData.State), nil
 }
 
 func (c *Controller) loadDesktop(ctx context.Context) (DesktopView, error) {
@@ -517,8 +531,8 @@ func (c *Controller) RefreshAll(ctx context.Context) error {
 	} else {
 		c.applyEnv(env)
 	}
-	if cfg, paths, err := c.loadConfig(ctx); err == nil {
-		c.applyConfig(cfg, paths)
+	if cfg, paths, statePath, err := c.loadConfig(ctx); err == nil {
+		c.applyConfig(cfg, paths, statePath)
 	}
 	return coreErr
 }
@@ -697,21 +711,27 @@ func (c *Controller) applyEnv(v EnvView) {
 	c.snap.Env = v
 }
 
-func (c *Controller) applyConfig(v ConfigView, paths Paths) {
+func (c *Controller) applyConfig(v ConfigView, paths Paths, statePath string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.snap.Config = v
 	c.snap.Paths = paths
+	if exact := canonicalStatePath(c.opts.StatePath); exact != "" {
+		c.statePath = exact
+	} else {
+		c.statePath = canonicalStatePath(statePath)
+	}
 }
 
 // applyConfigSet stores the returned values immediately and words the result.
-// TLS fragmentation only changes the next engine start, so the Settings menu
-// keeps a Restart engine action until that start is confirmed.
+// Keys whose effect starts with the next engine generation (TLS shaping,
+// listener addresses, log level and probe configuration) keep a Restart engine
+// action visible until a ready event confirms the new start.
 func (c *Controller) applyConfigSet(data control.ConfigData, key, value string) string {
 	cfg := configFromData(data)
 	c.mu.Lock()
 	c.snap.Config = cfg
-	if key == "privacy.tls_fragment" {
+	if configNeedsRestart(key) {
 		c.restartPending = true
 	}
 	c.mu.Unlock()
@@ -724,16 +744,41 @@ func (c *Controller) applyConfigSet(data control.ConfigData, key, value string) 
 		return "TLS fragmentation: " + value + "; restart the engine to apply"
 	case "udp_failover":
 		return "UDP failover: " + value
+	case "diagnostics.enabled":
+		return "Diagnostics: " + value
+	case "log_level":
+		return "Log level: " + value + "; restart the engine to apply"
 	default:
 		return "Setting updated: " + key
 	}
 }
 
+func configNeedsRestart(key string) bool {
+	switch key {
+	case "privacy.tls_fragment", "http_listen", "socks_listen",
+		"log_level", "probes.targets", "probes.timeout_ms",
+		"probes.cooldown_base", "probes.cooldown_max":
+		return true
+	default:
+		return false
+	}
+}
+
 // refreshAfterJob runs after a successful mutation so lists reflect it
 // immediately without blocking the D-Bus handler (the job already runs in a
-// background goroutine).
-func (c *Controller) refreshAfterJob() {
+// background goroutine). A restore can change every layer, and an env helper
+// install/removal changes the derived proxy-env status, so those refresh more
+// than the core view.
+func (c *Controller) refreshAfterJob(action Action) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_ = c.RefreshCore(ctx)
+	switch action {
+	case ActionRestore:
+		_ = c.RefreshAll(ctx)
+	case ActionEnvSystemSetup, ActionEnvSystemUninstall:
+		_ = c.RefreshCore(ctx)
+		_ = c.RefreshProxyStatus(ctx)
+	default:
+		_ = c.RefreshCore(ctx)
+	}
 }

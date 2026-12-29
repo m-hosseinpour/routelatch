@@ -9,7 +9,7 @@ R1/R2/R4 اثبات شده‌اند. A01 در ۲۰۲۶-۱۱-۲۱ با شهادت
 `T1` در `spike/`، قراردادهای ساخت در `contracts.md` و `internal/contract/`، و
 آزمون پذیرش در `internal/acceptance/` هستند.
 
-**سطح کنترل tray (D28، R15؛ به‌روزرسانی R19):** منوی tray در همین revision یک کلاینت نازک روی
+**سطح کنترل tray (D28، R15؛ به‌روزرسانی R19؛ بازنگری D91 ۲۰۲۶-۱۲-۲۹):** منوی tray در همین revision یک کلاینت نازک روی
 همان management socket است (نه منطق مسیریابی دوم) و status، mode/stop/restart،
 proposals، rules، bypass، pool، desktop proxy، diagnostics، backup، autostart،
 Terminal menu و Quit را پوشش می‌دهد؛ اجرای تک‌کلیکی (D33)، صفحه‌بندی تودرتوی «Page n/m»،
@@ -17,10 +17,16 @@ Terminal menu و Quit را پوشش می‌دهد؛ اجرای تک‌کلیکی
 جدیدترین‌اول، خالی‌کردن پروکسی دسکتاپ و حالت stopped/unavailable و sanitize در
 `contracts.md §۷.۳` قرارداد شده‌اند. از R20 (D45) زیرمنوی «UDP» با خط وضعیت و
 سه آیتم رادیویی `on-block`/`on-fallback`/`off` هم در tray و منوی تعاملی هست و
-همان مسیر apply فرمان `routelatch udp mode` را صدا می‌زند. شاهد
+همان مسیر apply فرمان `routelatch udp mode` را صدا می‌زند. **D91 (۲۰۲۶-۱۲-۲۹):** سطح tray با dialog بومی
+`kdialog`/`zenity` برای ورودی متن/فایل، dialogهای rule/bypass/pool/diagnose/
+restore/DNS/config/target، sourceهای pool، helper TUN/env با `pkexec --disable-internal-agent` و
+argv ثابت، checkbox/env socks، هشدار و action اصلاحی MAC و advanced config کامل شد؛
+فقط `--headless`/service، مدیریت سرویس، `exec` و desktop-entry در CLI/`Terminal menu` می‌مانند
+و `Terminal menu…` fallback است. شاهد
 پذیرش نهایی R15-H (GNU/Linux Plasma 6/X11، data-dir ایزوله) در
 `spike/tray/evidence/r15h-acceptance-2026-11-26.md` است؛ Wayland/GNOME،
-desktop-proxy واقعی و autostart/service واقعی در آن آزمون نشده‌اند.
+desktop-proxy واقعی و autostart/service واقعی در آن آزمون نشده‌اند؛ GUI/Wayland/GNOME
+و پنجرهٔ واقعی pkexec/polkit برای batch D91 هم زنده آزموده نشده‌اند.
 
 **پوشش TUN (D29، ۲۰۲۶-۱۱-۲۶؛ R16-C–H پیاده/پذیرفته):** TUN یک حالت پنجم
 نیست؛ یک لایهٔ پوشش روی همان حالت‌هاست. سرویس جداگانه، اتصال engine، سطح CLI،
@@ -35,7 +41,7 @@ pool، تأخیر واقعی، قوانین جدیدترین‌اول، Clear ه
 مقطع `v1.8.0` آخرین نسخهٔ عمومی بود).
 طراحی در `architecture.md §۹`، قرارداد در
 `contracts.md §۱۰` و taskها/دروازه‌ها در `implementation-plan.md` (R16) هستند.
-setup فقط از CLI و با sudo اجرا می‌شود، unit/helper را در بسته نمی‌گذارد، پس از
+setup از CLI با sudo یا از tray با dialog تأیید سیستم (`pkexec`) و argv ثابت اجرا می‌شود (D91)، unit/helper را در بسته نمی‌گذارد، پس از
 boot دایرکتوری `/run` را با tmpfiles بازمی‌سازد و برای socket `0600`/uid مجاز
 آمادگی را می‌سنجد. **TUN-active واقعی روی هاست (۲۰۲۶-۱۱-۲۷):** روی یک هاست
 Plasma/X11 با نصب/حذف helper و رویدادهای D-Bus منوی tray PASS شد — enable/disable،
@@ -220,7 +226,7 @@ environment for apps»)، `deploy/README.md` و `packaging/README.md` است؛ �
 
 **گسترش D62 (۲۰۲۶-۱۲-۰۳، منتشرشده با `v1.18.0`):** همان `env on/auto/off` علاوه بر لایه‌های
 بالا، Git (include مدیریت‌شده)، npm و pip را هم با بلوک/فایل marker‌دار مدیریت
-می‌کند. یک helper اختیاری root با `sudo routelatch env system setup` نصب می‌شود و
+می‌کند. یک helper اختیاری root با `sudo routelatch env system setup` یا tray action `Install/repair package-manager proxy helper…` (با `pkexec` و argv ثابت، D91) نصب می‌شود و
 فقط drop-inهای ثابت APT و DNF5 را می‌نویسد/حذف می‌کند؛ DNF4/pacman/zypper فایل
 اصلی‌شان ویرایش نمی‌شود. جزئیات در D62، `architecture.md §۱۰`، `contracts.md §۴.۹`،
 `README.md` و R38 پلن است. نصب واقعی helper root/systemd در این جلسه انجام نشد و

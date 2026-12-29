@@ -531,7 +531,7 @@ func TestTunHelpUsageAndHiddenService(t *testing.T) {
 	if setupHelp.code != 0 || !strings.Contains(setupHelp.stderr, "--socks") {
 		t.Fatalf("tun setup help = %d\n%s", setupHelp.code, setupHelp.stderr)
 	}
-	for _, want := range []string{"tmpfiles", "binary", "config", "uninstall"} {
+	for _, want := range []string{"tmpfiles", "binary", "config", "uninstall", "SUDO_UID", "PKEXEC_UID"} {
 		if !strings.Contains(setupHelp.stderr, want) {
 			t.Fatalf("tun setup help does not mention %q:\n%s", want, setupHelp.stderr)
 		}

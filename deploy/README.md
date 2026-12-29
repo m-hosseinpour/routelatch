@@ -33,9 +33,13 @@ would see its main process exit immediately.
 No normal proxy mode needs root, TUN, a firewall change or a system-wide proxy
 setting. Listeners remain loopback-only under the documented policy. The
 post-v1 TUN coverage layer (D29/R16) is opt-in, uses a separate privileged
-helper installed by `sudo routelatch tun setup`, and is not part of the v1.1.0
-and earlier assets; the package still ships no unit, helper or maintainer
-script.
+helper installed by `sudo routelatch tun setup` (or from the tray TUN menu
+through a system authorization dialog), and is not part of the v1.1.0 and
+earlier assets; the package still ships no unit, helper or maintainer script.
+The tray's native input/file dialogs need `kdialog` or `zenity` on `PATH`;
+helper install/removal needs `pkexec`/polkit. A missing dialog tool reports an
+unavailable error with no silent terminal fallback, and the actual GNOME/Wayland
+GUI or a live polkit prompt has not been exercised in this implementation batch.
 
 ## Optional TUN coverage helper
 
@@ -59,7 +63,14 @@ root-owned copy of the binary under `/usr/libexec/routelatch/`. The tmpfiles
 entry recreates `/run/routelatch-tun` with the invoking uid after boot; the
 socket is `0600` and the service waits for it before setup reports success.
 `--socks 127.0.0.1:PORT` changes the loopback target if the engine does not use
-the default `127.0.0.1:8318`. Setup restores the previous files if a later step
+the default `127.0.0.1:8318`. The same install/removal can be triggered from the
+tray TUN menu (`Install/repair TUN helper…` / `Remove TUN helper…`) through a
+system authorization dialog (`pkexec --disable-internal-agent` with a fixed
+argv; the configured SOCKS address is passed as `--socks`); tray helper actions
+are enabled only when TUN status is known and off/error/unavailable, and the
+installer also needs the running configuration to be known. Both
+privileged setup managers accept `PKEXEC_UID` as well as `SUDO_UID` (the latter
+first) and reject invalid/root ids. Setup restores the previous files if a later step
 fails. An existing RouteLatch-owned unit owns its root-owned config and binary,
 so a `--socks` change or a new binary is updated without `--force`; without an
 owned unit those differing files need `--force`. A foreign symlink, non-root-
@@ -107,12 +118,26 @@ routelatch run --headless
 
 The app's log path is printed by `routelatch run` and is also in `status`/the
 `--json` envelope. Quit from the tray icon stops the supervisor and its engine
-child. The tray menu also exposes status, mode changes (including Stop listening
-and Restart engine), proposals, approved rules, pool, desktop-proxy status,
-diagnostics, backup, the autostart toggle and the Terminal menu; every tray
-action runs on its single explicit click (no second confirmation; D33). See
-"Tray control surface" in `README.md` for the action map and limits. In
-foreground mode Ctrl-C (SIGINT) or SIGTERM stops the engine.
+child. The tray menu exposes the app's runtime, data and config operations:
+status, mode changes (including Stop listening and Restart engine), proposals,
+approved rules and bypass (including add/convert with native dialogs), pool
+(including add/import, sources, tcping/real delay and a real-delay target
+dialog), desktop proxy, env proxy (SOCKS checkbox and package-manager helper),
+TUN (including helper install/removal via system authorization), DNS
+resolver/server-name dialogs, diagnostics (including a destination dialog),
+backup/restore (native file picker), updates (including fixed install/update
+rows), privacy/MAC with an explicit TUN-off corrective action, non-secret
+advanced settings, and `Terminal menu…`. Every tray action runs on its single
+explicit click (no second confirmation; D33). Text/file input uses fixed
+`kdialog`/`zenity` dialogs; privileged helper setup uses `pkexec` with a fixed
+argv, no terminal or shell, and no helper output in the tray. Only
+service/`--headless` conversion, `service install|uninstall|status`, arbitrary
+`exec`, and desktop-entry management are kept in the CLI/`Terminal menu…`
+(fallback). Native dialogs require `kdialog`/`zenity`; helper setup requires
+`pkexec`/polkit; the GNOME/Wayland GUI and a live polkit prompt were not
+exercised in this implementation batch. See "Tray control surface" in
+`README.md` for the action map and limits. In foreground mode Ctrl-C (SIGINT)
+or SIGTERM stops the engine.
 
 ## Login autostart (desktop only)
 
@@ -220,9 +245,12 @@ exact files, values and modes are in "Proxy environment for apps" in
 
 For APT/DNF5 there is an optional root helper. Install it once with
 `sudo routelatch env system setup` (default listener
-`http://127.0.0.1:8317`; pass `--proxy` if you changed the HTTP listen address);
+`http://127.0.0.1:8317`; pass `--proxy` if you changed the HTTP listen address),
+or with the tray's `Install/repair package-manager proxy helper…` action (system
+authorization dialog; fixed argv passes the configured HTTP listener as an `http://` URL; the installer requires the running configuration to be known);
 it is not installed by the package. It writes only the two fixed drop-ins and is
-removed with `sudo routelatch env system uninstall`. Rerun setup after upgrading
+removed with `sudo routelatch env system uninstall` or `Remove package-manager
+proxy helper…` in the tray. Rerun setup after upgrading
 the RouteLatch binary so the copied helper and units are refreshed; without
 `--proxy` it keeps the listener recorded by the earlier setup. DNF4, pacman and
 zypper keep their own environment-based path.

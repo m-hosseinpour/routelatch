@@ -35,21 +35,16 @@ func TestTerminalMenuEntryPointsLaunchOnce(t *testing.T) {
 	term := &fakeTerminal{}
 	s := newSetup(t, newFixture(), func(o *Options) { o.Terminal = term })
 
-	for _, key := range []string{"rules.add.terminal", "pool.import.terminal", "advanced.terminal"} {
-		node, ok := findNode(s.ctl.View().Root, key)
-		if !ok || node.Action != ActionTerminalMenu || !node.Enabled {
-			t.Fatalf("%s = %+v, want an enabled Terminal menu action", key, node)
-		}
+	node, ok := findNode(s.ctl.View().Root, "advanced.terminal")
+	if !ok || node.Action != ActionTerminalMenu || !node.Enabled {
+		t.Fatalf("advanced.terminal = %+v, want an enabled Terminal menu action", node)
 	}
 	before := len(s.caller.requests())
-	for _, key := range []string{"rules.add.terminal", "pool.import.terminal", "advanced.terminal"} {
-		node, _ := findNode(s.ctl.View().Root, key)
-		if _, err := s.ctl.Trigger(context.Background(), node.Action, node.Target); err != nil {
-			t.Fatalf("%s trigger: %v", key, err)
-		}
+	if _, err := s.ctl.Trigger(context.Background(), node.Action, node.Target); err != nil {
+		t.Fatalf("advanced.terminal trigger: %v", err)
 	}
-	if got := term.count(); got != 3 {
-		t.Fatalf("terminal opens = %d, want 3", got)
+	if got := term.count(); got != 1 {
+		t.Fatalf("terminal opens = %d, want 1", got)
 	}
 	if got := len(s.caller.requests()) - before; got != 0 {
 		t.Fatalf("terminal menu issued %d management requests", got)

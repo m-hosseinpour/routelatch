@@ -258,6 +258,12 @@ func TestCLIEnvHelpPages(t *testing.T) {
 	if code != 0 || !strings.Contains(errOut.String(), "socks5h://") {
 		t.Fatalf("help env socks exit = %d, stderr:\n%s", code, errOut.String())
 	}
+	out.Reset()
+	errOut.Reset()
+	code = Execute(context.Background(), []string{"help", "env", "system", "setup"}, &out, &errOut)
+	if code != 0 || !strings.Contains(errOut.String(), "SUDO_UID") || !strings.Contains(errOut.String(), "PKEXEC_UID") {
+		t.Fatalf("help env system setup exit = %d, stderr:\n%s", code, errOut.String())
+	}
 }
 
 func TestCLIEnvSocksSubcommand(t *testing.T) {

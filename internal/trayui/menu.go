@@ -264,9 +264,10 @@ func (c *Controller) stoppedModeNode() Node {
 	return n
 }
 
-// coverageMenuLocked renders the TUN overlay. It is a view over status.tun and
-// the two documented management operations; it never reads config, owns no TUN
-// state and offers no privileged setup action (docs/contracts.md §7.3, §10.3).
+// coverageMenuLocked renders the TUN overlay: the view over status.tun, the
+// coverage toggle, and the two privileged helper install/removal actions
+// (docs/contracts.md §7.3, §10.3). It never reads config, owns no TUN state,
+// and both helper actions go through the fixed Administrator boundary.
 func (c *Controller) coverageMenuLocked() Node {
 	t := c.snap.Status.Tun
 	children := []Node{disabledItem("coverage.summary", tunSummaryLabel(t))}
@@ -319,6 +320,13 @@ func (c *Controller) coverageMenuLocked() Node {
 	if reason := c.tunActionBlockedReasonLocked(action); reason != "" {
 		children = append(children, disabledItem("coverage.reason", "Unavailable: "+reason))
 	}
+	children = append(children,
+		c.actionItem("coverage.helper.install", "Install/repair TUN helper…", ActionTunSetup, Target{}),
+		c.actionItem("coverage.helper.remove", "Remove TUN helper…", ActionTunUninstall, Target{}),
+	)
+	if reason := c.tunHelperActionBlockedReasonLocked(ActionTunSetup); reason != "" {
+		children = append(children, disabledItem("coverage.helper.reason", "Unavailable: "+reason))
+	}
 	return submenu("coverage", "TUN", children...)
 }
 
@@ -355,9 +363,9 @@ func tunHelperLabel(h contract.TunHelper) string {
 	case contract.TunHelperInstalled:
 		return "Helper: installed"
 	case contract.TunHelperMissing:
-		return "Helper: missing · run 'sudo routelatch tun setup' in a terminal"
+		return "Helper: missing"
 	case contract.TunHelperIncompatible:
-		return "Helper: incompatible · rerun 'sudo routelatch tun setup'"
+		return "Helper: incompatible"
 	default:
 		return "Helper: unknown"
 	}
@@ -469,7 +477,11 @@ func udpModeLabel(mode contract.UDPMode) string {
 // domain, a destination or an exit (D21). A blocked click shows a fixed reason
 // row rather than demoting the checkbox.
 func (c *Controller) dnsMenuLocked() Node {
-	children := []Node{disabledItem("dns.status", dnsStatusLabel(c.snap.Status))}
+	children := []Node{
+		disabledItem("dns.status", dnsStatusLabel(c.snap.Status)),
+		c.actionItem("dns.resolver.set", "Set DNS resolver…", ActionDNSResolver, Target{}),
+		c.actionItem("dns.resolver.server_name", "Set resolver server name…", ActionDNSResolverServerName, Target{}),
+	}
 	desiredPool := c.snap.Status.DNS.Known && c.snap.Status.DNS.Desired == contract.DNSModePool
 	action := ActionDNSEnable
 	if desiredPool {
@@ -556,9 +568,9 @@ func (c *Controller) dnsActionBlockedReasonLocked(action Action) string {
 	switch d.Resolver {
 	case contract.DNSResolverConfigured:
 	case contract.DNSResolverMissing:
-		return "the DNS resolver is missing; set dns.resolver in the Terminal menu or CLI"
+		return "the DNS resolver is missing; use Set DNS resolver in the DNS menu"
 	case contract.DNSResolverInvalid:
-		return "the DNS resolver is invalid; set dns.resolver in the Terminal menu or CLI"
+		return "the DNS resolver is invalid; use Set DNS resolver in the DNS menu"
 	default:
 		return "the DNS resolver state is unknown"
 	}
@@ -570,9 +582,9 @@ func (c *Controller) dnsActionBlockedReasonLocked(action Action) string {
 	case contract.TunHelperInstalled:
 		return ""
 	case contract.TunHelperMissing:
-		return "TUN helper is missing; run 'sudo routelatch tun setup'"
+		return "TUN helper is missing; install it from the TUN menu"
 	case contract.TunHelperIncompatible:
-		return "TUN helper is incompatible; rerun 'sudo routelatch tun setup'"
+		return "TUN helper is incompatible; reinstall it from the TUN menu"
 	default:
 		return "the TUN helper state is unknown"
 	}
@@ -686,12 +698,26 @@ func (c *Controller) rulesMenuLocked(engine EngineState) Node {
 	} else {
 		children = append(children, pagedNodes("rules", c.snap.Rules, c.ruleNode)...)
 	}
-	children = append(children, c.actionItem("rules.add.terminal", "Add rule… (Terminal menu)", ActionTerminalMenu, Target{}))
+	children = append(children, c.addRuleMenu("rules.add", "Add rule", ActionRuleAdd))
 	label := fmt.Sprintf("Approved rules (%d)", len(c.snap.Rules))
 	if !c.snap.ListsKnown {
 		label = "Approved rules"
 	}
 	return submenu("rules", label, children...)
+}
+
+// addRuleMenu is the shared fixed five-kind input submenu for approved rules
+// and direct bypass. Each item carries the target kind and narrow flag; the
+// dialog supplies only the operand at click time.
+func (c *Controller) addRuleMenu(key, label string, action Action) Node {
+	children := []Node{
+		c.actionItem(key+".domain", "Exact hostname…", action, Target{RuleKind: contract.RuleDomain}),
+		c.actionItem(key+".suffix", "Host and subdomains…", action, Target{RuleKind: contract.RuleDomainSuffix}),
+		c.actionItem(key+".narrow", "Narrow suffix (typed host and subdomains)…", action, Target{RuleKind: contract.RuleDomainSuffix, NarrowSuffix: true}),
+		c.actionItem(key+".ip", "IP address…", action, Target{RuleKind: contract.RuleIP}),
+		c.actionItem(key+".cidr", "CIDR range…", action, Target{RuleKind: contract.RuleCIDR}),
+	}
+	return submenu(key, label, children...)
 }
 
 func (c *Controller) ruleNode(r Rule) Node {
@@ -707,29 +733,31 @@ func (c *Controller) ruleNode(r Rule) Node {
 	children := []Node{
 		c.actionItem(key+".remove", "Remove", ActionRuleRemove, target),
 	}
-	if convert, ok := c.ruleConvertNode(key, r); ok {
-		children = append(children, convert)
-	}
+	children = append(children, c.ruleConvertNodes(key, r)...)
 	children = append(children, details)
 	return submenu(key, ruleLabel(r), children...)
 }
 
-// ruleConvertNode renders the one in-place kind conversion a rule supports
-// (D51): a domain rule can become a suffix rule, a suffix rule an exact domain.
-// IP/CIDR rules keep a fixed kind, so they get a disabled explanation instead.
-func (c *Controller) ruleConvertNode(key string, r Rule) (Node, bool) {
-	target := Target{RuleID: r.ID}
+// ruleConvertNodes renders the in-place kind conversions a rule supports
+// (D51/D91): a domain rule can become a default (registrable) or narrow suffix
+// rule, a suffix rule an exact domain. IP/CIDR rules keep a fixed kind and
+// have no dead pseudo-option; the Details row still shows their kind.
+func (c *Controller) ruleConvertNodes(key string, r Rule) []Node {
 	switch r.Kind {
 	case contract.RuleDomain:
-		target.RuleKind = contract.RuleDomainSuffix
-		return c.actionItem(key+".convert-suffix", "Convert to domain suffix", ActionRuleSetKind, target), true
+		return []Node{
+			c.actionItem(key+".convert-suffix", "Convert to domain suffix", ActionRuleSetKind,
+				Target{RuleID: r.ID, RuleKind: contract.RuleDomainSuffix}),
+			c.actionItem(key+".convert-suffix-narrow", "Convert to domain suffix (narrow)", ActionRuleSetKind,
+				Target{RuleID: r.ID, RuleKind: contract.RuleDomainSuffix, NarrowSuffix: true}),
+		}
 	case contract.RuleDomainSuffix:
-		target.RuleKind = contract.RuleDomain
-		return c.actionItem(key+".convert-exact", "Convert to exact domain", ActionRuleSetKind, target), true
-	case contract.RuleIP, contract.RuleCIDR:
-		return disabledItem(key+".convert.reason", "Convert unavailable: an IP/CIDR rule keeps its kind"), true
+		return []Node{
+			c.actionItem(key+".convert-exact", "Convert to exact domain", ActionRuleSetKind,
+				Target{RuleID: r.ID, RuleKind: contract.RuleDomain}),
+		}
 	default:
-		return Node{}, false
+		return nil
 	}
 }
 
@@ -750,7 +778,7 @@ func (c *Controller) bypassMenuLocked(engine EngineState) Node {
 	} else {
 		children = append(children, pagedNodes("bypass", c.snap.Bypass, c.bypassNode)...)
 	}
-	children = append(children, c.actionItem("bypass.add.terminal", "Add bypass… (Terminal menu)", ActionTerminalMenu, Target{}))
+	children = append(children, c.addRuleMenu("bypass.add", "Add bypass", ActionBypassAdd))
 	label := fmt.Sprintf("Direct bypass (%d)", len(c.snap.Bypass))
 	if !c.snap.ListsKnown {
 		label = "Direct bypass"
@@ -803,31 +831,24 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 	if !c.snap.ListsKnown {
 		summary = "Pool list refreshing…"
 	} else if counts.Total == 0 {
-		summary = "No exits; add or refresh from the Terminal menu"
+		summary = "No exits; use Add exit or Import source in the Pool menu"
 	}
 	children := []Node{disabledItem("pool.summary", summary)}
 
-	// Auto/pin is one exclusive axis (D51): both options always render as
-	// radios. Without a pinned exit the pinned row stays visible but disabled.
+	// Auto/pin is one exclusive axis (D51). The pinned row exists only when an
+	// exit is actually pinned; an unpinned pool shows Auto select alone instead
+	// of a dead "Pinned: none" option.
 	selected := c.snap.Status.SelectedExit
 	auto := c.actionItem("pool.auto", "Auto select", ActionPoolSelectAuto, Target{})
 	auto.Check = CheckRadio
 	auto.Checked = selected == ""
 	children = append(children, auto)
-	pinnedLabel := "Pinned: none"
-	target := Target{}
 	if selected != "" {
-		pinnedLabel = "Pinned: " + shortID(string(selected))
-		target = Target{ExitID: selected}
-	}
-	pinned := c.actionItem("pool.pinned", pinnedLabel, ActionPoolSelect, target)
-	pinned.Check = CheckRadio
-	if selected == "" {
-		pinned.Enabled = false
-	} else {
+		pinned := c.actionItem("pool.pinned", "Pinned: "+shortID(string(selected)), ActionPoolSelect, Target{ExitID: selected})
+		pinned.Check = CheckRadio
 		pinned.Checked = true
+		children = append(children, pinned)
 	}
-	children = append(children, pinned)
 
 	for _, group := range []struct {
 		section Section
@@ -845,6 +866,10 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 
 	children = append(children,
 		c.actionItem("pool.realdelay", "Test real delay", ActionPoolRealDelay, Target{}),
+		c.actionItem("pool.realdelay.target", "Test real delay with a target…", ActionPoolRealDelayTarget, Target{}),
+		c.poolSourcesMenu(),
+		c.poolAddMenu(),
+		c.poolImportMenu(),
 		c.actionItem("pool.refresh", "Refresh all sources", ActionPoolRefresh, Target{}),
 		c.actionItem("pool.rerank", "Re-rank now", ActionPoolRerank, Target{}),
 	)
@@ -854,7 +879,6 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 	children = append(children,
 		c.actionItem("pool.tcping.all", "Test tcping", ActionPoolTCPingAll, Target{}),
 	)
-	children = append(children, c.actionItem("pool.import.terminal", "Add/import… (Terminal menu)", ActionTerminalMenu, Target{}))
 	// The root row carries the 2-second status healthy count so pool health is
 	// visible without opening the submenu. Before a successful status read the
 	// count is unknown, so the plain label is used instead of a fake zero; the
@@ -864,6 +888,69 @@ func (c *Controller) poolMenuLocked(engine EngineState) Node {
 		label = fmt.Sprintf("Pool · %d healthy", c.snap.Status.Pool.Healthy)
 	}
 	return submenu("pool", label, children...)
+}
+
+func (c *Controller) poolAddMenu() Node {
+	return submenu("pool.add", "Add exit",
+		c.actionItem("pool.add.link", "From share link…", ActionPoolAdd, Target{InputKind: "link"}),
+		c.actionItem("pool.add.file", "From file…", ActionPoolAdd, Target{InputKind: "file"}),
+	)
+}
+
+func (c *Controller) poolImportMenu() Node {
+	return submenu("pool.import", "Import source",
+		c.actionItem("pool.import.link", "Share link…", ActionPoolImport, Target{InputKind: "link"}),
+		c.actionItem("pool.import.file", "Local file…", ActionPoolImport, Target{InputKind: "file"}),
+		c.actionItem("pool.import.subscription", "Subscription URL…", ActionPoolImport, Target{InputKind: "subscription"}),
+		c.actionItem("pool.import.v2rayn", "v2rayN export…", ActionPoolImport, Target{InputKind: "v2rayn"}),
+	)
+}
+
+func (c *Controller) poolSourcesMenu() Node {
+	sources := c.snap.Pool.Sources
+	title := fmt.Sprintf("Sources (%d)", len(sources))
+	children := make([]Node, 0, PageSize+1)
+	if !c.snap.ListsKnown {
+		title = "Sources"
+		children = append(children, disabledItem("pool.sources.loading", "Source list refreshing…"))
+	} else if len(sources) == 0 {
+		children = append(children, disabledItem("pool.sources.empty", "No import sources"))
+	} else {
+		children = append(children, pagedNodes("pool.sources", sources, c.poolSourceNode)...)
+	}
+	return submenu("pool.sources", title, children...)
+}
+
+func (c *Controller) poolSourceNode(s PoolSource) Node {
+	key := "pool.source." + stableKeyPart(string(s.ID))
+	refreshTarget := Target{SourceID: s.ID}
+	children := []Node{
+		c.actionItem(key+".refresh", "Refresh this source", ActionPoolRefresh, refreshTarget),
+	}
+	if s.Kind == contract.SourceFile || s.Kind == contract.SourceV2rayN {
+		children = append(children, c.actionItem(key+".repoint", "Repoint to file…", ActionPoolRepoint, refreshTarget))
+	}
+	children = append(children,
+		c.actionItem(key+".remove", "Remove source (keep shared exits)", ActionPoolRemoveSource, refreshTarget),
+		c.actionItem(key+".remove-purge", "Remove source and delete its exits…", ActionPoolRemoveSource, Target{SourceID: s.ID, PurgeRecords: true}),
+	)
+	return submenu(key, poolSourceLabel(s), children...)
+}
+
+func poolSourceLabel(s PoolSource) string {
+	label := "source " + shortID(string(s.ID))
+	if s.Kind != "" {
+		label += " · " + string(s.Kind)
+	}
+	label += fmt.Sprintf(" · %d records", s.Records)
+	if s.OK {
+		label += " · ok"
+	} else if s.Error != "" {
+		label += " · error: " + s.Error
+	} else {
+		label += " · error"
+	}
+	return SanitizeLabel(label)
 }
 
 func (c *Controller) poolGroupMenu(section Section, label string, count int) Node {
@@ -962,9 +1049,22 @@ func (c *Controller) envProxyMenuLocked() Node {
 	if e.SystemNotice != "" {
 		children = append(children, disabledItem("envproxy.system.notice", e.SystemNotice))
 	}
+	if e.Known && !e.Err {
+		children = append(children,
+			c.actionItem("envproxy.system.action", "Install/repair package-manager proxy helper…", ActionEnvSystemSetup, Target{}),
+			c.actionItem("envproxy.system.remove", "Remove package-manager proxy helper…", ActionEnvSystemUninstall, Target{}),
+		)
+		if reason := c.envSystemActionBlockedReasonLocked(ActionEnvSystemSetup); reason != "" {
+			children = append(children, disabledItem("envproxy.system.reason", "Unavailable: "+reason))
+		}
+	}
 	for _, mode := range contract.ProxyEnvModes() {
 		children = append(children, c.envProxyModeNode(mode))
 	}
+	socks := c.actionItem("envproxy.socks", "SOCKS ALL_PROXY (socks5h)", ActionEnvSocks, Target{SOCKS: !e.SOCKS})
+	socks.Check = CheckCheckbox
+	socks.Checked = e.SOCKS
+	children = append(children, socks)
 	children = append(children, c.actionItem("envproxy.refresh", "Refresh status", ActionEnvRefresh, Target{}))
 	children = append(children, envProxyFilesMenu(e))
 	if reason := c.envModeBlockedReasonLocked(); reason != "" {
@@ -1090,8 +1190,12 @@ func environmentSuffix(d DesktopView) string {
 }
 
 func (c *Controller) diagnosticsMenuLocked(engine EngineState) Node {
-	children := make([]Node, 0, 6)
+	children := make([]Node, 0, 8)
 	children = append(children, c.actionItem("diagnostics.doctor", "Run doctor", ActionDoctor, Target{}))
+	children = append(children, c.actionItem("diagnostics.diagnose", "Diagnose destination…", ActionDiagnose, Target{}))
+	if reason := c.diagnoseActionBlockedReasonLocked(); reason != "" {
+		children = append(children, disabledItem("diagnostics.diagnose.reason", "Diagnose unavailable: "+reason))
+	}
 
 	results := make([]Node, 0, len(c.snap.Doctor)+1)
 	if len(c.snap.Doctor) == 0 {
@@ -1144,7 +1248,7 @@ func (c *Controller) environmentMenu() Node {
 func (c *Controller) dataMenuLocked() Node {
 	children := []Node{
 		c.actionItem("data.backup", "Back up state now", ActionBackup, Target{}),
-		disabledItem("data.restore", "Restore backup… (CLI)"),
+		c.actionItem("data.restore", "Restore backup…", ActionRestore, Target{}),
 	}
 	return submenu("data", "Data", children...)
 }
@@ -1176,6 +1280,7 @@ func (c *Controller) settingsMenuLocked() Node {
 		c.settingsToggle("settings.privacy.tls_fragment", "TLS fragmentation (stealth)", "privacy.tls_fragment", c.snap.Config.TLSFragment),
 		c.settingsToggle("settings.udp.failover", "UDP failover", "udp_failover", c.snap.Config.UDPFailover),
 	)
+	children = append(children, c.advancedSettingsMenu())
 	if e := c.snap.Status.Engine; e.Known {
 		children = append(children, disabledItem("settings.engine.info", engineInfoLabel(e)))
 		if e.Reason != "" {
@@ -1240,6 +1345,66 @@ func (c *Controller) settingsToggle(key, label, configKey string, checked bool) 
 	return n
 }
 
+// advancedSettingsMenu renders the remaining non-secret configuration keys.
+// Values whose only effect is the next engine start keep the Settings restart
+// notice visible through configNeedsRestart.
+func (c *Controller) advancedSettingsMenu() Node {
+	http := c.actionItem("settings.advanced.http_listen", "HTTP listener (applies at next engine start)…", ActionConfigSetValue, Target{ConfigKey: "http_listen"})
+	socks := c.actionItem("settings.advanced.socks_listen", "SOCKS listener (applies at next engine start)…", ActionConfigSetValue, Target{ConfigKey: "socks_listen"})
+	logLevels := []Node{}
+	for _, lvl := range []struct{ value, label string }{
+		{"debug", "Debug"}, {"info", "Info"}, {"warning", "Warning"}, {"error", "Error"}, {"none", "None"},
+	} {
+		n := c.actionItem("settings.advanced.log_level."+lvl.value, lvl.label, ActionConfigSet,
+			Target{ConfigKey: "log_level", ConfigValue: lvl.value})
+		n.Check = CheckRadio
+		n.Checked = strings.EqualFold(c.snap.Config.LogLevel, lvl.value)
+		logLevels = append(logLevels, n)
+	}
+	diagEnabled := "true"
+	if c.snap.Config.DiagnosticsEnabled {
+		diagEnabled = "false"
+	}
+	diagCheck := c.actionItem("settings.advanced.diagnostics.enabled", "Diagnostics enabled", ActionConfigSet,
+		Target{ConfigKey: "diagnostics.enabled", ConfigValue: diagEnabled})
+	diagCheck.Check = CheckCheckbox
+	diagCheck.Checked = c.snap.Config.DiagnosticsEnabled
+	diagState := fmt.Sprintf("Queue limit %d · max concurrent %d · retention %d days",
+		c.snap.Config.DiagnosticsQueueLimit, c.snap.Config.DiagnosticsMaxConcurrent, c.snap.Config.DiagnosticsRetentionDays)
+	targets := "none"
+	if n := len(c.snap.Config.ProbesTargets); n > 0 {
+		targets = fmt.Sprintf("%d configured", n)
+	}
+	probeState := fmt.Sprintf("Targets: %s · timeout %d ms · cooldown %d–%d s",
+		targets, c.snap.Config.ProbesTimeoutMS, c.snap.Config.ProbesCooldownBase, c.snap.Config.ProbesCooldownMax)
+	diagnostics := []Node{}
+	if c.snap.Config.Known {
+		diagnostics = append(diagnostics, disabledItem("settings.advanced.diagnostics.state", diagState))
+	}
+	diagnostics = append(diagnostics, diagCheck,
+		c.actionItem("settings.advanced.diagnostics.queue_limit", "Queue limit…", ActionConfigSetValue, Target{ConfigKey: "diagnostics.queue_limit"}),
+		c.actionItem("settings.advanced.diagnostics.max_concurrent", "Max concurrent…", ActionConfigSetValue, Target{ConfigKey: "diagnostics.max_concurrent"}),
+		c.actionItem("settings.advanced.diagnostics.retention_days", "Retention days…", ActionConfigSetValue, Target{ConfigKey: "diagnostics.retention_days"}),
+	)
+	probesChildren := []Node{}
+	if c.snap.Config.Known {
+		probesChildren = append(probesChildren, disabledItem("settings.advanced.probes.state", probeState))
+	}
+	probesChildren = append(probesChildren,
+		c.actionItem("settings.advanced.probes.targets", "Probe targets…", ActionConfigSetValue, Target{ConfigKey: "probes.targets"}),
+		c.actionItem("settings.advanced.probes.timeout_ms", "Probe timeout (ms)…", ActionConfigSetValue, Target{ConfigKey: "probes.timeout_ms"}),
+		c.actionItem("settings.advanced.probes.cooldown_base", "Cooldown base (s)…", ActionConfigSetValue, Target{ConfigKey: "probes.cooldown_base"}),
+		c.actionItem("settings.advanced.probes.cooldown_max", "Cooldown max (s)…", ActionConfigSetValue, Target{ConfigKey: "probes.cooldown_max"}),
+	)
+	return submenu("settings.advanced", "Advanced configuration",
+		http,
+		socks,
+		submenu("settings.advanced.log_level", "Log level", logLevels...),
+		submenu("settings.advanced.diagnostics", "Diagnostics", diagnostics...),
+		submenu("settings.advanced.probes", "Probes", probesChildren...),
+	)
+}
+
 // updateAvailableLabelLocked is the short root indication. It appears only
 // when a completed check found one or more offered updates; an in-flight check
 // or an error never claims an update exists.
@@ -1285,7 +1450,15 @@ func (c *Controller) updatesMenuLocked() Node {
 				Target{UpdateEngine: row.Engine}))
 		}
 	}
-	children = append(children, c.actionItem("updates.restart", "Restart engine to apply", ActionRestartEngine, Target{}))
+	children = append(children,
+		c.actionItem("updates.install-fixed.xray", "Install/update xray", ActionUpdateInstall,
+			Target{UpdateEngine: updateEngineXray, UpdateAny: true}),
+		c.actionItem("updates.install-fixed.sing-box", "Install/update sing-box", ActionUpdateInstall,
+			Target{UpdateEngine: updateEngineSingBox, UpdateAny: true}),
+	)
+	if c.restartPending {
+		children = append(children, c.actionItem("updates.restart", "Restart engine to apply", ActionRestartEngine, Target{}))
+	}
 	return submenu("updates", "Updates", children...)
 }
 
@@ -1343,6 +1516,9 @@ func (c *Controller) privacyMenuLocked() Node {
 	}
 	if tunReason != "" {
 		children = append(children, disabledItem("privacy.mac.reason", "MAC change unavailable: "+tunReason))
+	}
+	if tunReason == "TUN must be off" {
+		children = append(children, c.actionItem("privacy.mac.tun-off", "Turn off TUN to change MAC", ActionTunDisable, Target{}))
 	}
 	return submenu("privacy", "Privacy", children...)
 }

@@ -104,8 +104,8 @@ func TestBackupMenuAndJobResult(t *testing.T) {
 	if n, _ := findNode(view.Root, "data.backup"); n.Label != "Back up state now" || !n.Enabled {
 		t.Fatalf("backup item = %+v", n)
 	}
-	if n, _ := findNode(view.Root, "data.restore"); n.Label != "Restore backup… (CLI)" || n.Enabled {
-		t.Fatalf("restore hint = %+v", n)
+	if n, _ := findNode(view.Root, "data.restore"); n.Label != "Restore backup…" || !n.Enabled || n.Action != ActionRestore {
+		t.Fatalf("restore action = %+v, want an enabled tray action", n)
 	}
 
 	baseline := s.caller.countOp(control.OpBackup)

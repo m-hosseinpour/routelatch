@@ -92,7 +92,7 @@ var helpEntries = []helpEntry{
 		},
 		global: []string{
 			"tun status|on|off         system-wide TUN mode (needs 'sudo routelatch tun setup')",
-			"tun setup|uninstall       install/remove the privileged TUN helper (CLI only, sudo)",
+			"tun setup|uninstall       install/remove the privileged TUN helper (sudo CLI or tray)",
 		},
 		notes: []string{
 			"TUN is an overlay on targeted, all-proxy or all-direct. Plain DNS stays direct unless the independent DNS switch is on ('dns on'), and non-DNS UDP follows udp_mode (off, on-block or on-fallback).",
@@ -126,7 +126,7 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "tun setup",
-		summary: "install the privileged TUN helper (sudo; CLI only)",
+		summary: "install the privileged TUN helper (sudo; also from the tray TUN menu)",
 		usage:   []string{"sudo routelatch tun setup [--socks HOST:PORT] [--force]"},
 		flags: []helpField{
 			{"--socks HOST:PORT", "engine loopback SOCKS listener (default: 127.0.0.1:8318)"},
@@ -134,13 +134,14 @@ var helpEntries = []helpEntry{
 		},
 		notes: []string{
 			"setup writes root-owned /etc/systemd/system/routelatch-tun.{service,socket}, /etc/routelatch/tun.json, /etc/tmpfiles.d/routelatch-tun.conf and a root-owned helper binary under /usr/libexec/routelatch/. The tmpfiles entry recreates /run/routelatch-tun after boot so the non-root engine can reach the 0600 control socket.",
-			"It records the invoking user's uid from SUDO_UID and refuses to install for root. --socks must be a loopback IP literal. A foreign unit is only replaced with --force and only while it is inactive. A failed install restores the previous files.",
+			"It records the invoking user's uid from SUDO_UID or PKEXEC_UID and refuses to install for root. --socks must be a loopback IP literal. A foreign unit is only replaced with --force and only while it is inactive. A failed install restores the previous files.",
+			"The tray TUN menu can also install or remove the helper through pkexec using the configured loopback SOCKS listener; setup and uninstall remain available here for sudo use.",
 			"Run 'sudo routelatch tun uninstall' to remove only the files installed by setup.",
 		},
 	},
 	{
 		path:    "tun uninstall",
-		summary: "remove only the helper installed by setup (sudo; CLI only)",
+		summary: "remove only the helper installed by setup (sudo; also from the tray TUN menu)",
 		usage:   []string{"sudo routelatch tun uninstall"},
 		notes: []string{
 			"Takes no arguments or flags. Stops and disables the socket before the service, then removes only files carrying the RouteLatch marker, the proven root-owned binary/config and the known runtime lease/socket. It never removes user state or unrelated settings.",
@@ -493,14 +494,14 @@ var helpEntries = []helpEntry{
 		summary: "test real delay across dialable pool exits or one target",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] pool real-delay [--target HOST:PORT] [--exit ID] [--limit N]"},
 		flags: []helpField{
-			{"--target HOST:PORT", "terminal-only egress target host:port, tcp://host:port or tls://host:port (default: configured probes.targets; without --target it tests the configured targets across the dialable pool)"},
+			{"--target HOST:PORT", "egress target host:port, tcp://host:port or tls://host:port (default: configured probes.targets; without --target it tests the configured targets across the dialable pool; also available from the tray)"},
 			{"--exit ID", "with --target: test only this exit (default: every usable exit)"},
 			{"--limit N", "with --target: positive count: test only the first N usable exits in stable pool order (default: all; cannot be combined with --exit)"},
 		},
 		notes: []string{
 			"Without --target, this walks the whole dialable pool in stable pool order with the configured egress targets (the same test as the tray Test real delay action), paging until every exit has been visited rather than stopping at one truncated management slice. It proves egress through the exit by a TLS handshake or first destination byte; it does not do endpoint tcping first.",
 			"A hysteria2 sidecar exit without a configured egress target cannot be verified honestly and is reported as unverified, not tested or cooled. If no exit in a non-empty pool could be verified the command fails instead of claiming success; an empty pool reports zero tested exits. Management pages use a stable cursor so pool edits between pages do not skip or duplicate exits, and configured egress targets are attempted even after a transport probe error.",
-			"With --target, it tests that one egress target through every usable exit (or the --exit/--limit selection). This custom-target form is terminal/CLI-only because the tray has no target input.",
+			"With --target, it tests that one egress target through every usable exit (or the --exit/--limit selection). The tray has an equivalent 'Test real delay with a target…' action with a native dialog; the CLI form remains available.",
 		},
 	},
 	{
@@ -769,13 +770,13 @@ var helpEntries = []helpEntry{
 			"env                       print the launcher proxy environment",
 			"env status|on|off|auto    managed system-wide proxy environment for new processes",
 			"env socks on|off          render ALL_PROXY through the SOCKS5 listener (default off)",
-			"env system setup|uninstall install/remove the privileged package-manager helper (CLI only, sudo)",
+			"env system setup|uninstall install/remove the privileged package-manager helper (sudo CLI or tray)",
 		},
 		notes: []string{
 			"With no argument it prints HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for one child; it exits 3 when RouteLatch is not running and is unchanged by the managed environment.",
 			"The managed subcommands write ~/.config/environment.d/90-routelatch-proxy.conf, ~/.config/routelatch/env.sh and a guarded block in the user's existing shell rc files, ~/.gitconfig (through a managed include), ~/.npmrc and the user pip config. auto (the default) follows the desktop proxy, on and off are explicit and are not overridden by desktop changes.",
 			"env socks on writes ALL_PROXY/all_proxy as socks5h://<SOCKS5 listener> (remote DNS) while HTTP_PROXY/HTTPS_PROXY stay HTTP; env socks off restores the default http://<HTTP listener>. It is a separate preference, not a fourth mode. Clients that do not understand socks5h can set ALL_PROXY to socks5://<SOCKS5 listener> manually; socks5://127.0.0.1:8318 is only the default listener. Browser QUIC is only covered with TUN.",
-			"When the optional root helper is installed, the same apply writes the APT and DNF5 drop-ins and off removes them. Install it once with 'sudo routelatch env system setup'.",
+			"When the optional root helper is installed, the same apply writes the APT and DNF5 drop-ins and off removes them. Install it once with 'sudo routelatch env system setup'; the tray's Env menu can also install or remove it through pkexec using the configured HTTP listener.",
 			"Only new processes read the variables. Already-running programs keep their environment; the desktop proxy covers applications that read system settings instead.",
 		},
 	},
@@ -787,25 +788,25 @@ var helpEntries = []helpEntry{
 			"sudo routelatch env system uninstall",
 		},
 		notes: []string{
-			"setup writes root-owned /etc/systemd/system/routelatch-proxy.socket, the per-request routelatch-proxy@.service, /etc/routelatch/proxy.json, /etc/tmpfiles.d/routelatch-proxy.conf and a helper binary under /usr/libexec/routelatch/. It records the invoking user's uid from SUDO_UID, refuses to install for root, and fixes the accepted proxy listener (default http://127.0.0.1:8317) in the root-owned config.",
+			"setup writes root-owned /etc/systemd/system/routelatch-proxy.socket, the per-request routelatch-proxy@.service, /etc/routelatch/proxy.json, /etc/tmpfiles.d/routelatch-proxy.conf and a helper binary under /usr/libexec/routelatch/. It records the invoking user's uid from SUDO_UID or PKEXEC_UID, refuses to install for root, and fixes the accepted proxy listener (default http://127.0.0.1:8317) in the root-owned config.",
 			"The helper is socket-activated, runs as root in a strict systemd sandbox, accepts only one fixed request over a 0600 Unix socket and writes only /etc/apt/apt.conf.d/95-routelatch-proxy.conf and /etc/dnf/libdnf5.conf.d/95-routelatch-proxy.conf. It never edits /etc/dnf/dnf.conf, /etc/apt/apt.conf or another package manager's main file. A later request for a different listener is refused; rerun setup with --proxy after changing the HTTP listener.",
 			"After setup, 'routelatch env on' and 'routelatch env auto' apply the package-manager proxy when a listener is running; 'env off' and a clean stop remove it. 'env system uninstall' stops the helper, removes its drop-ins and deletes only files carrying the RouteLatch marker.",
 		},
 	},
 	{
 		path:    "env system setup",
-		summary: "install the privileged package-manager proxy helper (sudo; CLI only)",
+		summary: "install the privileged package-manager proxy helper (sudo; also from the tray Env menu)",
 		usage:   []string{"sudo routelatch env system setup [--proxy URL]"},
 		flags: []helpField{
 			{"--proxy URL", "loopback HTTP listener fixed in the root-owned config (default: keep the recorded listener, or http://127.0.0.1:8317)"},
 		},
 		notes: []string{
-			"Requires root and systemd. A foreign unit, config or tmpfiles entry at the fixed paths is refused rather than overwritten. A failed install restores the previous files. The listener is fixed so a later same-uid process cannot point root package-manager traffic at a different loopback port.",
+			"Requires root and systemd. The invoking user's uid is read from SUDO_UID or PKEXEC_UID; setup refuses to install for root. A foreign unit, config or tmpfiles entry at the fixed paths is refused rather than overwritten. A failed install restores the previous files. The listener is fixed so a later same-uid process cannot point root package-manager traffic at a different loopback port.",
 		},
 	},
 	{
 		path:    "env system uninstall",
-		summary: "remove the helper and its package-manager drop-ins (sudo; CLI only)",
+		summary: "remove the helper and its package-manager drop-ins (sudo; also from the tray Env menu)",
 		usage:   []string{"sudo routelatch env system uninstall"},
 		notes: []string{
 			"Stops and disables the socket, reverts only managed package-manager drop-ins, then removes only files carrying the RouteLatch marker plus the proven helper binary/config. It never removes user state or unrelated settings.",

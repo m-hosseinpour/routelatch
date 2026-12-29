@@ -319,6 +319,9 @@ type TrayOptions struct {
 	Socket  string
 	DataDir string
 	LogPath string
+	// StatePath is the exact canonical state.json path from store.Paths. It is
+	// used only to derive the restore picker StartDir and is never displayed.
+	StatePath string
 	// ReadyWait bounds the registration check before `ready` is sent.
 	ReadyWait time.Duration
 }
@@ -331,9 +334,9 @@ func RunTray(opts TrayOptions) error {
 	if opts.ReadyWait <= 0 {
 		opts.ReadyWait = 3 * time.Second
 	}
-	// The tray starts one child of its own (the Terminal menu); the inherited
-	// supervisor descriptors must not survive that exec or a still-running
-	// terminal would keep the supervisor pipes open.
+	// The tray starts child processes of its own (the Terminal menu, native
+	// dialogs and pkexec); the inherited supervisor descriptors must not survive
+	// those execs or a still-running helper would keep the supervisor pipes open.
 	sealInheritedDescriptors(opts)
 	lifecycle, err := newTrayLifecycle(opts.ControlFD, opts.EventFD)
 	if err != nil {
@@ -414,7 +417,10 @@ func RunTray(opts TrayOptions) error {
 		Notifier:      notifier,
 		Autostart:     trayAutostartManager(),
 		Terminal:      newTrayTerminal(opts.DataDir),
+		Dialog:        newTrayDialog(),
+		Admin:         newTrayAdmin(),
 		Paths:         trayui.Paths{Socket: opts.Socket, Log: opts.LogPath},
+		StatePath:     opts.StatePath,
 		CustomDataDir: opts.DataDir != "",
 	})
 	if err != nil {
@@ -491,8 +497,9 @@ func RunTray(opts TrayOptions) error {
 }
 
 // sealInheritedDescriptors marks the supervisor descriptors inherited by the
-// tray as close-on-exec. They are for this process only; a terminal emulator
-// started later must not inherit the control or lifecycle pipe write ends.
+// tray as close-on-exec. They are for this process only; a terminal emulator,
+// native dialog or authorization helper started later must not inherit the
+// control or lifecycle pipe write ends.
 func sealInheritedDescriptors(opts TrayOptions) {
 	for _, fd := range []int{opts.ParentFD, opts.ControlFD, opts.EventFD} {
 		if fd >= 3 {
@@ -941,7 +948,7 @@ func TrayOptionsFromEnv() (TrayOptions, error) {
 	return TrayOptions{
 		ControlFD: control, EventFD: event, ParentFD: parent, ExpectedPID: expected,
 		Socket: socket, DataDir: os.Getenv("ROUTELATCH_DATA_DIR"),
-		LogPath: os.Getenv("ROUTELATCH_LOG_PATH"),
+		LogPath: os.Getenv("ROUTELATCH_LOG_PATH"), StatePath: os.Getenv("ROUTELATCH_STATE_PATH"),
 	}, nil
 }
 

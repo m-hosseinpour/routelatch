@@ -175,6 +175,20 @@ func redactUpdateReason(raw string) string {
 	return strings.TrimSpace(SanitizeHeader(reason))
 }
 
+// redactSourceError turns one `pool sources` error into a bounded reason
+// without a URL, an IP literal or an absolute path (D21). The menu only needs
+// enough to say whether the source needs attention.
+func redactSourceError(raw string) string {
+	reason := redactUpdateReason(raw)
+	if reason == "" {
+		return ""
+	}
+	reason = sourcePathPattern.ReplaceAllString(reason, "[path]")
+	return SanitizeLabel(strings.TrimSpace(reason))
+}
+
+var sourcePathPattern = regexp.MustCompile(`(?:\b[A-Za-z]:)?/[^\s"'<>]+`)
+
 // errorKindLabel is the only error text used in a last-action line,
 // notification or menu. The raw caller/server message is never rendered: it is
 // the one field that could carry a destination or URL (D21).
@@ -210,6 +224,16 @@ func errorKindLabel(err error) string {
 		return "no terminal found"
 	case errors.Is(err, ErrTerminalUnavailable):
 		return "terminal unavailable"
+	case errors.Is(err, ErrDialogUnavailable):
+		return "dialog unavailable"
+	case errors.Is(err, ErrInvalidInput):
+		return "invalid input"
+	case errors.Is(err, ErrAdminUnavailable):
+		return "admin unavailable"
+	case errors.Is(err, ErrAdminCanceled):
+		return "admin canceled"
+	case errors.Is(err, ErrAdminFailed):
+		return "admin failed"
 	}
 	if isUnavailable(err) {
 		return "engine unavailable"

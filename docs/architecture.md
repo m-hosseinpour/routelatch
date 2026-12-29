@@ -418,8 +418,7 @@ TLS ناامن (D18): Xray `allowInsecure` را حذف کرده و رضایت ن
   `SanitizeTerminal` می‌گذرند و notificationهای نتیجه/هشدار و log هیچ
   مقصد/URL/credentialی ندارند (D21)؛ تنها استثنا متن زندهٔ نوتیف دسکتاپ پیشنهاد
   جدید (D87) است که مقصد را فقط از حافظهٔ tray نمایش می‌دهد، هرگز log یا ذخیره
-  نمی‌شود و با `ActionInvoked`/`NotificationClosed` نگاشت دکمه‌هایش آزاد می‌شود. عملیات نیازمند متن در CLI/`Terminal menu` می‌مانند. جزئیات درخت منو،
-  آیکن، refresh و حالت‌ها در `contracts.md §۷.۳` است. این تصمیم GUI کامل نیست (D24).
+  نمی‌شود و با `ActionInvoked`/`NotificationClosed` نگاشت دکمه‌هایش آزاد می‌شود. **بازنگری D91 (۲۰۲۶-۱۲-۲۹):** عملیات متن/فایل دیگر در CLI حبس نیستند و tray با مرز `Dialog` (allowlist ثابت `kdialog`/`zenity`، argv صریح بدون shell، `Stdin=nil`، stdout سقف ۶۴ KiB، stderr کران‌دار ۴ KiB فقط برای تشخیص خروج ۱ واقعی از cancel و هرگز نمایش/لاگ نمی‌شود، cancel=no-op بی‌صدا، نبود/شکست ابزار=`ErrDialogUnavailable` بدون fallback ترمینال) ورودی rule/bypass/pool/diagnose/restore/DNS resolver/server-name/config/real-delay-target را می‌گیرد؛ مقدار فقط transient به همان management request می‌رود و هرگز در argv دیالوگ، label، log، notification یا Last action نیست. helperهای ممتاز TUN/env از مرز `Administrator` با `pkexec --disable-internal-agent <exe> <argv ثابت>` و خروجی null اجرا می‌شوند (خروج ۱۲۶ لغو، ۱۲۷/نبود pkexec ناموجود، بقیه ناموفق؛ operand `--socks`/`--proxy` فقط از config در حال اجرا و نصب helper فقط با config معلوم (remove بدون آن)) و setup ممتاز در `internal/tun/setup` و `internal/systemproxy/setup` علاوه بر `SUDO_UID` (اولویت) `PKEXEC_UID` را می‌پذیرد و مقدار نامعتبر/`0` را رد می‌کند. ردیف‌های اطلاعاتی غیرقابل‌کلیک‌اند و ردیف‌های مرده حذف/شرطی شده‌اند؛ برای پیش‌نیاز قابل‌رفع action اصلاحی صریح است. فقط تبدیل نمونهٔ در حال اجرا به سرویس systemd/`--headless`، مدیریت `service install|uninstall|status`، `exec` دلخواه و desktop-entry در CLI/`Terminal menu` می‌مانند و `Terminal menu…` زیر Advanced fallback است. `Dialog` نیازمند `kdialog`/`zenity` و helper setup نیازمند `pkexec`/polkit است؛ GUI/Wayland/GNOME و پنجرهٔ واقعی pkexec در این batch زنده آزموده نشده‌اند. جزئیات درخت منو، آیکن، refresh و حالت‌ها در `contracts.md §۷.۳` است. این تصمیم GUI کامل نیست (D24).
 - **اعلان دسکتاپ پیشنهاد جدید (D87).** سرویس شمار pendingهای حافظه را additive در
   `status.diagnostics.pending_proposals` می‌دهد؛ poll دوثانیه‌ای tray با دیدن تغییر
   آن `proposals.list` را جلو از cadence ۱۵ثانیه‌ای تازه می‌کند. `internal/trayui`
@@ -609,7 +608,9 @@ route/interface/آدرس دلخواهی از کاربر پذیرفته نمی‌
 و مالک درست منتشر نشود موفق گزارش نمی‌شود و در شکست، فایل‌های قبلی را برمی‌گرداند.
 `tun uninstall` اول socket/service را متوقف و غیرفعال می‌کند و سپس فقط
 unit/config/tmpfiles/helper و lease/socket مالک را پاک می‌کند. جزئیات قراردادی در
-`contracts.md §۱۰`.
+`contracts.md §۱۰`. `targetUID` در setup علاوه بر `SUDO_UID` مقدار `PKEXEC_UID`
+را هم می‌پذیرد (اول `SUDO_UID`؛ invalid/`0` رد می‌شود) تا نصب از tray با
+`pkexec` و argv ثابت ممکن باشد (D91).
 
 **حلقه و ترافیک خود RouteLatch.** TUN همهٔ ترافیک سیستم را می‌گیرد، پس dialهای
 خود engine (pool، direct، probe، refresh) و sidecar نیز باید از TUN بیرون بمانند:
@@ -905,8 +906,15 @@ readiness کل app را به آن گره نمی‌زند، چون نبود helpe
 
 **tray و CLI.** زیرمنوی Coverage در tray یک toggle «System-wide (TUN)» با وضعیت
 on/off/starting/error و دلیل امن دارد؛ بج TUN در پایین-راست برای
-active/error/desired-off رنگ/شکل متفاوت دارد. عملیات متنی و نصب helper در CLI می‌مانند (`routelatch tun setup|
-uninstall|status|on|off`)؛ tray فقط پس از نصب helper toggle می‌کند. هیچ مقصد،
+active/error/desired-off رنگ/شکل متفاوت دارد. **بازنگری D91 (۲۰۲۶-۱۲-۲۹):**
+نصب/حذف helper از tray با دو job `Install/repair TUN helper…`/`Remove TUN
+helper…` و مرز `Administrator`/pkexec (`--disable-internal-agent`، argv ثابت
+`tun setup [--socks <configured>]`/`tun uninstall`) ممکن است؛ gate آن فقط با
+TUN status معلوم در `off`/`error`/`unavailable` (از جمله stopped) باز است و
+در on/starting/stopping یا status نامعلوم/engine گذرا با دلیل ثابت disabled
+است. `routelatch tun setup|uninstall|status|on|off` همچنان CLI موجود است و
+setup/uninstall privileged/بدون management socket‌اند؛ tray دیگر کاربر را به
+sudo در ترمینال ارجاع نمی‌دهد و هرگز TUN را بی‌صدا خاموش نمی‌کند. هیچ مقصد،
 URL، نام exit یا credentialی در label/notification/log نمی‌رود (D21/D28؛ تنها
 استثنای زندهٔ اعلان پیشنهاد جدید طبق D87 هرگز log/ذخیره نمی‌شود).
 
@@ -946,7 +954,8 @@ engine با root (سطح حمله)، و sing-box به‌عنوان موتور TU
 (remote DNS) است و `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` و قواعدشان HTTP می‌مانند.
 `env on/off/auto` سه‌حالتی و گیت listener دست‌نخورده‌اند؛ toggle socks وقتی env
 applied است همان فایل‌ها و `Applied` map را اتمیک بازنویسی می‌کند و با off فقط
-ترجیح ذخیره می‌شود. کلاینت بدون `socks5h` می‌تواند `socks5://` را دستی بگذارد؛
+ترجیح ذخیره می‌شود. در tray همین ترجیح با checkbox `SOCKS ALL_PROXY (socks5h)`
+و action `env.socks` در دسترس است (D91). کلاینت بدون `socks5h` می‌تواند `socks5://` را دستی بگذارد؛
 UDP ASSOCIATE فقط در `udp_mode` `on-block`/`on-fallback` در دسترس است و QUIC
 مرورگر همچنان TUN می‌خواهد.
 
@@ -990,7 +999,10 @@ our block» هستند، پس فقط بلوک خودمان حذف/جایگزین
 نبود یک ابزار، لایهٔ shell/systemd را نیمه‌کاره نشان ندهد.
 
 لایهٔ **پکیج‌منیجر سیستمی** اختیاری و root-owned است و از engine جدا می‌ماند. کاربر
-یک‌بار `sudo routelatch env system setup [--proxy URL]` را اجرا می‌کند؛ این فرمان یک
+یک‌بار `sudo routelatch env system setup [--proxy URL]` را (از CLI با sudo یا از
+tray با `Install/repair package-manager proxy helper…` و مرز `Administrator`/pkexec
+با argv ثابت `env system setup --proxy http://<configured HTTP listener>` و فقط
+وقتی config معلوم است؛ D91) اجرا می‌کند؛ این فرمان یک
 systemd socket-activated service (یک process به‌ازای هر request) زیر
 `routelatch-proxy.socket`/`routelatch-proxy@.service`، binary زیر
 `/usr/libexec/routelatch/`، config root-owned و یک tmpfiles.d entry نصب می‌کند.
@@ -1008,6 +1020,11 @@ helper فایل بدون marker را overwrite یا حذف نمی‌کند، ب�
 همان URL را به helper می‌دهند؛ `env off` و stop/shutdown هم لایهٔ کاربر و هم
 helper را revert می‌کنند. نبود helper یا خطای آن فقط notice/status است و routing
 را unavailable نمی‌کند؛ `env system uninstall` helper و drop-inهایش را پاک می‌کند.
+از tray همین نصب/حذف با `Administrator`/pkexec و بدون terminal/shell/خروجی خام
+انجام می‌شود؛ پس از موفقیت helper ردیف `System package managers` و
+`env.status`/proxy status تازه می‌شوند. setup هر دو helper
+(`internal/tun/setup` و `internal/systemproxy/setup`) کاربر فراخوان را ابتدا از
+`SUDO_UID` و سپس `PKEXEC_UID` می‌خواند و مقدار نامعتبر/`0` را رد می‌کند (D91).
 `env.status`/`env.set` فیلد additive `system {installed,applied,files,notice}` را
 برمی‌گردانند و مقدار URL/secret را افشا نمی‌کنند.
 
@@ -1039,9 +1056,19 @@ restarting فیروزه‌ای تا با all-proxy اشتباه نشود؛ در 
 خطای خواندن فقط همان لایه را unknown می‌کند، نه engine را. radio/checkbox بودن
 هر محور هم بخشی از نمایش است، نه منطق جدید: هر محور انحصاری رادیو (شامل گزینهٔ
 unchecked) و هر toggle مستقل checkbox است و کلیک همان action/op موجود را
-می‌فرستد (D51، `contracts.md §۷.۳`). هیچ عملیات متنی، نصب helper یا service
-مستقیماً از این سطح انجام نمی‌شود و `exec` هم مسیر tray نیست (فقط `Terminal menu`
-که همان CLI را باز می‌کند).
+می‌فرستد (D51، `contracts.md §۷.۳`). **بازنگری D91 (۲۰۲۶-۱۲-۲۹):** عملیات
+متن/فایل و helper setup دیگر از این سطح حذف نشده‌اند بلکه از مرزهای محدود
+`Dialog` (kdialog/zenity با argv ثابت، بدون shell، سقف ۶۴ KiB، cancel=no-op) و
+`Administrator` (pkexec `--disable-internal-agent` با argv ثابت؛ خروجی null)
+انجام می‌شوند و مقدار کاربر/URL/credential هرگز وارد label/log/notification/Last
+action نمی‌شود. ردیف‌های اطلاعاتی غیرقابل‌کلیک‌اند، ردیف‌های مرده (مثل
+`Pinned: none` و `Restore backup… (CLI)`) حذف/شرطی شده‌اند و پیش‌نیاز قابل‌رفع
+action اصلاحی صریح دارد. فقط `service`/تبدیل به systemd یا `--headless`،
+مدیریت `service install|uninstall|status`، `exec` دلخواه و desktop-entry از tray
+نیستند و مسیر CLI/`Terminal menu` می‌مانند (`Terminal menu…` زیر Advanced
+fallback است). دیالوگ نیازمند `kdialog`/`zenity` و helper setup نیازمند
+`pkexec`/polkit است؛ GUI/Wayland/GNOME و پنجرهٔ واقعی pkexec در این batch زنده
+آزموده نشده‌اند.
 
 **desktop entry (D52).** entry فقط **launch** است: از منوی برنامه‌ها همان
 `routelatch run` را اجرا می‌کند و هیچ سرویس، unit، autostart، تنظیم دسکتاپ یا

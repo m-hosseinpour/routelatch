@@ -280,6 +280,95 @@ func TestSetupRefusesRootAndRequiresInvokingUser(t *testing.T) {
 	}
 }
 
+func TestTargetUIDPrefersSudoAndAcceptsPkexec(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env      map[string]string
+		euid     int
+		uid      int
+		want     int
+		wantErr  bool
+		wantText string
+	}{
+		"sudo wins when both set":           {env: map[string]string{"SUDO_UID": "1001", "PKEXEC_UID": "2002"}, euid: 0, uid: 0, want: 1001},
+		"pkexec when sudo absent":           {env: map[string]string{"PKEXEC_UID": "2002"}, euid: 0, uid: 0, want: 2002},
+		"pkexec zero refused":               {env: map[string]string{"PKEXEC_UID": "0"}, euid: 0, uid: 1000, wantErr: true, wantText: "PKEXEC_UID"},
+		"pkexec invalid refused":            {env: map[string]string{"PKEXEC_UID": "not-a-uid"}, euid: 0, uid: 1000, wantErr: true, wantText: "PKEXEC_UID"},
+		"pkexec negative refused":           {env: map[string]string{"PKEXEC_UID": "-1"}, euid: 0, uid: 1000, wantErr: true, wantText: "PKEXEC_UID"},
+		"invalid sudo is not masked":        {env: map[string]string{"SUDO_UID": "bad", "PKEXEC_UID": "2002"}, euid: 0, uid: 0, wantErr: true, wantText: "SUDO_UID"},
+		"direct root refused":               {env: map[string]string{}, euid: 0, uid: 0, wantErr: true, wantText: "root"},
+		"real uid fallback when no env":     {env: map[string]string{}, euid: 0, uid: 1000, want: 1000},
+		"non-root euid refuses even pkexec": {env: map[string]string{"PKEXEC_UID": "2002"}, euid: 1000, uid: 1000, wantErr: true, wantText: "root"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _ := testManager(t)
+			m.Euid = func() int { return tc.euid }
+			m.Getuid = func() int { return tc.uid }
+			m.Getenv = func(key string) string { return tc.env[key] }
+			got, err := m.targetUID()
+			if tc.wantErr {
+				var opErr *control.OpError
+				if !errors.As(err, &opErr) || opErr.Kind != contract.PolicyDenied || opErr.Exit != contract.ExitDenied {
+					t.Fatalf("targetUID error = %v", err)
+				}
+				if tc.wantText != "" && !strings.Contains(opErr.Message, tc.wantText) {
+					t.Fatalf("targetUID error message = %q, want mention of %q", opErr.Message, tc.wantText)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("targetUID = %d, %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestInstallUsesPkexecUIDWhenSudoUIDAbsent(t *testing.T) {
+	m, _, _ := testManager(t)
+	m.Euid = func() int { return 0 }
+	m.Getuid = func() int { return 0 }
+	m.Getenv = func(key string) string {
+		if key == "PKEXEC_UID" {
+			return "2345"
+		}
+		return ""
+	}
+	status, err := m.Install(context.Background())
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if status.AllowedUID != 2345 {
+		t.Fatalf("status allowed_uid = %d, want 2345", status.AllowedUID)
+	}
+	service, err := os.ReadFile(m.Paths.ServiceUnit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(service), "User=2345\n") {
+		t.Fatalf("service unit does not serve pkexec caller uid:\n%s", service)
+	}
+	socket, err := os.ReadFile(m.Paths.SocketUnit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(socket), "SocketUser=2345\n") {
+		t.Fatalf("socket unit does not serve pkexec caller uid:\n%s", socket)
+	}
+	tmpfiles, err := os.ReadFile(m.Paths.Tmpfiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(tmpfiles), " 755 2345 - -\n") {
+		t.Fatalf("tmpfiles entry does not use pkexec caller uid: %q", tmpfiles)
+	}
+	cfg, err := tun.LoadServiceConfig(m.Paths.Config)
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	if cfg.AllowedUID != 2345 {
+		t.Fatalf("config allowed_uid = %d, want 2345", cfg.AllowedUID)
+	}
+}
+
 func TestSetupRejectsNonLoopbackSocksAndPreconditions(t *testing.T) {
 	m, _, _ := testManager(t)
 	m.SocksAddress = "192.0.2.1:8318"

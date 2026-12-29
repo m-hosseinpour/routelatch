@@ -110,10 +110,11 @@ func TestPoolGroupsShowCountsAndNestedPages(t *testing.T) {
 	}
 }
 
-// TestPoolMenuHasNoTrayTargetOrTwentyItem pins the user-facing surface: the
-// tray has Test tcping and Test real delay only; a custom target is terminal
-// only and the removed first-20 item cannot return.
-func TestPoolMenuHasNoTrayTargetOrTwentyItem(t *testing.T) {
+// TestPoolMenuHasNoTwentyItemAndOffersTargetDialog pins the D84/D91 surface:
+// Test tcping, Test real delay and Test real delay with a target (a native
+// dialog prompt, never a target menu row) exist; the removed first-20 item
+// cannot return.
+func TestPoolMenuHasNoTwentyItemAndOffersTargetDialog(t *testing.T) {
 	fx := newFixture()
 	fx.status["selected_exit"] = string(fixturePoolID(0))
 	s := newSetup(t, fx, nil)
@@ -125,15 +126,16 @@ func TestPoolMenuHasNoTrayTargetOrTwentyItem(t *testing.T) {
 	for _, child := range poolMenu.Children {
 		seen[child.Key] = child.Label
 	}
-	if seen["pool.tcping.all"] != "Test tcping" || seen["pool.realdelay"] != "Test real delay" {
+	if seen["pool.tcping.all"] != "Test tcping" || seen["pool.realdelay"] != "Test real delay" ||
+		seen["pool.realdelay.target"] != "Test real delay with a target…" {
 		t.Fatalf("pool test items = %v", seen)
+	}
+	if n, _ := findNode(s.ctl.View().Root, "pool.realdelay.target"); n.Action != ActionPoolRealDelayTarget || n.Target.Input != "" {
+		t.Fatalf("real delay target item = %+v, want a dialog prompt without a stored target", n)
 	}
 	for key, label := range seen {
 		if strings.Contains(key, "first20") || strings.Contains(label, "first 20") || strings.Contains(label, "20 usable") {
 			t.Fatalf("removed 20-exit item survived: %s=%q", key, label)
-		}
-		if strings.Contains(strings.ToLower(key), "target") || strings.Contains(strings.ToLower(label), "target") {
-			t.Fatalf("tray item exposes a custom target: %s=%q", key, label)
 		}
 	}
 }

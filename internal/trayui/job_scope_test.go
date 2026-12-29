@@ -465,6 +465,58 @@ func TestPrimaryJobPromotesAfterFirstFinishes(t *testing.T) {
 // TestStopListeningInterruptsOnlyProbeJobs pins the Stop-during-job rule: the
 // service closes the probe engine, so a probe job ends as Interrupted instead
 // of claiming a completed check. An unrelated job keeps running.
+func TestDiagnoseJoinsSharedProbeJobRules(t *testing.T) {
+	ctx := context.Background()
+	newDiagnoseSetup := func() *controllerSetup {
+		dlg := &fakeDialog{onIn: func(InputRequest) (string, bool, error) { return "example.com:443", true, nil }}
+		return newSetup(t, newFixture(), func(o *Options) { o.Dialog = dlg })
+	}
+
+	t.Run("blocks concurrent probe jobs", func(t *testing.T) {
+		s := newDiagnoseSetup()
+		entered, release := s.caller.gateOn(control.OpDiagnose)
+		if res, err := s.ctl.Trigger(ctx, ActionDiagnose, Target{}); err != nil || res.Status != ResultJobStarted {
+			t.Fatalf("diagnose trigger = %+v, %v", res, err)
+		}
+		<-entered
+		defer release()
+		view := s.ctl.View()
+		for _, key := range []string{"pool.realdelay", "pool.realdelay.target", "pool.tcping.all", "proposals.pending.p-route-2.recheck"} {
+			if n, ok := findNode(view.Root, key); !ok || n.Enabled {
+				t.Fatalf("%s during diagnose = %+v, ok=%t, want disabled", key, n, ok)
+			}
+		}
+		if _, err := s.ctl.Trigger(ctx, ActionPoolTCPingAll, Target{}); !errors.Is(err, ErrBusy) {
+			t.Fatalf("pool probe during diagnose = %v, want ErrBusy", err)
+		}
+		if _, err := s.ctl.Trigger(ctx, ActionProposalRecheck, Target{ProposalID: "p-route-2"}); !errors.Is(err, ErrBusy) {
+			t.Fatalf("recheck during diagnose = %v, want ErrBusy", err)
+		}
+		release()
+		waitFor(t, "diagnose job end", func() bool { return s.ctl.View().Job == nil })
+		if got := s.ctl.View().LastAction; !strings.Contains(got, "Diagnose finished") {
+			t.Fatalf("diagnose last action = %q", got)
+		}
+	})
+
+	t.Run("stop listening interrupts diagnose", func(t *testing.T) {
+		s := newDiagnoseSetup()
+		entered, release := s.caller.gateOn(control.OpDiagnose)
+		if _, err := s.ctl.Trigger(ctx, ActionDiagnose, Target{}); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		defer release()
+		if res, err := s.ctl.Trigger(ctx, ActionStopListening, Target{}); err != nil || res.Status != ResultCompleted {
+			t.Fatalf("stop during diagnose = %+v, %v", res, err)
+		}
+		waitFor(t, "diagnose job end after stop", func() bool { return s.ctl.View().Job == nil })
+		if !notified(resultNotes(s.notifier.all()), "Interrupted") {
+			t.Fatalf("notifications = %+v, want Interrupted", resultNotes(s.notifier.all()))
+		}
+	})
+}
+
 func TestStopListeningInterruptsOnlyProbeJobs(t *testing.T) {
 	ctx := context.Background()
 

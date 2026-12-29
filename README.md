@@ -42,7 +42,8 @@ version-by-version detail.
   tcping endpoint delay, an endpoint-answered "reachable" view, and `healthy`
   only after a proven real-delay egress check. The pool commands are
   `pool tcping` (endpoint TCP/TLS latency) and `pool real-delay` (configured
-  egress targets, or one terminal-only `--target`). A bounded automatic sweep keeps retrying when no
+  egress targets, or one explicit `--target` from the CLI, terminal menu or the
+  tray's `Test real delay with a target…` dialog). A bounded automatic sweep keeps retrying when no
   exit is usable, without changing mode, rules or live connections.
 - Import from share links, link files, subscription URLs and v2rayN exports.
   Records that fail validation stay quarantined and are never dialed.
@@ -83,9 +84,20 @@ version-by-version detail.
 - A CLI with `--json` output, a type-to-filter terminal menu, a tray control
   surface and documented exit codes. Offline `doctor`, `backup` and `restore`
   work without a running instance.
+- The tray covers the app's runtime, data and config operations: add rules and
+  bypass entries, add/import exits and manage sources, `Test real delay with a
+  target…`, diagnose, backup/restore with a file picker, DNS resolver and
+  server-name dialogs, env SOCKS/package-manager helper, TUN helper
+  install/removal, updates and non-secret advanced settings. Text/file input
+  uses native `kdialog`/`zenity` dialogs with fixed argv; privileged helper
+  setup uses a system authorization dialog (`pkexec --disable-internal-agent`)
+  rather than a terminal. Only service/`--headless` conversion, `service`
+  management, arbitrary `exec`, and desktop-entry management stay in the CLI or
+  Terminal menu; `Terminal menu…` remains as a fallback.
 - A desktop menu entry in the packages and tarball, plus
   `routelatch desktop entry install|status|remove` for a user-only install.
-- Opt-in TUN mode, installed once with `sudo routelatch tun setup`.
+- Opt-in TUN mode, installed once with `sudo routelatch tun setup` or from the
+  tray TUN menu via a system authorization dialog.
 - All Xray-native exits (TCP, UDP, TUN and DNS-through-pool) use a managed
   external Xray process, calendar-coded `26.12.22` or newer; there is no
   embedded routing-engine fallback or `engine.external` setting. A missing
@@ -106,9 +118,12 @@ The detailed behaviour of each feature is in the [usage guide](docs/usage.md).
 - No root, TUN, firewall change or system-wide proxy setting is needed for the
   normal proxy modes. TLS verification uses the host CA bundle; RouteLatch does
   not install a root CA.
-- The optional TUN layer needs Linux >=5.7 with systemd and a one-time
-  `sudo routelatch tun setup`. The tray needs a StatusNotifier host and
-  permitted `pidfd_open` (Linux >=5.3); otherwise use `run --headless`.
+- The optional TUN layer needs Linux >=5.7 with systemd and a one-time helper
+  install (`sudo routelatch tun setup` or the tray's `Install/repair TUN
+  helper…` system-auth action). The tray needs a StatusNotifier host and
+  permitted `pidfd_open` (Linux >=5.3); otherwise use `run --headless`. Native
+  tray input/file dialogs need `kdialog` or `zenity` on `PATH`; tray helper
+  setup needs `pkexec`/polkit and has no silent terminal fallback.
 - The optional desktop-proxy commands need a GNOME or KDE Plasma session.
 
 ## Install
@@ -190,6 +205,16 @@ layout and the upgrade from the old packaged unit are in
    proxy, see the [usage guide](docs/usage.md#proxy-environment-for-apps) and
    [desktop proxy steps](docs/usage.md#quick-start).
 
+On a desktop, the tray exposes the same operations: `Add rule`/`Add bypass`,
+`Add exit`/`Import source` and `Sources`, `Test real delay with a target…`,
+`Diagnose destination…`, `Restore backup…`, DNS resolver/server-name dialogs,
+TUN/env helper install/removal via a system authorization dialog, and the
+non-secret advanced settings. These need `kdialog` or `zenity` (and
+`pkexec`/polkit for helper setup); conversely, switching the running app to a
+service or `--headless`, managing the service, `exec` and desktop-entry
+management stay in the CLI/`Terminal menu…`. The GNOME/Wayland GUI and a live
+polkit prompt were not exercised in this implementation batch.
+
 Check health and configuration with `routelatch status`, `routelatch doctor`,
 `routelatch pool list` and `routelatch config get`. `routelatch help` prints
 the full command list, and `routelatch help <command> [<subcommand>]` prints
@@ -225,7 +250,8 @@ observation of those direct DNS replies can label IP proposals with a
 display-only name (D78), never changing DNS routing; it applies only while the
 `dns` switch is off. With the engine gone, TUN keeps its routes and TCP fails
 closed instead of falling back to direct. Upgrading RouteLatch does not replace
-the root-owned helper; re-run `sudo routelatch tun setup` after an upgrade so
+the root-owned helper; re-run `sudo routelatch tun setup` (or the tray's
+`Install/repair TUN helper…` action) after an upgrade so
 the helper matches the new binary.
 
 ```sh
@@ -234,6 +260,14 @@ routelatch tun on                  # only while mode is not stopped
 routelatch tun status
 routelatch tun off                 # needs a running engine
 ```
+
+The tray's TUN menu exposes the same helper install/removal through
+`Install/repair TUN helper…` / `Remove TUN helper…` using the system
+authorization dialog (`pkexec`) with a fixed argv and the configured SOCKS
+listener; both actions require known TUN off/error/unavailable status, installer
+jobs also require a known configuration so the helper never fixes a default
+listener silently, and neither action turns TUN off silently. A `--data-dir`/headless session can keep using the
+CLI commands.
 
 Prerequisites, the recovery path, unit limits and the full UDP/TUN interaction
 are in [TUN mode](docs/usage.md#optional-tun-coverage-post-v1-source-revision).
@@ -249,7 +283,9 @@ resolver URLs resolved only at the exit, the optional server-name override and
 bounded redirects. The resolver is explicit
 configuration: only `config get` displays the resolver URL or optional
 `dns.resolver_server_name` override; `config set` omits both, and status, tray,
-logs, diagnostics and helper output show neither. The resolver sees each query
+logs, diagnostics and helper output show neither. The tray's DNS menu can set
+both values through native dialogs (empty server name clears it) without
+showing them in labels, results, logs or notifications. The resolver sees each query
 name. With an IP-literal resolver the exit sees only TLS to the resolver IP
 (unless a server-name override sets SNI/Host); a hostname resolver is resolved
 only by the exit, so the exit sees the resolver hostname/SNI and never resolves
@@ -386,9 +422,11 @@ same calendar year); a larger jump needs the explicit command. Installs go only
 under the user data directory. The downloaded asset is checked against the
 GitHub release's SHA-256 digest and size, and the installed version is shown;
 there is no upstream signature, so trust is in the GitHub account and TLS
-(TOFU). An installed engine activates at the next engine start, using the tray's
-Restart engine action; RouteLatch never restarts itself. Checks contact GitHub
-directly and never use the pool. See
+(TOFU). An installed engine activates at the next engine start; RouteLatch never
+restarts itself. The tray's Updates submenu offers fixed `Install/update xray`
+and `Install/update sing-box` actions (usable even without a completed check),
+offered update rows after a check, and `Restart engine to apply` only while a
+restart is pending. Checks contact GitHub directly and never use the pool. See
 [what update checks reveal](docs/security.md#what-update-checks-reveal) and
 [Keeping engines updated](docs/usage.md#keeping-engines-updated).
 

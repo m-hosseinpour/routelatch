@@ -183,6 +183,80 @@ func TestInstallPreservesTheConfiguredListenerOnUpgradeRerun(t *testing.T) {
 	}
 }
 
+func TestTargetUIDPrefersSudoAndAcceptsPkexec(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env      map[string]string
+		uid      int
+		want     int
+		wantErr  bool
+		wantText string
+	}{
+		"sudo wins when both set":       {env: map[string]string{"SUDO_UID": "1001", "PKEXEC_UID": "2002"}, uid: 0, want: 1001},
+		"pkexec when sudo absent":       {env: map[string]string{"PKEXEC_UID": "2002"}, uid: 0, want: 2002},
+		"pkexec zero refused":           {env: map[string]string{"PKEXEC_UID": "0"}, uid: 1000, wantErr: true, wantText: "PKEXEC_UID"},
+		"pkexec invalid refused":        {env: map[string]string{"PKEXEC_UID": "not-a-uid"}, uid: 1000, wantErr: true, wantText: "PKEXEC_UID"},
+		"pkexec negative refused":       {env: map[string]string{"PKEXEC_UID": "-1"}, uid: 1000, wantErr: true, wantText: "PKEXEC_UID"},
+		"invalid sudo is not masked":    {env: map[string]string{"SUDO_UID": "bad", "PKEXEC_UID": "2002"}, uid: 0, wantErr: true, wantText: "SUDO_UID"},
+		"direct root refused":           {env: map[string]string{}, uid: 0, wantErr: true, wantText: "root"},
+		"real uid fallback when no env": {env: map[string]string{}, uid: 1000, want: 1000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, _, _ := setupFixture(t)
+			manager.Getuid = func() int { return tc.uid }
+			manager.Getenv = func(key string) string { return tc.env[key] }
+			got, err := manager.targetUID()
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), tc.wantText) {
+					t.Fatalf("targetUID error = %v, want mention of %q", err, tc.wantText)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("targetUID = %d, %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestInstallUsesPkexecUIDWhenSudoUIDAbsent(t *testing.T) {
+	manager, paths, _ := setupFixture(t)
+	manager.Getuid = func() int { return 0 }
+	manager.Getenv = func(key string) string {
+		if key == "PKEXEC_UID" {
+			return "2345"
+		}
+		return ""
+	}
+	status, err := manager.Install(context.Background())
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if status.AllowedUID != 2345 {
+		t.Fatalf("status allowed_uid = %d, want 2345", status.AllowedUID)
+	}
+	socket, err := os.ReadFile(paths.SocketUnit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(socket), "SocketUser=2345") {
+		t.Fatalf("socket unit does not serve pkexec caller uid:\n%s", socket)
+	}
+	tmpfiles, err := os.ReadFile(paths.Tmpfiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(tmpfiles), " 755 2345 - -") {
+		t.Fatalf("tmpfiles entry does not use pkexec caller uid: %q", tmpfiles)
+	}
+	config, err := os.ReadFile(paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(config), `"allowed_uid":2345`) {
+		t.Fatalf("config does not use pkexec caller uid: %s", config)
+	}
+}
+
 func TestInstallRefusesForeignUnitAndRootTarget(t *testing.T) {
 	manager, paths, _ := setupFixture(t)
 	if err := os.MkdirAll(filepath.Dir(paths.ServiceUnit), 0o755); err != nil {

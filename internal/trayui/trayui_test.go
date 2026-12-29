@@ -171,6 +171,7 @@ type fixture struct {
 	rules       []control.RuleView
 	bypass      []control.RuleView
 	pool        []pool.Row
+	sources     []control.SourceRow
 	counts      pool.Counts
 	proposals   []control.ProposalView
 	desktop     control.DesktopData
@@ -228,6 +229,13 @@ type fixture struct {
 	macStatus map[string]any
 	macResult map[string]any
 	macReset  map[string]any
+	// addResult overrides pool add/import counts. diagnose overrides the
+	// diagnose response. ruleAddNotice/bypassAddNotice override the service
+	// duplicate detection notice.
+	addResult       *control.AddData
+	diagnose        *control.DiagnoseData
+	ruleAddNotice   string
+	bypassAddNotice string
 }
 
 func newFixture() fixture {
@@ -476,6 +484,76 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(control.PoolListData{Records: fx.pool[offset:end], Counts: fx.counts, Truncated: end < len(fx.pool)})
 	case control.OpProposalsList:
 		return ok(control.ProposalsData{Proposals: fx.proposals})
+	case control.OpPoolSources:
+		return ok(control.PoolSourcesData{Sources: fx.sources})
+	case control.OpRulesAdd:
+		if fx.ruleAddNotice != "" {
+			return ok(control.RuleAddData{Notice: fx.ruleAddNotice})
+		}
+		f.mu.Lock()
+		rule := control.RuleView{
+			ID: contract.RuleID(fmt.Sprintf("r-new-%d", len(f.fx.rules))), Kind: contract.RuleKind(req.RuleKind),
+			Host: req.Input, Origin: contract.RuleOriginUser,
+		}
+		if rule.Kind == contract.RuleIP {
+			rule.Host = ""
+			rule.Addr = req.Input
+		}
+		if rule.Kind == contract.RuleCIDR {
+			rule.Host = ""
+			rule.Prefix = req.Input
+		}
+		f.fx.rules = append([]control.RuleView{rule}, f.fx.rules...)
+		f.mu.Unlock()
+		return ok(control.RuleAddData{Rule: rule, Normalized: req.Input})
+	case control.OpBypassAdd:
+		if fx.bypassAddNotice != "" {
+			return ok(control.BypassAddData{Notice: fx.bypassAddNotice})
+		}
+		f.mu.Lock()
+		rule := control.RuleView{
+			ID: contract.RuleID(fmt.Sprintf("b-new-%d", len(f.fx.bypass))), Kind: contract.RuleKind(req.RuleKind),
+			Host: req.Input, Origin: contract.RuleOriginUser,
+		}
+		if rule.Kind == contract.RuleIP {
+			rule.Host = ""
+			rule.Addr = req.Input
+		}
+		if rule.Kind == contract.RuleCIDR {
+			rule.Host = ""
+			rule.Prefix = req.Input
+		}
+		f.fx.bypass = append([]control.RuleView{rule}, f.fx.bypass...)
+		f.mu.Unlock()
+		return ok(control.BypassAddData{Bypass: rule, Normalized: req.Input})
+	case control.OpPoolAdd:
+		if fx.addResult != nil {
+			data := *fx.addResult
+			data.SourceID = contract.SourceID("s-added")
+			return ok(data)
+		}
+		return ok(control.AddData{SourceID: "s-added", Records: control.RecordCounts{Valid: 2, Invalid: 1}})
+	case control.OpImport:
+		if fx.addResult != nil {
+			data := *fx.addResult
+			data.SourceID = contract.SourceID("s-imported")
+			return ok(data)
+		}
+		return ok(control.AddData{SourceID: "s-imported", Records: control.RecordCounts{Valid: 3, Unsupported: 1}})
+	case control.OpPoolRepoint:
+		return ok(control.PoolRepointData{SourceID: contract.SourceID(req.SourceID), Kind: contract.SourceFile, Records: 4})
+	case control.OpPoolRemoveSource:
+		return ok(control.PoolSourceRemoveData{Removed: contract.SourceID(req.SourceID), RecordsRemoved: 2})
+	case control.OpDiagnose:
+		if fx.diagnose != nil {
+			return ok(*fx.diagnose)
+		}
+		return ok(control.DiagnoseData{
+			Kind: "direct", Eligible: true,
+			Attempts: []control.AttemptView{{Kind: contract.ProbeDirectTLS, Outcome: contract.OutcomeSuccess}, {Kind: contract.ProbeDirectHTTP, Outcome: contract.OutcomeSuccess}},
+		})
+	case control.OpRestore:
+		return ok(control.RestoreData{Mode: contract.ModeTargeted, PolicyVersion: 8})
 	case control.OpDesktopStatus:
 		return ok(fx.desktop)
 	case control.OpConfigGet:
@@ -493,6 +571,59 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 			cfg.TLSFragment = req.Value == "on"
 		case "udp_failover":
 			cfg.UDPFailover = req.Value == "on"
+		case "diagnostics.enabled":
+			cfg.Diagnostics.Enabled = req.Value == "true"
+		case "diagnostics.queue_limit":
+			_, _ = fmt.Sscanf(req.Value, "%d", &cfg.Diagnostics.QueueLimit)
+		case "diagnostics.max_concurrent":
+			_, _ = fmt.Sscanf(req.Value, "%d", &cfg.Diagnostics.MaxConcurrent)
+		case "diagnostics.retention_days":
+			_, _ = fmt.Sscanf(req.Value, "%d", &cfg.Diagnostics.RetentionDays)
+		case "log_level":
+			switch req.Value {
+			case "debug", "info", "warning", "error", "none":
+				cfg.LogLevel = req.Value
+			default:
+				f.mu.Unlock()
+				return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
+					Error: &contract.ErrorBody{Kind: contract.InvalidDestination, Message: "bad log level"}}, nil
+			}
+		case "http_listen":
+			cfg.HTTPListen = req.Value
+		case "socks_listen":
+			cfg.SOCKSListen = req.Value
+		case "probes.targets":
+			cfg.Probes.Targets = nil
+			if strings.TrimSpace(req.Value) != "" {
+				for _, raw := range strings.Split(req.Value, ",") {
+					if t := strings.TrimSpace(raw); t != "" {
+						cfg.Probes.Targets = append(cfg.Probes.Targets, t)
+					}
+				}
+			}
+		case "probes.timeout_ms":
+			_, _ = fmt.Sscanf(req.Value, "%d", &cfg.Probes.TimeoutMS)
+		case "probes.cooldown_base":
+			_, _ = fmt.Sscanf(req.Value, "%d", &cfg.Probes.CooldownBase)
+		case "probes.cooldown_max":
+			_, _ = fmt.Sscanf(req.Value, "%d", &cfg.Probes.CooldownMax)
+		case "dns.resolver":
+			cfg.DNSResolver = req.Value
+			if f.fx.status == nil {
+				f.fx.status = map[string]any{}
+			}
+			dns := fixtureDNSStatus(f.fx.status)
+			if req.Value != "" {
+				dns.Resolver = contract.DNSResolverConfigured
+			} else {
+				dns.Resolver = contract.DNSResolverMissing
+			}
+			raw, _ := json.Marshal(dns)
+			var obj map[string]any
+			_ = json.Unmarshal(raw, &obj)
+			f.fx.status["dns"] = obj
+		case "dns.resolver_server_name":
+			cfg.DNSResolverServerName = req.Value
 		default:
 			f.mu.Unlock()
 			return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
@@ -548,6 +679,12 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		return ok(fx.env)
 	case control.OpEnvStatus:
 		return ok(fx.proxyEnv)
+	case control.OpEnvSocks:
+		f.mu.Lock()
+		f.fx.proxyEnv.SOCKS = req.SOCKS == "on"
+		data := f.fx.proxyEnv
+		f.mu.Unlock()
+		return ok(data)
 	case control.OpEnvSet:
 		mode, valid := contract.ParseProxyEnvMode(req.Mode)
 		if !valid {
@@ -648,6 +785,12 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 	case control.OpPoolRemove:
 		return ok(control.PoolRemoveData{Removed: contract.RecordID(req.ID), Closed: 0})
 	case control.OpPoolTest:
+		if req.Input != "" {
+			return ok(control.PoolTestData{
+				Results:   []control.ProbeTestResult{{Exit: "x-target", Outcome: contract.OutcomeSuccess}},
+				Truncated: fx.poolTestTruncated,
+			})
+		}
 		if req.ID != "" {
 			return ok(control.PoolTestData{
 				Results:   []control.ProbeTestResult{{Exit: contract.ExitID(req.ID), Outcome: contract.OutcomeSuccess}},

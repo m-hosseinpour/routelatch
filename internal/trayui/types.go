@@ -262,11 +262,23 @@ type Rule struct {
 }
 
 // PoolView is the complete `pool list` view (all pages, because the tray pages
-// locally) plus the service counters.
+// locally) plus the service counters and the `pool sources` summary.
 type PoolView struct {
 	Rows      []PoolRow
+	Sources   []PoolSource
 	Counts    PoolCounts
 	Truncated bool
+}
+
+// PoolSource is one configured import source. It deliberately carries no
+// origin (a file path or subscription URL is secret-bearing) and no label; the
+// menu identifies it by its opaque ID, kind and record count.
+type PoolSource struct {
+	ID      contract.SourceID
+	Kind    contract.SourceKind
+	OK      bool
+	Records int
+	Error   string
 }
 
 // PoolRow is one exit. Server, credentials and share links are deliberately
@@ -361,6 +373,7 @@ type EnvProxyView struct {
 	Err             bool
 	Mode            contract.ProxyEnvMode
 	FollowDesktop   bool
+	SOCKS           bool
 	Applied         bool
 	AppliedAt       string
 	DesktopApplied  bool
@@ -396,7 +409,9 @@ type MACView struct {
 }
 
 // ConfigView is the three-field configuration summary the contract allows,
-// plus the independent settings switches added by D73-D76.
+// plus the independent settings switches added by D73-D76 and the D91 advanced
+// non-secret diagnostics/probe values. The DNS resolver URL and server name are
+// never stored here (D21).
 type ConfigView struct {
 	Known       bool
 	HTTPListen  string
@@ -407,6 +422,15 @@ type ConfigView struct {
 	UpdatesAutoInstall bool
 	TLSFragment        bool
 	UDPFailover        bool
+
+	DiagnosticsEnabled       bool
+	DiagnosticsQueueLimit    int
+	DiagnosticsMaxConcurrent int
+	DiagnosticsRetentionDays int
+	ProbesTargets            []string
+	ProbesTimeoutMS          int
+	ProbesCooldownBase       int
+	ProbesCooldownMax        int
 }
 
 // Paths are the config/data locations shown in Settings and used for the log
@@ -707,6 +731,20 @@ func poolFromData(d control.PoolListData) PoolView {
 	}
 }
 
+func poolSourcesFromData(d control.PoolSourcesData) []PoolSource {
+	out := make([]PoolSource, 0, len(d.Sources))
+	for _, s := range d.Sources {
+		out = append(out, PoolSource{
+			ID:      s.ID,
+			Kind:    s.Kind,
+			OK:      s.OK,
+			Records: s.Records,
+			Error:   redactSourceError(s.Error),
+		})
+	}
+	return out
+}
+
 func proposalsFromData(d control.ProposalsData) []Proposal {
 	out := make([]Proposal, 0, len(d.Proposals))
 	for _, p := range d.Proposals {
@@ -805,6 +843,7 @@ func proxyEnvFromData(d control.EnvStateData) EnvProxyView {
 		Known:           true,
 		Mode:            d.Mode.Effective(),
 		FollowDesktop:   d.FollowDesktop,
+		SOCKS:           d.SOCKS,
 		Applied:         d.Applied,
 		DesktopApplied:  d.DesktopApplied,
 		SystemInstalled: d.System.Installed,
@@ -830,16 +869,38 @@ func proxyEnvFromData(d control.EnvStateData) EnvProxyView {
 }
 
 func configFromData(d control.ConfigData) ConfigView {
+	v := d.Values
 	return ConfigView{
-		Known:              true,
-		HTTPListen:         SanitizeLabel(d.Values.HTTPListen),
-		SOCKSListen:        SanitizeLabel(d.Values.SOCKSListen),
-		LogLevel:           SanitizeLabel(d.Values.LogLevel),
-		UpdatesCheck:       d.Values.Updates.CheckEnabled(),
-		UpdatesAutoInstall: d.Values.Updates.AutoInstall,
-		TLSFragment:        d.Values.TLSFragment,
-		UDPFailover:        d.Values.UDPFailover,
+		Known:                    true,
+		HTTPListen:               SanitizeLabel(v.HTTPListen),
+		SOCKSListen:              SanitizeLabel(v.SOCKSListen),
+		LogLevel:                 SanitizeLabel(v.LogLevel),
+		UpdatesCheck:             v.Updates.CheckEnabled(),
+		UpdatesAutoInstall:       v.Updates.AutoInstall,
+		TLSFragment:              v.TLSFragment,
+		UDPFailover:              v.UDPFailover,
+		DiagnosticsEnabled:       v.Diagnostics.Enabled,
+		DiagnosticsQueueLimit:    v.Diagnostics.QueueLimit,
+		DiagnosticsMaxConcurrent: v.Diagnostics.MaxConcurrent,
+		DiagnosticsRetentionDays: v.Diagnostics.RetentionDays,
+		ProbesTargets:            sanitizeTargets(v.Probes.Targets),
+		ProbesTimeoutMS:          v.Probes.TimeoutMS,
+		ProbesCooldownBase:       v.Probes.CooldownBase,
+		ProbesCooldownMax:        v.Probes.CooldownMax,
 	}
+}
+
+func sanitizeTargets(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, t := range in {
+		if s := SanitizeLabel(t); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func pathsFromData(d control.ConfigPathData, logPath string) Paths {

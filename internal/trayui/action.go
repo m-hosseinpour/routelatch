@@ -42,8 +42,10 @@ const (
 	ActionProposalsClear
 	ActionProposalsClearAll
 	ActionRuleRemove
+	ActionRuleAdd
 	ActionRuleSetKind
 	ActionBypassRemove
+	ActionBypassAdd
 	ActionPoolSelectAuto
 	ActionPoolSelect
 	ActionPoolRemove
@@ -52,6 +54,20 @@ const (
 	ActionPoolTCPing
 	ActionPoolTCPingAll
 	ActionPoolRealDelay
+	ActionPoolRealDelayTarget
+	ActionPoolAdd
+	ActionPoolImport
+	ActionPoolRepoint
+	ActionPoolRemoveSource
+	ActionDiagnose
+	ActionRestore
+	ActionDNSResolver
+	ActionDNSResolverServerName
+	ActionEnvSocks
+	ActionTunSetup
+	ActionTunUninstall
+	ActionEnvSystemSetup
+	ActionEnvSystemUninstall
 	ActionDesktopRefresh
 	ActionDesktopSet
 	ActionDesktopRestore
@@ -62,6 +78,7 @@ const (
 	ActionDoctor
 	ActionAutostartToggle
 	ActionConfigSet
+	ActionConfigSetValue
 	ActionUpdateCheck
 	ActionUpdateInstall
 	ActionMACStatus
@@ -99,8 +116,10 @@ var allActions = []Action{
 	ActionProposalsClear,
 	ActionProposalsClearAll,
 	ActionRuleRemove,
+	ActionRuleAdd,
 	ActionRuleSetKind,
 	ActionBypassRemove,
+	ActionBypassAdd,
 	ActionPoolSelectAuto,
 	ActionPoolSelect,
 	ActionPoolRemove,
@@ -109,6 +128,20 @@ var allActions = []Action{
 	ActionPoolTCPing,
 	ActionPoolTCPingAll,
 	ActionPoolRealDelay,
+	ActionPoolRealDelayTarget,
+	ActionPoolAdd,
+	ActionPoolImport,
+	ActionPoolRepoint,
+	ActionPoolRemoveSource,
+	ActionDiagnose,
+	ActionRestore,
+	ActionDNSResolver,
+	ActionDNSResolverServerName,
+	ActionEnvSocks,
+	ActionTunSetup,
+	ActionTunUninstall,
+	ActionEnvSystemSetup,
+	ActionEnvSystemUninstall,
 	ActionDesktopRefresh,
 	ActionDesktopSet,
 	ActionDesktopRestore,
@@ -119,6 +152,7 @@ var allActions = []Action{
 	ActionDoctor,
 	ActionAutostartToggle,
 	ActionConfigSet,
+	ActionConfigSetValue,
 	ActionUpdateCheck,
 	ActionUpdateInstall,
 	ActionMACStatus,
@@ -176,10 +210,14 @@ func (a Action) String() string {
 		return "proposals.clear-all"
 	case ActionRuleRemove:
 		return "rule.remove"
+	case ActionRuleAdd:
+		return "rule.add"
 	case ActionRuleSetKind:
 		return "rule.set-kind"
 	case ActionBypassRemove:
 		return "bypass.remove"
+	case ActionBypassAdd:
+		return "bypass.add"
 	case ActionPoolSelectAuto:
 		return "pool.select-auto"
 	case ActionPoolSelect:
@@ -196,6 +234,34 @@ func (a Action) String() string {
 		return "pool.tcping-all"
 	case ActionPoolRealDelay:
 		return "pool.real-delay"
+	case ActionPoolRealDelayTarget:
+		return "pool.real-delay-target"
+	case ActionPoolAdd:
+		return "pool.add"
+	case ActionPoolImport:
+		return "pool.import"
+	case ActionPoolRepoint:
+		return "pool.repoint"
+	case ActionPoolRemoveSource:
+		return "pool.remove-source"
+	case ActionDiagnose:
+		return "diagnose"
+	case ActionRestore:
+		return "restore"
+	case ActionDNSResolver:
+		return "dns.resolver"
+	case ActionDNSResolverServerName:
+		return "dns.resolver-server-name"
+	case ActionEnvSocks:
+		return "env.socks"
+	case ActionTunSetup:
+		return "tun.setup"
+	case ActionTunUninstall:
+		return "tun.uninstall"
+	case ActionEnvSystemSetup:
+		return "env.system-setup"
+	case ActionEnvSystemUninstall:
+		return "env.system-uninstall"
 	case ActionDesktopRefresh:
 		return "desktop.refresh"
 	case ActionDesktopSet:
@@ -216,6 +282,8 @@ func (a Action) String() string {
 		return "autostart.toggle"
 	case ActionConfigSet:
 		return "config.set"
+	case ActionConfigSetValue:
+		return "config.set-value"
 	case ActionUpdateCheck:
 		return "update.check"
 	case ActionUpdateInstall:
@@ -244,6 +312,8 @@ func (a Action) String() string {
 }
 
 // Target is the data attached to a node. It is never parsed from a label.
+// Input is filled from a native dialog at click time and is never placed in a
+// menu node, label or cached view.
 type Target struct {
 	Mode         contract.Mode
 	UDPMode      contract.UDPMode
@@ -252,12 +322,19 @@ type Target struct {
 	ProposalID   contract.ProposalID
 	RuleID       contract.RuleID
 	ExitID       contract.ExitID
+	SourceID     contract.SourceID
 	// ConfigKey/ConfigValue are the exact `config set` pair behind a Settings
-	// checkbox. UpdateEngine and MACMode carry the update/mac operation operand.
+	// row. UpdateEngine/MACMode carry the update/mac operation operand.
 	ConfigKey    string
 	ConfigValue  string
 	UpdateEngine string
+	UpdateAny    bool
 	MACMode      string
+	InputKind    string
+	Input        string
+	NarrowSuffix bool
+	PurgeRecords bool
+	SOCKS        bool
 }
 
 // Section identifies one pool group in the menu. It is not pagination state:
@@ -277,6 +354,7 @@ type actionKind int
 const (
 	kindNone actionKind = iota
 	kindRequest
+	kindAdmin
 	kindLocal
 	kindTerminal
 	kindLifecycle
@@ -289,12 +367,17 @@ func kindOf(a Action) actionKind {
 	switch a {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllDirect, ActionStopListening,
 		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
-		ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove, ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove,
-		ActionPoolRefresh, ActionPoolRerank, ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay,
+		ActionRuleRemove, ActionRuleAdd, ActionRuleSetKind, ActionBypassRemove, ActionBypassAdd,
+		ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh, ActionPoolRerank,
+		ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay, ActionPoolRealDelayTarget,
+		ActionPoolAdd, ActionPoolImport, ActionPoolRepoint, ActionPoolRemoveSource,
+		ActionDiagnose, ActionRestore, ActionDNSResolver, ActionDNSResolverServerName, ActionEnvSocks,
 		ActionDesktopRefresh, ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear, ActionBackup, ActionDoctor,
 		ActionTunEnable, ActionTunDisable, ActionUDPMode, ActionDNSEnable, ActionDNSDisable, ActionEnvRefresh, ActionEnvSet,
-		ActionConfigSet, ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
+		ActionConfigSet, ActionConfigSetValue, ActionUpdateCheck, ActionUpdateInstall, ActionMACStatus, ActionMACApply, ActionMACRevert, ActionMACReset:
 		return kindRequest
+	case ActionTunSetup, ActionTunUninstall, ActionEnvSystemSetup, ActionEnvSystemUninstall:
+		return kindAdmin
 	case ActionRestartEngine:
 		return kindRestartJob
 	case ActionQuitRestoreDesktop:
@@ -348,10 +431,14 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpProposalsClearAll}, true
 	case ActionRuleRemove:
 		return control.Request{Op: control.OpRulesRemove, ID: string(t.RuleID)}, true
+	case ActionRuleAdd:
+		return control.Request{Op: control.OpRulesAdd, Input: t.Input, RuleKind: string(t.RuleKind), NarrowSuffix: t.NarrowSuffix}, true
+	case ActionRuleSetKind:
+		return control.Request{Op: control.OpRulesSetKind, ID: string(t.RuleID), RuleKind: string(t.RuleKind), NarrowSuffix: t.NarrowSuffix}, true
 	case ActionBypassRemove:
 		return control.Request{Op: control.OpBypassRemove, ID: string(t.RuleID)}, true
-	case ActionRuleSetKind:
-		return control.Request{Op: control.OpRulesSetKind, ID: string(t.RuleID), RuleKind: string(t.RuleKind)}, true
+	case ActionBypassAdd:
+		return control.Request{Op: control.OpBypassAdd, Input: t.Input, RuleKind: string(t.RuleKind), NarrowSuffix: t.NarrowSuffix}, true
 	case ActionPoolSelectAuto:
 		return control.Request{Op: control.OpPoolSelect, ID: "auto"}, true
 	case ActionPoolSelect:
@@ -359,6 +446,9 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 	case ActionPoolRemove:
 		return control.Request{Op: control.OpPoolRemove, ID: string(t.ExitID)}, true
 	case ActionPoolRefresh:
+		if t.SourceID != "" {
+			return control.Request{Op: control.OpPoolRefresh, SourceID: string(t.SourceID)}, true
+		}
 		return control.Request{Op: control.OpPoolRefresh, All: true}, true
 	case ActionPoolRerank:
 		return control.Request{Op: control.OpPoolRerank}, true
@@ -368,6 +458,30 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpPoolTest}, true
 	case ActionPoolRealDelay:
 		return control.Request{Op: control.OpPoolScan, Limit: contract.PoolScanBatch}, true
+	case ActionPoolRealDelayTarget:
+		return control.Request{Op: control.OpPoolTest, Input: t.Input}, true
+	case ActionPoolAdd:
+		return control.Request{Op: control.OpPoolAdd, Input: t.Input, Kind: t.InputKind}, true
+	case ActionPoolImport:
+		return control.Request{Op: control.OpImport, Input: t.Input, Kind: t.InputKind}, true
+	case ActionPoolRepoint:
+		return control.Request{Op: control.OpPoolRepoint, SourceID: string(t.SourceID), Input: t.Input}, true
+	case ActionPoolRemoveSource:
+		return control.Request{Op: control.OpPoolRemoveSource, SourceID: string(t.SourceID), PurgeRecords: t.PurgeRecords}, true
+	case ActionDiagnose:
+		return control.Request{Op: control.OpDiagnose, Input: t.Input}, true
+	case ActionRestore:
+		return control.Request{Op: control.OpRestore, Ref: t.Input}, true
+	case ActionDNSResolver:
+		return control.Request{Op: control.OpConfigSet, Key: "dns.resolver", Value: t.Input}, true
+	case ActionDNSResolverServerName:
+		return control.Request{Op: control.OpConfigSet, Key: "dns.resolver_server_name", Value: t.Input}, true
+	case ActionEnvSocks:
+		value := "off"
+		if t.SOCKS {
+			value = "on"
+		}
+		return control.Request{Op: control.OpEnvSocks, SOCKS: value}, true
 	case ActionDesktopRefresh:
 		return control.Request{Op: control.OpDesktopStatus}, true
 	case ActionDesktopSet:
@@ -386,6 +500,12 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpDoctor}, true
 	case ActionConfigSet:
 		return control.Request{Op: control.OpConfigSet, Key: t.ConfigKey, Value: t.ConfigValue}, true
+	case ActionConfigSetValue:
+		value := t.ConfigValue
+		if value == "" {
+			value = t.Input
+		}
+		return control.Request{Op: control.OpConfigSet, Key: t.ConfigKey, Value: value}, true
 	case ActionUpdateCheck:
 		return control.Request{Op: control.OpUpdateCheck}, true
 	case ActionUpdateInstall:
@@ -435,29 +555,30 @@ func actionDomain(a Action) jobDomain {
 		return domainEngine
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllDirect, ActionStopListening:
 		return domainMode
-	case ActionTunEnable, ActionTunDisable:
+	case ActionTunEnable, ActionTunDisable, ActionTunSetup, ActionTunUninstall:
 		return domainCoverage
 	case ActionUDPMode:
 		return domainUDP
-	case ActionDNSEnable, ActionDNSDisable:
+	case ActionDNSEnable, ActionDNSDisable, ActionDNSResolver, ActionDNSResolverServerName:
 		return domainDNS
 	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck,
 		ActionProposalsClear, ActionProposalsClearAll:
 		return domainProposals
-	case ActionRuleRemove, ActionRuleSetKind, ActionBypassRemove:
+	case ActionRuleRemove, ActionRuleSetKind, ActionRuleAdd, ActionBypassRemove, ActionBypassAdd:
 		return domainRules
 	case ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh,
-		ActionPoolRerank, ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay:
+		ActionPoolRerank, ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay,
+		ActionPoolRealDelayTarget, ActionPoolAdd, ActionPoolImport, ActionPoolRepoint, ActionPoolRemoveSource:
 		return domainPool
 	case ActionDesktopSet, ActionDesktopRestore, ActionDesktopClear:
 		return domainDesktop
-	case ActionEnvSet:
+	case ActionEnvSet, ActionEnvSocks, ActionEnvSystemSetup, ActionEnvSystemUninstall:
 		return domainEnv
-	case ActionBackup:
+	case ActionBackup, ActionRestore:
 		return domainData
-	case ActionDoctor:
+	case ActionDoctor, ActionDiagnose:
 		return domainDiagnostics
-	case ActionAutostartToggle, ActionConfigSet:
+	case ActionAutostartToggle, ActionConfigSet, ActionConfigSetValue:
 		return domainSettings
 	case ActionUpdateCheck, ActionUpdateInstall:
 		return domainUpdate
@@ -469,11 +590,15 @@ func actionDomain(a Action) jobDomain {
 }
 
 // exclusiveJob reports whether a job owns the engine, the host-wide coverage or
-// the link reactivation while it runs. Restart and quit-with-restore own the
-// process, a TUN transition owns host coverage and holds the service mutation
-// lock, and MAC apply/revert reactivate the link; those operations must not let
-// another mutation interleave. A plain pool/backup job owns only its own domain.
+// the link reactivation while it runs. Restart, quit-with-restore, a restore
+// (which can replace routing, pool, desktop and environment state) and a TUN
+// transition own a broad state slice; MAC apply/revert reactivate the link.
+// Those operations must not let another mutation interleave. A plain
+// pool/backup job owns only its own domain.
 func exclusiveJob(a Action) bool {
+	if a == ActionRestore {
+		return true
+	}
 	d := actionDomain(a)
 	return d == domainEngine || d == domainCoverage || d == domainMAC
 }
@@ -486,7 +611,7 @@ func exclusiveJob(a Action) bool {
 // non-exclusive jobs.
 func processJob(a Action) bool {
 	switch a {
-	case ActionMACApply, ActionMACRevert:
+	case ActionMACApply, ActionMACRevert, ActionRestore:
 		return true
 	}
 	return actionDomain(a) == domainEngine
@@ -497,7 +622,7 @@ func processJob(a Action) bool {
 // reporting a completed check.
 func probeJob(a Action) bool {
 	switch a {
-	case ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay, ActionProposalRecheck:
+	case ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay, ActionPoolRealDelayTarget, ActionProposalRecheck, ActionDiagnose:
 		return true
 	default:
 		return false
@@ -524,6 +649,38 @@ func jobName(a Action) (string, bool) {
 		return "pool tcping", true
 	case ActionPoolRealDelay:
 		return "pool real delay", true
+	case ActionPoolRealDelayTarget:
+		return "pool real delay target", true
+	case ActionPoolAdd:
+		return "pool add", true
+	case ActionPoolImport:
+		return "pool import", true
+	case ActionPoolRepoint:
+		return "pool repoint", true
+	case ActionPoolRemoveSource:
+		return "pool remove source", true
+	case ActionRuleAdd:
+		return "rule add", true
+	case ActionBypassAdd:
+		return "bypass add", true
+	case ActionDiagnose:
+		return "diagnose", true
+	case ActionRestore:
+		return "restore backup", true
+	case ActionDNSResolver:
+		return "set DNS resolver", true
+	case ActionDNSResolverServerName:
+		return "set DNS resolver server name", true
+	case ActionEnvSocks:
+		return "env socks", true
+	case ActionTunSetup:
+		return "install TUN helper", true
+	case ActionTunUninstall:
+		return "remove TUN helper", true
+	case ActionEnvSystemSetup:
+		return "install package-manager helper", true
+	case ActionEnvSystemUninstall:
+		return "remove package-manager helper", true
 	case ActionProposalRecheck:
 		return "proposal recheck", true
 	case ActionDesktopSet:
