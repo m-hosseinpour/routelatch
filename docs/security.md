@@ -36,7 +36,14 @@ connection, and no hidden fallback listener exists.
   [DNS through the pool](usage.md#dns-through-the-pool). It never changes the
   system resolver, installs a root CA or intercepts TLS.
 - **No access log.** Destinations carried through the app are not written to the
-  log, state, config, backups or a proposal history. The one live display
+  log, state, config, backups or a proposal history. The one explicit persisted
+  exception is the user-created **permanent rejection list** (`rejected_proposals`,
+  D92): `Reject forever` stores the destination or rule in `state.json` and
+  backups like the approved/bypass lists so it is not proposed again; it is
+  shown only in the proposals list/menu (with pool-endpoint redaction intact)
+  and never written to logs or status, and `clear`/`clear --all` leave it alone
+  until `proposals un-reject` / **Allow again** removes it or an unroute
+  rejection is pruned because its rule no longer exists. The one live display
   exception is the new-proposal desktop notification (D87): its destination
   text is only sent to the desktop notification daemon and kept in tray memory
   while shown; RouteLatch never logs or persists it and releases its button
@@ -52,8 +59,9 @@ connection, and no hidden fallback listener exists.
   validated management request and helper operands only to the fixed `pkexec`
   argv. Privileged helpers run without a terminal or raw output reaching the
   tray. What is stored is the
-  approved list, pool records (including credentials), health summaries and
-  configuration, in private `0600` files. The running external Xray process also
+  approved list, bypass list, explicit permanent rejection list, pool records
+  (including credentials), health summaries and configuration, in private `0600`
+  files. The running external Xray process also
   needs its generated config at `<state-dir>/external/xray.json` (mode `0600`
   in a `0700` directory); it carries node credentials and loopback handoff
   secrets, exists while that process runs, and is removed on stop, failed
@@ -142,7 +150,11 @@ connection, and no hidden fallback listener exists.
   destinations (IPv4 or IPv6, any port) with `reason: ip_literal` before any
   probe or proposal, because an address alone has no durable destination
   identity; an explicit `diagnose ip:port` and `proposals recheck` remain
-  available for addresses and can still create IP proposals.
+  available for addresses and can still create IP proposals. A destination or
+  rule the user rejected forever (D92) is refused with
+  `reason: permanently_rejected`: automatic diagnostics queues no probe and
+  records nothing, while manual `diagnose` reports attempts without a proposal;
+  the stored explicit list is never copied into logs or status.
 - **DNS through the pool (opt-in, D80/D82).** Off by default; while off, plain
   DNS stays direct and the system resolver is untouched. When on, plain DNS
   queries captured by TUN are sent to a DoH resolver you configure (an

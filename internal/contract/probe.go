@@ -169,7 +169,12 @@ const (
 	ProposalPending  ProposalStatus = "pending"
 	ProposalAccepted ProposalStatus = "accepted"
 	ProposalRejected ProposalStatus = "rejected"
-	ProposalExpired  ProposalStatus = "expired"
+	// ProposalRejectedPermanently marks a route or unroute proposal the user
+	// refused forever (D92): the pending entry leaves the registry and a
+	// persisted rejection entry suppresses future suggestions.
+	ProposalRejectedPermanently ProposalStatus = "rejected_permanently"
+	ProposalUnrejected          ProposalStatus = "unrejected"
+	ProposalExpired             ProposalStatus = "expired"
 )
 
 // EvidenceKind is a failure that may justify a proposal. Only direct-path
@@ -206,7 +211,8 @@ const (
 // destination, or removing one approved rule. Both kinds share status and
 // retention in the in-memory registry only; accepting either still requires an
 // explicit user confirmation and the registry itself changes no routing
-// (docs/contracts.md §3.5, §7.1, D21). Nothing here is persisted.
+// (docs/contracts.md §3.5, §7.1, D21). A pending proposal itself is never
+// persisted; only the explicit RejectedProposal list is (D92).
 type ProposalKind string
 
 const (
@@ -220,7 +226,8 @@ const (
 // Proposal is a memory-only suggestion to add one destination to the approved
 // list or to remove one approved rule. It is not a rule and never changes
 // routing by itself. The registry always sets Kind; nothing is read back from
-// state and all proposals disappear on restart (D21).
+// state and all proposals disappear on restart (D21). RejectedProposal below
+// is the explicit persisted exception (D92).
 type Proposal struct {
 	ID          ProposalID     `json:"id"`
 	Kind        ProposalKind   `json:"kind"`
@@ -238,6 +245,21 @@ type Proposal struct {
 // repeated failures update one proposal instead of piling up duplicates; an
 // unroute proposal derives it from the rule ID.
 type ProposalID string
+
+// RejectedProposal is one permanent user rejection of a diagnostic proposal
+// (D92). A route entry suppresses new route proposals for that destination
+// operand; an unroute entry suppresses removal suggestions for that rule ID.
+// This explicit user list is stored in state.json and backups like Rules and
+// Bypass (the D21 exception); it is never written to logs or status and its
+// display views keep the D65 pool-endpoint redaction.
+type RejectedProposal struct {
+	ID          ProposalID   `json:"id"`
+	Kind        ProposalKind `json:"kind"`
+	RuleID      RuleID       `json:"rule_id,omitempty"`
+	Destination Destination  `json:"destination"`
+	RejectedAt  time.Time    `json:"rejected_at"`
+	Note        string       `json:"note,omitempty"`
+}
 
 // Evidence is one in-memory failure with its provenance for a live proposal.
 // It keeps the address and port that were tried, the probe kind, and the time;

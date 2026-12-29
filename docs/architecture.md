@@ -134,6 +134,18 @@ process خارجی برای اعمال/حذف `sockopt.interface` جایگزین
 - تشخیص خودکار مقصد IP-literal را پیش از صف/پروب با `ip_literal` رد می‌کند
   تا از آدرس مشترک/چرخشی پیشنهاد مبهم ساخته نشود (D79، §۱۱)؛ `diagnose` و
   `proposals recheck` دستی برای IP همچنان کار می‌کنند.
+- **ریجکت همیشگی پیشنهاد (D92).** registry پیشنهادها همچنان فقط حافظه‌ای است
+  (D21)؛ فهرست صریح `RejectedProposal` (route با ID پایدار مقصد بدون پورت،
+  unroute با ID پایدار قانون) تنها دادهٔ ماندگار این خانواده است و از طریق
+  `Store.Mutate` در `state.json`/backup ذخیره می‌شود. `Service.NewService` و
+  `restore` رکوردها را validate می‌کنند، orphanهای unroute را پس از حذف قانون
+  prune می‌کنند و `rejected_proposals` در `policy_version`/مسیریابی دخالت ندارد.
+  `diagnostics.Options.IsPermanentlyRejected` از snapshot زنده جلوگیری می‌کند
+  (پیش از queue/probe با `permanently_rejected` و در `diagnose` دستی پس از probe
+  با همان reason و بدون proposal)، registry با lookup اختیاری از reviving
+  `Upsert`/`SuggestUnroute` می‌پرهیزد، و سرویس فهرست جدا
+  `rejected_permanently` را با همان redaction نمای pool endpoint برمی‌گرداند.
+  `proposals.unreject` فقط رکورد صریح را حذف می‌کند و clearها به آن دست نمی‌زنند.
 
 ## ۴. pool و سلامت
 
@@ -260,7 +272,8 @@ IP-literal، pool endpoint، approved/bypass، پورت غیر۴۴۳ و حالت
 خارج‌اند؛ `diagnose <host>:443` و `proposals recheck` دستی همین دو گام را اجرا
 می‌کنند. این مسیرهای D85/D86 تنها مسیرهای مجاز برای
 فرستادن بایت برنامه در probe هستند و هیچ درخواست کاربر یا دادهٔ ورود replay نمی‌شود؛
-D21 حفظ می‌شود (فقط حافظه) و پذیرش همچنان دستی است.
+D21 حفظ می‌شود (فقط حافظه؛ جز فهرست صریح ریجکت همیشگی D92 که از
+پیشنهاد ردشده در state/backup ثبت می‌شود) و پذیرش همچنان دستی است.
 
 **شکست transport در TLS مستقیم با تأیید pool (D86).** فیلترینگ شبکه‌ای می‌تواند
 پیش از HTTP رخ دهد: TCP به IP/block-page یا مقصد وصل می‌شود ولی TLS handshake با
@@ -416,8 +429,9 @@ TLS ناامن (D18): Xray `allowInsecure` را حذف کرده و رضایت ن
   هنگام اجرا همهٔ mutationها را می‌بندند (D56). probe دستی نسخهٔ سیاست را هنگام dial می‌گیرد تا تغییر mode در
   میانهٔ scan بقیهٔ probeهای همان صفحه را canceled نکند (§۶.۱ قراردادها). labelها از همان
   `SanitizeTerminal` می‌گذرند و notificationهای نتیجه/هشدار و log هیچ
-  مقصد/URL/credentialی ندارند (D21)؛ تنها استثنا متن زندهٔ نوتیف دسکتاپ پیشنهاد
-  جدید (D87) است که مقصد را فقط از حافظهٔ tray نمایش می‌دهد، هرگز log یا ذخیره
+  مقصد/URL/credentialی ندارند (D21)؛ جز فهرست صریح ریجکت همیشگی D92 که فقط در
+  state/backup ذخیره و در فهرست proposals نمایش داده می‌شود، تنها استثنا متن
+  زندهٔ نوتیف دسکتاپ پیشنهاد جدید (D87) است که مقصد را فقط از حافظهٔ tray نمایش می‌دهد، هرگز log یا ذخیره
   نمی‌شود و با `ActionInvoked`/`NotificationClosed` نگاشت دکمه‌هایش آزاد می‌شود. **بازنگری D91 (۲۰۲۶-۱۲-۲۹):** عملیات متن/فایل دیگر در CLI حبس نیستند و tray با مرز `Dialog` (allowlist ثابت `kdialog`/`zenity`، argv صریح بدون shell، `Stdin=nil`، stdout سقف ۶۴ KiB، stderr کران‌دار ۴ KiB فقط برای تشخیص خروج ۱ واقعی از cancel و هرگز نمایش/لاگ نمی‌شود، cancel=no-op بی‌صدا، نبود/شکست ابزار=`ErrDialogUnavailable` بدون fallback ترمینال) ورودی rule/bypass/pool/diagnose/restore/DNS resolver/server-name/config/real-delay-target را می‌گیرد؛ مقدار فقط transient به همان management request می‌رود و هرگز در argv دیالوگ، label، log، notification یا Last action نیست. helperهای ممتاز TUN/env از مرز `Administrator` با `pkexec --disable-internal-agent <exe> <argv ثابت>` و خروجی null اجرا می‌شوند (خروج ۱۲۶ لغو، ۱۲۷/نبود pkexec ناموجود، بقیه ناموفق؛ operand `--socks`/`--proxy` فقط از config در حال اجرا و نصب helper فقط با config معلوم (remove بدون آن)) و setup ممتاز در `internal/tun/setup` و `internal/systemproxy/setup` علاوه بر `SUDO_UID` (اولویت) `PKEXEC_UID` را می‌پذیرد و مقدار نامعتبر/`0` را رد می‌کند. ردیف‌های اطلاعاتی غیرقابل‌کلیک‌اند و ردیف‌های مرده حذف/شرطی شده‌اند؛ برای پیش‌نیاز قابل‌رفع action اصلاحی صریح است. فقط تبدیل نمونهٔ در حال اجرا به سرویس systemd/`--headless`، مدیریت `service install|uninstall|status`، `exec` دلخواه و desktop-entry در CLI/`Terminal menu` می‌مانند و `Terminal menu…` زیر Advanced fallback است. `Dialog` نیازمند `kdialog`/`zenity` و helper setup نیازمند `pkexec`/polkit است؛ GUI/Wayland/GNOME و پنجرهٔ واقعی pkexec در این batch زنده آزموده نشده‌اند. جزئیات درخت منو، آیکن، refresh و حالت‌ها در `contracts.md §۷.۳` است. این تصمیم GUI کامل نیست (D24).
 - **اعلان دسکتاپ پیشنهاد جدید (D87).** سرویس شمار pendingهای حافظه را additive در
   `status.diagnostics.pending_proposals` می‌دهد؛ poll دوثانیه‌ای tray با دیدن تغییر
@@ -916,7 +930,9 @@ TUN status معلوم در `off`/`error`/`unavailable` (از جمله stopped) �
 setup/uninstall privileged/بدون management socket‌اند؛ tray دیگر کاربر را به
 sudo در ترمینال ارجاع نمی‌دهد و هرگز TUN را بی‌صدا خاموش نمی‌کند. هیچ مقصد،
 URL، نام exit یا credentialی در label/notification/log نمی‌رود (D21/D28؛ تنها
-استثنای زندهٔ اعلان پیشنهاد جدید طبق D87 هرگز log/ذخیره نمی‌شود).
+استثنای زندهٔ اعلان پیشنهاد جدید طبق D87 هرگز log/ذخیره نمی‌شود؛ فهرست صریح
+`rejected_proposals` طبق D92 در state/backup ذخیره و فقط در فهرست proposals
+با redaction D65 نمایش داده می‌شود).
 
 **محدودیت سطح ۳.** stack پیش از اثبات اتصال مقصد به TCP پاسخ می‌دهد؛ بنابراین
 شکست pool در TUN به‌صورت بستن/reset همان flow دیده می‌شود، نه refuse فوری.

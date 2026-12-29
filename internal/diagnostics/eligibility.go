@@ -53,6 +53,10 @@ const (
 	// exit, and sending the exit address through the pool can loop or make the
 	// provider path depend on the pool it configures.
 	ReasonPoolEndpoint = "pool_endpoint"
+	// ReasonPermanentlyRejected refuses a destination the user permanently
+	// rejected (D92). No proposal is created or recorded; manual diagnose still
+	// reports its probe attempts with this reason.
+	ReasonPermanentlyRejected = "permanently_rejected"
 	// ReasonIPLiteral refuses automatic proposals for IP-literal destinations
 	// (D79). Without a recovered domain the address alone is shared and
 	// unstable, so the user has no durable destination identity to approve.
@@ -171,6 +175,9 @@ func (m *Manager) evaluate(ctx context.Context, ev FailureEvent) (bool, string) 
 	}
 	if m.isPoolEndpoint(dst) {
 		return false, ReasonPoolEndpoint
+	}
+	if m.isPermanentlyRejected(dst) {
+		return false, ReasonPermanentlyRejected
 	}
 	if dst.Kind == contract.DestIP {
 		return false, ReasonIPLiteral

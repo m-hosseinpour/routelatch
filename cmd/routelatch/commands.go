@@ -344,7 +344,7 @@ func (c *cli) diagnose(ctx context.Context, args []string) int {
 
 func (c *cli) proposals(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.localFailure("proposals", usageErr("proposals needs list, accept, reject, recheck or clear; run 'routelatch help proposals'"))
+		return c.localFailure("proposals", usageErr("proposals needs list, accept, reject, un-reject, recheck or clear; run 'routelatch help proposals'"))
 	}
 	switch args[0] {
 	case "list":
@@ -357,10 +357,16 @@ func (c *cli) proposals(ctx context.Context, args []string) int {
 	case "reject":
 		fs := c.newFlags("proposals reject")
 		note := fs.String("note", "", "decision note")
+		permanent := fs.Bool("permanent", false, "reject this proposal permanently")
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
 			return c.localFailure("proposals reject", usageErr("proposals reject needs one proposal id"))
 		}
-		return c.call(ctx, control.Request{Op: control.OpProposalsReject, ID: fs.Arg(0), Note: *note})
+		return c.call(ctx, control.Request{Op: control.OpProposalsReject, ID: fs.Arg(0), Note: *note, Permanent: *permanent})
+	case "un-reject":
+		if len(args) != 2 {
+			return c.localFailure("proposals un-reject", usageErr("proposals un-reject needs one proposal id"))
+		}
+		return c.call(ctx, control.Request{Op: control.OpProposalsUnreject, ID: args[1]})
 	case "recheck":
 		if len(args) != 2 {
 			return c.localFailure("proposals recheck", usageErr("proposals recheck needs one proposal id"))
@@ -383,16 +389,17 @@ func (c *cli) proposals(ctx context.Context, args []string) int {
 }
 
 // proposalsList is the one proposals verb that would otherwise look like a
-// persisted history. The registry lives in the running service's memory and is
-// lost on restart (D21), so with no service there is no history to read and the
-// command says so instead of inventing a file.
+// persisted history. Pending/decided proposals live in the running service's
+// memory and are lost on restart (D21), so with no service nothing can be
+// listed; the explicit permanent rejection list is stored in state (D92) but is
+// managed through the same running-service operation.
 func (c *cli) proposalsList(ctx context.Context) int {
 	env, err := c.client().Call(ctx, control.Request{Op: control.OpProposalsList})
 	if err != nil {
 		if errors.Is(err, control.ErrNotRunning) {
 			return c.localFailure("proposals list", &contract.Failure{
 				Kind: contract.Stopped, Path: contract.PathLocal, Op: "cli",
-				Message: "proposals are kept only in the running service's memory and are lost on restart; no proposal history is stored, so nothing can be listed while RouteLatch is not running",
+				Message: "proposals are kept only in the running service's memory and are lost on restart; the permanent rejection list is stored in state, but listing and managing it needs the running service, so nothing can be listed while RouteLatch is not running",
 			})
 		}
 		return c.localFailure("proposals list", err)

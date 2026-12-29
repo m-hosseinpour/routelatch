@@ -600,7 +600,8 @@ func (c *Controller) proposalsMenuLocked(engine EngineState) Node {
 			decided = append(decided, p)
 		}
 	}
-	children := make([]Node, 0, 8)
+	rejected := c.snap.Rejected
+	children := make([]Node, 0, 10)
 	if !c.snap.ListsKnown {
 		children = append(children, disabledItem("proposals.pending.loading", "Proposal list refreshing…"))
 	} else if len(pending) == 0 {
@@ -624,6 +625,20 @@ func (c *Controller) proposalsMenuLocked(engine EngineState) Node {
 		decidedLabel = "Show decided"
 	}
 	children = append(children, submenu("proposals.decided", decidedLabel, decidedChildren...))
+
+	rejectedChildren := make([]Node, 0, PageSize+2)
+	if !c.snap.ListsKnown {
+		rejectedChildren = append(rejectedChildren, disabledItem("proposals.rejected.loading", "Rejected forever list refreshing…"))
+	} else if len(rejected) == 0 {
+		rejectedChildren = append(rejectedChildren, disabledItem("proposals.rejected.empty", "No permanently rejected proposals"))
+	} else {
+		rejectedChildren = append(rejectedChildren, pagedNodes("proposals.rejected", rejected, c.rejectionNode)...)
+	}
+	rejectedLabel := fmt.Sprintf("Rejected forever (%d)", len(rejected))
+	if !c.snap.ListsKnown {
+		rejectedLabel = "Rejected forever"
+	}
+	children = append(children, submenu("proposals.rejected", rejectedLabel, rejectedChildren...))
 	clear := c.actionItem("proposals.clear", "Clear decided/expired", ActionProposalsClear, Target{})
 	clear.Enabled = clear.Enabled && c.snap.ListsKnown
 	children = append(children, clear)
@@ -651,8 +666,14 @@ func (c *Controller) proposalNode(p Proposal) Node {
 		children = append(children, c.actionItem(key+".accept-suffix", label, ActionProposalAcceptSuffix, target))
 	}
 	children = append(children, c.actionItem(key+".reject", "Reject", ActionProposalReject, target))
+	children = append(children, c.actionItem(key+".reject-forever", "Reject forever", ActionProposalRejectPermanent, target))
 	children = append(children, c.actionItem(key+".recheck", "Recheck", ActionProposalRecheck, target))
 	return submenu(key, proposalLabel(p), children...)
+}
+
+func (c *Controller) rejectionNode(r Rejection) Node {
+	key := "proposals.rejected." + stableKeyPart(string(r.ID))
+	return submenu(key, proposalRejectionLabel(r), c.actionItem(key+".allow", "Allow again", ActionProposalUnreject, Target{ProposalID: r.ID}))
 }
 
 // proposalAcceptAllowed keeps a redacted destination un-acceptable for a route
@@ -685,6 +706,21 @@ func proposalDecidedLabel(p Proposal) string {
 	label := fmt.Sprintf("%s · %s", p.Status, kind)
 	if p.Destination != "" {
 		label += " · " + p.Destination
+	}
+	return SanitizeLabel(label)
+}
+
+func proposalRejectionLabel(r Rejection) string {
+	kind := string(r.Kind)
+	if kind == "" {
+		kind = "route"
+	}
+	label := kind
+	if r.Destination != "" {
+		label += " · " + r.Destination
+	}
+	if r.Note != "" {
+		label += " · " + r.Note
 	}
 	return SanitizeLabel(label)
 }

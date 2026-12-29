@@ -365,7 +365,7 @@ func TestDiagnosticsDisabledOnlyDisablesProposalDecisions(t *testing.T) {
 	s := newSetup(t, fx, nil)
 	view := s.ctl.View()
 	for _, id := range []string{"p-route-1", "p-route-2"} {
-		for _, suffix := range []string{".accept", ".accept-suffix", ".reject", ".recheck"} {
+		for _, suffix := range []string{".accept", ".accept-suffix", ".reject", ".reject-forever", ".recheck"} {
 			n, ok := findNode(view.Root, "proposals.pending."+id+suffix)
 			if !ok {
 				t.Fatalf("missing %s", id+suffix)
@@ -375,7 +375,7 @@ func TestDiagnosticsDisabledOnlyDisablesProposalDecisions(t *testing.T) {
 			}
 		}
 	}
-	for _, suffix := range []string{".accept", ".reject", ".recheck"} {
+	for _, suffix := range []string{".accept", ".reject", ".reject-forever", ".recheck"} {
 		n, ok := findNode(view.Root, "proposals.pending.p-unroute-1"+suffix)
 		if !ok {
 			t.Fatalf("missing p-unroute-1%s", suffix)

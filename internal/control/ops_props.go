@@ -141,9 +141,25 @@ type ProposalView struct {
 	DestinationIPOnly bool `json:"destination_ip_only,omitempty"`
 }
 
-// ProposalsData is the `proposals list` payload.
+// ProposalsData is the `proposals list` payload. RejectedPermanently is the
+// separate persisted list of proposals the user refused forever (D92).
 type ProposalsData struct {
-	Proposals []ProposalView `json:"proposals"`
+	Proposals           []ProposalView         `json:"proposals"`
+	RejectedPermanently []RejectedProposalView `json:"rejected_permanently,omitempty"`
+}
+
+// RejectedProposalView is the CLI/tray shape of one persisted permanent
+// rejection. Destination redaction and IP display hints follow ProposalView.
+type RejectedProposalView struct {
+	ID                  contract.ProposalID   `json:"id"`
+	Kind                contract.ProposalKind `json:"kind"`
+	RuleID              contract.RuleID       `json:"rule_id,omitempty"`
+	Destination         contract.Destination  `json:"destination"`
+	RejectedAt          time.Time             `json:"rejected_at"`
+	Note                string                `json:"note,omitempty"`
+	DestinationRedacted bool                  `json:"destination_redacted,omitempty"`
+	DestinationHint     string                `json:"destination_hint,omitempty"`
+	DestinationIPOnly   bool                  `json:"destination_ip_only,omitempty"`
 }
 
 // PoolExitDestinationLabel is the display replacement for a proposal whose
@@ -249,6 +265,16 @@ func (s *Service) proposalViewOf(p contract.Proposal, hints map[string]string) P
 	return s.proposalView(p.ID, p.Kind, p.RuleID, p.Destination, p.Status, p.ExpiresAt, p.Note, hints)
 }
 
+func (s *Service) rejectedViewOf(r contract.RejectedProposal, hints map[string]string) RejectedProposalView {
+	p := s.proposalView(r.ID, r.Kind, r.RuleID, r.Destination, contract.ProposalRejectedPermanently, time.Time{}, r.Note, hints)
+	return RejectedProposalView{
+		ID: p.ID, Kind: p.Kind, RuleID: p.RuleID, Destination: p.Destination,
+		RejectedAt: r.RejectedAt, Note: p.Note,
+		DestinationRedacted: p.DestinationRedacted, DestinationHint: p.DestinationHint,
+		DestinationIPOnly: p.DestinationIPOnly,
+	}
+}
+
 func (s *Service) listProposals(ctx context.Context) ProposalsData {
 	hints := s.proposalDNSHints(ctx)
 	list := s.props.List()
@@ -259,7 +285,11 @@ func (s *Service) listProposals(ctx context.Context) ProposalsData {
 	for _, u := range s.props.ListUnroutes() {
 		out = append(out, s.proposalView(contract.ProposalID(u.ID), contract.ProposalUnroute, u.RuleID, u.Destination, u.Status, u.ExpiresAt, u.Note, hints))
 	}
-	return ProposalsData{Proposals: out}
+	data := ProposalsData{Proposals: out}
+	for _, r := range s.Snapshot().State.RejectedProposals {
+		data.RejectedPermanently = append(data.RejectedPermanently, s.rejectedViewOf(r, hints))
+	}
+	return data
 }
 
 // ProposalAcceptData reports the rule created from an accepted proposal.
@@ -387,7 +417,7 @@ type ProposalStatusData struct {
 	Cleared int                     `json:"cleared,omitempty"`
 }
 
-func (s *Service) rejectProposal(ctx context.Context, rawID, note string) (ProposalStatusData, error) {
+func (s *Service) rejectProposal(ctx context.Context, rawID, note string, permanent bool) (ProposalStatusData, error) {
 	s.propsMu.Lock()
 	defer s.propsMu.Unlock()
 	id := contract.ProposalID(strings.TrimSpace(rawID))
@@ -397,6 +427,9 @@ func (s *Service) rejectProposal(ctx context.Context, rawID, note string) (Propo
 	if s.diag == nil {
 		return ProposalStatusData{}, &contract.Failure{Kind: contract.Stopped, Path: contract.PathLocal, Op: "proposals.reject", Message: "diagnostics are not running"}
 	}
+	if permanent {
+		return s.rejectProposalPermanently(ctx, id, note)
+	}
 	if p, ok := s.props.Get(id); ok && p.Kind == contract.ProposalUnroute {
 		if err := s.props.RejectUnroute(proposals.UnrouteID(id), SanitizeTerminal(note)); err != nil {
 			return ProposalStatusData{}, mapProposalError(err)
@@ -405,6 +438,100 @@ func (s *Service) rejectProposal(ctx context.Context, rawID, note string) (Propo
 		return ProposalStatusData{}, mapProposalError(err)
 	}
 	return ProposalStatusData{Status: contract.ProposalRejected}, nil
+}
+
+// rejectProposalPermanently persists the destination/rule refusal in state
+// before removing the pending proposal from memory (D92).
+func (s *Service) rejectProposalPermanently(ctx context.Context, id contract.ProposalID, note string) (ProposalStatusData, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	p, found := s.props.Get(id)
+	if !found {
+		return ProposalStatusData{}, mapProposalError(proposals.ErrNotFound)
+	}
+	switch p.Status {
+	case contract.ProposalPending:
+	case contract.ProposalExpired:
+		return ProposalStatusData{}, mapProposalError(proposals.ErrExpired)
+	default:
+		return ProposalStatusData{}, mapProposalError(proposals.ErrNotPending)
+	}
+	note = SanitizeTerminal(note)
+	rejection := proposals.MakeRejection(p, s.now().UTC(), note)
+	if err := proposals.ValidateRejections([]contract.RejectedProposal{rejection}); err != nil {
+		return ProposalStatusData{}, &contract.Failure{Kind: contract.Internal, Path: contract.PathLocal, Op: "proposals.reject", Message: "proposal cannot be permanently rejected", Err: err}
+	}
+	if _, _, err := s.mutateAndCommit(ctx, func(st *contract.State) error {
+		out := make([]contract.RejectedProposal, 0, len(st.RejectedProposals)+1)
+		out = append(out, rejection)
+		for _, existing := range st.RejectedProposals {
+			if existing.ID == rejection.ID {
+				continue
+			}
+			out = append(out, existing)
+		}
+		st.RejectedProposals = out
+		return nil
+	}); err != nil {
+		return ProposalStatusData{}, err
+	}
+	s.props.Delete(id)
+	s.logger.Logf(levelInfo, "proposals.reject_permanent", "kind=%s", p.Kind)
+	return ProposalStatusData{Status: contract.ProposalRejectedPermanently}, nil
+}
+
+// unrejectProposal removes one persisted permanent rejection so the
+// destination or rule may be suggested again (D92).
+func (s *Service) unrejectProposal(ctx context.Context, rawID string) (ProposalStatusData, error) {
+	s.propsMu.Lock()
+	defer s.propsMu.Unlock()
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	id := contract.ProposalID(strings.TrimSpace(rawID))
+	if id == "" {
+		return ProposalStatusData{}, usage("proposals un-reject needs a proposal id")
+	}
+	if !proposals.HasRejection(s.Snapshot().State.RejectedProposals, id) {
+		return ProposalStatusData{}, NotFound("permanent rejection")
+	}
+	if _, _, err := s.mutateAndCommit(ctx, func(st *contract.State) error {
+		if !proposals.HasRejection(st.RejectedProposals, id) {
+			return NotFound("permanent rejection")
+		}
+		out := make([]contract.RejectedProposal, 0, len(st.RejectedProposals))
+		for _, existing := range st.RejectedProposals {
+			if existing.ID == id {
+				continue
+			}
+			out = append(out, existing)
+		}
+		if len(out) == 0 {
+			st.RejectedProposals = nil
+		} else {
+			st.RejectedProposals = out
+		}
+		return nil
+	}); err != nil {
+		return ProposalStatusData{}, err
+	}
+	s.logger.Logf(levelInfo, "proposals.unreject", "cleared=1")
+	return ProposalStatusData{Status: contract.ProposalUnrejected}, nil
+}
+
+// dropPermanentlyRejectedPending removes in-memory proposals that conflict
+// with the committed permanent rejection list, for example after a restore
+// brought a list that did not exist in memory when the proposal was created.
+func (s *Service) dropPermanentlyRejectedPending() {
+	for _, p := range s.props.List() {
+		if s.permanentlyRejectedID(p.ID) {
+			s.props.Delete(p.ID)
+		}
+	}
+	for _, u := range s.props.ListUnroutes() {
+		if s.permanentlyRejectedID(contract.ProposalID(u.ID)) {
+			s.props.Delete(contract.ProposalID(u.ID))
+		}
+	}
 }
 
 // ProposalRecheckData is the `proposals recheck` payload.
@@ -726,6 +853,9 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 	}); perr != nil {
 		return RestoreData{}, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "store.restore", Message: "backup contains an invalid routing policy; nothing was changed", Err: perr}
 	}
+	if rerr := proposals.ValidateRejections(backupState.RejectedProposals); rerr != nil {
+		return RestoreData{}, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "store.restore", Message: "backup contains an invalid permanently rejected proposal; nothing was changed", Err: rerr}
+	}
 	if wasStopped && backupState.Mode != contract.ModeStopped && s.stoppedByThisProcess {
 		return RestoreData{}, &OpError{Kind: contract.StateLocked, Exit: contract.ExitConflict, Message: "service is stopped; restart it before restoring an active state"}
 	}
@@ -742,9 +872,16 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 	if err != nil {
 		return RestoreData{}, err
 	}
-	if after.State.PolicyVersion <= before.State.PolicyVersion {
+	// Orphan unroute rejections cannot suppress anything; drop them together
+	// with a possible policy-version bump in one commit (D92). Rule IDs are
+	// never reused, so a re-added rule cannot match an old rejection.
+	orphanRejections := proposals.HasOrphanUnrouteRejections(&after.State)
+	if after.State.PolicyVersion <= before.State.PolicyVersion || orphanRejections {
 		after, err = s.store.Mutate(ctx, func(st *contract.State) error {
-			st.PolicyVersion = before.State.PolicyVersion + 1
+			if after.State.PolicyVersion <= before.State.PolicyVersion {
+				st.PolicyVersion = before.State.PolicyVersion + 1
+			}
+			proposals.PruneUnrouteRejections(st)
 			return nil
 		})
 		if err != nil {
@@ -762,6 +899,7 @@ func (s *Service) restore(ctx context.Context, ref string) (RestoreData, error) 
 		return RestoreData{}, err
 	}
 	s.commitSnapshotLocked(after, nextPolicy)
+	s.dropPermanentlyRejectedPending()
 	s.versions.clear()
 	s.cancelDiagnosticsOnPolicyChange()
 	if after.State.Mode == contract.ModeStopped {

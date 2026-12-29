@@ -61,6 +61,9 @@ type Request struct {
 	// instead of deriving its registrable domain (eTLD+1) for rules.add,
 	// bypass.add and rules.set-kind (D88).
 	NarrowSuffix bool `json:"narrow_suffix,omitempty"`
+	// Permanent turns proposals.reject into a persisted permanent rejection
+	// (D92). Without it the rejection stays in memory like before.
+	Permanent bool `json:"permanent,omitempty"`
 }
 
 // Operation names. They are stable inside the management protocol; the CLI and
@@ -96,6 +99,7 @@ const (
 	OpProposalsList     = "proposals.list"
 	OpProposalsAccept   = "proposals.accept"
 	OpProposalsReject   = "proposals.reject"
+	OpProposalsUnreject = "proposals.unreject"
 	OpProposalsRecheck  = "proposals.recheck"
 	OpProposalsClear    = "proposals.clear"
 	OpProposalsClearAll = "proposals.clear_all"
@@ -202,6 +206,8 @@ func CommandName(op string) string {
 		return "proposals accept"
 	case OpProposalsReject:
 		return "proposals reject"
+	case OpProposalsUnreject:
+		return "proposals un-reject"
 	case OpProposalsRecheck:
 		return "proposals recheck"
 	case OpProposalsClear, OpProposalsClearAll:

@@ -38,9 +38,11 @@ const (
 	ActionProposalAccept
 	ActionProposalAcceptSuffix
 	ActionProposalReject
+	ActionProposalRejectPermanent
 	ActionProposalRecheck
 	ActionProposalsClear
 	ActionProposalsClearAll
+	ActionProposalUnreject
 	ActionRuleRemove
 	ActionRuleAdd
 	ActionRuleSetKind
@@ -112,9 +114,11 @@ var allActions = []Action{
 	ActionProposalAccept,
 	ActionProposalAcceptSuffix,
 	ActionProposalReject,
+	ActionProposalRejectPermanent,
 	ActionProposalRecheck,
 	ActionProposalsClear,
 	ActionProposalsClearAll,
+	ActionProposalUnreject,
 	ActionRuleRemove,
 	ActionRuleAdd,
 	ActionRuleSetKind,
@@ -202,12 +206,16 @@ func (a Action) String() string {
 		return "proposal.accept-suffix"
 	case ActionProposalReject:
 		return "proposal.reject"
+	case ActionProposalRejectPermanent:
+		return "proposal.reject-permanent"
 	case ActionProposalRecheck:
 		return "proposal.recheck"
 	case ActionProposalsClear:
 		return "proposals.clear"
 	case ActionProposalsClearAll:
 		return "proposals.clear-all"
+	case ActionProposalUnreject:
+		return "proposal.unreject"
 	case ActionRuleRemove:
 		return "rule.remove"
 	case ActionRuleAdd:
@@ -366,7 +374,7 @@ const (
 func kindOf(a Action) actionKind {
 	switch a {
 	case ActionModeTargeted, ActionModeAllProxy, ActionModeAllProxyConfirm, ActionModeAllDirect, ActionStopListening,
-		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll,
+		ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRejectPermanent, ActionProposalRecheck, ActionProposalsClear, ActionProposalsClearAll, ActionProposalUnreject,
 		ActionRuleRemove, ActionRuleAdd, ActionRuleSetKind, ActionBypassRemove, ActionBypassAdd,
 		ActionPoolSelectAuto, ActionPoolSelect, ActionPoolRemove, ActionPoolRefresh, ActionPoolRerank,
 		ActionPoolTCPing, ActionPoolTCPingAll, ActionPoolRealDelay, ActionPoolRealDelayTarget,
@@ -423,12 +431,16 @@ func requestFor(a Action, t Target) (control.Request, bool) {
 		return control.Request{Op: control.OpProposalsAccept, ID: string(t.ProposalID), RuleKind: string(contract.RuleDomainSuffix)}, true
 	case ActionProposalReject:
 		return control.Request{Op: control.OpProposalsReject, ID: string(t.ProposalID)}, true
+	case ActionProposalRejectPermanent:
+		return control.Request{Op: control.OpProposalsReject, ID: string(t.ProposalID), Permanent: true}, true
 	case ActionProposalRecheck:
 		return control.Request{Op: control.OpProposalsRecheck, ID: string(t.ProposalID)}, true
 	case ActionProposalsClear:
 		return control.Request{Op: control.OpProposalsClear}, true
 	case ActionProposalsClearAll:
 		return control.Request{Op: control.OpProposalsClearAll}, true
+	case ActionProposalUnreject:
+		return control.Request{Op: control.OpProposalsUnreject, ID: string(t.ProposalID)}, true
 	case ActionRuleRemove:
 		return control.Request{Op: control.OpRulesRemove, ID: string(t.RuleID)}, true
 	case ActionRuleAdd:
@@ -561,8 +573,8 @@ func actionDomain(a Action) jobDomain {
 		return domainUDP
 	case ActionDNSEnable, ActionDNSDisable, ActionDNSResolver, ActionDNSResolverServerName:
 		return domainDNS
-	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck,
-		ActionProposalsClear, ActionProposalsClearAll:
+	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRejectPermanent, ActionProposalRecheck,
+		ActionProposalsClear, ActionProposalsClearAll, ActionProposalUnreject:
 		return domainProposals
 	case ActionRuleRemove, ActionRuleSetKind, ActionRuleAdd, ActionBypassRemove, ActionBypassAdd:
 		return domainRules

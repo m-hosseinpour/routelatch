@@ -98,6 +98,9 @@ func (m *Manager) evaluateHTTPS(ctx context.Context, dst contract.Destination) (
 	if m.isPoolEndpoint(dst) {
 		return false, ReasonPoolEndpoint
 	}
+	if m.isPermanentlyRejected(dst) {
+		return false, ReasonPermanentlyRejected
+	}
 	return true, ""
 }
 

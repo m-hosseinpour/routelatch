@@ -57,6 +57,7 @@ type Snapshot struct {
 	Bypass       []Rule
 	Pool         PoolView
 	Proposals    []Proposal
+	Rejected     []Rejection
 	Desktop      DesktopView
 	Autostart    AutostartView
 	Env          EnvView
@@ -300,7 +301,8 @@ type PoolRow struct {
 }
 
 // Proposal is one pending or decided diagnostic proposal. Destination is a
-// live memory view only and is never written anywhere (D21).
+// live in-memory view only; the separate Rejection list holds the explicit
+// persisted permanent rejections (D92, D21 exception).
 type Proposal struct {
 	ID          contract.ProposalID
 	Kind        contract.ProposalKind
@@ -319,6 +321,19 @@ type Proposal struct {
 	// endpoint. Its address is hidden, Accept is withheld for a route proposal,
 	// and only Recheck and Reject remain available for it; an unroute suggestion
 	// keeps Accept because accepting it only removes a rule (D65).
+	DestinationRedacted bool
+}
+
+// Rejection is one persisted permanent proposal rejection (D92). Destination
+// comes from the explicit user list in state (never logs/status) and keeps the
+// pool-endpoint redaction; it is displayed only inside the Proposals menu.
+type Rejection struct {
+	ID                  contract.ProposalID
+	Kind                contract.ProposalKind
+	RuleID              contract.RuleID
+	Destination         string
+	RejectedAt          time.Time
+	Note                string
 	DestinationRedacted bool
 }
 
@@ -748,20 +763,12 @@ func poolSourcesFromData(d control.PoolSourcesData) []PoolSource {
 func proposalsFromData(d control.ProposalsData) []Proposal {
 	out := make([]Proposal, 0, len(d.Proposals))
 	for _, p := range d.Proposals {
-		dest := destinationText(p.Destination)
-		switch {
-		case p.DestinationRedacted:
-			dest = control.PoolExitDestinationLabel
-		case p.DestinationHint != "":
-			dest = p.DestinationHint + " (" + dest + ")"
-		case p.DestinationIPOnly:
-			dest = dest + " (IP only)"
-		}
+		dest := proposalDisplayDestination(p.Destination, p.DestinationRedacted, p.DestinationHint, p.DestinationIPOnly)
 		out = append(out, Proposal{
 			ID:                  p.ID,
 			Kind:                p.Kind,
 			RuleID:              p.RuleID,
-			Destination:         SanitizeHeader(dest),
+			Destination:         dest,
 			Status:              p.Status,
 			ExpiresAt:           p.ExpiresAt,
 			Note:                SanitizeLabel(p.Note),
@@ -771,6 +778,37 @@ func proposalsFromData(d control.ProposalsData) []Proposal {
 		})
 	}
 	return out
+}
+
+func rejectionsFromData(d control.ProposalsData) []Rejection {
+	out := make([]Rejection, 0, len(d.RejectedPermanently))
+	for _, r := range d.RejectedPermanently {
+		out = append(out, Rejection{
+			ID:                  r.ID,
+			Kind:                r.Kind,
+			RuleID:              r.RuleID,
+			Destination:         proposalDisplayDestination(r.Destination, r.DestinationRedacted, r.DestinationHint, r.DestinationIPOnly),
+			RejectedAt:          r.RejectedAt,
+			Note:                SanitizeLabel(r.Note),
+			DestinationRedacted: r.DestinationRedacted,
+		})
+	}
+	return out
+}
+
+// proposalDisplayDestination builds the shared D78 label for the live proposal
+// and persisted rejection views.
+func proposalDisplayDestination(dst contract.Destination, redacted bool, hint string, ipOnly bool) string {
+	dest := destinationText(dst)
+	switch {
+	case redacted:
+		dest = control.PoolExitDestinationLabel
+	case hint != "":
+		dest = hint + " (" + dest + ")"
+	case ipOnly:
+		dest = dest + " (IP only)"
+	}
+	return SanitizeHeader(dest)
 }
 
 func destinationText(d contract.Destination) string {

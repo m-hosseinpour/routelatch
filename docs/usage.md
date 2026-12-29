@@ -221,7 +221,12 @@ RouteLatch never silently falls back to direct for approved traffic.
   (IPv4 or IPv6, any port): the automatic path refuses it with
   `reason: ip_literal` before queueing a probe, while domain destinations still
   propose automatically. An explicit `diagnose ip:port` and `proposals recheck`
-  remain available for addresses and can create IP proposals.
+  remain available for addresses and can create IP proposals. A destination or
+  rule you rejected forever is refused with `reason: permanently_rejected`
+  before automatic probing and cannot be accepted into the pending list; manual
+  `diagnose` reports its attempts with that reason without creating a proposal
+  (D92), and `proposals un-reject <id>` / **Allow again** reverses the stored
+  refusal.
   Intermittent timeouts that a single independent probe cannot reproduce are
   retried up to 3 rounds, 1 second apart; if every round succeeds, 2 separate
   observed timeout episodes within 10 minutes (bursts within 5 seconds count
@@ -274,8 +279,9 @@ RouteLatch never silently falls back to direct for approved traffic.
   destinations, non-443 ports, non-targeted modes), bounded queue/cooldown,
   cancellation rules and D21 privacy boundary apply; no user request is
   replayed and accepting still requires confirmation.
-  `proposals clear --all` discards every proposal, including pending
-  ones, without touching approved rules or routing. With TUN active, an
+  `proposals clear --all` discards every in-memory proposal, including pending
+  ones, without touching approved rules, routing, or the stored permanent
+  rejection list. With TUN active, an
   IP-literal proposal from explicit diagnose/recheck can show a passive DNS
   display hint as `domain (ip:port)` (for example
   `example.com (203.0.113.5:443)`) or `ip:port (IP only)` when no name is known.
@@ -760,21 +766,36 @@ full command list, and `routelatch help <command> [<subcommand>]` (or
 behaviour. The JSON envelope and exit codes are specified in
 [contracts.md](contracts.md) §7.
 
-Proposals stay in service memory and are never written to disk. `routelatch
-proposals clear` removes only decided/expired entries after retention;
-`routelatch proposals clear --all` removes every proposal, including pending
-ones, and leaves approved rules and routing untouched.
+Proposals stay in service memory and are never written to disk, except when you
+reject one forever. `routelatch proposals reject --permanent [--note NOTE] <id>`
+(or **Reject forever** in the tray menu/notification) removes the pending
+proposal and stores one explicit entry in `state.json`'s `rejected_proposals`
+list (and therefore in backups, which `restore` brings back). Route rejections
+are keyed by the destination without its port and unroute rejections by the
+rule ID; an unroute rejection whose rule no longer exists is dropped
+automatically. A permanently rejected destination is never proposed again:
+automatic diagnostics refuses it with `reason: permanently_rejected` before
+probing, and manual `diagnose` still reports its probe attempts with that
+reason but creates no proposal. `routelatch proposals list` shows these entries
+separately under `rejected_permanently`; `routelatch proposals un-reject <id>`
+(or **Rejected forever** → **Allow again** in the tray) removes one so future
+eligible failures may suggest it again. `routelatch proposals clear` removes
+only decided/expired memory entries, and `proposals clear --all` removes every
+in-memory proposal including pending ones; neither touches the permanent
+rejection list or approved rules and routing. The offline `proposals list`
+error says the running service is needed to list/manage the stored list; it
+never writes files.
 
 While the tray app is running, each pending proposal (including pending items
 present on first load) also raises one ordinary, dismissible desktop
 notification with the live destination text (`New route proposal: …` or
 `New unroute proposal: …`) and buttons for the same actions that are enabled in
-its tray submenu: **Accept**, **Reject**, and **Recheck** for route proposals,
-plus **Accept as domain suffix** only when offered; a redacted pool-exit route
-hides the address and its unacceptable actions, while a redacted unroute still
-offers **Accept**. Clicking a button sends the same management request as the
+its tray submenu: **Accept**, **Reject**, **Reject forever** and **Recheck** for
+route proposals, plus **Accept as domain suffix** only when offered; a redacted
+pool-exit route hides the address and its unacceptable actions, while a redacted
+unroute still offers **Accept**. Clicking a button sends the same management request as the
 menu entry and revalidates that the proposal is still pending and allowed;
-stale or repeated clicks create no rule. The tray notices new proposals on its
+stale or repeated clicks create no rule, proposal or outcome notification. The tray notices new proposals on its
 2-second status poll through the additive `status.diagnostics.pending_proposals`
 count and refreshes the proposal list immediately instead of waiting for the
 15-second list cadence. The new-proposal notification also carries the freedesktop
@@ -900,7 +921,7 @@ routing/pool policy of its own. The menu is in English in this release.
 | UDP | `UDP: <mode>` status line, with `· route direct\|proxied\|blocked` only while TUN is confirmed on, plus three single-click radios: `Off — no UDP proxy`, `On — block pool limits (on-block)` and `On — direct fallback (on-fallback)`. Uses the same live switch as `config set udp_mode` and reports closed flows. |
 | TUN | `TUN: <state> · desired <on\|off>`, helper/interface status and fixed warnings, plus one `TUN mode (system-wide)` checkbox: unchecked enables TUN, checked disables it. `Install/repair TUN helper…` and `Remove TUN helper…` run through a system authorization dialog (`pkexec --disable-internal-agent` with a fixed argv; configured SOCKS listener only) and are enabled only when TUN status is known and `off`/`error`/`unavailable` (including a stopped engine); the installer also requires the running configuration to be known so it never fixes a default listener silently (removal does not need config). They are disabled with a reason while TUN is on/transitional, the status is unknown, or installer config is unavailable. Labels and reasons never tell you to run sudo in a terminal. The toggle stays usable during jobs in other resource domains and is held only by its own transition or an exclusive restart/quit. |
 | DNS | `DNS: Direct`, `DNS: Pool (DoH)` or `DNS: Pool unavailable` status line, `Set DNS resolver…` and `Set resolver server name…` (empty clears the override) native input dialogs, and one `DNS through the pool (DoH)` checkbox that sends the same `dns on`/`dns off` request. The dialog values go only to `config set` and never appear in labels, results, logs, notifications or `Last action`; the menu never shows the resolver URL, server name, a query, domain, destination or exit. A missing/invalid resolver reason points at `Set DNS resolver` in the DNS menu. |
-| Proposals | Pending suggestions with Accept, Reject and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Clear-all never removes approved rules. Each new pending proposal also raises one ordinary desktop notification with the live destination and buttons for its enabled actions; RouteLatch never logs or persists that text and releases button mappings on click/close (D87). |
+| Proposals | Pending suggestions with Accept, Reject, `Reject forever`, and Recheck; a hostname route also offers `Accept as domain suffix (<eTLD+1>)`, which approves the registrable domain (for example `shared.akamai.steamstatic.com` → `steamstatic.com`); IP-literal proposals (from explicit `diagnose`/`recheck`; automatic IP-literal proposals are refused with `ip_literal`) show `domain (ip:port)` when a live passive TUN DNS hint exists or `ip:port (IP only)` otherwise (sanitized; display-only, never persisted, redacted pool-exit addresses stay hidden); `Show decided`, `Rejected forever` with per-entry `Allow again`, `Clear decided/expired`, and `Clear all proposals (including pending)` as separate single-click items. Reject forever stores an explicit rejection in state (D92); Clear-all never removes approved rules or permanent rejections, and the permanent list keeps its own redaction. Each new pending proposal also raises one ordinary desktop notification with the live destination and buttons for its enabled actions (including `Reject forever`); RouteLatch never logs or persists that notification text and releases button mappings on click/close (D87). |
 | Approved rules | The approved list, newest first, with per-rule removal and details, 20 rows per page. Further pages are nested `Page n/m` submenus inside the page, not Previous/Next actions. `Add rule` opens a five-kind submenu (Exact hostname, Host and subdomains with the default registrable eTLD+1, Narrow suffix (typed host and subdomains), IP address, CIDR range); each opens a native input dialog and starts a generic-result job. Domain rules offer `Convert to domain suffix` (default eTLD+1), `Convert to domain suffix (narrow)` and `Convert to exact domain`; IP/CIDR rules have no dead convert row. |
 | Direct bypass | The direct-route exception list, newest first, with one-click removal and details including whether NO_PROXY is eligible to carry the entry. `Add bypass` offers the same five native-dialog kinds as `Add rule` (exact hostname, host and subdomains, narrow suffix, IP address, CIDR range) and reports a generic result without echoing the operand. |
 | Pool | Counts, `Auto select` and a `Pinned` radio only when an exit is actually pinned (no dead `Pinned: none` row), groups `Healthy` / `Reachable · tcping checked` / `Untested` / `Cooling` / `Unsupported`, each exit labelled with its tcping delay, 20 rows per page with nested pages. Healthy and Reachable are ordered best delay first. `Test real delay` uses configured targets; `Test real delay with a target…` asks for one target in a native dialog and walks `pool.test` (egress) with the stable cursor; `Test tcping selected exit` / `Test tcping` and per-row tests stay available, and there is still no 20-exit quick item. `Add exit` (`From share link…` / `From file…`) and `Import source` (`Share link…` / `Local file…` / `Subscription URL…` / `v2rayN export…`) open dialogs/file pickers and run generic-result jobs. `Sources (N)` is loaded from `pool.sources`; each source shows only short id, kind, record count and ok/error (errors redacted, never origin/path/URL) and offers `Refresh this source`, `Repoint to file…` for file/v2rayN sources, `Remove source (keep shared exits)` and `Remove source and delete its exits…`. |
@@ -1107,8 +1128,8 @@ described above.
 - **Pick ids from the live lists.** Removing or converting a rule, removing a
   bypass entry, removing or selecting an exit, and accepting, rejecting or
   rechecking a proposal show the current records with the same ids
-  (`rules.list`, `bypass.list`, `pool.list` and pending proposals from
-  `proposals.list`); a manual id entry stays available when the service is not
+  (`rules.list`, `bypass.list`, `pool.list`, pending proposals and
+  `rejected_permanently` from `proposals.list`); a manual id entry stays available when the service is not
   running.
 - **VPS-friendly.** With no `DISPLAY`/`WAYLAND_DISPLAY` the tray start and the
   Desktop group are hidden, and `service status|install|uninstall` sit in

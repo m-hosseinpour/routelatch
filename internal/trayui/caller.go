@@ -187,13 +187,14 @@ func (c *Controller) actionContext(parent context.Context) (context.Context, con
 // ---------- refresh ----------
 
 type coreLoad struct {
-	engine    EngineState
-	detail    string
-	status    Status
-	rules     []Rule
-	bypass    []Rule
-	pool      PoolView
-	proposals []Proposal
+	engine     EngineState
+	detail     string
+	status     Status
+	rules      []Rule
+	bypass     []Rule
+	pool       PoolView
+	proposals  []Proposal
+	rejections []Rejection
 }
 
 type statusLoad struct {
@@ -203,10 +204,11 @@ type statusLoad struct {
 }
 
 type listLoad struct {
-	rules     []Rule
-	bypass    []Rule
-	pool      PoolView
-	proposals []Proposal
+	rules      []Rule
+	bypass     []Rule
+	pool       PoolView
+	proposals  []Proposal
+	rejections []Rejection
 }
 
 func unavailableCore(detail string) coreLoad {
@@ -279,6 +281,7 @@ func (c *Controller) loadLists(ctx context.Context) (listLoad, error) {
 	return listLoad{
 		rules: rulesFromData(rules), bypass: bypassFromData(bypass),
 		pool: pool, proposals: proposalsFromData(proposals),
+		rejections: rejectionsFromData(proposals),
 	}, nil
 }
 
@@ -295,6 +298,7 @@ func (c *Controller) loadCore(ctx context.Context) (coreLoad, error) {
 	return coreLoad{
 		engine: st.engine, detail: st.detail, status: st.status,
 		rules: lists.rules, bypass: lists.bypass, pool: lists.pool, proposals: lists.proposals,
+		rejections: lists.rejections,
 	}, nil
 }
 
@@ -358,6 +362,7 @@ func (c *Controller) storeCore(core coreLoad) []Notification {
 	c.snap.Bypass = core.bypass
 	c.snap.Pool = core.pool
 	c.snap.Proposals = core.proposals
+	c.snap.Rejected = core.rejections
 	c.snap.ListsKnown = true
 	c.proposalListRefresh = false
 	notes := c.reconcileProposalNotificationsLocked(core.proposals)
@@ -395,6 +400,7 @@ func (c *Controller) storeLists(lists listLoad, err error) []Notification {
 	c.snap.Bypass = lists.bypass
 	c.snap.Pool = lists.pool
 	c.snap.Proposals = lists.proposals
+	c.snap.Rejected = lists.rejections
 	c.snap.ListsKnown = true
 	c.proposalListRefresh = false
 	return c.reconcileProposalNotificationsLocked(lists.proposals)
@@ -410,6 +416,7 @@ func (c *Controller) storeUnavailableLocked(detail string) {
 	c.snap.Bypass = nil
 	c.snap.Pool = PoolView{}
 	c.snap.Proposals = nil
+	c.snap.Rejected = nil
 	c.snap.Doctor = nil
 	c.snap.ListsKnown = false
 	c.snap.Env = EnvView{Reason: detail}

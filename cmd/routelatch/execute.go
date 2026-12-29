@@ -17,6 +17,7 @@ import (
 	"routelatch/internal/contract"
 	"routelatch/internal/control"
 	"routelatch/internal/platform"
+	"routelatch/internal/proposals"
 	"routelatch/internal/service"
 	"routelatch/internal/store"
 )
@@ -303,7 +304,29 @@ func (c *cli) restore(ctx context.Context, ref string) int {
 		return code
 	}
 	defer lock.Release()
+	_, backupState, ierr := st.InspectBackup(ref)
+	if ierr != nil {
+		return c.print(control.EnvelopeFor("restore", nil, ierr))
+	}
+	if rerr := proposals.ValidateRejections(backupState.RejectedProposals); rerr != nil {
+		return c.print(control.EnvelopeFor("restore", nil, &contract.Failure{
+			Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "store.restore",
+			Message: "backup contains an invalid permanently rejected proposal; nothing was changed", Err: rerr,
+		}))
+	}
+	orphanRejections := proposals.HasOrphanUnrouteRejections(&backupState)
 	snap, err := st.RestorePath(ctx, ref)
+	if err == nil && orphanRejections {
+		pruned, perr := st.Mutate(ctx, func(state *contract.State) error {
+			proposals.PruneUnrouteRejections(state)
+			return nil
+		})
+		if perr != nil {
+			err = perr
+		} else {
+			snap = pruned
+		}
+	}
 	data := map[string]any{"mode": snap.State.Mode, "policy_version": snap.State.PolicyVersion, "closed": 0}
 	if err == nil {
 		data["notice"] = "state restored offline; managed NO_PROXY/desktop settings were not refreshed; run 'routelatch env on' or 'routelatch desktop proxy set' after starting the service if they are in use"
@@ -884,11 +907,10 @@ func (c *cli) human(env contract.Envelope) {
 		}
 	case "proposals list":
 		if d, ok := env.Data.(map[string]any); ok {
-			if list, ok := d["proposals"].([]any); ok {
-				if len(list) == 0 {
-					fmt.Fprintln(c.stdout, "no proposals")
-					return
-				}
+			list, _ := d["proposals"].([]any)
+			if len(list) == 0 {
+				fmt.Fprintln(c.stdout, "no proposals")
+			} else {
 				rows := make([][]string, 0, len(list))
 				for _, item := range list {
 					if p, ok := item.(map[string]any); ok {
@@ -900,11 +922,38 @@ func (c *cli) human(env contract.Envelope) {
 				}
 				c.humanTable([]string{"ID", "KIND", "DESTINATION", "STATUS", "EXPIRES"}, rows)
 			}
+			if rejected, ok := d["rejected_permanently"].([]any); ok && len(rejected) > 0 {
+				fmt.Fprintln(c.stdout, "permanently rejected:")
+				rows := make([][]string, 0, len(rejected))
+				for _, item := range rejected {
+					if p, ok := item.(map[string]any); ok {
+						rows = append(rows, []string{
+							fmt.Sprint(p["id"]), fmt.Sprint(p["kind"]),
+							proposalDestinationLabel(p), fmt.Sprint(p["rejected_at"]),
+						})
+					}
+				}
+				c.humanTable([]string{"ID", "KIND", "DESTINATION", "REJECTED"}, rows)
+			}
 			return
 		}
 	case "proposals accept":
 		if d, ok := env.Data.(map[string]any); ok {
 			fmt.Fprintf(c.stdout, "accepted proposal; rule %v\n", d["rule_id"])
+			return
+		}
+	case "proposals reject":
+		if d, ok := env.Data.(map[string]any); ok {
+			if d["status"] == string(contract.ProposalRejectedPermanently) {
+				fmt.Fprintln(c.stdout, "proposal rejected permanently")
+			} else {
+				fmt.Fprintln(c.stdout, "proposal rejected")
+			}
+			return
+		}
+	case "proposals un-reject":
+		if _, ok := env.Data.(map[string]any); ok {
+			fmt.Fprintln(c.stdout, "permanent rejection cleared; the destination or rule can be suggested again")
 			return
 		}
 	case "config get", "config set":

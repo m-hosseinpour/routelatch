@@ -113,7 +113,8 @@ func (s *Store) copyBackupLocked(raw []byte) error {
 // that an older build may have written. It preserves every other byte, so an
 // ordinary backup stays byte-for-byte identical. A document that does not
 // decode as state is left as-is; RouteLatch never reads .bak back. Destinations
-// must never be copied into a backup, log or state file (D21).
+// must never be copied into a backup, log or state file (D21); the explicit
+// user-managed rejected_proposals list is the D92 exception and is kept.
 func scrubProposalHistory(raw []byte) []byte {
 	out, found, err := removeAllTopLevelMembers(raw, "proposals")
 	if err != nil || !found {

@@ -214,6 +214,7 @@ func copySnapshot(s Snapshot) Snapshot {
 	out.Pool.Sources = append([]PoolSource(nil), s.Pool.Sources...)
 	out.Config.ProbesTargets = append([]string(nil), s.Config.ProbesTargets...)
 	out.Proposals = append([]Proposal(nil), s.Proposals...)
+	out.Rejected = append([]Rejection(nil), s.Rejected...)
 	out.Desktop.Conflict = append([]string(nil), s.Desktop.Conflict...)
 	out.Desktop.Restored = append([]string(nil), s.Desktop.Restored...)
 	out.Desktop.UserModified = append([]string(nil), s.Desktop.UserModified...)
@@ -408,7 +409,7 @@ func needsFreshDesktopStatus(a Action) bool {
 // Last action change or outcome notification (D87).
 func isProposalDecisionAction(action Action) bool {
 	switch action {
-	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck:
+	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRejectPermanent, ActionProposalRecheck, ActionProposalUnreject:
 		return true
 	default:
 		return false
@@ -430,7 +431,7 @@ func staleProposalError(action Action, err error) bool {
 	}
 	switch envErr.Kind {
 	case contract.NotFound:
-		return envErr.Message == "proposal not found"
+		return envErr.Message == "proposal not found" || envErr.Message == "permanent rejection not found"
 	case contract.StateLocked:
 		return envErr.Message == "proposal was already decided" || envErr.Message == "proposal expired"
 	default:
@@ -775,7 +776,7 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		}
 	}
 	switch action {
-	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck:
+	case ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRejectPermanent, ActionProposalRecheck:
 		if !c.snap.Status.DiagnosticsEnabled {
 			return ErrBlocked
 		}
@@ -798,6 +799,10 @@ func (c *Controller) allowedLocked(action Action, target Target) error {
 		// Recheck stays available for both.
 		if (action == ActionProposalAccept || action == ActionProposalAcceptSuffix) &&
 			!proposalAcceptAllowed(p.Kind, p.DestinationRedacted) {
+			return ErrBlocked
+		}
+	case ActionProposalUnreject:
+		if _, ok := c.rejectionByIDLocked(target.ProposalID); !ok {
 			return ErrBlocked
 		}
 	case ActionDesktopSet:
@@ -1518,6 +1523,9 @@ func proposalNotification(p Proposal) Notification {
 	note.Actions = append(note.Actions, NotificationAction{
 		Label: "Reject", Action: ActionProposalReject, Target: target,
 	})
+	note.Actions = append(note.Actions, NotificationAction{
+		Label: "Reject forever", Action: ActionProposalRejectPermanent, Target: target,
+	})
 	if p.Kind != contract.ProposalUnroute {
 		note.Actions = append(note.Actions, NotificationAction{
 			Label: "Recheck", Action: ActionProposalRecheck, Target: target,
@@ -1751,6 +1759,10 @@ func (c *Controller) runRequest(ctx context.Context, action Action, target Targe
 		}
 	case ActionProposalReject:
 		message = "Proposal rejected"
+	case ActionProposalRejectPermanent:
+		message = "Proposal rejected forever"
+	case ActionProposalUnreject:
+		message = "Permanent rejection cleared"
 	case ActionPoolSelectAuto:
 		message = "Automatic exit selection restored"
 	case ActionPoolSelect:
@@ -1800,6 +1812,15 @@ func (c *Controller) proposalSnapshot(id contract.ProposalID) (Proposal, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.proposalByIDLocked(id)
+}
+
+func (c *Controller) rejectionByIDLocked(id contract.ProposalID) (Rejection, bool) {
+	for _, r := range c.snap.Rejected {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return Rejection{}, false
 }
 
 func (c *Controller) failSync(action Action, err error) (Result, error) {
@@ -2713,6 +2734,7 @@ type fingerprintPayload struct {
 	Bypass                 []Rule
 	Pool                   PoolView
 	Proposals              []Proposal
+	Rejected               []Rejection
 	Desktop                DesktopView
 	Autostart              AutostartView
 	Env                    EnvView
@@ -2739,6 +2761,7 @@ func (c *Controller) menuFingerprintLocked(engine EngineState) string {
 		Bypass:                 c.snap.Bypass,
 		Pool:                   c.snap.Pool,
 		Proposals:              c.snap.Proposals,
+		Rejected:               c.snap.Rejected,
 		Desktop:                c.snap.Desktop,
 		Autostart:              c.snap.Autostart,
 		Env:                    c.snap.Env,

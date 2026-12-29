@@ -119,7 +119,9 @@ routelatch run --headless
 The app's log path is printed by `routelatch run` and is also in `status`/the
 `--json` envelope. Quit from the tray icon stops the supervisor and its engine
 child. The tray menu exposes the app's runtime, data and config operations:
-status, mode changes (including Stop listening and Restart engine), proposals,
+status, mode changes (including Stop listening and Restart engine), proposals
+(including permanent reject with `Reject forever` and the `Rejected forever`
+list with `Allow again`),
 approved rules and bypass (including add/convert with native dialogs), pool
 (including add/import, sources, tcping/real delay and a real-delay target
 dialog), desktop proxy, env proxy (SOCKS checkbox and package-manager helper),

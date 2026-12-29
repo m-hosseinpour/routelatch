@@ -48,7 +48,12 @@ type Options struct {
 	// proposal: the pool's own dial is direct/bypass, so a rule can only send
 	// user traffic to an exit through the pool, never repair the exit.
 	IsPoolEndpoint func(contract.Destination) bool
-	Clock          func() time.Time
+	// IsPermanentlyRejected marks a route destination the user rejected forever
+	// (D92). Automatic diagnostics never probes or proposes it, and manual
+	// diagnose reports its attempts with reason permanently_rejected without
+	// recording evidence.
+	IsPermanentlyRejected func(contract.Destination) bool
+	Clock                 func() time.Time
 	// RetryWait pauses between bounded automatic diagnostic retry rounds. Nil
 	// uses a context-aware timer; tests may replace it to avoid wall-clock
 	// sleeps (D81).
@@ -200,6 +205,10 @@ func (m *Manager) mode() contract.Mode {
 
 func (m *Manager) isPoolEndpoint(dst contract.Destination) bool {
 	return m.opts.IsPoolEndpoint != nil && m.opts.IsPoolEndpoint(dst)
+}
+
+func (m *Manager) isPermanentlyRejected(dst contract.Destination) bool {
+	return m.opts.IsPermanentlyRejected != nil && m.opts.IsPermanentlyRejected(dst)
 }
 
 func (m *Manager) config() contract.DiagnosticsConfig {
@@ -436,7 +445,7 @@ func (m *Manager) maybeRecordObservedLocked(dst contract.Destination, key string
 	if m.hasPendingProbeLocked(key) {
 		return
 	}
-	if m.opts.Store == nil || m.isPoolEndpoint(dst) {
+	if m.opts.Store == nil || m.isPoolEndpoint(dst) || m.isPermanentlyRejected(dst) {
 		return
 	}
 	ev := contract.Evidence{
@@ -679,10 +688,11 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 			Message: "diagnose needs a normalized host:port or ip:port",
 		}
 	}
-	// The check runs before the probe so the result still names the refusal if
-	// the probe itself cannot start. It is repeated after the probe in case a
-	// pool source was imported meanwhile.
+	// The checks run before the probe so the result still names the refusal if
+	// the probe itself cannot start. They are repeated after the probe in case
+	// a pool source was imported or the destination was rejected meanwhile.
 	poolEndpoint := m.isPoolEndpoint(dst)
+	permanentlyRejected := m.isPermanentlyRejected(dst)
 	results, ev, clean, version, err := m.runManual(ctx, dst)
 	m.noteManualProbeResult(dst, ev, clean, err)
 	res := DiagnoseResult{
@@ -692,6 +702,8 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 	}
 	if poolEndpoint || m.isPoolEndpoint(dst) {
 		res.Reason = ReasonPoolEndpoint
+	} else if permanentlyRejected || m.isPermanentlyRejected(dst) {
+		res.Reason = ReasonPermanentlyRejected
 	}
 	if err != nil {
 		return res, err
@@ -722,6 +734,13 @@ func (m *Manager) Diagnose(ctx context.Context, dst contract.Destination) (Diagn
 		res.Eligible = true
 		if id, err := m.record(dst, *ev); err == nil {
 			res.ProposalID = id
+		} else if m.isPermanentlyRejected(dst) {
+			// A permanent rejection committed after the post-probe check makes
+			// the registry refuse the evidence; report the refusal instead of
+			// a generic failure.
+			res.Eligible = false
+			res.Reason = ReasonPermanentlyRejected
+			return res, nil
 		} else {
 			return res, err
 		}

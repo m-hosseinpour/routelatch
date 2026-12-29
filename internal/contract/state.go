@@ -116,7 +116,8 @@ type ProbeConfig struct {
 
 // State is the mutable file (state.json). It is written only through
 // Store.Mutate and read only through Store.Load. It contains no destination
-// history, proposals or evidence (D21).
+// history, proposals or evidence (D21); the only destination list besides the
+// explicit Rules and Bypass lists is RejectedProposals (D92).
 type State struct {
 	SchemaVersion SchemaVersion `json:"schema_version"`
 	PolicyVersion PolicyVersion `json:"policy_version"`
@@ -132,11 +133,16 @@ type State struct {
 	// route, even in all-proxy and even when an approved rule also matches.
 	// Entries use the same kinds and newest-first order as Rules. The field is
 	// additive: an older state without it decodes to an empty list (D64).
-	Bypass  []Rule            `json:"bypass,omitempty"`
-	Sources []Source          `json:"sources"`
-	Records []Record          `json:"records"`
-	Health  []ExitHealth      `json:"health"`
-	Desktop DesktopProxyState `json:"desktop"`
+	Bypass []Rule `json:"bypass,omitempty"`
+	// RejectedProposals is the explicit user list of permanently refused
+	// proposals (D92). It is additive and omitted while empty, so older states
+	// and backups keep their checksum. Route entries suppress new suggestions
+	// for that destination; unroute entries suppress suggestions for that rule.
+	RejectedProposals []RejectedProposal `json:"rejected_proposals,omitempty"`
+	Sources           []Source           `json:"sources"`
+	Records           []Record           `json:"records"`
+	Health            []ExitHealth       `json:"health"`
+	Desktop           DesktopProxyState  `json:"desktop"`
 	// ProxyEnv is the system-wide proxy environment preference and the last
 	// time RouteLatch applied it (D49). It is additive: an older state file
 	// without the key decodes to the zero value, which resolves to auto, and

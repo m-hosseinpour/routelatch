@@ -49,7 +49,15 @@ version-by-version detail.
 - Import from share links, link files, subscription URLs and v2rayN exports.
   Records that fail validation stay quarantined and are never dialed.
 - Diagnostics that write **proposals** only; adding or removing a route needs
-  your confirmation, and a failed request is never replayed. Automatic proposals
+  your confirmation, and a failed request is never replayed. Rejecting a
+  proposal **forever** (`proposals reject --permanent`, tray `Reject forever`,
+  or the notification button) stores an explicit entry in `state.json` (and
+  backups) so that destination or rule is not proposed again; automatic
+  diagnostics refuses it with `permanently_rejected` before probing, manual
+  `diagnose` reports its attempts without creating a proposal, `proposals list`
+  shows a separate permanent-rejection list, and `proposals un-reject`/tray
+  `Allow again` removes it. Clear operations never delete that explicit list
+  (D92). Automatic proposals
   skip IP-literal destinations (`ip_literal`) because an address alone has no
   durable identity; an explicit `diagnose ip:port` can still create an IP
   proposal, which can show a passive TUN DNS display hint such as
@@ -77,7 +85,7 @@ version-by-version detail.
   resolvers, and up to three bounded redirects are followed fail-closed.
 - Tray desktop notifications for each new pending proposal with buttons for the
   same enabled actions (Accept, Accept as domain suffix when offered, Reject,
-  Recheck); the live proposal destination is shown only in that transient
+  Reject forever, Recheck); the live proposal destination is shown only in that transient
   notification and is never logged or persisted by RouteLatch (D87). The new-proposal notification carries the freedesktop `transient=true`
   hint so a compliant host discards it instead of keeping it in history; the
   host notification daemon still receives the text, may ignore the hint, and
@@ -467,7 +475,11 @@ restart is pending. Checks contact GitHub directly and never use the pool. See
   with fresh pooled TLS per hop, bounded hops and no retry/cache/direct
   fallback.
 - **No access log.** Destinations carried through the app are not written to
-  the log, state, config, backups or proposal history. The new-proposal
+  the log, state, config, backups or proposal history. The sole exception is
+  the explicit `rejected_proposals` list you create with **Reject forever**
+  (D92, like the approved and bypass lists): it is stored in `state.json` and
+  backups, shown only in the proposals list/menu, and never written to logs or
+  status. The new-proposal
   desktop notification is transient and never written by RouteLatch; new-proposal
   notifications also send the `transient=true` hint, while the desktop
   notification daemon still receives the text, may ignore the hint, and keeps

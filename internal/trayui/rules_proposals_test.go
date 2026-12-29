@@ -204,7 +204,7 @@ func TestStaleOrUnknownProposalActionsAreRejectedSilently(t *testing.T) {
 	requestsBefore := len(s.caller.requests())
 	notesBefore := len(resultNotes(s.notifier.all()))
 	lastActionBefore := s.ctl.View().LastAction
-	for _, action := range []Action{ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRecheck} {
+	for _, action := range []Action{ActionProposalAccept, ActionProposalAcceptSuffix, ActionProposalReject, ActionProposalRejectPermanent, ActionProposalRecheck, ActionProposalUnreject} {
 		for _, id := range []contract.ProposalID{"p-missing", "p-accepted", "p-expired"} {
 			if _, err := s.ctl.Trigger(ctx, action, Target{ProposalID: id}); !errors.Is(err, ErrBlocked) {
 				t.Fatalf("%v on %q = %v, want ErrBlocked", action, id, err)

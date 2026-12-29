@@ -63,6 +63,9 @@ func (r *Registry) SuggestUnroute(ruleID contract.RuleID, dst contract.Destinati
 	now := r.now().UTC()
 	r.expireLocked(now)
 	id := contract.ProposalID(StableUnrouteID(ruleID))
+	if r.permanentlyRejected(id) {
+		return UnrouteSuggestion{}, false, ErrPermanentlyRejected
+	}
 	existing, ok := r.byID[id]
 	if ok && (existing.Kind != contract.ProposalUnroute || existing.Status == contract.ProposalExpired) {
 		ok = false

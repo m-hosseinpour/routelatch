@@ -561,6 +561,7 @@ var helpEntries = []helpEntry{
 		notes: []string{
 			"Diagnosis produces proposals, not active rules, and never replays the user's request. --pool is ignored when --direct is also given.",
 			"A destination that is exactly a pool exit server is reported with reason pool_endpoint and never becomes a proposal; use pool tcping or pool real-delay for exit health.",
+			"A destination permanently rejected by the user (proposals reject --permanent) is still probed but reported with reason permanently_rejected and creates no proposal; use proposals un-reject to allow it again.",
 			"Manual diagnose takes priority over automatic diagnostics for the same destination: queued or in-flight automatic work for it is canceled or skipped, an automatic probe cooldown does not reject the manual diagnosis, and automatic work for that destination waits through the manual 60-second cooldown.",
 			"For a hostname on port 443 in targeted mode, diagnose also sends one fixed minimal GET / (no cookie, auth, query, body, redirect or user header). A direct HTTP 403/451, or a direct TLS handshake that ends in a transport EOF, reset or premature close after TCP connects (not a TLS alert/certificate error; a TLS timeout keeps the existing D61 direct_timeout path without a pool attempt), then gets one read-only pool HTTP confirmation through the currently selected pool exit; a proposal is created only when the pool response is an accessible non-403/451 status. The transport-close attempt is direct_tls with outcome tls_blocked; the reason pool_not_accessible means the pool confirmation did not pass.",
 		},
@@ -569,16 +570,19 @@ var helpEntries = []helpEntry{
 		path:    "proposals",
 		summary: "inspect and decide diagnostic proposals",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals <command>"},
-		global:  []string{"proposals list|accept|reject|recheck|clear"},
+		global:  []string{"proposals list|accept|reject|un-reject|recheck|clear"},
 		notes: []string{
-			"Proposals live in the running service's memory and are lost on restart; no proposal history is stored.",
+			"Pending and decided proposals live in the running service's memory and are lost on restart. Permanent rejections are an explicit user list stored in state.json (and backups) so those destinations or rules are not suggested again; clear does not remove them.",
 		},
 	},
 	{
 		path:    "proposals list",
-		summary: "list pending and decided proposals",
+		summary: "list pending, decided and permanently rejected proposals",
 		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals list"},
 		alias:   "ls",
+		notes: []string{
+			"The JSON payload keeps the in-memory proposals under proposals and the persisted permanent rejections separately under rejected_permanently.",
+		},
 	},
 	{
 		path:    "proposals accept",
@@ -593,13 +597,28 @@ var helpEntries = []helpEntry{
 	},
 	{
 		path:    "proposals reject",
-		summary: "reject one proposal",
-		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals reject [--note NOTE] <proposal-id>"},
+		summary: "reject one proposal, optionally forever",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals reject [--note NOTE] [--permanent] <proposal-id>"},
 		args: []helpField{
 			{"<proposal-id>", "required: the proposal id shown by 'proposals list'"},
 		},
 		flags: []helpField{
 			{"--note NOTE", "decision note (default: empty)"},
+			{"--permanent", "persist a permanent rejection in state and suppress future suggestions for this destination or rule (default: off; without it the rejection is memory-only like before)"},
+		},
+		notes: []string{
+			"A permanent route rejection is keyed by destination without its port; a permanent unroute rejection is keyed by the rule ID and is dropped automatically when that rule no longer exists. The pending proposal is removed from memory and its ID moves to rejected_permanently; diagnose reports reason permanently_rejected and creates no proposal. Use 'proposals un-reject' to reverse it.",
+		},
+	},
+	{
+		path:    "proposals un-reject",
+		summary: "remove one permanent rejection",
+		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals un-reject <proposal-id>"},
+		args: []helpField{
+			{"<proposal-id>", "required: the rejection id shown under rejected_permanently by 'proposals list'"},
+		},
+		notes: []string{
+			"Only the explicit permanent rejection list is edited; future eligible failures may create a proposal again. Missing ids exit with not_found (5).",
 		},
 	},
 	{
@@ -621,6 +640,9 @@ var helpEntries = []helpEntry{
 		usage:   []string{"routelatch [--json] [--data-dir DIR] proposals clear [--all]"},
 		flags: []helpField{
 			{"--all", "remove every proposal, including pending ones, without waiting for retention (default: off)"},
+		},
+		notes: []string{
+			"Clear and clear --all only edit in-memory proposals; the permanent rejection list is kept until removed with 'proposals un-reject'.",
 		},
 	},
 	{

@@ -764,6 +764,7 @@ probe استفاده شد.
 | `timeout`های تکراری مشاهده‌شده (dial یا TLS stall) که probe‌های مستقل بازتولید نکردند | بله — evidence با kind `observed_direct_timeout`، `probe_kind` خالی و `outcome=timeout` (D81؛ نه شاهد probe) |
 | `dns_failure` روی direct | بله |
 | مقصدی که دقیقاً با `server` یکی از رکوردهای pool برابر است | نه — `pool_endpoint` (D65) |
+| مقصدی که کاربر پیشنهادش را همیشگی رد کرده (D92) | نه — `permanently_rejected`؛ مسیر خودکار پیش از صف/پروب رد می‌شود و `diagnose` دستی probe را گزارش ولی پیشنهاد نمی‌سازد؛ `unroute` ردشده نیز SuggestUnroute نمی‌شود |
 | مقصد IP-literal در مسیر خودکار (IPv4/IPv6، هر پورت) | نه — `ip_literal` (D79)؛ فقط `diagnose`/`recheck` دستی |
 | هر خطای pool (همهٔ kindهای pool) | نه |
 | `tls_failure` (alert/گواهی/handshake نامعتبر یا ردشده) | نه |
@@ -788,6 +789,23 @@ evidence HTTP D85 نیز probe-based است (`probe_kind=direct_http`،
 مسیر خودکار همچنین مقصد `DestIP` را پیش از صف/پروب با `reason=ip_literal` رد
 می‌کند (D79)؛ `diagnose` دستی روی `ip:port` و `proposals recheck` پیشنهاد IP
 موجود همچنان از مسیر دستی probe و evidence می‌سازند.
+
+**رد همیشگی پیشنهاد (D92).** علاوه بر Reject موقتِ حافظه‌ای، کاربر می‌تواند یک
+پیشنهاد `route` یا `unroute` را همیشگی رد کند (`proposals reject --permanent`،
+`Reject forever` در menu/tray/notification). سرویس پیش از حذف pending یک رکورد
+`contract.RejectedProposal{id,kind,rule_id?,destination,rejected_at,note?}` در
+فهرست صریح `state.json.rejected_proposals` (و backup) می‌نویسد؛ این تنها استثنای
+D21 برای داده‌های پیشنهادی است و schema additive/omitempty می‌ماند. کلید route
+همان `StableID(destination)` مستقل از پورت است و کلید unroute
+`StableUnrouteID(ruleID)` است؛ rejectionهای unroute وقتی قانونشان دیگر وجود ندارد
+خودکار prune می‌شوند (RuleID هرگز reuse نمی‌شود). eligibility خودکار پیش از
+هر probe/queue با `reason=permanently_rejected` رد می‌کند و `diagnose` دستی
+attempts واقعی را با همان reason، `eligible=false` و بدون `proposal_id`
+برمی‌گرداند؛ Registry نیز `Upsert`/`SuggestUnroute` را برای چنین کلیدهایی رد
+می‌کند. `proposals list` فهرست `rejected_permanently` را additive و جدا برمی‌گرداند
+و نمایش آن redaction مقصد pool endpoint (D65) و hintهای IP (D78) را حفظ می‌کند.
+`proposals un-reject <id>` فقط همان رکورد صریح را حذف می‌کند؛ `clear`/`clear_all`
+به آن دست نمی‌زنند، و log/status هیچ مقصد یا ID مشتق از مقصد را منتشر نمی‌کنند.
 
 **آدرس exitهای pool پیشنهاد نمی‌شوند (D65/D77).** اگر `Destination` دقیقاً با
 `server` یکی از رکوردهای pool برابر باشد — دامنه case-insensitive، IP پس از
@@ -1094,6 +1112,16 @@ drift نشان می‌دهد ولی `applied_at` را پاک نمی‌کند (ت
 `rules` جدیدترین‌اول است: قانون تازه‌اضافه‌شده اندیس ۰ می‌گیرد و حذف ترتیب نسبی
 بقیه را حفظ می‌کند. این ترتیب بخشی از قرارداد ذخیره است، ولی `Match` مستقل از آن
 است (§۱.۵، §۷.۳)؛ CLI و tray همان ترتیب را بدون معکوس‌سازی نمایش می‌دهند.
+`rejected_proposals` (D92) یک افزودهٔ سازگار و `omitempty` به state/backup است:
+فهرست صریح user از ریجکت‌های همیشگی با `id,kind,rule_id?,destination,rejected_at,note?`؛
+`kind=route` با ID پایدار مقصد (بدون پورت) و `kind=unroute` با ID پایدار قانون.
+فایل قدیمی بدون کلید به فهرست خالی decode می‌شود و checksum نسخه‌های قبلی حفظ
+می‌شود؛ فهرست خالی نوشته نمی‌شود. این فهرست بخشی از policy routing نیست و
+`policy_version` را بی‌دلیل بالا نمی‌برد؛ service آن را قبل از استفاده validate
+می‌کند (ID پایدار منطبق، مقصد canonical با پورت غیرصفر و بدون TLS/Prefix اضافه،
+عدم وجود control char در ID/RuleID/Note) و سرویس‌های restore/NewService رکورد
+invalid را `state_corrupt` می‌کنند؛ restore آفلاین CLI هم پیش از جایگزینی state
+همین validation را اجرا می‌کند.
 `bypass` (D64) یک افزودهٔ سازگار به schema ۲ است: یک فهرست مستقل با همان شکل
 `Rule`، همان انواع و همان ترتیب جدیدترین‌اول. فایل قدیمی بدون کلید به فهرست خالی
 decode می‌شود و `schema_version` را بالا نمی‌برد. فهرست خالی با `omitempty` نوشته
@@ -1116,12 +1144,16 @@ CLI/JSON/لاگ بازتولید نمی‌شوند. `status` فهرست همیش
 اول) یا حذف می‌کند.
 
 `state.json` هیچ فیلد `proposals` ندارد: پیشنهادها و شواهدشان فقط در حافظهٔ registry
-سرویس زنده‌اند و با restart از بین می‌روند (D21). `proposals list` نمای همان حافظه است،
-نه تاریخ، و TTL ۳۰ روزه فقط یک سقف حافظه است. ledger مشاهده‌های timeout (D81) هم
+سرویس زنده‌اند و با restart از بین می‌روند (D21). تنها استثنای صریح D92 فهرست
+کاربری `rejected_proposals` است که در state/backup ذخیره می‌شود تا مقصد/قانون
+ردشده دوباره پیشنهاد نشود؛ `proposals list` هم نمای زندهٔ حافظه و هم این فهرست
+جدا را برمی‌گرداند و TTL ۳۰ روزه فقط یک سقف حافظه است. ledger مشاهده‌های timeout (D81) هم
 فقط در حافظهٔ manager تشخیص است: سقف ۶۴ مقصد، coalescing ۵ ثانیه و پنجرهٔ ۱۰ دقیقه،
 پاک‌شدن با disable/stop/close، و هیچ فیلد یا خروجی در state/config/backup/log/status
 ندارد. نوشتن‌های این build در
-state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه نمی‌دارند. state قدیمی‌تر که فیلد
+state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه نمی‌دارند، جز فهرست صریح
+`rejected_proposals` (D92) که destinationهای آن فقط در همان state/backup و نمای
+list/menu صریح دیده می‌شوند و هرگز به log/status نمی‌روند. state قدیمی‌تر که فیلد
 `proposals` دارد تا اولین write روی دیسک می‌ماند؛ در decode نادیده گرفته می‌شود، نوشتن
 بعدی حذفش می‌کند و `.bak` هنگام کپی از آن پاک می‌شود.
 
@@ -1195,7 +1227,9 @@ state/config/backup/log هیچ مقصد دیده‌شده‌ای را نگه ن�
 - backup ساخته‌شده با build قدیمی‌تر ممکن است در payload خود تاریخچهٔ پیشنهاد داشته
   باشد؛ checksum آن با همان شکل قدیمی بررسی می‌شود، اما پیشنهادها و شواهد در restore
   نادیده گرفته می‌شوند و وارد state زنده نمی‌شوند (D21). backupهای جدید هیچ فیلد
-  `proposals` ندارند. فایل‌های backup قدیمی روی دیسک تا حذف دستی همان تاریخچه را
+  `proposals` ندارند؛ فهرست صریح `rejected_proposals` (D92) در backup/restore
+  مانند rules/bypass منتقل می‌شود، پیش از commit اعتبارسنجی می‌شود و orphanهای
+  unroute در restore prune می‌شوند. فایل‌های backup قدیمی روی دیسک تا حذف دستی همان تاریخچه را
   نگه می‌دارند؛ RouteLatch آن‌ها را بازنویسی نمی‌کند.
 
 ### ۴.۶ management socket
@@ -2107,7 +2141,7 @@ probe مقصد جدید را متوقف می‌کند؛ health pool و فرما�
 | فاصلهٔ sweep خودکار | ۱۰ دقیقه | فقط targeted/all-proxy؛ با target egress-only، بدون target transport |
 | هم‌زمانی probe | health ۲، diagnostic ۱، صف ۳۲ | سقف منابع |
 | نمونه/نگهداری | ۲۰۰ نمونه، ۷ روز (ring حافظه‌ای) | — |
-| پیشنهاد | ۳۰ روز (TTL حافظه؛ persist نمی‌شود) | — |
+| پیشنهاد | ۳۰ روز (TTL حافظه؛ persist نمی‌شود؛ جز فهرست صریح ریجکت همیشگی D92 در state/backup) | — |
 | retry خودکار probe تشخیصی (D81) | تا ۳ دور، فاصلهٔ ۱s | فقط trigger=`failure`؛ اولین شاهد متوقف می‌کند؛ cooldown بین خودِ دستی‌ها و بین jobهای خودکار حفظ می‌شود؛ دستی بر job خودکار همان مقصد اولویت دارد و از cooldown خودکار عبور می‌کند |
 | مشاهدهٔ timeout برای evidence مشاهده‌ای (D81) | ۲ مشاهده در ۱۰m؛ coalescing ۵s؛ سقف ۶۴ مقصد | فقط timeout واجد شرایط پس از probe clean؛ ledger فقط حافظه (D21) |
 
@@ -2119,7 +2153,9 @@ egress (با target) یا transport (بدون target) و شواهد واقعی �
 هیچ healthyای از ring قدیمی ادعا نمی‌شود. `last_egress_success_at` و
 `egress_check_failures` هم بخشی از همین خلاصهٔ persistشده‌اند. `HealthSamplesPerExit` و `HealthRetention` همین ring را می‌بندند، نه فایل
 state. پیشنهادها و شواهدشان هم فقط در حافظه‌اند: TTL ۳۰ روزه یک سقف حافظه برای سرویس
-زنده است و restart هیچ پیشنهاد یا شاهدی را بازنمی‌گرداند (D21).
+زنده است و restart هیچ پیشنهاد یا شاهدی را بازنمی‌گرداند (D21)؛ تنها استثنای صریح
+D92 فهرست کاربری `rejected_proposals` است که در state/backup ذخیره می‌شود و با
+`proposals un-reject` یا حذف قانون unroute پاک می‌شود.
 
 رتبه: `healthy` پیش از `unknown`؛ درون هر bucket، EWMA صعودی، سپس ترتیب کاربر. انتخاب
 دستی تا `pool select auto` پین می‌ماند و با شکست به exit دیگری سوییچ نمی‌کند.
@@ -2240,8 +2276,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
-| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{kind,outcome,failure?,http_status?,duration_ms}], eligible, reason?, proposal_id?`؛ برای دامنه:443 در targeted علاوه بر TCP/TLS یک `direct_http` و در صورت ۴۰۳/۴۵۱ یک `pool_http` اجرا می‌شود (D85)؛ برای TLS transport close/reset/premature close بعد از TCP موفق attempt `direct_tls` با `outcome=tls_blocked` و یک `pool_http` تأییدی اجرا می‌شود (D86)؛ `reason=pool_endpoint` وقتی مقصد دقیقاً server یکی از exitهای pool است (D65) و `reason=pool_not_accessible` وقتی مستقیم ۴۰۳/۴۵۱ یا `tls_blocked` بود ولی pool تأیید نکرد؛ در هر دو بدون proposal؛ در non-targeted/stopped همان گیت §۶.۳ | 0، 2، 3، 8، 11 | «تشخیص» |
-| `proposals list\|accept\|reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?,destination_redacted?,destination_hint?,destination_ip_only?}]` / `rule_id` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `destination_hint`/`destination_ip_only` (D78) فقط برای پیشنهاد IP-literal غیر-redacted نمایشی‌اند و برچسب‌های انسانی طبق §۷.۳ ساخته می‌شوند؛ `--all` همهٔ رکوردها از جمله pending را بدون retention حذف می‌کند؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65)؛ `recheck` برای دامنهٔ:443 در targeted علاوه بر TCP/TLS همان مراحل D85/D86 را اجرا می‌کند (برای `tls_blocked` یک `pool_http` تأییدی و attempts با `outcome=tls_blocked`) و `attempts[{kind,outcome,failure?,http_status?,duration_ms}]` با `reason=pool_not_accessible` (بدون evidence جدید) برمی‌گرداند | 0، 2، 3، 5، 6 | «پیشنهادها» |
+| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{kind,outcome,failure?,http_status?,duration_ms}], eligible, reason?, proposal_id?`؛ برای دامنه:443 در targeted علاوه بر TCP/TLS یک `direct_http` و در صورت ۴۰۳/۴۵۱ یک `pool_http` اجرا می‌شود (D85)؛ برای TLS transport close/reset/premature close بعد از TCP موفق attempt `direct_tls` با `outcome=tls_blocked` و یک `pool_http` تأییدی اجرا می‌شود (D86)؛ `reason=pool_endpoint` وقتی مقصد دقیقاً server یکی از exitهای pool است (D65)، `reason=permanently_rejected` وقتی مقصد در فهرست ریجکت همیشگی است (D92؛ بدون proposal) و `reason=pool_not_accessible` وقتی مستقیم ۴۰۳/۴۵۱ یا `tls_blocked` بود ولی pool تأیید نکرد؛ در هر دو بدون proposal؛ در non-targeted/stopped همان گیت §۶.۳ | 0، 2، 3، 8، 11 | «تشخیص» |
+| `proposals list\|accept\|reject [--permanent]\|un-reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?,destination_redacted?,destination_hint?,destination_ip_only?}], rejected_permanently[{id,kind,rule_id?,destination,rejected_at,note?,destination_redacted?,destination_hint?,destination_ip_only?}]` / `rule_id` / `status` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `destination_hint`/`destination_ip_only` (D78) فقط برای پیشنهاد/rejection IP-literal غیر-redacted نمایشی‌اند و برچسب‌های انسانی طبق §۷.۳ ساخته می‌شوند؛ `--all` همهٔ رکوردهای حافظه از جمله pending را بدون retention حذف می‌کند ولی به فهرست دائمی `rejected_permanently` دست نمی‌زند؛ `reject --permanent` (D92) رکوردی در state/backup می‌سازد، pending را حذف می‌کند و `status=rejected_permanently` برمی‌گرداند؛ `un-reject <id>` همان رکورد را حذف و `status=unrejected` می‌دهد (نبود id → 5)؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65)؛ `recheck` برای دامنهٔ:443 در targeted علاوه بر TCP/TLS همان مراحل D85/D86 را اجرا می‌کند (برای `tls_blocked` یک `pool_http` تأییدی و attempts با `outcome=tls_blocked`) و `attempts[{kind,outcome,failure?,http_status?,duration_ms}]` با `reason=pool_not_accessible` (بدون evidence جدید) برمی‌گرداند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,socks`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است؛ `ALL_PROXY` با D66 ممکن است `socks5h://<SOCKS5 listener>` باشد و `socks` وضعیت additive آن است | 0، 3، 7 | «اجرای برنامه» |
@@ -2544,8 +2580,9 @@ restore ناامن)، `7` پلتفرم/ویژگی خارج v1، `8` timeout، `9
 لازم است (حذف/تبدیل rule، حذف/انتخاب exit، accept/reject/recheck proposal) منو
 یک فهرست زنده از `rules.list`/`bypass.list`/`pool.list`/`proposals.list` با همان
 idها و همان برچسب‌های tray می‌سازد و گزینهٔ «Type an id manually…» را هم نگه می‌دارد؛ اگر
-سرویس در دسترس نباشد به ورودی متنی قبلی برمی‌گردد و accept/reject/recheck فقط
-pendingها را نشان می‌دهند. accept/reject/recheck و `pool.select` پیش از اجرا
+سرویس در دسترس نباشد به ورودی متنی قبلی برمی‌گردد و accept/reject/reject_permanent/recheck
+فقط pendingها را نشان می‌دهند و un-reject فهرست `rejected_permanently` را با
+گزینهٔ «Type an id manually…» فهرست می‌کند. accept/reject/reject_permanent/un-reject/recheck و `pool.select` پیش از اجرا
 تأیید صریح می‌گیرند؛ متن تأیید accept برای `route` و `unroute` متفاوت است
 (unroute یک قاعدهٔ تأییدشده را حذف می‌کند) و recheck فقط route را فهرست
 می‌کند چون unroute شاهد probe ندارد. ردیف pin فعلی و گزینهٔ auto در فهرست
@@ -2681,8 +2718,11 @@ RouteLatch
     Unavailable: <fixed reason>                    disabled (key `dns.reason`; only when blocked; missing/invalid resolver points at Set DNS resolver)
   Proposals (N) ▸
     <pending proposal> ▸
-      Accept | Accept as domain suffix (<derived eTLD+1>) | Reject | Recheck
+      Accept | Accept as domain suffix (<derived eTLD+1>) | Reject | Reject forever | Recheck
     Show decided (N) ▸
+    Rejected forever (N) ▸
+      <rejection> ▸
+        Allow again                                `proposals.unreject`
     Clear decided/expired
     Clear all proposals (including pending)
   Approved rules (N) ▸
@@ -3206,10 +3246,15 @@ pending)» جداگانه، تک‌کلیکی و مستقل است و `proposals
 تأییدشده/مسیریابی دست‌نخورده می‌مانند. نتیجه در Last action/notification به شکل
 `Cleared N proposals` گزارش می‌شود و در jobهای proposal (recheck)، jobهای انحصاری و حالت loading/unavailable/stopped غیرفعال است (D56).
 `N` در «Proposals (N)» تعداد pending است؛ decided/expired زیر
-«Show decided» و در صورت زیادبودن با همان صفحه‌بندی ۲۰آیتمی تودرتو می‌آیند. اگر
-`status.diagnostics.enabled=false` باشد، Accept/Reject/Recheck غیرفعال‌اند
-(engine پیشنهاد جدیدی نمی‌سازد و این opها به diag نیاز دارند)؛ نمایش و
-Clear decided/expired باز می‌مانند. **Accept as domain suffix (D34).** برای
+«Show decided» و در صورت زیادبودن با همان صفحه‌بندی ۲۰آیتمی تودرتو می‌آیند.
+فهرست صریح `rejected_permanently` (D92) جدا زیر «Rejected forever (N)» با همان
+صفحه‌بندی می‌آید و هر رکورد زیرمنوی «Allow again» را به `proposals.unreject`
+می‌فرستد؛ destination آن از نمای صریح list می‌آید و redaction pool endpoint
+حفظ می‌شود. اگر `status.diagnostics.enabled=false` باشد، Accept/Reject/Reject forever/Recheck غیرفعال‌اند
+(engine پیشنهاد جدیدی نمی‌سازد و این opها به diag نیاز دارند)؛ نمایش، Clear
+decided/expired و Allow again باز می‌مانند. `Reject forever` و Allow again در
+حالت stopped/loading/unavailable/job هم‌دامنه مثل بقیهٔ mutationهای proposal
+غیرفعال‌اند؛ clear و clear --all هرگز رکوردهای دائمی را حذف نمی‌کنند. **Accept as domain suffix (D34).** برای
 پیشنهاد `route` با مقصد hostname، آیتم `<proposal>.accept-suffix` با متن
 `Accept as domain suffix (<derived eTLD+1>)` نمایش داده می‌شود؛ مقدار داخل
 پرانتز همان `suffix` پاسخ `proposals.list` است و اگر سرویس آن را نداد متن ثابت
@@ -3222,7 +3267,7 @@ notification نتیجه همچنان بدون مقصد است (D21). **اعلا�
 غیرماندگار اعلان می‌کند؛ متن `New route proposal: <destination>` یا
 `New unroute proposal: <destination>` است و برای مقصد redacted همان برچسب
 `pool exit (address hidden)` می‌آید. دکمه‌های نوتیف دقیقاً همان actionهای فعال
-همان پیشنهاد در منو هستند: `Accept`، `Reject` و `Recheck` (برای route) و در
+همان پیشنهاد در منو هستند: `Accept`، `Reject`، `Reject forever` (D92) و `Recheck` (برای route) و در
 صورت hostname بودن route مجاز `Accept as domain suffix (<eTLD+1>)`؛ redacted
 route دکمهٔ Accept/suffix ندارد، redacted unroute همچنان Accept دارد و unroute
 دکمهٔ Recheck ندارد. کلیک هر دکمه همان Action/Target بستهٔ منو را از مسیر
@@ -3300,10 +3345,12 @@ action صریح قبلی‌اند. «Clear without restoring…» در هر
 | Proposal Accept (route) | `proposals.accept` | نه |
 | Proposal Accept as domain suffix (hostname route) | `proposals.accept` با `rule_kind=domain_suffix` روی دامنهٔ registrable (eTLD+1) | نه |
 | Proposal Accept (unroute) | `proposals.accept` (حذف rule) | نه |
-| Proposal Reject | `proposals.reject` | نه |
+| Proposal Reject | `proposals.reject` (بدون `permanent`) | نه |
+| Proposal Reject forever | `proposals.reject` با `permanent=true` (D92؛ رکورد در state) | نه |
+| Rejection Allow again | `proposals.unreject` | نه |
 | Proposal Recheck | `proposals.recheck` | بله |
-| Clear decided/expired | `proposals.clear` | نه |
-| Clear all proposals (including pending) | `proposals.clear_all` | نه |
+| Clear decided/expired | `proposals.clear` (فهرست دائمی را پاک نمی‌کند) | نه |
+| Clear all proposals (including pending) | `proposals.clear_all` (فهرست دائمی را پاک نمی‌کند) | نه |
 | Rule Remove | `rules.remove` | نه |
 | Rule Add (five submenu kinds) | dialog → `rules.add` با Input/RuleKind/NarrowSuffix | بله (دامنهٔ rules) |
 | Rule Convert to domain suffix (default/narrow) / exact domain | `rules.set-kind` با `rule_kind=domain_suffix|domain` و `narrow_suffix?` | نه |
@@ -3513,8 +3560,10 @@ label آیتم عبور می‌کند و کلید D-Bus آن‌ها شماره�
 label/input. ورودی دیالوگ (متن یا مسیر فایل) و operandهای `--socks`/`--proxy`
 نیز هرگز در label، log، notification، argv دیالوگ یا Last action نیستند؛ فقط به
 management request یا argv ثابت pkexec می‌روند و خطاهای dialog کران‌دار/پاک‌سازی
-شده‌اند. منوی rules/proposals مقصدها را به‌عنوان نمای زندهٔ حافظه نشان
-می‌دهد (D21) و هیچ‌جا persist نمی‌کند؛ backup/state/launch log مسیر متفاوتی
+شده‌اند. منوی proposals مقصدهای pending/decided را به‌عنوان نمای زندهٔ حافظهٔ
+سرویس نشان می‌دهد (D21) و آن‌ها را persist نمی‌کند؛ rules/bypass و فهرست صریح
+`rejected_proposals` (D92) دادهٔ ذخیره‌شده در state/backup هستند و در منو/CLI
+نمایش داده می‌شوند (فهرست ریجکت با همان redaction pool endpoint D65). backup/state/launch log مسیر متفاوتی
 دارند. منو روی session bus قابل خواندن برای همان کاربر است و مرز ذخیره‌سازی
 نیست؛ رویدادهای dbusmenu هم از هر فرآیند همان کاربر روی همان bus قابل ارسال‌اند،
 پس این سطح فراتر از trust مرز same-uid موجود نیست و ادعای احراز هویت اضافه
@@ -4137,8 +4186,10 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
   این فیلد «خواست کاربر» است، نه اثبات فعال‌بودن TUN. در JSON کانفیگ همیشه
   نوشته می‌شود (مثل بقیهٔ فیلدهای scalar، بدون `omitempty`)، و فایل قدیمی بدون
   کلید با `false` decode می‌شود.
-- `state.json` هیچ مقصد، نام دامنه، آدرس TUN یا تاریخچهٔ flow نمی‌گیرد (D21)؛
-  `tun_enabled` و وضعیت runtime فقط در config و status می‌مانند.
+- `state.json` هیچ مقصد/نام دامنه/آدرس TUN/تاریخچهٔ flow از TUN نمی‌گیرد (D21)؛
+  `tun_enabled` و وضعیت runtime فقط در config و status می‌مانند. تنها دادهٔ مقصد
+  ذخیره‌شده کنار rules/bypass، فهرست صریح ریجکت همیشگی پیشنهاد (`rejected_proposals`,
+  D92) است که با TUN مرتبط نیست و در log/status نمی‌آید.
 - `status` یک شیء additive به نام `tun` می‌دهد:
   `desired` (bool)، `state` (`off|starting|on|stopping|error|unavailable`)،
   `interface` (مثلاً `rl-tun0`)، `since`، `dns` (`direct|pool|unavailable`؛
@@ -4527,8 +4578,11 @@ socket/helper فقط warning و `off` می‌دهد و listener عادی را ا
 ### ۱۰.۷ حریم خصوصی، امنیت و محدودیت‌ها
 
 - D21: هیچ مقصد/دامنه/flow در log، state، backup، notification، label tray یا
-  helper log نوشته نمی‌شود (تنها استثنای نمایشی، متن زندهٔ نوتیف دسکتاپ پیشنهاد
-  جدید طبق D87 است که هرگز log/ذخیره نمی‌شود). sniffing metadata فقط در حافظهٔ همان flow است.
+  helper log نوشته نمی‌شود؛ دو استثنای صریح عبارت‌اند از فهرست کاربری
+  `rejected_proposals` (D92، ذخیره در state/backup و نمایش فقط در فهرست/منوی
+  proposals با redaction D65، بدون log/status/result notification) و متن زندهٔ
+  نوتیف دسکتاپ پیشنهاد جدید (D87) که هرگز log/ذخیره نمی‌شود. sniffing metadata
+  فقط در حافظهٔ همان flow است.
   hintهای DNS (D78) هم فقط در حافظهٔ سرویس TUN و پاسخ خصوصی `dns_hints` هستند،
   با disable/stop پاک می‌شوند و در status عمومی/lease/log/state/backup و سابقهٔ
   مقصد نمی‌آیند؛ فقط برچسب نمایشی زندهٔ پیشنهاد می‌تواند آن‌ها را نشان دهد.

@@ -368,6 +368,19 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 	if !validMode(snap.State.Mode) {
 		return nil, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "control.new", Message: "state has an unknown routing mode"}
 	}
+	if err := proposals.ValidateRejections(snap.State.RejectedProposals); err != nil {
+		return nil, &contract.Failure{Kind: contract.StateCorrupt, Path: contract.PathLocal, Op: "control.new", Message: "state has an invalid permanently rejected proposal", Err: err}
+	}
+	if proposals.PruneUnrouteRejections(&snap.State) {
+		pruned, perr := opts.Store.Mutate(ctx, func(st *contract.State) error {
+			proposals.PruneUnrouteRejections(st)
+			return nil
+		})
+		if perr != nil {
+			return nil, perr
+		}
+		snap = pruned
+	}
 	policy, err := routing.NewPolicy(snap.State.PolicyVersion, routing.Config{
 		Mode: snap.State.Mode, Rules: snap.State.Rules, Bypass: snap.State.Bypass,
 		SelfPorts: selfPorts(snap.Config),
@@ -405,6 +418,7 @@ func NewService(ctx context.Context, opts Options) (*Service, error) {
 	}
 	s.snap.Store(&snap)
 	s.policy.Store(policy)
+	props.SetPermanentRejectionLookup(s.permanentlyRejectedID)
 	s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
 	s.httpAddr = snap.Config.HTTPListen
 	s.socksAddr = snap.Config.SOCKSListen
@@ -496,18 +510,30 @@ func (s *Service) poolEndpoint(dst contract.Destination) bool {
 	return pool.EndpointMatches(s.Snapshot().State.Records, dst)
 }
 
+// permanentlyRejectedID reports whether the persisted permanent rejection list
+// contains id (D92). It reads the published snapshot, so the diagnostics
+// manager and the proposal registry observe committed rejections only.
+func (s *Service) permanentlyRejectedID(id contract.ProposalID) bool {
+	return proposals.HasRejection(s.Snapshot().State.RejectedProposals, id)
+}
+
+func (s *Service) routePermanentlyRejected(dst contract.Destination) bool {
+	return s.permanentlyRejectedID(proposals.StableID(dst))
+}
+
 // diagnosticsOptions is the single wiring point for the diagnostics manager.
 // It stays separate so a test can prove that production supplies the live pool
 // endpoint guard, not just that the guard works when wired by hand.
 func (s *Service) diagnosticsOptions(prober contract.Prober) diagnostics.Options {
 	return diagnostics.Options{
 		Prober: prober, Router: routerView{s: s}, Store: s.props,
-		Config:         func() contract.DiagnosticsConfig { return s.Snapshot().Config.Diagnostics },
-		ProbeConfig:    func() contract.ProbeConfig { return s.Snapshot().Config.Probes },
-		Mode:           func() contract.Mode { return s.Snapshot().State.Mode },
-		PolicyVersion:  func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
-		IsPoolEndpoint: s.poolEndpoint,
-		Clock:          s.now,
+		Config:                func() contract.DiagnosticsConfig { return s.Snapshot().Config.Diagnostics },
+		ProbeConfig:           func() contract.ProbeConfig { return s.Snapshot().Config.Probes },
+		Mode:                  func() contract.Mode { return s.Snapshot().State.Mode },
+		PolicyVersion:         func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
+		IsPoolEndpoint:        s.poolEndpoint,
+		IsPermanentlyRejected: s.routePermanentlyRejected,
+		Clock:                 s.now,
 	}
 }
 
@@ -1042,7 +1068,9 @@ func (s *Service) Handle(ctx context.Context, req Request) (any, error) {
 	case OpProposalsAccept:
 		return s.acceptProposal(ctx, req.ID, req.RuleKind)
 	case OpProposalsReject:
-		return s.rejectProposal(ctx, req.ID, req.Note)
+		return s.rejectProposal(ctx, req.ID, req.Note, req.Permanent)
+	case OpProposalsUnreject:
+		return s.unrejectProposal(ctx, req.ID)
 	case OpProposalsRecheck:
 		return s.recheckProposal(ctx, req.ID)
 	case OpProposalsClear:

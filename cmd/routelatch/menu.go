@@ -111,6 +111,8 @@ func menuChoices() []menuChoice {
 		{menuGroupProposals, "proposals.list", "List proposals"},
 		{menuGroupProposals, "proposals.accept", "Accept a proposal"},
 		{menuGroupProposals, "proposals.reject", "Reject a proposal"},
+		{menuGroupProposals, "proposals.reject_permanent", "Reject a proposal forever"},
+		{menuGroupProposals, "proposals.unreject", "Allow a rejected proposal again"},
 		{menuGroupProposals, "proposals.recheck", "Recheck a proposal"},
 		{menuGroupProposals, "proposals.clear", "Clear decided proposals"},
 		{menuGroupProposals, "proposals.clear_all", "Clear all proposals"},
@@ -278,6 +280,10 @@ func menuCommand(key, operand, kind, extra string) ([]string, bool) {
 		return []string{"proposals", "accept", operand}, true
 	case "proposals.reject":
 		return []string{"proposals", "reject", operand}, true
+	case "proposals.reject_permanent":
+		return []string{"proposals", "reject", "--permanent", operand}, true
+	case "proposals.unreject":
+		return []string{"proposals", "un-reject", operand}, true
 	case "proposals.recheck":
 		return []string{"proposals", "recheck", operand}, true
 	case "proposals.clear":
@@ -866,6 +872,24 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 			return nil, false
 		}
 		return menuCommand(key, choice.ID, "", "")
+	case "proposals.reject_permanent":
+		choice, ok := c.pickProposalID(ctx, "Reject which proposal forever?", true, true)
+		if !ok {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Reject proposal "+menuLabel(choice.ID)+" forever? It will be stored and not suggested again; approved rules are unchanged.") {
+			return nil, false
+		}
+		return menuCommand(key, choice.ID, "", "")
+	case "proposals.unreject":
+		id, ok := c.pickRejectedProposalID(ctx, "Allow which permanently rejected proposal?")
+		if !ok {
+			return nil, false
+		}
+		if !c.confirm(ctx, "Allow proposal "+menuLabel(id)+" again? Future eligible failures may suggest it.") {
+			return nil, false
+		}
+		return menuCommand(key, id, "", "")
 	case "proposals.recheck":
 		choice, ok := c.pickProposalID(ctx, "Recheck which proposal?", false, true)
 		if !ok {
@@ -1203,6 +1227,39 @@ func (c *cli) pickProposalID(ctx context.Context, title string, allowUnroute, al
 		return proposalChoice{ID: id, Kind: kind}, true
 	}
 	return proposalChoice{ID: selected, Kind: proposalKind(list, selected)}, true
+}
+
+// pickRejectedProposalID lists the persisted permanent rejections for the
+// un-reject action. It mirrors pickProposalID's manual-id fallback.
+func (c *cli) pickRejectedProposalID(ctx context.Context, title string) (string, bool) {
+	env, err := c.client().Call(ctx, control.Request{Op: control.OpProposalsList})
+	if err != nil || !env.OK {
+		return c.inputID(ctx, title)
+	}
+	data, _ := env.Data.(map[string]any)
+	list, _ := data["rejected_permanently"].([]any)
+	options := make([]huh.Option[string], 0, len(list)+1)
+	for _, item := range list {
+		p, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		label := fmt.Sprintf("%v · %v · %v", p["id"], p["kind"], proposalDestinationLabel(p))
+		options = append(options, huh.NewOption(menuLabel(label), fmt.Sprint(p["id"])))
+	}
+	if len(options) == 0 {
+		fmt.Fprintln(c.stderr, "no permanently rejected proposals")
+		return "", false
+	}
+	options = append(options, huh.NewOption(menuLabel("Type an id manually…"), menuManualChoice))
+	selected, ok := c.pickFiltered(ctx, title, "", options)
+	if !ok {
+		return "", false
+	}
+	if selected == menuManualChoice {
+		return c.inputID(ctx, title)
+	}
+	return selected, true
 }
 
 // proposalAcceptAllowed keeps a redacted destination un-acceptable for a route

@@ -5,9 +5,11 @@
 // material: route evidence keeps only destination, port, probe kind, outcome
 // and time.
 //
-// The registry is process memory only (D21). A destination that passed through
-// RouteLatch is never written to state, config, a backup or a log; a proposal
-// and its evidence live for the running service and disappear at restart.
+// The proposal registry is process memory only (D21): a pending, accepted,
+// rejected or expired proposal and its evidence disappear at restart. The one
+// exception is the explicit permanent rejection list (D92), which the control
+// layer persists in state.json (and backups) so a refused destination or rule
+// is not suggested again; the registry itself still never touches disk.
 package proposals
 
 import (
@@ -27,11 +29,12 @@ import (
 // Errors returned by the registry. They are not routing failures; the control
 // layer maps them to the `proposals` command's own exit codes.
 var (
-	ErrNotFound        = errors.New("proposal not found")
-	ErrNotPending      = errors.New("proposal was already decided")
-	ErrExpired         = errors.New("proposal expired")
-	ErrInvalidEvidence = errors.New("invalid proposal evidence")
-	ErrInvalidProposal = errors.New("invalid proposal")
+	ErrNotFound            = errors.New("proposal not found")
+	ErrNotPending          = errors.New("proposal was already decided")
+	ErrExpired             = errors.New("proposal expired")
+	ErrInvalidEvidence     = errors.New("invalid proposal evidence")
+	ErrInvalidProposal     = errors.New("invalid proposal")
+	ErrPermanentlyRejected = errors.New("proposal destination was permanently rejected")
 )
 
 const maxEvidence = 8
@@ -47,13 +50,31 @@ func notFoundFailure(op string) *contract.Failure {
 
 // Registry is a bounded in-memory proposal store. It never touches disk: the
 // control layer lists, decides and clears proposals in this process only, so a
-// restart starts empty (D21). Route and unroute suggestions share one map and
-// are distinguished by contract.Proposal.Kind.
+// restart starts empty (D21). Permanent rejections live separately in state
+// (D92) and the optional lookup below keeps refused destinations out. Route
+// and unroute suggestions share one map and are distinguished by
+// contract.Proposal.Kind.
 type Registry struct {
 	mu     sync.Mutex
 	byID   map[contract.ProposalID]contract.Proposal
 	now    func() time.Time
 	retain time.Duration
+	// rejected optionally consults the persisted permanent rejection list
+	// (D92). The control layer wires it to the service snapshot so Upsert and
+	// SuggestUnroute can never revive a refused route or unroute suggestion.
+	rejected func(contract.ProposalID) bool
+}
+
+// SetPermanentRejectionLookup wires the persisted rejection check (D92). It is
+// called once at service construction before the registry is shared.
+func (r *Registry) SetPermanentRejectionLookup(fn func(contract.ProposalID) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rejected = fn
+}
+
+func (r *Registry) permanentlyRejected(id contract.ProposalID) bool {
+	return r.rejected != nil && r.rejected(id)
 }
 
 // New creates an empty registry. now is optional and exists for tests.
@@ -171,6 +192,9 @@ func (r *Registry) Upsert(dst contract.Destination, ev contract.Evidence, note s
 	now := r.now().UTC()
 	r.expireLocked(now)
 	id := StableID(dst)
+	if r.permanentlyRejected(id) {
+		return contract.Proposal{}, false, ErrPermanentlyRejected
+	}
 	existing, ok := r.byID[id]
 	// An expired proposal is stale, not a user decision: a new eligible
 	// failure starts a fresh retention window. A rejected one is never
@@ -406,6 +430,19 @@ func (r *Registry) expireLocked(now time.Time) int {
 		n++
 	}
 	return n
+}
+
+// Delete removes one proposal from memory after the caller persisted a
+// permanent rejection (D92) or otherwise discarded it. It reports whether an
+// entry was removed.
+func (r *Registry) Delete(id contract.ProposalID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.byID[id]; !ok {
+		return false
+	}
+	delete(r.byID, id)
+	return true
 }
 
 // Clear explicitly removes decided and expired proposals and unroute

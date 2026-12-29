@@ -244,7 +244,7 @@ func TestPendingProposalsNotifyWithLiveDestinationAndButtons(t *testing.T) {
 		if note.Title != "RouteLatch" {
 			t.Fatalf("proposal notification title = %q", note.Title)
 		}
-		hasAccept, hasSuffix, hasReject, hasRecheck := false, false, false, false
+		hasAccept, hasSuffix, hasReject, hasRejectPermanent, hasRecheck := false, false, false, false, false
 		for _, a := range note.Actions {
 			id := a.Target.ProposalID
 			if _, ok := byID[id]; !ok {
@@ -257,6 +257,8 @@ func TestPendingProposalsNotifyWithLiveDestinationAndButtons(t *testing.T) {
 				hasSuffix = true
 			case ActionProposalReject:
 				hasReject = true
+			case ActionProposalRejectPermanent:
+				hasRejectPermanent = true
 			case ActionProposalRecheck:
 				hasRecheck = true
 			default:
@@ -272,28 +274,28 @@ func TestPendingProposalsNotifyWithLiveDestinationAndButtons(t *testing.T) {
 		id := noteID(note)
 		switch id {
 		case "p-route-1":
-			if !hasAccept || !hasSuffix || !hasReject || !hasRecheck {
+			if !hasAccept || !hasSuffix || !hasReject || !hasRejectPermanent || !hasRecheck {
 				t.Fatalf("route buttons = %+v", note.Actions)
 			}
 			if !strings.Contains(note.Body, "routed.example:443") || !strings.Contains(note.Body, "route proposal") {
 				t.Fatalf("route notification body = %q", note.Body)
 			}
 		case "p-unroute-1":
-			if !hasAccept || hasSuffix || !hasReject || hasRecheck {
+			if !hasAccept || hasSuffix || !hasReject || !hasRejectPermanent || hasRecheck {
 				t.Fatalf("unroute buttons = %+v", note.Actions)
 			}
 			if !strings.Contains(note.Body, "rule-000.example:443") || !strings.Contains(note.Body, "unroute proposal") {
 				t.Fatalf("unroute notification body = %q", note.Body)
 			}
 		case "p-redacted-route":
-			if hasAccept || hasSuffix || !hasReject || !hasRecheck {
+			if hasAccept || hasSuffix || !hasReject || !hasRejectPermanent || !hasRecheck {
 				t.Fatalf("redacted route buttons = %+v", note.Actions)
 			}
 			if strings.Contains(note.Body, "203.0.113") || !strings.Contains(note.Body, control.PoolExitDestinationLabel) {
 				t.Fatalf("redacted route body = %q", note.Body)
 			}
 		case "p-redacted-unroute":
-			if !hasAccept || hasSuffix || !hasReject || hasRecheck {
+			if !hasAccept || hasSuffix || !hasReject || !hasRejectPermanent || hasRecheck {
 				t.Fatalf("redacted unroute buttons = %+v", note.Actions)
 			}
 		default:

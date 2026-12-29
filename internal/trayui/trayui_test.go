@@ -174,6 +174,7 @@ type fixture struct {
 	sources     []control.SourceRow
 	counts      pool.Counts
 	proposals   []control.ProposalView
+	rejected    []control.RejectedProposalView
 	desktop     control.DesktopData
 	proxyEnv    control.EnvStateData
 	config      contract.Config
@@ -483,7 +484,7 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 		}
 		return ok(control.PoolListData{Records: fx.pool[offset:end], Counts: fx.counts, Truncated: end < len(fx.pool)})
 	case control.OpProposalsList:
-		return ok(control.ProposalsData{Proposals: fx.proposals})
+		return ok(control.ProposalsData{Proposals: fx.proposals, RejectedPermanently: fx.rejected})
 	case control.OpPoolSources:
 		return ok(control.PoolSourcesData{Sources: fx.sources})
 	case control.OpRulesAdd:
@@ -908,7 +909,7 @@ func (f *fixtureCaller) serve(req control.Request) (contract.Envelope, error) {
 	case control.OpBackup:
 		return ok(control.BackupData{Ref: contract.BackupRef{Path: fx.backup, SchemaVersion: 1}})
 	case control.OpPoolRefresh, control.OpPoolSelect, control.OpPoolRerank,
-		control.OpProposalsAccept, control.OpProposalsReject, control.OpProposalsRecheck:
+		control.OpProposalsAccept, control.OpProposalsReject, control.OpProposalsUnreject, control.OpProposalsRecheck:
 		return ok(map[string]any{})
 	default:
 		return contract.Envelope{SchemaVersion: 1, OK: false, Command: req.Op,
@@ -1025,6 +1026,12 @@ func (f *fixtureCaller) setProxyEnv(e control.EnvStateData) {
 func (f *fixtureCaller) setProposals(p []control.ProposalView) {
 	f.mu.Lock()
 	f.fx.proposals = p
+	f.mu.Unlock()
+}
+
+func (f *fixtureCaller) setRejected(r []control.RejectedProposalView) {
+	f.mu.Lock()
+	f.fx.rejected = r
 	f.mu.Unlock()
 }
 

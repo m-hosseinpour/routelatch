@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"routelatch/internal/contract"
+	"routelatch/internal/proposals"
 	"routelatch/internal/routing"
 )
 
@@ -519,6 +520,7 @@ func (s *Service) removeRule(ctx context.Context, rawID string) (RuleRemoveData,
 		}
 		st.Rules = out
 		st.PolicyVersion++
+		proposals.PruneUnrouteRejections(st)
 		return nil
 	})
 	if err != nil {
