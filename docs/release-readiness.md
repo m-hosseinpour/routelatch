@@ -131,13 +131,107 @@ removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)" below.
 26.12.22 for VLESS/Trojan/Shadowsocks/VMess and raised the external Xray
 minimum version to 26.12.22; its evidence and release verification are in
 "Xray 26.12.22 flat outbound schema and minimum version (v3.0.1; D90;
-implemented 2026-12-28; released 2026-12-28)" below. **v3.0.2** is the current
-public release: it gives manual `diagnose`/`recheck` priority over background
-automatic diagnostics for the same destination, removes spurious
-`state_locked` failures from automatic probes, and preserves the manual
-cooldown semantics; its evidence and release verification are in "Manual
-proposal recheck priority over automatic diagnostics (v3.0.2; D81/A26
-revision; implemented 2026-12-28; released 2026-12-28)" below.
+implemented 2026-12-28; released 2026-12-28)" below. **v3.0.2** gave manual
+`diagnose`/`recheck` priority over background automatic diagnostics for the
+same destination, removed spurious `state_locked` failures from automatic
+probes, and preserved the manual cooldown semantics; its evidence and release
+verification are in "Manual proposal recheck priority over automatic
+diagnostics (v3.0.2; D81/A26 revision; implemented 2026-12-28; released
+2026-12-28)" below. **v3.1.0** is the current public release: it brings the
+complete RouteLatch task surface into the tray with native kdialog/zenity
+dialogs, explicit corrective actions, dead-row removal, and fixed-argv pkexec
+helper install/remove (D91); its evidence and release verification are in
+"Complete tray controls with native dialogs and helpers (v3.1.0; D91;
+implemented 2026-12-29; released 2026-12-29)" below.
+
+## Complete tray controls with native dialogs and helpers (v3.1.0; D91; implemented 2026-12-29; released 2026-12-29)
+
+Minor release `v3.1.0` from `v3.0.2` makes the tray a complete control surface
+for RouteLatch: rules/bypass adds with kind/coverage input, pool add/import and
+source management, custom-target real delay, Diagnose, backup/restore with a
+native file picker, DNS resolver/server-name, Env SOCKS and package-manager
+helper, all configuration keys, engine install/update, and TUN/env helper
+install/remove. Dialog input is handled by an allowlisted kdialog/zenity
+adapter with explicit argv, no shell, no terminal fallback, 64 KiB stdout and
+4 KiB stderr bounds; input/URL/credentials never enter dialog argv, labels,
+logs, notifications, Last action or cached tray state; exit 1 with
+non-whitespace stderr is a reported dialog failure rather than a silent cancel,
+while plain cancel stays a no-op. Privileged helper jobs use
+`pkexec --disable-internal-agent` with fixed argv and accept `PKEXEC_UID`
+alongside `SUDO_UID` (SUDO_UID wins; invalid/root rejected); helper install
+requires known running config while removal does not. Blocked actions with
+fixable prerequisites expose explicit corrective actions, dead rows are removed
+or conditional, informational rows stay non-clickable, and Diagnose is gated to
+known targeted ready mode while sharing probe-job exclusivity and Stop-listening
+interruption. Restore StartDir uses the exact canonical internal state path
+(rejecting NUL/non-absolute) with display paths still sanitized, and
+already-installed update no-ops no longer claim a new install or request an
+unnecessary restart. The tray remains a thin client over the management socket
+with D21, no-direct-fallback and app-owned routing preserved; CLI/Terminal menu
+keep service-system management, arbitrary `exec` and desktop-entry management.
+
+- **Implementation:** `internal/trayui/{action,menu,controller,prompt,dialog,
+  types,sanitize,caller,doc}.go`, `internal/app/{tray.go,tray_dialog.go,
+  tray_admin.go,supervisor.go}`, `internal/tun/setup/setup.go`,
+  `internal/systemproxy/setup/setup.go`, CLI help and tests; live docs
+  `README.md`, `docs/{requirements,contracts,architecture,security,usage}.md`,
+  `deploy/README.md`, `docs/README.md` and `docs/r16-i-1-dns-through-pool.md`
+  were updated.
+- **Checks run (2026-12-29):** `gofmt -l cmd internal` empty and `git diff
+  --check` clean; overlay `go vet` passed on changed packages; focused tests
+  and race tests passed for `internal/trayui`, `internal/app`,
+  `internal/control`, `cmd/routelatch`, `internal/tun/setup` and
+  `internal/systemproxy/setup`; final `CGO_ENABLED=1 go test -race -count=1
+  ./internal/trayui` passed in `15.062s`; full non-acceptance overlay suite
+  passed for all 33 test packages (5 spike packages have no tests) and
+  isolated namespace acceptance with tmpfs over `/run/routelatch-tun` passed in
+  `129.281s` (`295 PASS / 0 FAIL / 15 NOTE / 0 BLOCKED`). No live host
+  service/TUN/desktop/proxy change was made.
+- **Independent review (completed 2026-12-29):** first read-only round returned
+  `Not ready` with two Blocking findings (helper setup could silently drop the
+  configured listener when config was unknown; zenity exit-1 startup failures
+  were mapped to silent cancel) and six further Important/priority findings
+  (Diagnose probe-job exclusivity/Stop interruption; already-installed update
+  no-op falsely claiming install/restart; restore StartDir derived from
+  sanitized display path; Diagnose enabled outside targeted mode; stale CLI
+  help). All were fixed with tests. Focused re-review returned `Ready with
+  findings`; remaining low/nit notes were addressed (env helper removal now
+  gated during EngineLoading, narrow-suffix docs label aligned) or documented
+  (shipped supervisor always supplies the exact `ROUTELATCH_STATE_PATH`, with
+  safe config.path fallback outside it).
+- **Independent behavioral testing (completed 2026-12-29):** returned `PASS`
+  with no blocking defects; independent overlay tests verified menu coverage/
+  dead/corrective rows, dialog failure/cancel/overflow/no-shell and pkexec
+  argv/UID boundaries, Diagnose gate/exclusivity/Stop interruption, restore
+  StartDir/NUL/no-leak behavior, helper config gates/operands, update no-op
+  variants and CLI help; focused and race suites passed; full non-acceptance
+  overlay suite passed; isolated acceptance passed in `133.035s` with 295 PASS/
+  0 FAIL/15 NOTE/0 BLOCKED (final rerun `129.281s`).
+- **D60 — decision (2026-12-29):** no manual post-install or migration action
+  is needed: no state/config/schema/helper/unit topology migration is required;
+  the normal package/tarball upgrade and app/tray restart suffice. Tray dialog
+  actions need kdialog or zenity, and privileged helper actions need pkexec/
+  polkit with administrator authorization. The annotated release note has no
+  `Post-install / migration commands` section.
+- **Publication (completed 2026-12-29; published 2026-12-29T03:51:45Z):**
+  commit `7872b0ce0544861a9a6f77d098375db25c9f097c` carries annotated tag
+  `v3.1.0` (tag object `2e6d01fa0b74763de0c525245de3716b3efb22a0`, created with
+  `--cleanup=verbatim`); `main` and the tag were pushed to both configured
+  remotes. GitHub CI run `52421936830` on `main` succeeded (attempt 3; attempts
+  1 and 2 hit unrelated load-sensitive timing tests in `internal/engine` and
+  `internal/control` and passed on rerun), tag CI run `52442895050` succeeded
+  (attempt 2; first attempt hit the load-sensitive DNS swap test), and Release
+  workflow run `52442895064` succeeded; GitHub Release id `501833802`
+  (https://github.com/m-hosseinpour/routelatch/releases/tag/v3.1.0, published
+  `2026-12-29T03:51:45Z`) has 17 assets, neither draft nor prerelease. The
+  stored tag message and release body match the reviewed notes and contain no
+  `Post-install / migration commands` section. The downloaded amd64 tarball
+  matched `SHA256SUMS` (`sha256sum --check` reported `OK`; sha256
+  `14320839ffe830bae29893fbb45fd37e7e7b4428d00159c4d27324fcf8167276`); the
+  extracted binary reported `RouteLatch v3.1.0`, commit
+  `7872b0ce0544861a9a6f77d098375db25c9f097c`, build date
+  `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
+  publication-destination change. The current public release is `v3.1.0`.
 
 ## Manual proposal recheck priority over automatic diagnostics (v3.0.2; D81/A26 revision; implemented 2026-12-28; released 2026-12-28)
 
@@ -221,7 +315,8 @@ commands.
   reported `RouteLatch v3.0.2`, commit
   `cdcdbe4fb4438c260c26768c9a9e6bf37d55a65e`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. The current public release is `v3.0.2`.
+  publication-destination change. At that release the current public release
+  was `v3.0.2` (now superseded by `v3.1.0`).
 
 ## Xray 26.12.22 flat outbound schema and minimum version (v3.0.1; D90; implemented 2026-12-28; released 2026-12-28)
 
@@ -313,7 +408,7 @@ conditional command in the release notes.
   `4eb64a698081996422bf005ecd737c53f2c0b21d`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v3.0.1` (now superseded by `v3.0.2`).
+  was `v3.0.1` (now superseded by `v3.1.0`).
 
 ## Always-external Xray engine and embedded routing-engine removal (v3.0.0; D89; implemented 2026-12-28; released 2026-12-28)
 
@@ -414,7 +509,7 @@ unchanged.
   extracted binary reported `RouteLatch v3.0.0`, commit
   `ba099cd0256b5fa00d0c227ded26b305e2529b1f`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.0.2`).
+  publication-destination change. At that release the current public release was `v3.0.0` (now superseded by `v3.1.0`).
 
 ## Registrable-domain default for suffix rules (v2.4.0; D88/R50; implemented 2026-12-27; released 2026-12-27)
 
@@ -489,7 +584,7 @@ its own ICANN eTLD+1 (such as `githubusercontent.com`) stays itself.
   `3e5b8b591d92424afddf7c5e3da22fda084af3eb`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.4.0` (now superseded by `v3.0.2`).
+  was `v2.4.0` (now superseded by `v3.1.0`).
 
 ## Transient hint for new-proposal notifications (v2.3.1; D87/A32 follow-up; implemented 2026-12-27; released 2026-12-27)
 
@@ -554,7 +649,7 @@ change; whether the host honors the hint remains outside RouteLatch control.
   `f0897812fa883ab114120dcdfd235390ca03bcb6`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.3.1` (now superseded by `v3.0.2`).
+  was `v2.3.1` (now superseded by `v3.1.0`).
 
 ## New-proposal desktop notifications with action buttons (v2.3.0; D87/A32; implemented 2026-12-27; released 2026-12-27)
 
@@ -625,7 +720,7 @@ fixed stale-proposal messages.
   extracted binary reported `RouteLatch v2.3.0`, commit
   `cc151ea3445b6f669af27e6494af1867494658f1`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.0.2`).
+  publication-destination change. At that release the current public release was `v2.3.0` (now superseded by `v3.1.0`).
 
 ## Direct TLS transport failures with pool confirmation (v2.2.0; D86/A31; implemented 2026-12-27; released 2026-12-27)
 
@@ -710,7 +805,7 @@ destination data, TUN helper, wire, lease, unit or package-layout change.
   extracted binary reported `RouteLatch v2.2.0`, commit
   `003217009eafd759ce676b91a4d78add46df5ae4`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
-  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.0.2`).
+  publication-destination change. At that release the current public release was `v2.2.0` (now superseded by `v3.1.0`).
 
 ## Direct HTTPS 403/451 proposals with pool confirmation (v2.1.0; D85/A30; implemented 2026-12-26; released 2026-12-26)
 
@@ -792,7 +887,7 @@ wire, lease, unit or package-layout change.
   `23dcdaf223f07045d463da9ae3d16c052f671a2a`, build date
   `2023-11-14T22:13:20Z`. No secrets, private connection data, new remotes or
   publication-destination change. At that release the current public release
-  was `v2.1.0` (now superseded by `v3.0.2`).
+  was `v2.1.0` (now superseded by `v3.1.0`).
 
 ## v2rayN-style pool tcping/real delay naming and terminal-only target (v2.0.0; D84/A29; implemented 2026-12-26; released 2026-12-26)
 
