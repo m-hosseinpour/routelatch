@@ -16,14 +16,15 @@ back to direct for approved traffic.
 
 ## Status
 
-`v3.2.0` is the current public release: 17 unsigned assets on the
-[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.2.0)
+`v3.3.0` is the current public release: 17 unsigned assets on the
+[GitHub Release](https://github.com/m-hosseinpour/routelatch/releases/tag/v3.3.0)
 (four Linux tarballs, four `.deb` packages, four RPM `.spec` files, four binary
-RPMs and `SHA256SUMS`). This minor release adds permanent rejection of
-diagnostic proposals for route and unroute destinations, with persisted
-suppression, a separate rejection list and un-reject actions in the CLI, tray
-and notification (D92), without changing routing policy ownership or temporary
-rejection behavior. The project is a
+RPMs and `SHA256SUMS`). This minor release makes the D85/D86 diagnostic HTTP
+probes follow bounded eligible redirect chains, so direct 403/451 and
+TLS-blocked failures behind a redirect (such as `labs.google.com` redirecting to
+`labs.google`) still produce a pool-confirmed proposal for the original hostname
+(D93/A34), without HTTPS interception, user-request replay or routing-policy
+changes. The project is a
 working Linux v1, not a finished multi-platform product. Only `amd64`
 has been executed in testing; `arm64`,
 `riscv64` and `ppc64le` are built but runtime-untested. TUN mode shipped
@@ -152,8 +153,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 From a tarball:
 
 ```sh
-tar xzf routelatch-v3.2.0-linux-amd64.tar.gz
-cd routelatch-v3.2.0-linux-amd64
+tar xzf routelatch-v3.3.0-linux-amd64.tar.gz
+cd routelatch-v3.3.0-linux-amd64
 install -Dm755 bin/routelatch "$HOME/.local/bin/routelatch"
 ln -sf routelatch "$HOME/.local/bin/rlch"
 ```
@@ -162,8 +163,8 @@ Or install a package (all release packages are **unsigned**; the only
 integrity check is the generated `SHA256SUMS`):
 
 ```sh
-sudo apt install ./routelatch_3.2.0_amd64.deb
-sudo rpm -i routelatch-3.2.0-1.x86_64.rpm
+sudo apt install ./routelatch_3.3.0_amd64.deb
+sudo rpm -i routelatch-3.3.0-1.x86_64.rpm
 ```
 
 Full installation paths, desktop menu and icon setup, source builds, package
