@@ -249,6 +249,14 @@ func (m *Manager) httpsEligible(ctx context.Context, dst contract.Destination) b
 	return ok
 }
 
+// HTTPRedirectAllowed re-applies the D85/D86 destination gate to a redirect
+// target before the fixed HTTP probe follows it. It never changes policy or
+// starts work; the in-probe recheck uses the same matrix as the initial trigger.
+func (m *Manager) HTTPRedirectAllowed(ctx context.Context, dst contract.Destination) bool {
+	ok, _ := m.evaluateHTTPS(ctx, dst)
+	return ok
+}
+
 // manualHTTPNotAccessible reports a direct 403/451 or D86 TLS transport
 // interruption whose pool confirmation ran but was not an accessible HTTP
 // response. It is used only to expose the stable diagnose/recheck refusal

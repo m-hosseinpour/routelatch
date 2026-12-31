@@ -29,15 +29,16 @@ const (
 	// an IP literal without a name.
 	ProbeDirectTLS ProbeKind = "direct_tls"
 	// ProbeDirectHTTP performs the same verified direct TLS handshake and then
-	// sends one fixed, minimal GET / request for a hostname on port 443 (D85).
-	// It never replays the user request and carries no cookie, auth, query or
-	// body; only the HTTP status or a TLS-stage transport interruption is
-	// measured (D86).
+	// sends fixed minimal GET requests, following at most three eligible
+	// HTTPS:443 redirects with fresh TLS per hop (D93). It never replays the
+	// user request and carries no cookie, auth, query, fragment or body; the
+	// final HTTP status or a TLS-stage transport interruption is measured
+	// (D85, D86).
 	ProbeDirectHTTP ProbeKind = "direct_http"
-	// ProbePoolHTTP sends the same fixed minimal GET / through the currently
-	// selected pool exit to confirm that the destination is accessible there.
-	// It is read-only for selection/health/ranking and never cools an exit
-	// (D85, docs/contracts.md §3.5).
+	// ProbePoolHTTP sends the same fixed minimal GET requests and bounded
+	// redirect chain through the currently selected pool exit to confirm that
+	// the destination is accessible there. It is read-only for
+	// selection/health/ranking and never cools an exit (D85, D93).
 	ProbePoolHTTP ProbeKind = "pool_http"
 )
 

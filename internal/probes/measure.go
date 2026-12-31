@@ -398,54 +398,76 @@ func classifyTLSHandshakeError(ctx context.Context, err error) tlsHandshakeFailu
 }
 
 // measureDirectHTTP performs the D85/D86 direct HTTP probe: verified TLS with
-// SNI, then one fixed minimal GET / and a bounded status-line read. Only 403/451
-// becomes Eligible evidence; a TLS-stage transport interruption becomes the
-// D86 tls_blocked candidate that still requires pool confirmation. Other
-// statuses, TLS alerts/certificate failures, HTTP transport errors and
-// cancel/timeout after TLS are not evidence for this probe.
+// SNI, a fixed minimal GET /, and at most three bounded HTTPS redirect hops.
+// Only a final 403/451 becomes Eligible evidence; a TLS-stage transport
+// interruption becomes the D86 tls_blocked candidate that still requires pool
+// confirmation. Other final statuses, invalid/disallowed redirect chains, TLS
+// alerts/certificate failures, HTTP transport errors and cancel/timeout after
+// TLS are not evidence for this probe.
 func (e *Engine) measureDirectHTTP(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {
 	m := Measurement{Result: contract.ProbeResult{
 		Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,
 		Destination: req.Destination, StartedAt: start,
 	}}
-	m.Phase = PhaseDial
-	rawConn, err := e.opts.Dial(ctx, "tcp", destinationAddress(req.Destination))
-	m.Result.Duration = e.opts.Clock().Sub(start)
-	if err != nil {
-		m.Result.Outcome, m.Result.Failure = classifyDirectError(err)
-		return m
-	}
-	defer rawConn.Close()
-	m.Phase = PhaseHandshake
-	status, outcome, failure, handshake, err := e.httpStatusOverTLS(ctx, rawConn, req.Destination)
-	m.Result.Duration = e.opts.Clock().Sub(start)
-	if err != nil {
-		switch handshake {
-		case tlsHandshakeTimeout:
-			m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.Timeout
-		case tlsHandshakeTransport:
-			m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.TLSFailure
+	current, path := req.Destination, "/"
+	visited := map[string]struct{}{httpProbeVisitKey(current, path): {}}
+	redirects := 0
+	for {
+		m.Phase = PhaseDial
+		rawConn, err := e.opts.Dial(ctx, "tcp", destinationAddress(current))
+		if err != nil {
+			m.Result.Outcome, m.Result.Failure = classifyDirectError(err)
+			m.Result.Duration = e.opts.Clock().Sub(start)
+			return m
+		}
+		m.Phase = PhaseHandshake
+		status, locations, outcome, failure, handshake, err := e.httpStatusOverTLS(ctx, rawConn, current, path)
+		_ = rawConn.Close()
+		if err != nil {
+			m.Result.Duration = e.opts.Clock().Sub(start)
+			switch handshake {
+			case tlsHandshakeTimeout:
+				m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.Timeout
+			case tlsHandshakeTransport:
+				m.Result.Outcome, m.Result.Failure = contract.OutcomeTLSBlocked, contract.TLSFailure
+			default:
+				m.Result.Outcome, m.Result.Failure = outcome, failure
+			}
+			return m
+		}
+		if isHTTPRedirectStatus(status) {
+			next, nextPath, ok := e.nextHTTPRedirect(ctx, current, path, locations, redirects, visited)
+			if !ok {
+				m.Phase = PhaseNone
+				m.Result.Outcome = contract.OutcomeUnconfirmed
+				m.Result.Failure = contract.DestinationUnconfirmed
+				m.Result.Duration = e.opts.Clock().Sub(start)
+				return m
+			}
+			visited[httpProbeVisitKey(next, nextPath)] = struct{}{}
+			redirects++
+			current, path = next, nextPath
+			continue
+		}
+		m.Phase = PhaseNone
+		m.Result.HTTPStatus = status
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		switch status {
+		case 403, 451:
+			m.Result.Outcome = contract.OutcomeForbidden
+			m.Result.Eligible = true
 		default:
-			m.Result.Outcome, m.Result.Failure = outcome, failure
+			m.Result.Outcome = contract.OutcomeSuccess
 		}
 		return m
 	}
-	m.Phase = PhaseNone
-	m.Result.HTTPStatus = status
-	switch status {
-	case 403, 451:
-		m.Result.Outcome = contract.OutcomeForbidden
-		m.Result.Eligible = true
-	default:
-		m.Result.Outcome = contract.OutcomeSuccess
-	}
-	return m
 }
 
-// measurePoolHTTP sends the same fixed minimal GET / through the currently
-// selected pool exit. It is a read-only confirmation probe: it never sets
-// Eligible, never attributes the result to an exit and never changes health,
-// ranking, selection or cooldown state.
+// measurePoolHTTP sends the same fixed minimal GET / and bounded redirect
+// chain through the currently selected pool exit, using that one exit for
+// every hop. It is a read-only confirmation probe: it never sets Eligible,
+// never attributes the result to an exit and never changes health, ranking,
+// selection or cooldown state.
 func (e *Engine) measurePoolHTTP(ctx context.Context, req contract.ProbeRequest, start time.Time) Measurement {
 	m := Measurement{Result: contract.ProbeResult{
 		Kind: req.Kind, Trigger: req.Trigger, Exit: req.Exit,
@@ -457,70 +479,93 @@ func (e *Engine) measurePoolHTTP(ctx context.Context, req contract.ProbeRequest,
 		m.Result.Duration = e.opts.Clock().Sub(start)
 		return m
 	}
+	preview, ok := e.opts.Pool.(contract.PreviewPoolDialer)
+	if !ok {
+		m.Result.Outcome = contract.OutcomeRejected
+		m.Result.Failure = contract.Internal
+		m.Result.Duration = e.opts.Clock().Sub(start)
+		return m
+	}
 	version := req.PolicyVersion
 	if version == 0 && e.opts.PolicyVersion != nil {
 		version = e.opts.PolicyVersion()
 	}
-	m.Phase = PhaseDial
-	var dialResult contract.PoolDialResult
-	var err error
-	if preview, ok := e.opts.Pool.(contract.PreviewPoolDialer); ok {
-		dialResult, err = preview.PreviewDialPool(ctx, contract.PoolDialRequest{
-			Destination: req.Destination, PolicyVersion: version, Exit: req.Exit,
+	current, path := req.Destination, "/"
+	visited := map[string]struct{}{httpProbeVisitKey(current, path): {}}
+	redirects := 0
+	exit := req.Exit
+	for {
+		m.Phase = PhaseDial
+		dialResult, err := preview.PreviewDialPool(ctx, contract.PoolDialRequest{
+			Destination: current, PolicyVersion: version, Exit: exit,
 		})
-	} else {
-		m.Result.Outcome = contract.OutcomeRejected
-		m.Result.Failure = contract.Internal
-		m.Result.Duration = e.opts.Clock().Sub(start)
-		return m
-	}
-	if err != nil {
-		m.Result.Outcome, m.Result.Failure = outcomeForPoolError(err)
-		m.Result.Duration = e.opts.Clock().Sub(start)
-		return m
-	}
-	conn := dialResult.Conn
-	if conn == nil {
-		m.Result.Outcome = contract.OutcomeRejected
-		m.Result.Failure = contract.Internal
-		m.Result.Duration = e.opts.Clock().Sub(start)
-		return m
-	}
-	if req.Exit != "" && dialResult.Exit != "" && dialResult.Exit != req.Exit {
+		if err != nil {
+			m.Result.Outcome, m.Result.Failure = outcomeForPoolError(err)
+			m.Result.Duration = e.opts.Clock().Sub(start)
+			return m
+		}
+		conn := dialResult.Conn
+		if conn == nil {
+			m.Result.Outcome = contract.OutcomeRejected
+			m.Result.Failure = contract.Internal
+			m.Result.Duration = e.opts.Clock().Sub(start)
+			return m
+		}
+		if exit != "" && dialResult.Exit != "" && dialResult.Exit != exit {
+			_ = conn.Close()
+			m.Result.Outcome = contract.OutcomeRejected
+			m.Result.Failure = contract.Internal
+			m.Result.Duration = e.opts.Clock().Sub(start)
+			return m
+		}
+		if dialResult.Exit != "" {
+			m.Result.Exit = dialResult.Exit
+			if exit == "" {
+				exit = dialResult.Exit
+			}
+		}
+		m.Phase = PhaseHandshake
+		status, locations, outcome, failure, _, err := e.httpStatusOverTLS(ctx, conn, current, path)
 		_ = conn.Close()
-		m.Result.Outcome = contract.OutcomeRejected
-		m.Result.Failure = contract.Internal
+		if err != nil {
+			m.Result.Outcome, m.Result.Failure = outcome, failure
+			m.Result.Duration = e.opts.Clock().Sub(start)
+			return m
+		}
+		if isHTTPRedirectStatus(status) {
+			next, nextPath, ok := e.nextHTTPRedirect(ctx, current, path, locations, redirects, visited)
+			if !ok {
+				m.Phase = PhaseNone
+				m.Result.Outcome = contract.OutcomeUnconfirmed
+				m.Result.Failure = contract.DestinationUnconfirmed
+				m.Result.Duration = e.opts.Clock().Sub(start)
+				return m
+			}
+			visited[httpProbeVisitKey(next, nextPath)] = struct{}{}
+			redirects++
+			current, path = next, nextPath
+			continue
+		}
+		m.Phase = PhaseNone
+		m.Result.HTTPStatus = status
 		m.Result.Duration = e.opts.Clock().Sub(start)
+		switch status {
+		case 403, 451:
+			m.Result.Outcome = contract.OutcomeForbidden
+		default:
+			m.Result.Outcome = contract.OutcomeAccessible
+		}
 		return m
 	}
-	if dialResult.Exit != "" {
-		m.Result.Exit = dialResult.Exit
-	}
-	defer conn.Close()
-	m.Phase = PhaseHandshake
-	status, outcome, failure, _, err := e.httpStatusOverTLS(ctx, conn, req.Destination)
-	m.Result.Duration = e.opts.Clock().Sub(start)
-	if err != nil {
-		m.Result.Outcome, m.Result.Failure = outcome, failure
-		return m
-	}
-	m.Phase = PhaseNone
-	m.Result.HTTPStatus = status
-	switch status {
-	case 403, 451:
-		m.Result.Outcome = contract.OutcomeForbidden
-	default:
-		m.Result.Outcome = contract.OutcomeAccessible
-	}
-	return m
 }
 
-// httpStatusOverTLS completes a verified TLS handshake for the destination and
-// sends the fixed D85 diagnostic GET /. It reads only the first status line
-// (bounded, at most one line) and never retains headers or a body. The returned
-// handshake class distinguishes a TLS-stage transport interruption (D86) from
-// alerts, certificate/protocol failures and post-TLS HTTP errors.
-func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst contract.Destination) (int, contract.ProbeOutcome, contract.ErrorKind, tlsHandshakeFailure, error) {
+// httpStatusOverTLS completes a verified TLS handshake for one hop destination
+// and sends the fixed D85 diagnostic GET request for path. It reads only the
+// status line; a followable redirect also reads its bounded headers and returns
+// the Location values (never retained by the result). The handshake class
+// distinguishes a TLS-stage transport interruption (D86) from alerts,
+// certificate/protocol failures and post-TLS HTTP errors.
+func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst contract.Destination, path string) (int, []string, contract.ProbeOutcome, contract.ErrorKind, tlsHandshakeFailure, error) {
 	stopClose := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
 	defer stopClose()
 	if dl, ok := ctx.Deadline(); ok {
@@ -533,46 +578,60 @@ func (e *Engine) httpStatusOverTLS(ctx context.Context, rawConn net.Conn, dst co
 		class := classifyTLSHandshakeError(ctx, err)
 		switch class {
 		case tlsHandshakeCanceled:
-			return 0, contract.OutcomeCanceled, contract.Canceled, class, err
+			return 0, nil, contract.OutcomeCanceled, contract.Canceled, class, err
 		case tlsHandshakeTimeout:
-			return 0, contract.OutcomeTimeout, contract.Timeout, class, err
+			return 0, nil, contract.OutcomeTimeout, contract.Timeout, class, err
 		default:
-			return 0, contract.OutcomeTLSFailure, contract.TLSFailure, class, err
+			return 0, nil, contract.OutcomeTLSFailure, contract.TLSFailure, class, err
 		}
 	}
 	defer tlsConn.Close()
-	request := "GET / HTTP/1.1\r\nHost: " + dst.Host + "\r\nUser-Agent: RouteLatch-Diagnostic\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+	if path == "" {
+		path = "/"
+	}
+	request := "GET " + path + " HTTP/1.1\r\nHost: " + dst.Host + "\r\nUser-Agent: RouteLatch-Diagnostic\r\nAccept: */*\r\nConnection: close\r\n\r\n"
 	if _, err := io.WriteString(tlsConn, request); err != nil {
 		outcome, failure, cause := classifyHTTPIOError(ctx, err)
-		return 0, outcome, failure, tlsHandshakeProtocol, cause
+		return 0, nil, outcome, failure, tlsHandshakeProtocol, cause
 	}
 	br := bufio.NewReaderSize(tlsConn, 4096)
 	for interim := 0; interim <= 4; interim++ {
 		status, err := readHTTPStatusLine(br)
 		if err != nil {
 			if errors.Is(err, errInvalidHTTPResponse) {
-				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
+				return 0, nil, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
 			}
 			outcome, failure, cause := classifyHTTPIOError(ctx, err)
-			return 0, outcome, failure, tlsHandshakeProtocol, cause
+			return 0, nil, outcome, failure, tlsHandshakeProtocol, cause
 		}
 		if status >= 100 && status < 200 && status != 101 {
 			if interim == 4 {
-				return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
+				return 0, nil, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
 					tlsHandshakeProtocol, fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
 			}
 			if err := skipHTTPHeaders(br); err != nil {
 				if errors.Is(err, errInvalidHTTPResponse) {
-					return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
+					return 0, nil, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
 				}
 				outcome, failure, cause := classifyHTTPIOError(ctx, err)
-				return 0, outcome, failure, tlsHandshakeProtocol, cause
+				return 0, nil, outcome, failure, tlsHandshakeProtocol, cause
 			}
 			continue
 		}
-		return status, "", "", tlsHandshakeProtocol, nil
+		if isHTTPRedirectStatus(status) {
+			locations, err := readHTTPLocationHeaders(br)
+			if err != nil {
+				if errors.Is(err, errInvalidHTTPResponse) {
+					return 0, nil, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed, tlsHandshakeProtocol, err
+				}
+				outcome, failure, cause := classifyHTTPIOError(ctx, err)
+				return 0, nil, outcome, failure, tlsHandshakeProtocol, cause
+			}
+			return status, locations, "", "", tlsHandshakeProtocol, nil
+		}
+		return status, nil, "", "", tlsHandshakeProtocol, nil
 	}
-	return 0, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
+	return 0, nil, contract.OutcomeUnconfirmed, contract.DestinationUnconfirmed,
 		tlsHandshakeProtocol, fmt.Errorf("%w: too many interim HTTP responses", errInvalidHTTPResponse)
 }
 

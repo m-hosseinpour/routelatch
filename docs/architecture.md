@@ -253,12 +253,15 @@ evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و 
 **HTTP ۴۰۳/۴۵۱ مستقیم با تأیید pool (D85).** پاسخ HTTP داخل TLS است و بدون MITM
 قابل مشاهده نیست؛ پس برای این مورد یک trigger مشاهده‌ای روی تونل direct دامنه:443
 (شروع TLS record، مانند D61 ولی فوری) job تشخیصی جداگانه‌ای می‌سازد. این job با
-`direct_http` یک TCP/TLS کامل (SNI و verification) به مقصد می‌زند و فقط یک `GET /`
-حداقلی با User-Agent ثابت، `Connection: close` و بدون cookie/auth/query/body/redirect
-می‌فرستد؛ فقط status line خوانده و اتصال بسته می‌شود. ۴۰۳/۴۵۱ مستقیم شاهد
-`direct_http_forbidden` با `http_status` است و همان مشاهدهٔ اول کافی است؛ سپس
-`pool_http` همان درخواست را از exit انتخاب‌شدهٔ فعلی pool با همان policy/fence و
-بدون تغییر selection/health/ranking/cooldown/cooling تکرار می‌کند (از مسیر
+`direct_http` یک TCP/TLS کامل (SNI و verification) به مقصد می‌زند و درخواست حداقلی
+`GET /` (و در زنجیرهٔ redirect، مسیر Location) با User-Agent ثابت، `Connection: close`
+و بدون cookie/auth/query/body می‌فرستد؛ طبق D93 پاسخ‌های ۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸ تا سه
+hop با TLS تازه و فقط HTTPS:443/دامنهٔ واجد شرایط دنبال می‌شوند و Location نامعتبر/
+غیرمجاز/loop/بیش از سقف `unconfirmed` غیرشاهد است. فقط status نهایی خوانده و اتصال
+بسته می‌شود. ۴۰۳/۴۵۱ نهایی شاهد `direct_http_forbidden` با `http_status` برای دامنهٔ
+اولیه است و همان مشاهدهٔ اول کافی است؛ سپس `pool_http` همان درخواست و همان زنجیرهٔ
+redirect را با یک exit انتخاب‌شدهٔ فعلی pool و همان policy/fence و بدون تغییر
+selection/health/ranking/cooldown/cooling تکرار می‌کند (از مسیر
 فقط‌خواندنی `PreviewPoolDialer`، بدون تغییر `Selector.Current`/`switchedAt`/hook؛
 کلید صف/cooldown آن از jobهای failure D61/D81 جداست تا آن مسیرها و ledger
 مشاهده‌ها دست‌نخورده بمانند؛ cooldown خودکار HTTP مانع `diagnose`/`recheck` دستی
@@ -266,11 +269,13 @@ evidence نمی‌شود. این جدول در `contracts.md §۳.۵` است و 
 دستی را لغو می‌کند، اتصال preview تا پایان GET در هر I/O به همان PolicyVersion
 fence است و bumpهایی که job را cancel نمی‌کنند (pool select/remove source/import
 rollback) در I/O بعدی یا بازبینی نهایی/ثبت شاهد stale را رد می‌کنند) و فقط پاسخ HTTP
-غیر۴۰۳/۴۵۱ با TLS کامل «قابل‌دسترس» است (حتی 404). اگر pool هم
+غیر۴۰۳/۴۵۱ نهایی با TLS کامل «قابل‌دسترس» است (حتی 404؛ redirect غیرقابل‌دنبال‌کردن accessible نیست). اگر pool هم
 ۴۰۳/۴۵۱ داد یا خطای pool/TLS/timeout/transport خورد، پیشنهادی ساخته نمی‌شود.
 IP-literal، pool endpoint، approved/bypass، پورت غیر۴۴۳ و حالت‌های غیر targeted
 خارج‌اند؛ `diagnose <host>:443` و `proposals recheck` دستی همین دو گام را اجرا
-می‌کنند. این مسیرهای D85/D86 تنها مسیرهای مجاز برای
+می‌کنند. Location/URL و hopهای redirect نه در evidence/attempts و نه در
+log/state/backup/status ذخیره نمی‌شوند (D21)؛ هر hop حداکثر یک `GET` ثابت است و
+مقصد proposal همان دامنهٔ اولیه می‌ماند. این مسیرهای D85/D86 تنها مسیرهای مجاز برای
 فرستادن بایت برنامه در probe هستند و هیچ درخواست کاربر یا دادهٔ ورود replay نمی‌شود؛
 D21 حفظ می‌شود (فقط حافظه؛ جز فهرست صریح ریجکت همیشگی D92 که از
 پیشنهاد ردشده در state/backup ثبت می‌شود) و پذیرش همچنان دستی است.
@@ -281,7 +286,8 @@ timeout، EOF، reset یا premature close قطع می‌شود، بدون TLS a
 گواهی/پروتکل/نسخه/record (هشدار `close_notify` که Go آن را EOF می‌کند همان premature close است). probe `direct_http` این حالت را `outcome=tls_blocked`
 (خام و غیر-Eligible؛ failure متناظر timeout یا tls_failureِ transport) گزارش
 می‌کند و فقط اگر probe دوم فقط‌خواندنی `pool_http` از انتخاب فعلی pool با TLS کامل
-و پاسخ HTTP غیر۴۰۳/۴۵۱ (حتی 404) accessible باشد، شاهد `direct_tls_blocked` با
+و status نهایی HTTP غیر۴۰۳/۴۵۱ (حتی 404) در همان زنجیرهٔ redirect مجاز D93
+accessible باشد، شاهد `direct_tls_blocked` با
 `outcome=tls_blocked` و `probe_kind=direct_http` ساخته می‌شود. همین قرارداد
 read-only/fence/PolicyVersion/cooldown جدا از D61/D81 و لغو با mode/rule/bypass/
 restore/disable را دارد؛ pool ۴۰۳/۴۵۱ یا هر خطای pool/TLS/timeout/transport هیچ

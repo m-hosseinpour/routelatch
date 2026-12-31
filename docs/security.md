@@ -117,19 +117,26 @@ connection, and no hidden fallback listener exists.
   automatic probes for that destination wait through the manual cooldown.
   For a direct HTTP **403 or 451** on an unapproved hostname:443 in `targeted`
   mode (D85), a separate fixed minimal `GET /` probe is sent with verified TLS
-  and no cookie, auth, query, body, redirect or user request replay. Only when
-  that direct probe returns 403/451 is the same fixed request repeated through
-  the current pool selection; a proposal is created only if that response is
-  an accessible HTTP status other than 403/451 (even 404). A pool 403/451 or
-  any pool/TLS/transport/timeout error is not evidence, and the confirmation
-  probe uses a read-only selector path that leaves selection, health, ranking,
-  cooldown and cooling untouched.
+  and no cookie, auth, query, body or user request replay. Redirect responses
+  301/302/303/307/308 are followed only for another eligible public HTTPS
+  hostname on port 443, with fresh TLS per hop, GET-only, exactly one non-empty
+  Location, never userinfo/query/fragment, and at most three hops (four
+  requests); invalid, ineligible, looped or over-limit redirects are
+  unconfirmed non-evidence (D93). A final direct 403/451 is evidence only after
+  the same fixed request and redirect chain repeated through the current pool
+  selection ends in an accessible HTTP status other than 403/451 (even 404).
+  A pool 403/451 or any pool/TLS/transport/timeout error is not evidence, and
+  the confirmation probe uses a read-only selector path that leaves selection,
+  health, ranking, cooldown and cooling untouched. The probe's Location, hop
+  URLs and paths are never logged, persisted or returned in status/evidence.
   If a direct TLS handshake after a successful TCP connect ends in a
   transport timeout, EOF, reset or premature close without a TLS alert,
   certificate, protocol, version or malformed-record error (D86), it is a
   `tls_blocked` candidate rather than evidence; a proposal with
   `direct_tls_blocked` evidence is created only when the same read-only pool
-  HTTP confirmation returns an accessible non-403/451 status (even 404). A
+  HTTP confirmation (following the same bounded D93 redirect chain) returns an
+  accessible non-403/451 final status (even 404). The proposal destination is
+  always the original hostname, never a redirect target. A
   pool 403/451 or any pool/TLS/transport/timeout error is not evidence, and
   this probe also leaves selection, health, ranking, cooldown and cooling
   untouched. Ordinary `tls_failure` (alert/certificate/protocol/version/record),

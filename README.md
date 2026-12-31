@@ -65,14 +65,18 @@ version-by-version detail.
   `example.com (203.0.113.5:443)` or `203.0.113.5:443 (IP only)`. Hints are
   ephemeral, never persisted, not evidence, and accepting still approves the IP.
   A direct HTTP 403/451 on an unapproved hostname:443 in `targeted` mode creates
-  a route proposal only after the fixed minimal `GET /` probe through the
-  current pool selection returns an accessible non-403/451 status; the probe
-  carries no cookie/auth/query/body/redirect or user request, and pool
-  confirmation never changes selection, health or ranking (D85). A direct TLS
-  handshake interrupted by a transport timeout, EOF, reset or premature close
-  after TCP connects is similarly pool-confirmed before creating a
-  `direct_tls_blocked` proposal (D86); TLS alerts, certificate/protocol/version
-  errors and malformed records remain non-evidence.
+  a route proposal only after the fixed minimal `GET /` probe (and its bounded
+  redirect chain) through the current pool selection returns an accessible
+  final non-403/451 status; the probe carries no cookie/auth/query/body or user
+  request, and pool confirmation never changes selection, health or ranking
+  (D85). A direct TLS handshake interrupted by a transport timeout, EOF, reset
+  or premature close after TCP connects is similarly pool-confirmed before
+  creating a `direct_tls_blocked` proposal (D86); TLS alerts,
+  certificate/protocol/version errors and malformed records remain
+  non-evidence. Both probes follow up to three eligible HTTPS:443 redirects
+  with fresh TLS and GET-only, never query/fragment/userinfo; invalid,
+  ineligible, looped or over-limit redirects are unconfirmed non-evidence, and
+  the proposal destination stays the original hostname (D93).
 - Optional GNOME/KDE desktop-proxy integration and a managed proxy environment
   for new processes (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, with
   Git/npm/pip layers and an optional APT/DNF5 helper).
@@ -367,27 +371,34 @@ confirmation never changes selection, health or ranking.
 
 Because HTTPS status is inside the origin's TLS, RouteLatch does not decrypt it.
 For an unapproved hostname on port 443 in `targeted` mode, it runs its own
-fixed minimal `GET /` probe with verified TLS (no cookie, auth, query, body,
-redirect or user request replay):
+fixed minimal `GET /` probe with verified TLS (no cookie, auth, query, body or
+user request replay). Followable 301/302/303/307/308 redirects are followed to
+another eligible public HTTPS hostname on port 443 with fresh TLS per hop,
+GET-only, exactly one non-empty Location, never carrying query, fragment or
+userinfo, at most three hops (four requests). Invalid, ineligible, looped or
+over-limit redirects are unconfirmed and are not evidence (D93). The proposal
+destination is always the original hostname, never a redirect target, and the
+Location/URL/hops are never logged or stored.
 
-1. A direct HTTP **403 or 451** is the diagnostic signal; any other status,
-   transport/TLS/timeout/canceled/EOF result is not evidence. The first
-   observation is enough.
-2. The same fixed request is then sent through the currently selected pool exit.
-   A proposal is created only when that probe gets an HTTP response with a
-   status other than 403/451 (even 404). Pool 403/451 or any pool/TLS/timeout
-   error creates no proposal, and the confirmation uses a read-only selection
-   path that leaves selection, health, ranking, cooldown and cooling unchanged.
+1. A final direct HTTP **403 or 451** is the diagnostic signal; any other
+   status, transport/TLS/timeout/canceled/EOF result or unfollowed redirect
+   chain is not evidence. The first observation is enough.
+2. The same fixed request and redirect chain is then sent through the currently
+   selected pool exit. A proposal is created only when that chain ends in an
+   HTTP response with a status other than 403/451 (even 404). Pool 403/451 or
+   any pool/TLS/timeout error creates no proposal, and the confirmation uses a
+   read-only selection path that leaves selection, health, ranking, cooldown
+   and cooling unchanged.
 
 A direct TLS handshake that successfully connects at TCP but is interrupted by
 a transport timeout, EOF, reset or premature close (without a TLS alert,
 certificate, protocol/version or malformed-record failure) is the D86
 diagnostic signal: the direct probe reports `outcome: tls_blocked`, and the same
-read-only pool HTTP confirmation is required before evidence
-`direct_tls_blocked` creates a proposal. Pool 403/451 or any pool/TLS/timeout/
-error creates no proposal; ordinary TLS alerts, certificate errors and HTTP
-errors after TLS remain non-evidence. Existing D61 direct-timeout behavior is
-unchanged.
+read-only pool HTTP confirmation (following the same bounded redirect chain) is
+required before evidence `direct_tls_blocked` creates a proposal. Pool 403/451
+or any pool/TLS/timeout/error creates no proposal; ordinary TLS alerts,
+certificate errors and HTTP errors after TLS remain non-evidence. Existing D61
+direct-timeout behavior is unchanged.
 
 `diagnose <host>:443` and `proposals recheck` run the same stages and report
 `http_status`; for a TLS transport close/reset/premature close they add one
@@ -403,9 +414,10 @@ diagnostics cancels automatic work, mode/rule/bypass changes cancel automatic
 and in-flight diagnose/recheck work, and stopping the service cancels all
 diagnostics. Nothing is persisted or
 logged (D21). The probe is an extra request sent by RouteLatch to the visited
-hostname (and once more through the pool after a direct 403/451 or TLS-stage
-transport interruption); accepting the proposal still requires your explicit
-confirmation.
+hostname (up to three additional GET-only requests when it redirects to
+eligible HTTPS:443 destinations, and once more through the pool after a
+direct 403/451 or TLS-stage transport interruption); accepting the proposal
+still requires your explicit confirmation.
 
 ## Keeping engines updated
 

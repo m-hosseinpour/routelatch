@@ -769,7 +769,7 @@ probe استفاده شد.
 | هر خطای pool (همهٔ kindهای pool) | نه |
 | `tls_failure` (alert/گواهی/handshake نامعتبر یا ردشده) | نه |
 | `tls_blocked` خام (پیش از تأیید pool) یا TLS timeout/EOF/reset بدون تأیید pool-confirmed D86 | نه — D86 فقط پس از تأیید `pool_http` accessible شاهد می‌سازد؛ alert/گواهی/پروتکل/نسخه/record نامعتبر همچنان `tls_failure` و غیرشاهدند |
-| HTTP status ۴۰۳/۴۵۱ از probe مستقل HTTP مستقیم (D85؛ فقط دامنه:443، targeted، ClassOther، diagnostics فعال) | بله — فقط وقتی probe مستقل HTTP مستقیم با TLS معتبر همان ۴۰۳/۴۵۱ را ببیند و probe دوم از مسیر pool پاسخ HTTP غیر۴۰۳/۴۵۱ بدهد؛ evidence `direct_http_forbidden` با `http_status` |
+| HTTP status ۴۰۳/۴۵۱ از probe مستقل HTTP مستقیم (D85؛ فقط دامنه:443، targeted، ClassOther، diagnostics فعال؛ پس از زنجیرهٔ redirect مجاز D93 تا ۳ hop) | بله — فقط وقتی probe مستقل HTTP مستقیم با TLS معتبر status نهایی ۴۰۳/۴۵۱ را ببیند و probe دوم از مسیر pool زنجیرهٔ همان redirect را تا status نهایی HTTP غیر۴۰۳/۴۵۱ دنبال کند؛ evidence `direct_http_forbidden` با `http_status` برای دامنهٔ اولیه |
 | وقفهٔ transport در handshake TLS مستقیم پس از TCP موفق — timeout، EOF، reset یا premature close — در probe مستقیم (D86؛ فقط دامنه:443، targeted، ClassOther، diagnostics فعال) | بله — فقط وقتی probe مستقیم `outcome=tls_blocked` بدهد و probe دوم فقط‌خواندنی از pool با TLS کامل و HTTP غیر۴۰۳/۴۵۱ (حتی 404) «قابل‌دسترس» باشد؛ evidence `direct_tls_blocked` با `outcome=tls_blocked` و `probe_kind=direct_http` (خودکار) یا `direct_tls` (دستی)؛ pool ۴۰۳/۴۵۱/خطا شاهد نیست |
 | هر HTTP status دیگر (۴۰۱/۴۲۹/۵۰۳…)، CAPTCHA، rate-limit، بدنه، پاسخ pool ۴۰۳/۴۵۱ و خطای pool/TLS/timeout/transport | نه — status غیر۴۰۳/۴۵۱ یا خطا شاهد نیست؛ forwarder برای HTTP ساده هنوز بایت‌به‌بایت عبور می‌دهد و status را شاهد نمی‌کند |
 | `canceled`، تغییر mode، `stopped`، EOF عادی | نه |
@@ -856,11 +856,13 @@ hintها را از `contract.TunDNSHintSource` (وقتی runtime این قابل
 diagnostics فعال، اتصال direct به دامنهٔ ClassOther تأییدنشده روی پورت ۴۴۳ که با
 TLS record شروع شود یک trigger مشاهده‌ای است (مانند D61، اما فوری نه با انتظار سکوت).
 job خودکار ابتدا `ProbeDirectHTTP` را اجرا می‌کند: TCP سپس TLS با SNI و اعتبارسنجی
-کامل، سپس یک درخواست ثابت و حداقلی `GET /` با User-Agent ثابت و `Connection: close`
-بدون cookie/auth/query/body/redirect؛ فقط status line خوانده و اتصال بسته می‌شود و
-هیچ بایت کاربر replay یا ارسال نمی‌شود. `outcome=forbidden` فقط برای status ۴۰۳/۴۵۱
+کامل، سپس درخواست ثابت و حداقلی `GET /` (یا مسیر Location در hopهای redirect) با
+User-Agent ثابت و `Connection: close` بدون cookie/auth/query/body و با دنبال‌کردن
+حداکثر سه redirect مجاز طبق D93؛ status خط آخر خوانده و اتصال بسته می‌شود و هیچ بایت
+کاربر replay یا ارسال نمی‌شود. `outcome=forbidden` فقط برای status نهایی ۴۰۳/۴۵۱
 ممکن است و `Eligible=true` فقط همان است؛ status دیگر، `tls_failure`، timeout/refused/
-DNS/canceled/EOF و هر خطای transport شاهد نیست. همان مشاهدهٔ اول کافی است و job
+DNS/canceled/EOF، زنجیرهٔ redirect نامعتبر/غیرمجاز/loop/بیش از سقف (`unconfirmed`) و
+هر خطای transport شاهد نیست. همان مشاهدهٔ اول کافی است و job
 خودکار retry سه‌دوره‌ای D81 ندارد. سپس فقط در صورت ۴۰۳/۴۵۱ مستقیم،
 `ProbePoolHTTP` با همان درخواست از مسیر pool و انتخاب exit فعلی (auto/pinned طبق
 همان selector/fence، بدون `Exit` اجباری و بدون تغییر selection/health/ranking/cooldown
@@ -903,6 +905,26 @@ pool، `eligible=false`، `reason=pool_not_accessible` و بدون evidence/prop
 را ذخیره نمی‌کند؛ status خطای میانی 1xx پاسخ نامعتبر/بیش‌ازحد را unconfirmed
 می‌کند و timeout/cancel واقعی را timeout/canceled نگه می‌دارد.
 
+**redirect bounded در پراب HTTP ثابت (D93؛ بازنگری D85/D86).** `direct_http` و
+`pool_http` پاسخ‌های ۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸ را با `Location` یکتا/غیرخالی/بدون
+کنترل/فاصله/backslash/query/fragment تا حداکثر سه redirect (چهار درخواست) دنبال
+می‌کنند؛ هر hop اتصال و TLS تازه با SNI/verification کامل، فقط HTTPS روی ۴۴۳ و
+دامنهٔ عمومی canonical و واجد شرایط (همان matrix `evaluateHTTPS`: نه IP literal، نه
+localhost/single-label، نه pool endpoint/approved/bypass/rejected/class غیر Other و
+حالت غیر targeted) دارد؛ relative/scheme-relative طبق RFC 3986 حل می‌شود، فقط
+`GET <path>` با UA ثابت/`Accept: */*`/`Connection: close` و بدون query/userinfo/cookie/auth/body
+فرستاده می‌شود. loop/self، hop چهارم، Location غایب/چندگانه/نامعتبر یا target
+غیرمجاز probe را `unconfirmed`/`destination_unconfirmed` با `http_status=0` و بدون
+درخواست بیشتر برمی‌گرداند و شاهد نیست. تأیید pool برای همهٔ hopها همان exit
+انتخاب‌شده و همان fence/PolicyVersion را نگه می‌دارد و فقط status نهایی غیر۴۰۳/۴۵۱ با
+TLS کامل `accessible` است (redirect غیرقابل‌دنبال‌کردن accessible نیست). ۴۰۳/۴۵۱ یا
+`tls_blocked` نهایی شاهد است اما مقصد evidence/proposal دامنهٔ اولیه است؛ URL/Location
+و hopها در log/state/backup/status/evidence/attempts ذخیره نمی‌شوند (D21؛ attempts
+فقط kindهای موجود و `http_status` نهایی را دارد) و اولین مشاهده کافی است (بدون
+retry/تأخیر اضافه). `diagnose`/`recheck` دستی همان زنجیره را اجرا می‌کنند؛ صف/cooldown/
+لغو/mode/PolicyVersion fence و no-MITM/no-replay تغییر نمی‌کنند و اثر حریم خصوصی
+حداکثر سه درخواست اضافه به hostهای redirectشدهٔ واجد شرایط است.
+
 **شکست transport در TLS مستقیم با تأیید pool (D86).** وقتی TCP مستقیم به
 دامنه:443 واجد شرایط وصل می‌شود ولی handshake TLS با timeout، EOF، reset یا premature
 close تمام می‌شود و هیچ TLS alert/گواهی/خطای پروتکل/نسخه/record نامعتبری دیده نشده
@@ -910,8 +932,8 @@ close تمام می‌شود و هیچ TLS alert/گواهی/خطای پروتک�
 failure متناظر timeout یا tls_failureِ transport است) و job خودکار فقط پس از همان
 probe دوم فقط‌خواندنی `pool_http` با `PreviewPoolDialer` و همان fence/PolicyVersion
 شاهد `direct_tls_blocked` با `outcome=tls_blocked`، `probe_kind=direct_http` و
-`http_status=0` می‌سازد، آن هم فقط اگر pool با TLS کامل و پاسخ HTTP غیر۴۰۳/۴۵۱
-(حتی 404) accessible باشد. alert/گواهی/پروتکل/نسخه/record نامعتبر و هر خطای HTTP پس
+`http_status=0` می‌سازد، آن هم فقط اگر pool با TLS کامل و status نهایی HTTP
+غیر۴۰۳/۴۵۱ (حتی 404) در همان زنجیرهٔ redirect مجاز D93 accessible باشد. alert/گواهی/پروتکل/نسخه/record نامعتبر و هر خطای HTTP پس
 از TLS همچنان `tls_failure`/خطای غیرشاهد است؛ pool ۴۰۳/۴۵۱ یا خطای pool/TLS/timeout/
 transport پیشنهاد نمی‌سازد و هیچ selection/health/ranking/cooldown/cooling/DNS/
 `PolicyVersion`/attribution تغییر نمی‌کند. صف/cooldown و کلید job HTTP از jobهای
@@ -926,8 +948,9 @@ pool شاهد `direct_tls_blocked` با `probe_kind=direct_tls` می‌سازن�
 است. رفتار timeout دستی D61 (`direct_timeout`) کامل حفظ می‌شود؛ automatic
 `direct_http` برای timeout در handshake TLS هم شاهد additive pool-confirmed می‌سازد
 و D61 failure job مستقل و بدون تأیید pool باقی می‌ماند (مطابق تصمیم حفظ D61).
-هیچ کلید config جدیدی نیست؛ اثر حریم خصوصی فقط یک `GET /` حداقلی ثابت از pool پس
-از شکست transport مستقیم است و هیچ درخواست کاربر replay نمی‌شود. در Go، هشدار
+هیچ کلید config جدیدی نیست؛ اثر حریم خصوصی یک `GET /` حداقلی ثابت (و در صورت
+redirect مجاز، حداکثر سه درخواست اضافه طبق D93) از pool پس از شکست transport مستقیم
+است و هیچ درخواست کاربر replay نمی‌شود. در Go، هشدار
 `close_notify` حین handshake به‌صورت EOF گزارش می‌شود و در D86 «premature close»
 محسوب می‌شود؛ fatal alertها، خطای گواهی/پروتکل/نسخه و record نامعتبر همچنان
 `tls_failure` غیرشاهدند.
@@ -1940,13 +1963,15 @@ merge بر اساس `DedupeKey` → commit. اگر یک منبع شکست بخو
 | `egress` | dial از exit به هدف پیکربندی‌شده + اولین بایت (یا برای `tls://` یک handshake کامل)؛ شاهد صادق sidecar | manual (scan هم user-initiated است و از همین trigger استفاده می‌کند)، rerank، rotation (اگر هدف تعریف شده) |
 | `direct_tcp` | اتصال مستقیم به مقصد، بدون بایت برنامه | failure (تشخیص)، manual |
 | `direct_tls` | TLS مستقیم با SNI و verification کامل | failure (تشخیص)، manual |
-| `direct_http` | TCP + TLS با SNI/verification کامل + `GET /` حداقلی ثابت (بدون cookie/auth/query/body/redirect)؛ فقط status line برای دامنه:443؛ status ۴۰۳/۴۵۱ outcome `forbidden` و `eligible=true`، شکست transport در TLS پس از TCP موفق (`timeout`/EOF/reset/premature close) outcome `tls_blocked` و غیر-Eligible (کاندید D86)؛ alert/گواهی/پروتکل/نسخه/record نامعتبر و HTTP غیر۴۰۳/۴۵۱/خطای HTTP پس از TLS غیرشاهد (D85/D86) | failure (trigger مشاهدهٔ TLS مستقیم / تشخیص)، manual |
-| `pool_http` | همان `GET /` حداقلی از مسیر pool با انتخاب فعلی جدا از health؛ `accessible` فقط با TLS کامل و پاسخ HTTP غیر۴۰۳/۴۵۱؛ `forbidden` با ۴۰۳/۴۵۱؛ هیچ cooling/health attribution ندارد (D85/D86) | failure (فقط تأیید پس از `direct_http` forbidden/tls_blocked یا `direct_tls` tls_blocked در diagnose/recheck)، manual |
+| `direct_http` | TCP + TLS با SNI/verification کامل + `GET /` حداقلی ثابت (بدون cookie/auth/query/body) و دنبال‌کردن تا ۳ redirect مجاز D93 (۳۰۱/۳۰۲/۳۰۳/۳۰۷/۳۰۸؛ هر hop TLS تازه، فقط HTTPS:443 و دامنهٔ واجد شرایط، Location یکتا، بدون query/fragment/userinfo؛ زنجیرهٔ نامعتبر/غیرمجاز/loop/سقف `unconfirmed` غیرشاهد)؛ status نهایی برای دامنه:443؛ ۴۰۳/۴۵۱ outcome `forbidden` و `eligible=true`، شکست transport در TLS پس از TCP موفق (`timeout`/EOF/reset/premature close) outcome `tls_blocked` و غیر-Eligible (کاندید D86)؛ alert/گواهی/پروتکل/نسخه/record نامعتبر و HTTP غیر۴۰۳/۴۵۱/خطای HTTP پس از TLS غیرشاهد (D85/D86/D93) | failure (trigger مشاهدهٔ TLS مستقیم / تشخیص)، manual |
+| `pool_http` | همان `GET /` و زنجیرهٔ redirect مجاز D93 از مسیر pool با یک exit انتخاب‌شده و fence/PolicyVersion جدا از health؛ `accessible` فقط با TLS کامل و status نهایی HTTP غیر۴۰۳/۴۵۱؛ `forbidden` با ۴۰۳/۴۵۱؛ redirect غیرقابل‌دنبال‌کردن `unconfirmed`؛ هیچ cooling/health attribution ندارد (D85/D86/D93) | failure (فقط تأیید پس از `direct_http` forbidden/tls_blocked یا `direct_tls` tls_blocked در diagnose/recheck)، manual |
 
 نوع probe به نوع مقصد وابسته است: hostname → `direct_tcp` و در صورت شکست TLS یا پورت
 ۴۴۳ → `direct_tls` با SNI همان نام و verification کامل؛ برای دامنهٔ ۴۴۳ تأییدنشده
 در `targeted`، `direct_http`/`pool_http` طبق D85/D86 (فقط با trigger مجاز) همین TLS را
-با یک `GET /` حداقلی دنبال می‌کنند و هیچ بایت کاربر یا redirectی حمل نمی‌کنند؛
+با یک `GET /` حداقلی و زنجیرهٔ redirect مجاز D93 (تا سه hop، هر hop TLS تازه، فقط
+HTTPS:443/دامنهٔ واجد شرایط و بدون query/fragment/userinfo/cookie/auth/body) دنبال
+می‌کنند و هیچ بایت کاربر یا درخواست اصلی کاربر را replay نمی‌کنند؛
 IP بدون نام → فقط `direct_tcp` و نتیجه با برچسب «فقط همان مرحله» ثبت می‌شود (هیچ
 verification خاموش نمی‌شود). `pool_http` انتخاب/health/ranking/cooldown pool را
 تغییر نمی‌دهد و exit را cooling نمی‌کند؛ `Attribution` آن همیشه none است. exit
@@ -2276,8 +2301,8 @@ JSON، exit code و معنای همهٔ فرمان‌های جدول یکی اس
 | `pool select <id\|auto>` | `selected, policy_version` | 0، 3، 5، 6 | «انتخاب خروجی» |
 | `pool rerank` | `selected_before, selected_after, skipped[{exit,reason: pinned\|cooling\|unsupported\|invalid\|unknown\|dwell\|samples\|improvement\|no_target}], policy_version` | 0، 3، 11 | «رتبه‌بندی دوباره» |
 | `import link\|file\|subscription\|v2rayn` | `source_id, records{valid,invalid,unsupported}` | 0، 2، 6، 7، 8 | «واردکردن» |
-| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{kind,outcome,failure?,http_status?,duration_ms}], eligible, reason?, proposal_id?`؛ برای دامنه:443 در targeted علاوه بر TCP/TLS یک `direct_http` و در صورت ۴۰۳/۴۵۱ یک `pool_http` اجرا می‌شود (D85)؛ برای TLS transport close/reset/premature close بعد از TCP موفق attempt `direct_tls` با `outcome=tls_blocked` و یک `pool_http` تأییدی اجرا می‌شود (D86)؛ `reason=pool_endpoint` وقتی مقصد دقیقاً server یکی از exitهای pool است (D65)، `reason=permanently_rejected` وقتی مقصد در فهرست ریجکت همیشگی است (D92؛ بدون proposal) و `reason=pool_not_accessible` وقتی مستقیم ۴۰۳/۴۵۱ یا `tls_blocked` بود ولی pool تأیید نکرد؛ در هر دو بدون proposal؛ در non-targeted/stopped همان گیت §۶.۳ | 0، 2، 3، 8، 11 | «تشخیص» |
-| `proposals list\|accept\|reject [--permanent]\|un-reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?,destination_redacted?,destination_hint?,destination_ip_only?}], rejected_permanently[{id,kind,rule_id?,destination,rejected_at,note?,destination_redacted?,destination_hint?,destination_ip_only?}]` / `rule_id` / `status` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `destination_hint`/`destination_ip_only` (D78) فقط برای پیشنهاد/rejection IP-literal غیر-redacted نمایشی‌اند و برچسب‌های انسانی طبق §۷.۳ ساخته می‌شوند؛ `--all` همهٔ رکوردهای حافظه از جمله pending را بدون retention حذف می‌کند ولی به فهرست دائمی `rejected_permanently` دست نمی‌زند؛ `reject --permanent` (D92) رکوردی در state/backup می‌سازد، pending را حذف می‌کند و `status=rejected_permanently` برمی‌گرداند؛ `un-reject <id>` همان رکورد را حذف و `status=unrejected` می‌دهد (نبود id → 5)؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65)؛ `recheck` برای دامنهٔ:443 در targeted علاوه بر TCP/TLS همان مراحل D85/D86 را اجرا می‌کند (برای `tls_blocked` یک `pool_http` تأییدی و attempts با `outcome=tls_blocked`) و `attempts[{kind,outcome,failure?,http_status?,duration_ms}]` با `reason=pool_not_accessible` (بدون evidence جدید) برمی‌گرداند | 0، 2، 3، 5، 6 | «پیشنهادها» |
+| `diagnose <host:port> [--direct\|--pool]` (آلیاس `diag`) | `destination, kind, attempts[{kind,outcome,failure?,http_status?,duration_ms}], eligible, reason?, proposal_id?`؛ برای دامنه:443 در targeted علاوه بر TCP/TLS یک `direct_http` با دنبال‌کردن تا ۳ redirect مجاز (D93) و در صورت ۴۰۳/۴۵۱ نهایی یک `pool_http` با همان زنجیره اجرا می‌شود (D85)؛ برای TLS transport close/reset/premature close بعد از TCP موفق attempt `direct_tls` با `outcome=tls_blocked` و یک `pool_http` تأییدی اجرا می‌شود (D86)؛ `reason=pool_endpoint` وقتی مقصد دقیقاً server یکی از exitهای pool است (D65)، `reason=permanently_rejected` وقتی مقصد در فهرست ریجکت همیشگی است (D92؛ بدون proposal) و `reason=pool_not_accessible` وقتی مستقیم ۴۰۳/۴۵۱ یا `tls_blocked` بود ولی pool تأیید نکرد؛ در هر دو بدون proposal؛ در non-targeted/stopped همان گیت §۶.۳ | 0، 2، 3، 8، 11 | «تشخیص» |
+| `proposals list\|accept\|reject [--permanent]\|un-reject\|recheck\|clear [--all]` | `proposals[{id,kind,rule_id,destination,status,expires_at,suffix?,destination_redacted?,destination_hint?,destination_ip_only?}], rejected_permanently[{id,kind,rule_id?,destination,rejected_at,note?,destination_redacted?,destination_hint?,destination_ip_only?}]` / `rule_id` / `status` / `cleared`؛ `suffix` فقط برای پیشنهاد hostname و hint دامنهٔ registrable است؛ `destination_hint`/`destination_ip_only` (D78) فقط برای پیشنهاد/rejection IP-literal غیر-redacted نمایشی‌اند و برچسب‌های انسانی طبق §۷.۳ ساخته می‌شوند؛ `--all` همهٔ رکوردهای حافظه از جمله pending را بدون retention حذف می‌کند ولی به فهرست دائمی `rejected_permanently` دست نمی‌زند؛ `reject --permanent` (D92) رکوردی در state/backup می‌سازد، pending را حذف می‌کند و `status=rejected_permanently` برمی‌گرداند؛ `un-reject <id>` همان رکورد را حذف و `status=unrejected` می‌دهد (نبود id → 5)؛ `accept` روی پیشنهادِ pending با مقصد pool یا suffixی که serverهای pool را می‌پوشاند با `policy_denied` رد می‌شود (D65)؛ `recheck` برای دامنهٔ:443 در targeted علاوه بر TCP/TLS همان مراحل D85/D86/D93 را با زنجیرهٔ redirect مجاز تا ۳ hop اجرا می‌کند (برای `tls_blocked` یک `pool_http` تأییدی با همان زنجیره و attempts با `outcome=tls_blocked`) و `attempts[{kind,outcome,failure?,http_status?,duration_ms}]` با `reason=pool_not_accessible` (بدون evidence جدید) برمی‌گرداند | 0، 2، 3، 5، 6 | «پیشنهادها» |
 | `config get\|set\|path` | `path, values` | 0، 1، 2، 3، 6، 7، 8 | «تنظیمات» |
 | `doctor` | `checks[{name,status,detail,fix}]` | 0، 3، 10 | «بررسی سلامت» |
 | `env` | `HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,socks`؛ `NO_PROXY` شامل local/LAN (IPv4 و `::1`) و entryهای بی‌خطر bypass (suffix/IP/IPv4 CIDR) است؛ `ALL_PROXY` با D66 ممکن است `socks5h://<SOCKS5 listener>` باشد و `socks` وضعیت additive آن است | 0، 3، 7 | «اجرای برنامه» |

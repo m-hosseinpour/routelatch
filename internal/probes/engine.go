@@ -32,9 +32,14 @@ type Options struct {
 	Mode               func() contract.Mode
 	DiagnosticsEnabled func() bool
 	PolicyVersion      func() contract.PolicyVersion
-	Clock              func() time.Time
-	Sink               func(contract.ProbeResult)
-	OnMeasurement      func(Measurement)
+	// HTTPRedirectAllowed re-applies D85/D86 destination eligibility to a
+	// redirect target before the fixed direct_http/pool_http probe follows it.
+	// Nil refuses every redirect so an unwired prober never leaves the
+	// original destination.
+	HTTPRedirectAllowed func(ctx context.Context, dst contract.Destination) bool
+	Clock               func() time.Time
+	Sink                func(contract.ProbeResult)
+	OnMeasurement       func(Measurement)
 	// Dial and TLSHandshake are injectable for loopback tests. The production
 	// defaults use net.Dialer and crypto/tls with full verification.
 	Dial         func(ctx context.Context, network, address string) (net.Conn, error)

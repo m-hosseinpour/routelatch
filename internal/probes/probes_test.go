@@ -447,6 +447,11 @@ func TestEgressProbeFirstByte(t *testing.T) {
 // returns the client trust pool plus the server TLS configuration.
 func testTLSMaterial(t *testing.T, dnsName string) (*x509.CertPool, *tls.Config) {
 	t.Helper()
+	return testTLSMaterialNames(t, []string{dnsName})
+}
+
+func testTLSMaterialNames(t *testing.T, names []string) (*x509.CertPool, *tls.Config) {
+	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -470,8 +475,8 @@ func testTLSMaterial(t *testing.T, dnsName string) (*x509.CertPool, *tls.Config)
 		t.Fatal(err)
 	}
 	leafTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: dnsName},
-		DNSNames:  []string{dnsName},
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: names[0]},
+		DNSNames:  append([]string(nil), names...),
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},

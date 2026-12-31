@@ -537,6 +537,16 @@ func (s *Service) diagnosticsOptions(prober contract.Prober) diagnostics.Options
 	}
 }
 
+// redirectAllowedFromDiagSlot binds the prober's D93 redirect eligibility
+// callback to this start generation's diagnostics manager. The slot is
+// populated before listeners can trigger a probe; nil fails closed.
+func redirectAllowedFromDiagSlot(slot *atomic.Pointer[diagnostics.Manager]) func(context.Context, contract.Destination) bool {
+	return func(ctx context.Context, dst contract.Destination) bool {
+		diag := slot.Load()
+		return diag != nil && diag.HTTPRedirectAllowed(ctx, dst)
+	}
+}
+
 // Registry exposes the connection registry (tests and status).
 func (s *Service) Registry() *conns.Registry { return s.reg }
 
@@ -781,15 +791,16 @@ func (s *Service) startNetwork(ctx context.Context, pubHeld bool) error {
 			}
 			return contract.ExitHealth{}, false
 		},
-		Mode:               func() contract.Mode { return s.Snapshot().State.Mode },
-		DiagnosticsEnabled: func() bool { return s.Snapshot().Config.Diagnostics.Enabled },
-		PolicyVersion:      func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
-		Clock:              s.now,
-		Targets:            append([]string(nil), snap.Config.Probes.Targets...),
-		Timeout:            time.Duration(snap.Config.Probes.TimeoutMS) * time.Millisecond,
-		FirstByte:          contract.ProbeFirstByte,
-		QueueLimit:         snap.Config.Diagnostics.QueueLimit,
-		HealthConcurrent:   2, DiagnosticConcurrent: 1,
+		Mode:                func() contract.Mode { return s.Snapshot().State.Mode },
+		DiagnosticsEnabled:  func() bool { return s.Snapshot().Config.Diagnostics.Enabled },
+		PolicyVersion:       func() contract.PolicyVersion { return s.policy.Load().PolicyVersion() },
+		Clock:               s.now,
+		HTTPRedirectAllowed: redirectAllowedFromDiagSlot(&diagSlot),
+		Targets:             append([]string(nil), snap.Config.Probes.Targets...),
+		Timeout:             time.Duration(snap.Config.Probes.TimeoutMS) * time.Millisecond,
+		FirstByte:           contract.ProbeFirstByte,
+		QueueLimit:          snap.Config.Diagnostics.QueueLimit,
+		HealthConcurrent:    2, DiagnosticConcurrent: 1,
 		// Probe dials are engine egress: bind to the physical interface while
 		// TUN is active so a probe never enters coverage (§10.6).
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {

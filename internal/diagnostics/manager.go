@@ -3,7 +3,8 @@
 // bounded independent probe evidence and a proposal. It never replays the
 // user's request, never sends user data and never creates a rule or changes
 // routing (D09, D86, docs/contracts.md §3.5, §6). The only application request
-// it sends is the D85/D86 fixed minimal GET / probe.
+// it sends is the D85/D86 fixed minimal GET / probe, which follows at most
+// three eligible HTTPS:443 redirects (D93) without replaying the user request.
 //
 // Health probes and pool ranking are owned by the Prober/pool packages and are
 // deliberately not reached from here.
@@ -126,7 +127,7 @@ type RecheckResult struct {
 	Reason string
 }
 
-const diagnoseScope = "one destination, direct probes (TCP, plus verified TLS and the bounded fixed HTTP GET / on hostname port 443), then one read-only pool HTTP confirmation only for a direct HTTP 403/451 or a TLS-stage transport interruption; no user request replay and no request material"
+const diagnoseScope = "one destination, direct probes (TCP, plus verified TLS and the bounded fixed HTTP GET / with up to three eligible HTTPS:443 redirects on hostname port 443), then one read-only pool HTTP confirmation following the same chain only for a direct HTTP 403/451 or a TLS-stage transport interruption; no user request replay and no request material"
 
 type job struct {
 	dst    contract.Destination

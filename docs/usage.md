@@ -239,11 +239,18 @@ RouteLatch never silently falls back to direct for approved traffic.
   diagnostics is disabled or the service stops.
   Regional HTTP blocks are also proposed (D85): a direct TLS connection to an
   unapproved hostname on port 443 in `targeted` mode is checked by one fixed
-  minimal `GET /` probe (verified TLS, no cookie/auth/query/body/redirect, no
-  user request replay). A direct HTTP **403 or 451** is evidence only after the
-  same fixed probe through the currently selected pool exit returns an
-  accessible HTTP response with any status other than 403/451 (even 404); a
-  pool 403/451 or any pool/TLS/transport/timeout error creates no proposal.
+  minimal `GET /` probe (verified TLS, no cookie/auth/query/body, no user
+  request replay). Redirect responses 301/302/303/307/308 are followed to
+  another eligible public HTTPS hostname on port 443 with fresh TLS and
+  GET-only up to three hops (four requests), never carrying query, fragment,
+  userinfo, cookie, auth or body; invalid, ineligible, looped or over-limit
+  redirects are unconfirmed non-evidence (D93). A final direct HTTP **403 or
+  451** is evidence only after the same fixed probe and redirect chain through
+  the currently selected pool exit returns an accessible final HTTP status
+  other than 403/451 (even 404); a pool 403/451 or any pool/TLS/transport/
+  timeout error creates no proposal. The proposal destination is the original
+  hostname, not the redirect target; Location/URL/hop paths are never logged or
+  stored.
   The first observation is enough, and the pool probe uses a read-only
   selection path and never changes selection, health, ranking, cooldown or
   cooling. `diagnose <host>:443` and
@@ -265,11 +272,12 @@ RouteLatch never silently falls back to direct for approved traffic.
   transport timeout, EOF, reset or premature close (not a TLS alert,
   certificate, protocol/version or malformed-record error), the direct probe
   reports `outcome: tls_blocked`. A route proposal with `direct_tls_blocked`
-  evidence is created only after the same fixed minimal `GET /` probe through
-  the currently selected pool exit returns an accessible non-403/451 status
-  (even 404); pool 403/451 or any pool/TLS/transport/timeout error creates no
-  proposal, and the read-only selector path leaves selection, health, ranking,
-  cooldown and cooling unchanged. `diagnose <host>:443` and `proposals recheck`
+  evidence is created only after the same fixed minimal `GET /` probe and
+  bounded redirect chain through the currently selected pool exit returns an
+  accessible final non-403/451 status (even 404); pool 403/451 or any
+  pool/TLS/transport/timeout error creates no proposal, and the read-only
+  selector path leaves selection, health, ranking, cooldown and cooling
+  unchanged. `diagnose <host>:443` and `proposals recheck`
   add the pool confirmation attempt for a TLS transport close/reset/premature
   close and show `tls_blocked`; `reason: pool_not_accessible` means it was not
   confirmed. Manual diagnose/recheck takes priority over automatic work for the
