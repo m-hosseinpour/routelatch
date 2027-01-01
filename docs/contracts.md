@@ -1766,7 +1766,11 @@ TCP-carried TLS/REALITY واجد شرایط را می‌گیرد: `raw`/`tls`، 
 واجد شرایط می‌ماند). این گزینه فقط شکل اولین نوشتن‌های TCP را عوض می‌کند؛ SNI را
 پنهان/رمز نمی‌کند، padding نمی‌سازد، QUIC/UDP را پوشش نمی‌دهد و mux یا TCP Fast
 Open را روشن نمی‌کند. DNS معمولی همان leak مستند D15 است و IPv6 از قبل زیر TUN
-پوشش دارد؛ MAC هم در سطح TUN پنهان نمی‌شود.
+پوشش دارد؛ MAC هم در سطح TUN پنهان نمی‌شود. فعال‌سازی `privacy.tls_fragment` در
+`config set`/tray هشدار می‌دهد که بعضی TLS endpointها ClientHello fragmentشده را
+رد می‌کنند (مثلاً exitهای Cloudflare-fronted) و ممکن است همهٔ اتصال‌های exit
+timeout شوند و pool هیچ exit سالمی نشان ندهد؛ بازگشت با خاموش‌کردن گزینه و restart
+engine است.
 
 **Shadowsocks (تصمیم ۲۰۲۶-۱۲-۰۲، D58):** شکل‌های `ss://` SIP002 با userinfo
 base64 (standard/URL-safe، با/بدون padding)، SS2022 با userinfo سادهٔ

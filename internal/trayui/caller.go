@@ -748,7 +748,11 @@ func (c *Controller) applyConfigSet(data control.ConfigData, key, value string) 
 	case "updates.auto_install":
 		return "Automatic installs: " + value
 	case "privacy.tls_fragment":
-		return "TLS fragmentation: " + value + "; restart the engine to apply"
+		message := "TLS fragmentation: " + value + "; restart the engine to apply"
+		if value == "on" {
+			message = "TLS fragmentation: on; restart engine. Warning: Cloudflare-fronted exits may reject it and time out every exit"
+		}
+		return message
 	case "udp_failover":
 		return "UDP failover: " + value
 	case "diagnostics.enabled":

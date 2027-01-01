@@ -1938,7 +1938,11 @@ in this batch.
   not apply to H3/QUIC or plaintext transports, hides or encrypts no SNI, adds no
   padding, and does not cover UDP. It can help against simple plaintext
   ClientHello matching, but it costs latency, can itself be blocked, and is not a
-  fingerprinting guarantee. The change applies at the next engine start.
+  fingerprinting guarantee. Some TLS endpoints reject a fragmented ClientHello
+  (for example Cloudflare-fronted exits); enabling the switch prints a warning
+  that all exit connections may then time out and the pool may show no healthy
+  exit, so turn it off and restart the engine if exits stop connecting. The
+  change applies at the next engine start.
 - **Deliberately off.** Public mux and TCP Fast Open stay off; both work against
   stealth rather than for it.
 - **What is not covered.** IPv6 is covered under TUN mode. Plain DNS (port 53)

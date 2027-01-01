@@ -461,6 +461,10 @@ restart is pending. Checks contact GitHub directly and never use the pool. See
 - `privacy.tls_fragment` is opt-in. It splits the first TLS/REALITY writes on
   eligible TCP exits; it can help with simple plaintext ClientHello matching,
   costs latency, can itself be blocked, and does not hide SNI or cover QUIC/UDP.
+  Some TLS endpoints reject a fragmented ClientHello (for example
+  Cloudflare-fronted exits); enabling it warns that all exit connections may time
+  out and the pool may show no healthy exit until it is turned off and the engine
+  restarted.
 - MAC randomization is opt-in per active Wi-Fi/Ethernet NetworkManager profile,
   needs permission to change NetworkManager settings, changes only layer 2 and
   briefly reconnects; see [MAC randomization](docs/usage.md#mac-randomization).

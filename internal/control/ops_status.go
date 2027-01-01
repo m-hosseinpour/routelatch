@@ -658,6 +658,11 @@ func (s *Service) configPath() ConfigPathData {
 	}
 }
 
+// TLSFragmentWarning is the user-facing notice shown whenever TLS ClientHello
+// fragmentation is enabled. The fragmentation can be rejected by the endpoint
+// itself, so enabling it can make every pool connection time out.
+const TLSFragmentWarning = "Warning: some TLS endpoints reject a fragmented ClientHello (for example Cloudflare-fronted exits); all exit connections may time out and the pool may show no healthy exit. Turn it off and restart the engine if exits stop connecting"
+
 func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData, error) {
 	if key == "" {
 		return ConfigData{}, usage("config set needs a key and a value")
@@ -692,6 +697,9 @@ func (s *Service) configSet(ctx context.Context, key, value string) (ConfigData,
 		notice = "udp_failover applies to new UDP flow admission; open flows are unchanged"
 	case "privacy.tls_fragment":
 		notice = "privacy.tls_fragment applies at the next engine start; the running engine keeps its current stream shaping"
+		if snap.Config.TLSFragment {
+			notice += ". " + TLSFragmentWarning
+		}
 	case "updates.check", "updates.auto_install":
 		notice = key + " applies to the next automatic update check"
 	}

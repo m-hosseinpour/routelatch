@@ -389,8 +389,11 @@ substitute for TUN or traffic encryption.
   `systemd-resolved` untouched.
 - **TLS fragmentation is not concealment.** It changes only the first TCP writes
   on eligible TLS/REALITY exits. It hides no SNI, adds no padding, does not cover
-  QUIC/UDP, and can cost latency or be blocked; it is not a fingerprinting
-  guarantee and makes no claim about remote fingerprinting.
+  QUIC/UDP, and can cost latency or be blocked by endpoints that reject a
+  fragmented ClientHello (for example Cloudflare-fronted exits). Enabling it
+  warns that all exit connections may time out and the pool may show no healthy
+  exit; it is not a fingerprinting guarantee and makes no claim about remote
+  fingerprinting.
 - **No LAN listener and no authentication.** Sharing the proxy across a network
   is not supported.
 - **No Windows, macOS, Android, 32-bit Linux or GUI** in v1; Linux is the only

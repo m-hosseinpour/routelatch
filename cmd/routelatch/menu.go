@@ -986,6 +986,12 @@ func (c *cli) menuArgs(ctx context.Context, key string) ([]string, bool) {
 		if !ok {
 			return nil, false
 		}
+		if !data.Values.TLSFragment {
+			if !c.confirm(ctx, "Enable TLS ClientHello fragmentation? "+control.TLSFragmentWarning) {
+				return nil, false
+			}
+			return menuCommand("config.set", "privacy.tls_fragment", "on", "")
+		}
 		return c.toggleConfig(ctx, "privacy.tls_fragment", "TLS ClientHello fragmentation", data.Values.TLSFragment)
 	case "settings.udp.failover":
 		data, ok := c.menuConfig(ctx)

@@ -136,6 +136,15 @@ func TestSettingsCheckboxStatesAndConfigSet(t *testing.T) {
 	if got := s.ctl.View().LastAction; !strings.Contains(got, "TLS fragmentation: off") || !strings.Contains(got, "restart") {
 		t.Fatalf("TLS last action = %q", got)
 	}
+
+	res, err = s.ctl.Trigger(context.Background(), ActionConfigSet, Target{ConfigKey: "privacy.tls_fragment", ConfigValue: "on"})
+	if err != nil || res.Status != ResultCompleted {
+		t.Fatalf("TLS config set on = %+v, %v", res, err)
+	}
+	if got := s.ctl.View().LastAction; !strings.Contains(got, "TLS fragmentation: on") ||
+		!strings.Contains(got, "Cloudflare-fronted") || !strings.Contains(got, "time out") {
+		t.Fatalf("enabling TLS fragmentation did not warn: %q", got)
+	}
 }
 
 func TestExternalToggleRemovedFromSettings(t *testing.T) {

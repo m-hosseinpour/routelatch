@@ -370,6 +370,18 @@ func TestConfigSetTLSFragmentMentionsNextStart(t *testing.T) {
 	if !data.Values.TLSFragment || !strings.Contains(data.Notice, "next engine start") {
 		t.Fatalf("config set = %+v", data)
 	}
+	if !strings.Contains(data.Notice, TLSFragmentWarning) ||
+		!strings.Contains(data.Notice, "Cloudflare-fronted") ||
+		!strings.Contains(data.Notice, "time out") {
+		t.Fatalf("enabling TLS fragmentation did not warn about rejected fragmented handshakes: %q", data.Notice)
+	}
+	off, err := svc.configSet(context.Background(), "privacy.tls_fragment", "off")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Values.TLSFragment || strings.Contains(off.Notice, "Cloudflare-fronted") {
+		t.Fatalf("disabling TLS fragmentation kept the enable warning: %+v", off)
+	}
 	// The import preview validates with the same option Start receives.
 	rec := contract.Record{
 		ID: "x-frag", DedupeKey: "sha256:x-frag",

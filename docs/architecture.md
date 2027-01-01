@@ -1181,7 +1181,10 @@ fallback به plain Go TLS. fragment کردن ClientHello یک سوئیچ opt-in
 SNI را پنهان یا رمز نمی‌کند، padding نمی‌سازد و QUIC/UDP را پوشش نمی‌دهد. mux و
 TCP Fast Open عمداً خاموش می‌مانند چون برای stealth اثر منفی دارند. IPv6 از قبل
 زیر TUN پوشش دارد؛ DNS معمولی همان leak مستند D15 است و رفع‌شده ادعا نمی‌شود؛
-MAC هم در سطح TUN پنهان نمی‌شود.
+MAC هم در سطح TUN پنهان نمی‌شود. فعال‌سازی `privacy.tls_fragment` در
+`config set`/tray هشدار می‌دهد که بعضی TLS endpointها ClientHello fragmentشده را
+رد می‌کنند (مثلاً exitهای Cloudflare-fronted) و ممکن است همهٔ اتصال‌های exit
+timeout شوند و pool هیچ exit سالمی نشان ندهد تا گزینه خاموش و engine restart شود.
 
 **redaction پیشنهاد در سطح کنترل (D77).** وقتی مقصد یک پیشنهاد stale بعداً با
 `server` یکی از رکوردهای pool برابر شود، لایهٔ view مقصد را با برچسب
